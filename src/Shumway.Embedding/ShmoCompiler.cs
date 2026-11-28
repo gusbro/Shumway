@@ -328,8 +328,13 @@ public static class ShmoCompiler
                 if (dynamicSet.Contains(pi) || multifileSet.Contains(pi)) return true;
                 foreach (var cl in rawClauses)
                     if (TryExtractHead(cl) is { } h && h.Equals(pi)) return true;
-                return PreludePublics.Value.Contains(pi);
+                return false;
             },
+            Prelude: (name, arity) => PreludePublics.Value.Contains(new PredicateRef(name, arity)),
+            // As the consult: a multifile predicate is dynamic.
+            Dynamic: (name, arity) => dynamicSet.Contains(new PredicateRef(name, arity))
+                || multifileSet.Contains(new PredicateRef(name, arity)),
+            Multifile: (name, arity) => multifileSet.Contains(new PredicateRef(name, arity)),
             // As the consult compile (ShmoViaConsult): the search path, then
             // the source's own directory.
             LibraryKnown: name => (libraryDirs is not null && LibrarySearchPath.Has(libraryDirs, name))

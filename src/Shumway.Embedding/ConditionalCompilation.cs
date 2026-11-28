@@ -6,14 +6,20 @@ namespace Shumway.Embedding;
 
 /// <summary>What a condition of <see cref="ConditionalCompilation"/> may ask of
 /// the program being read, beyond the builtins and the engine's own libraries:
-/// <paramref name="Flags"/> as they stand at the directive,
-/// <paramref name="PredicateKnown"/> for a name and arity the program has, and
+/// <paramref name="Flags"/> as they stand at the directive;
+/// <paramref name="PredicateKnown"/> for a name and arity the program defines
+/// or declares above the directive (or loaded before), <paramref name="Prelude"/>
+/// for one of the prelude, <paramref name="Dynamic"/> and
+/// <paramref name="Multifile"/> for one declared so; and
 /// <paramref name="LibraryKnown"/> and <paramref name="FileExists"/> for an
 /// <c>exists_source/1</c>. <paramref name="Unsupported"/> reports a condition
 /// it cannot answer.</summary>
 internal sealed record ConditionContext(
     PrologFlags Flags,
     Func<string, int, bool> PredicateKnown,
+    Func<string, int, bool> Prelude,
+    Func<string, int, bool> Dynamic,
+    Func<string, int, bool> Multifile,
     Func<string, bool> LibraryKnown,
     Func<string, bool> FileExists,
     Action<Term> Unsupported);
@@ -23,8 +29,8 @@ internal sealed record ConditionContext(
 /// compilation alike, so both keep the same clauses of a source. A clause in
 /// an inactive branch is dropped. A condition is answered without running a
 /// query, which neither can do in the middle of reading a file: the forms
-/// programs use (<see cref="Holds"/>); any other is reported and taken as
-/// false.</summary>
+/// programs use (<see cref="Holds"/>), from what is above the directive; any
+/// other is reported and taken as false.</summary>
 internal sealed class ConditionalCompilation
 {
     // One frame per open if: whether its branch is active, and whether a
@@ -83,6 +89,8 @@ internal sealed class ConditionalCompilation
         CompoundTerm { Functor: ";", Args: [var a, var b] } => Holds(a) || Holds(b),
         CompoundTerm { Functor: "\\+" or "not", Args: [var a] } => !Holds(a),
         CompoundTerm { Functor: "current_predicate", Args: [var indicator] } => PredicateExists(indicator),
+        CompoundTerm { Functor: "predicate_property", Args: [var head, var property] } =>
+            PredicateHas(condition, head, property),
         CompoundTerm { Functor: "exists_source", Args: [var spec] } => SourceExists(spec),
         CompoundTerm { Functor: "current_prolog_flag", Args: [AtomTerm flag, var value] } => FlagIs(flag.Name, value),
         _ => Unsupported(condition),
@@ -93,7 +101,42 @@ internal sealed class ConditionalCompilation
         if (indicator is not CompoundTerm { Functor: "/", Args: [AtomTerm name, IntTerm arity] }) return false;
         int fid = FunctorTable.Intern(AtomTable.Intern(name.Name, permanent: true).Id, (int)arity.Value);
         return Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)
+            || _context.Prelude(name.Name, (int)arity.Value)
             || _context.PredicateKnown(name.Name, (int)arity.Value);
+    }
+
+    // The answer predicate_property/2 gives with the file loaded up to the
+    // directive: a predicate defined or declared further down is not there yet
+    // (SWI and SICStus answer the same). Built-in wins over dynamic over
+    // static, and a prelude predicate the program defines is its own.
+    private bool PredicateHas(Term condition, Term head, Term property)
+    {
+        while (head is CompoundTerm { Functor: ":", Args: [AtomTerm { Name: "user" }, var inner] })
+            head = inner;
+        string name;
+        int arity;
+        switch (head)
+        {
+            case AtomTerm a: name = a.Name; arity = 0; break;
+            case CompoundTerm c when c.Functor != ":": name = c.Functor; arity = c.Args.Length; break;
+            default: return Unsupported(condition);
+        }
+        int fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+        bool own = _context.PredicateKnown(name, arity);
+        bool builtIn = Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)
+            || PrologEngine.IsControlConstructFid(fid)
+            || (!own && _context.Prelude(name, arity));
+        bool defined = builtIn || own;
+        bool dynamic = !builtIn && _context.Dynamic(name, arity);
+        return property switch
+        {
+            VarTerm or AtomTerm { Name: "defined" } => defined,
+            AtomTerm { Name: "built_in" } => builtIn,
+            AtomTerm { Name: "dynamic" } => dynamic,
+            AtomTerm { Name: "static" } => defined && !builtIn && !dynamic,
+            AtomTerm { Name: "multifile" } => defined && _context.Multifile(name, arity),
+            _ => Unsupported(condition),
+        };
     }
 
     private bool SourceExists(Term spec) => spec switch

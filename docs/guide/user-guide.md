@@ -1075,11 +1075,20 @@ Two things to know going in:
   the bundle loads.
 - **Conditional compilation gives the same result either way.** The
   conditions of `:- if` and `:- elif` are answered without running the
-  program. They can look at the flags, the builtins, the prelude, what the
-  file defined above them, and which libraries exist: the ones Shumway ships
-  and, for `exists_source(library(X))`, the ones in the `-L` folders, in
-  `SHUMWAY_LIBRARY_PATH` and next to the file. A condition that cannot be
-  answered this way is reported and taken as false.
+  program, from what is above them in the file: a predicate defined further
+  down is not there yet. A condition is `true`, `fail`, `false`, or one of
+  these, alone or joined with `,`, `;`, `\+` and `not/1`:
+  - `current_predicate(Name/Arity)`.
+  - `predicate_property(Head, Property)`, where `Property` is `built_in`,
+    `defined`, `dynamic`, `static`, `multifile` or a variable. `Head` can
+    also be written `user:Head`. The answer is the one `predicate_property/2`
+    gives with the file loaded up to the directive.
+  - `current_prolog_flag(Flag, Value)`, for the flags `bounded`, `dialect`,
+    `double_quotes`, `unknown`, `occurs_check` and `verbose`.
+  - `exists_source(Spec)`, for a file or a library: one Shumway ships, or one
+    in the `-L` folders, in `SHUMWAY_LIBRARY_PATH` or next to the file.
+
+  Any other condition is reported and taken as false.
 
 ### Step 2: `shumway-link` (linker)
 
