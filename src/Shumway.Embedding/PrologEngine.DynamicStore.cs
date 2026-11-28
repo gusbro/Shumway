@@ -1457,7 +1457,7 @@ public sealed partial class PrologEngine
     /// them) but live in no registry — current_predicate excludes them,
     /// while predicate_property reports them built_in (SWI/SICStus
     /// agree; the Logtalk conformity testers gate on it).</summary>
-    private static bool IsControlConstructFid(int functorId)
+    internal static bool IsControlConstructFid(int functorId)
     {
         var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(functorId);
         string? n = Shumway.Core.AtomTable.GetById(atomId)?.Name;

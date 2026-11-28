@@ -1679,16 +1679,27 @@ internal sealed class ConsultPipeline
         // ones file-at-a-time compilation evaluates too (ConditionalCompilation).
         // Limitation: a `:- op` inside a skipped branch is still applied (the
         // reader applies ops eagerly at parse time).
+        static int ConditionFunctor(string name, int arity) =>
+            FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+        // A module that owns its dynamics keeps them under its own key.
+        bool DeclaredDynamic(int fid) => E._dynStore.IsDynamic(fid)
+            || (ownsDynamics && E._dynStore.IsDynamic(PrologEngine.MangleFunctor(moduleName, fid)));
         var conditional = new ConditionalCompilation(new ConditionContext(
             E._flags,
             PredicateKnown: (name, arity) =>
             {
-                int fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
-                if (E._preludeFunctors.Contains(fid)) return true;
-                if (E._dynStore.IsDynamic(fid) || E._dynStore.HasClauses(fid)) return true;
+                int fid = ConditionFunctor(name, arity);
+                if (DeclaredDynamic(fid) || E._dynStore.HasClauses(fid)) return true;
                 if (E._precompiledStaticPredicates.ContainsKey(fid)) return true;
                 foreach (var cl in clauses) if (HeadFunctorIdOf(cl) == fid) return true;
                 return false;
+            },
+            Prelude: (name, arity) => E._preludeFunctors.Contains(ConditionFunctor(name, arity)),
+            Dynamic: (name, arity) => DeclaredDynamic(ConditionFunctor(name, arity)),
+            Multifile: (name, arity) =>
+            {
+                int fid = ConditionFunctor(name, arity);
+                return pendingMultifile?.Contains(fid) == true || E.IsMultifileFunctor(fid);
             },
             LibraryKnown: name => E.TryResolveLibrary(name, out _),
             FileExists: name => System.IO.File.Exists(E._directory.Resolve(name)),
