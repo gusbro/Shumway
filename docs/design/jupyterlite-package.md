@@ -265,7 +265,16 @@ WebKit:
   says how to set them.
 - **`jupyter lite check` on Windows** fails in a check of JupyterLite's own:
   it writes the address an extension is loaded from with a backslash, which
-  its schema refuses. The addon's own check passes. Not seen on Linux yet.
+  its schema refuses. The addon's own check passes. On Linux the whole
+  check passes.
+- **`jupyter lite` runs the `jupyter-lite` that is first on the path**, also
+  when it is started as `python -m jupyter` with the Python of another
+  environment. The first run of `Notebooks` on this branch built the
+  package's site with the environment that had built the wheel, which has
+  no Python kernel, and `both.mjs` failed on that site in the three
+  browsers. The workflows now activate the environment the site is built
+  in and check that the site has the Python kernel, and `build.mjs` runs
+  its tools as modules of the Python it is given.
 
 ## 9. Hercutalk web
 
@@ -316,8 +325,9 @@ Steps 2 and 3 change nothing a visitor sees and can go to `main` early.
 installs the wheel from a file: with step 9 it names the package on PyPI.
 The workflow of step 8 is written and has not run: it needs the branch on
 GitHub and the two indexes told who may publish the project
-(`jupyterlite/README.md`, Releasing). No workflow of this branch has run on
-GitHub yet.
+(`jupyterlite/README.md`, Releasing). `Notebooks` has run on this branch
+once, by hand: every check passed but `both.mjs` on the package's site, for
+the reason section 8 gives. It has not run since that was fixed.
 
 **Uploading.** PyPI's trusted publishing lets a workflow of this repository
 upload with no token kept as a secret. The workflow is run by hand and not

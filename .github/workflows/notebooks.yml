@@ -105,14 +105,22 @@ jobs:
       # more of this repository, JupyterLite's Python kernel beside ours, and
       # `jupyter lite build`. The site is this repository's, told to carry
       # the runtime: its own settings name the demo's.
+      #
+      # The environment is activated, as its user has it. `jupyter` runs the
+      # `jupyter-lite` that is first on the path, and without this that is
+      # the one of the Python that built the wheel, which has no Python
+      # kernel.
       - name: Build a site from the wheel alone
         run: |
           python -m venv clean
-          clean/bin/python -m pip install wheel/*.whl -r jupyterlite/tests/package-site.txt
+          . clean/bin/activate
+          python -m pip install wheel/*.whl -r jupyterlite/tests/package-site.txt
           cd jupyterlite/site
           rm -f .jupyterlite.doit.db
-          ../../clean/bin/python -m jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
-          ../../clean/bin/python -m jupyter lite check --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          jupyter lite check --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          # The build above is of that environment and no other.
+          test -d ../../package-site/jupyter/extensions/@jupyterlite/pyodide-kernel-extension
 
       - uses: actions/upload-artifact@v4
         with:

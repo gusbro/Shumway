@@ -8,7 +8,9 @@
 //
 // Needs Node, and a Python with the packages of requirements.txt, found as
 // `python` or named in the PYTHON environment variable. With --out the wheel
-// is installed into that Python. Nothing of the .NET solution runs this, and
+// is installed into that Python. Its tools are run as modules of it:
+// `jupyter <tool>` runs the tool that is first on the path, which can be
+// another Python's. Nothing of the .NET solution runs this, and
 // nothing here runs .NET: the demo is published apart
 // (dotnet publish src/Shumway.Web -c Release).
 //
@@ -104,7 +106,7 @@ for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md'])
 // --- the extension ---------------------------------------------------------
 if (!fs.existsSync(path.join(extension, 'node_modules'))) run('npm', ['ci', '--no-audit', '--no-fund'], extension);
 run('npx', ['tsc'], extension);
-run(python, ['-m', 'jupyter', 'labextension', 'build', '.'], extension);
+run(python, ['-m', 'jupyterlab.labextensions', 'build', '.'], extension);
 // The built extension says the version too: package.json keeps none.
 const built = path.join(extension, 'labextension', 'package.json');
 fs.writeFileSync(built, JSON.stringify({ ...JSON.parse(fs.readFileSync(built, 'utf8')), version }, null, 2));
@@ -137,5 +139,5 @@ const how = ['--lite-dir', '.', '--output-dir', notebooks,
   '--ignore-sys-prefix', `--LiteBuildConfig.federated_extensions=${installed}`,
   // The site's settings name the demo's runtime, one directory up.
   ...(flag('--standalone') ? ['--shumway-runtime-url', 'shumway/'] : [])];
-run(python, ['-m', 'jupyter', 'lite', 'build', ...how], site);
+run(python, ['-m', 'jupyterlite_core', 'build', ...how], site);
 console.log(`notebook site in ${notebooks}`);

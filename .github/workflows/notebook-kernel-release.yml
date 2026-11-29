@@ -77,14 +77,17 @@ jobs:
           version=${name#jupyterlite_shumway_prolog_kernel-}
           echo "version=${version%%-*}" >> "$GITHUB_OUTPUT"
 
-      # A site as anyone builds one, as .github/workflows/notebooks.yml does.
+      # A site as anyone builds one, as .github/workflows/notebooks.yml does,
+      # in an activated environment for the reason given there.
       - name: Build a site from the wheel alone
         run: |
           python -m venv clean
-          clean/bin/python -m pip install wheel/*.whl -r jupyterlite/tests/package-site.txt
+          . clean/bin/activate
+          python -m pip install wheel/*.whl -r jupyterlite/tests/package-site.txt
           cd jupyterlite/site
           rm -f .jupyterlite.doit.db
-          ../../clean/bin/python -m jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          test -d ../../package-site/jupyter/extensions/@jupyterlite/pyodide-kernel-extension
 
       - name: Install the checks
         working-directory: jupyterlite/tests
@@ -153,21 +156,24 @@ jobs:
           INDEX: ${{ inputs.index == 'testpypi' && '--index-url https://test.pypi.org/simple/' || '' }}
         run: |
           python -m venv clean
+          . clean/bin/activate
           for attempt in 1 2 3 4 5 6 7 8 9 10; do
-            if clean/bin/python -m pip install $INDEX --no-deps "jupyterlite-shumway-prolog-kernel==$VERSION"; then
+            if python -m pip install $INDEX --no-deps "jupyterlite-shumway-prolog-kernel==$VERSION"; then
               break
             fi
             if [ "$attempt" = 10 ]; then exit 1; fi
             sleep 30
           done
-          clean/bin/python -m pip install jupyterlite-core -r jupyterlite/tests/package-site.txt
-          clean/bin/python -m pip check
+          python -m pip install jupyterlite-core -r jupyterlite/tests/package-site.txt
+          python -m pip check
 
       - name: Build a site
         run: |
+          . clean/bin/activate
           cd jupyterlite/site
           rm -f .jupyterlite.doit.db
-          ../../clean/bin/python -m jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          test -d ../../package-site/jupyter/extensions/@jupyterlite/pyodide-kernel-extension
 
       - name: Install the checks
         working-directory: jupyterlite/tests
