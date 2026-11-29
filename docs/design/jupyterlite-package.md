@@ -151,7 +151,7 @@ a first visit is 1 to 3 s slower with it (section 8, M4).
 
 A site's configuration, a notebook's file and a user's settings keep these.
 
-| Name | Today | Proposal |
+| Name | Before this work | Since step 3, or proposed |
 |---|---|---|
 | PyPI package | none | `jupyterlite-shumway-prolog-kernel`: the language and whose kernel it is, as the kernelspec says them |
 | Extension (npm name) | `@shumway/jupyterlite-kernel`, private | `jupyterlite-shumway-prolog-kernel`, the PyPI name, with no scope |
@@ -291,6 +291,8 @@ it stands alone.
 | 9 | The first release on PyPI, and its announcement | published |
 
 Steps 2 and 3 change nothing a visitor sees and can go to `main` early.
+
+**State (2026-11-29).** Steps 1 to 3 are done, in this branch.
 
 **Uploading.** PyPI's trusted publishing lets a workflow of this repository
 upload with no token kept as a secret. JupyterLite's own repositories use

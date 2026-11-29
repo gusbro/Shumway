@@ -4,10 +4,8 @@
 // time, the cell says to reload the page, and so does every cell after it.
 // A runtime whose session API is not the kernel's is refused: the cell says
 // which the runtime has and which the kernel calls.
-// The site's options shorten the waits: shumwayRuntimePatience, and a
-// shumwayRuntimeTimeout or shumwayRuntimeStartTimeout of 0, which nothing
-// ends in. As text: JupyterLab reads an option of 0 as one that is not
-// there.
+// The kernels' settings shorten the waits: runtimePatience, and a
+// runtimeTimeout or runtimeStartTimeout of 0, which nothing ends in.
 // The demo's page says the same of a runtime that stops answering, with the
 // waits shortened by its `stops` hook.
 //
@@ -144,12 +142,12 @@ async function demo(waits, query = null) {
 try {
   // A query longer than the patience: the runtime is asked, answers, and
   // the cell is left to end.
-  const [slow] = await cells({ shumwayRuntimePatience: '1' }, [['sleep(3), X = slept.']]);
+  const [slow] = await cells({ runtimePatience: 1 }, [['sleep(3), X = slept.']]);
   check(slow.status === 'ok' && slow.texts[0] === 'X = slept.',
     'a query that takes long ends, while the runtime answers', slow);
 
   // No call answers in time: the runtime is taken for stopped.
-  const [first, again, other] = await cells({ shumwayRuntimePatience: '0.2', shumwayRuntimeTimeout: '0' },
+  const [first, again, other] = await cells({ runtimePatience: 0.2, runtimeTimeout: 0 },
     [['sleep(1), X = 1.', 'X = 2.'], ['X = 3.']]);
   const said = (answer) => answer.status === 'error' && answer.ename === 'runtime stopped'
     && /runtime stopped answering/.test(answer.texts.join('\n')) && /reloading the page/.test(answer.texts.join('\n'));
@@ -158,7 +156,7 @@ try {
     'and so does every cell after it, in every notebook of the page, at once', [again, other]);
 
   // A runtime that does not start in time.
-  const [unstarted] = await cells({ shumwayRuntimeStartTimeout: '0' }, [['X = 1.']]);
+  const [unstarted] = await cells({ runtimeStartTimeout: 0 }, [['X = 1.']]);
   const told = unstarted.texts.join(' ');
   check(unstarted.status === 'error' && /did not start in time/.test(told) && /Reload the page/.test(told),
     'a runtime that does not start in time: the cell says to reload the page', unstarted);

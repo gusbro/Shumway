@@ -2,7 +2,8 @@
 // engine of the page's own, the mirror of files between its file system and
 // JupyterLab's contents (ADR-070), and the library collections it shares with
 // the demo (ADR-070, O3). The runtime's JavaScript is the demo's, copied into
-// the site by its build (ADR-073).
+// the site by its build (ADR-073). The runtime itself is in the site, or
+// where the site's settings say.
 
 import { PageConfig } from '@jupyterlab/coreutils';
 import type { Contents } from '@jupyterlab/services';
@@ -73,6 +74,21 @@ export interface IRuntime {
   readonly stopped: string | null;
 }
 
+/** What a site sets for its kernels (schema/kernel.v0.schema.json): the
+ *  `litePluginSettings` of its jupyter-lite.json, under the kernel plugin. */
+export interface ISettings {
+  /** The directory with runtime.json and _framework, from the site's root. */
+  runtimeUrl?: string;
+  /** How many kernels a page may hold. */
+  sessionLimit?: number;
+  /** Seconds a step waits for the runtime before asking it a trivial call. */
+  runtimePatience?: number;
+  /** Seconds that call has to answer. */
+  runtimeTimeout?: number;
+  /** Seconds the runtime has to download and boot. */
+  runtimeStartTimeout?: number;
+}
+
 /** The runtime stopped answering: every kernel of the page is done with it. */
 export class RuntimeStopped extends Error {}
 
@@ -89,11 +105,9 @@ export const NOT_STARTED = "The page's runtime did not start in time. Reload the
 /** Where the engine sees the contents. */
 export const DRIVE = '/drive';
 
-/** A number of seconds the site's options name, or `otherwise`. */
-function seconds(option: string, otherwise: number): number {
-  const value = parseFloat(PageConfig.getOption(option));
-  return Number.isFinite(value) && value >= 0 ? value : otherwise;
-}
+/** A number of seconds the site set, or `otherwise`. */
+const seconds = (value: unknown, otherwise: number): number =>
+  (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : otherwise);
 
 /** Null after `s` seconds; at once for 0, which nothing ends in. */
 const after = (s: number) => (s > 0
@@ -103,24 +117,25 @@ const after = (s: number) => (s > 0
 let started: Promise<IRuntime> | null = null;
 
 /** The runtime, started by the first kernel that asks. */
-export function runtime(contents: Contents.IManager): Promise<IRuntime> {
-  return (started ??= start(contents));
+export function runtime(contents: Contents.IManager, settings: ISettings): Promise<IRuntime> {
+  return (started ??= start(contents, settings));
 }
 
-async function start(contents: Contents.IManager): Promise<IRuntime> {
+async function start(contents: Contents.IManager, settings: ISettings): Promise<IRuntime> {
   if (!globalThis.crossOriginIsolated) {
     throw new Error(
       'The page is not cross-origin isolated, which the runtime needs for its threads. '
       + 'Reloading the page usually fixes it.');
   }
   const site = new URL(PageConfig.getBaseUrl(), location.href);
-  // The site's build puts the runtime's JavaScript here, and says where the
-  // demo is: the notebook site is a directory of it.
+  // The site's build puts the runtime's JavaScript here, and the runtime
+  // beside it unless the settings say where it is: a notebook site under
+  // the demo's uses the demo's.
   const scripts = new URL('shumway/', site);
-  const demo = new URL(PageConfig.getOption('shumwayRuntimeUrl') || '../', site);
+  const demo = new URL(settings.runtimeUrl || 'shumway/', site);
 
-  // Downloading and booting the runtime has shumwayRuntimeStartTimeout
-  // seconds: nothing can be asked before it answers.
+  // Downloading and booting the runtime has runtimeStartTimeout seconds:
+  // nothing can be asked before it answers.
   const boot = (async () => {
     // Not for the bundler to follow: these are files of the site, not of the
     // extension, and they import the runtime by an address read at run time.
@@ -141,7 +156,7 @@ async function start(contents: Contents.IManager): Promise<IRuntime> {
     return { session, files, libraries, api };
   })();
   boot.catch(() => {});
-  const booted = await Promise.race([boot, after(seconds('shumwayRuntimeStartTimeout', 180))]);
+  const booted = await Promise.race([boot, after(seconds(settings.runtimeStartTimeout, 180))]);
   if (!booted) throw new Error(NOT_STARTED);
   const { session, files, libraries, api } = booted;
 
@@ -149,8 +164,8 @@ async function start(contents: Contents.IManager): Promise<IRuntime> {
   // `patience` seconds the runtime is asked a trivial call (SessionAlive),
   // again every `patience` seconds; one that does not
   // answer in `timeout` seconds means it stopped.
-  const patience = seconds('shumwayRuntimePatience', 10);
-  const timeout = seconds('shumwayRuntimeTimeout', 30);
+  const patience = seconds(settings.runtimePatience, 10);
+  const timeout = seconds(settings.runtimeTimeout, 30);
   let stopped: string | null = null;
   const watched = async <T>(step: Promise<T>): Promise<T> => {
     const done = step.then(value => ({ value }));
@@ -168,8 +183,8 @@ async function start(contents: Contents.IManager): Promise<IRuntime> {
 
   // How many kernels the page may hold (ADR-068 D7); the app's own number
   // unless the site names one.
-  const limit = parseInt(PageConfig.getOption('shumwaySessionLimit'), 10);
-  if (limit > 0) await watched(api.SessionLimit(limit));
+  const limit = settings.sessionLimit;
+  if (typeof limit === 'number' && Number.isInteger(limit) && limit > 0) await watched(api.SessionLimit(limit));
 
   const waiting = new Map<string, () => void>();
   session.onSessionAskForInput((kernelId: string) => waiting.get(kernelId)?.());

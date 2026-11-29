@@ -217,15 +217,26 @@ republishes the demo with the cached site.
 
 ## Configuration
 
-`site/jupyter-lite.json` takes these options of this site's own:
+The kernel's settings are in `site/jupyter-lite.json`, under
+`litePluginSettings` and the kernel plugin's id:
 
-| Option | Meaning | Default |
+```json
+"litePluginSettings": {
+  "jupyterlite-shumway-prolog-kernel:kernel": {
+    "runtimeUrl": "../"
+  }
+}
+```
+
+| Setting | Meaning | Default |
 |---|---|---|
-| `shumwayRuntimeUrl` | where the demo is, from the site's root | `../` |
-| `shumwaySessionLimit` | how many kernels a page may hold | the app's, 10 |
-| `shumwayRuntimePatience` | seconds a step waits for the runtime before asking it a trivial call | 10 |
-| `shumwayRuntimeTimeout` | seconds that call has to answer, or the runtime is taken for stopped | 30 |
-| `shumwayRuntimeStartTimeout` | seconds the runtime has to download and boot | 180 |
+| `runtimeUrl` | the directory with `runtime.json` and `_framework`, from the site's root. This site sets `../`: the demo's | `shumway/` |
+| `sessionLimit` | how many kernels a page may hold | the runtime's, 10 |
+| `runtimePatience` | seconds a step waits for the runtime before asking it a trivial call | 10 |
+| `runtimeTimeout` | seconds that call has to answer, or the runtime is taken for stopped | 30 |
+| `runtimeStartTimeout` | seconds the runtime has to download and boot | 180 |
+
+`extension/schema/kernel.v0.schema.json` is their schema.
 
 A runtime that stops answering, or does not start in time, is one only a
 reload starts again: the cell that was waiting, and every cell after it in

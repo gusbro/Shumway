@@ -4,6 +4,11 @@
     "appName": "Shumway Prolog notebooks",
     "defaultKernelName": "shumway_prolog",
     "disabledExtensions": ["@jupyterlite/application-extension:service-worker-manager"],
-    "exposeAppInBrowser": true
+    "exposeAppInBrowser": true,
+    "litePluginSettings": {
+      "jupyterlite-shumway-prolog-kernel:kernel": {
+        "runtimeUrl": "../"
+      }
+    }
   }
 }

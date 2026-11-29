@@ -3,35 +3,59 @@
 
 import type { JupyterFrontEnd, JupyterFrontEndPlugin } from '@jupyterlab/application';
 import { IEditorLanguageRegistry } from '@jupyterlab/codemirror';
+import { PageConfig } from '@jupyterlab/coreutils';
 import { IRenderMimeRegistry } from '@jupyterlab/rendermime';
 import { IKernelClient, IKernelSpecs, type IKernel } from '@jupyterlite/services';
 
 import { addStyles, Answer, nextSolution } from './answers';
 import { ServerKernel } from './core/kernel';
 import { ANSWER } from './core/queries';
+import type { ISettings } from './core/runtime';
 import { prolog } from './prolog/mode';
 import { spec, variant } from './prolog/variant';
 
+/** The extension's name, which is the package's. The ids below are kept by
+ *  the sites that name them: a site's settings are under KERNEL. */
+const NAME = 'jupyterlite-shumway-prolog-kernel';
+const KERNEL = `${NAME}:kernel`;
+
+/** What makes a kernel of each language: each gets a kernel of its own. */
+const variants = [{ spec, variant }];
+
+/** What the site set for the kernels: `litePluginSettings` of its
+ *  jupyter-lite.json, under KERNEL. */
+function siteSettings(): ISettings {
+  try {
+    return JSON.parse(PageConfig.getOption('litePluginSettings') || '{}')[KERNEL] ?? {};
+  } catch {
+    return {};
+  }
+}
+
 const kernel: JupyterFrontEndPlugin<void> = {
-  id: '@shumway/jupyterlite-kernel:prolog',
-  description: 'A kernel for Prolog on the WebShumway runtime',
+  id: KERNEL,
+  description: 'Kernels on the WebShumway runtime',
   autoStart: true,
   requires: [IKernelSpecs],
   optional: [IKernelClient],
   activate: (app: JupyterFrontEnd, kernelspecs: IKernelSpecs, client: IKernelClient | null) => {
     const running = new Map<string, ServerKernel>();
+    const settings = siteSettings();
 
-    kernelspecs.register({
-      spec,
-      create: async (options: IKernel.IOptions): Promise<IKernel> => {
-        const made = new ServerKernel(options, variant, app.serviceManager.contents, app.serviceManager.sessions);
-        running.set(options.id, made);
-        made.disposed.connect(() => {
-          if (running.get(options.id) === made) running.delete(options.id);
-        });
-        return made;
-      }
-    });
+    for (const { spec, variant } of variants) {
+      kernelspecs.register({
+        spec,
+        create: async (options: IKernel.IOptions): Promise<IKernel> => {
+          const made = new ServerKernel(
+            options, variant, app.serviceManager.contents, app.serviceManager.sessions, settings);
+          running.set(options.id, made);
+          made.disposed.connect(() => {
+            if (running.get(options.id) === made) running.delete(options.id);
+          });
+          return made;
+        }
+      });
+    }
 
     // JupyterLite's interrupt drops the cells that wait and tells the kernel
     // nothing, so a query that runs would run on. This one can be stopped.
@@ -46,7 +70,7 @@ const kernel: JupyterFrontEndPlugin<void> = {
 };
 
 const language: JupyterFrontEndPlugin<void> = {
-  id: '@shumway/jupyterlite-kernel:prolog-language',
+  id: `${NAME}:language`,
   description: 'Prolog in the cell editor',
   autoStart: true,
   requires: [IEditorLanguageRegistry],
@@ -70,7 +94,7 @@ const language: JupyterFrontEndPlugin<void> = {
 };
 
 const answers: JupyterFrontEndPlugin<void> = {
-  id: '@shumway/jupyterlite-kernel:answers',
+  id: `${NAME}:answers`,
   description: 'More solutions of a query, asked for from its answer',
   autoStart: true,
   requires: [IRenderMimeRegistry],

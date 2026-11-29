@@ -9,7 +9,7 @@ import { serve } from './serve.mjs';
 import { guarded, hung, MINUTE, watch } from './watch.mjs';
 
 const engineName = process.argv[3] ?? 'chromium';
-const server = await serve(process.argv[2], { shumwaySessionLimit: 1 });
+const server = await serve(process.argv[2], { sessionLimit: 1 });
 const browser = await { webkit, chromium, firefox }[engineName].launch();
 const page = await (await browser.newContext()).newPage();
 const { diagnose } = watch(page, engineName);
