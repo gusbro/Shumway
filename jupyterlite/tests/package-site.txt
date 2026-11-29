@@ -1,0 +1,4 @@
+# What the site of the package's check is built with, beside the wheel
+# (.github/workflows/notebooks.yml). Pinned, and moved with JupyterLite.
+jupyter-server
+jupyterlite-pyodide-kernel==0.8.7

@@ -1,5 +1,6 @@
 // A static server that sends no isolation headers, as GitHub Pages sends
-// none: what isolates the pages has to be the service worker.
+// none: what isolates the pages has to be the service worker. It can be
+// told to send them, as a host that does.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,9 +23,10 @@ const types = {
  *        notebook site with, over those of its jupyter-lite.json
  * @param {{ [path: string]: () => { body: string, headers: object } }} [routes]
  *        paths answered by a function and not from the directory
+ * @param {object} [headers] headers to send with every file
  * @returns {Promise<{ url: string, close(): void }>} the address of its root
  */
-export async function serve(directory, kernelSettings = null, routes = {}) {
+export async function serve(directory, kernelSettings = null, routes = {}, headers = {}) {
   const root = path.resolve(directory);
   if (!fs.existsSync(path.join(root, 'jupyter', 'lab', 'index.html')))
     throw new Error(`${root} is not a deployment: it has no jupyter/lab/index.html`);
@@ -45,7 +47,8 @@ export async function serve(directory, kernelSettings = null, routes = {}) {
     }
     response.writeHead(200, {
       'Content-Type': types[path.extname(file)] ?? 'application/octet-stream',
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      ...headers
     });
     if (kernelSettings && name === '/jupyter/jupyter-lite.json') {
       const settings = JSON.parse(fs.readFileSync(file, 'utf8'));

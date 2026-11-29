@@ -245,7 +245,27 @@ the medians of two rounds of five visits.
 
 The addon writes the script in every page.
 
-**M5** is taken when the package is built (section 10, step 4).
+**M5, measured on 2026-11-29.** The wheel of Shumway 0.9.4, built on
+Windows, is 11.5 MB: 47.3 MB of runtime in 44 files, 0.1 MB of extension,
+and the addon. Sites built from it, each checked in Chromium, Firefox and
+WebKit:
+
+| Site | Built with | `kernel.mjs` | `both.mjs` |
+|---|---|---|---|
+| The deployment: the demo, and the notebook site beside it | `build.mjs --with-demo` | 80, 80 and 76 | |
+| The runtime inside the site | `build.mjs --standalone` | 80, 80 and 76 | |
+| This repository's site, in an environment with the wheel and the Python kernel and nothing else | `jupyter lite build --shumway-runtime-url shumway/` | 80, 80 and 76 | 11, 11 and 11 |
+| A site with no settings but the one the checks need, the same environment | `jupyter lite build` | | 11, 11 and 11 |
+| The same, for a host that sends the headers | `jupyter lite build --shumway-isolation headers` | | 11, 11 and 11 |
+
+- **A site with no settings of its own** has the kernel, and its default
+  kernel is still JupyterLite's `python`. `kernel.mjs` passes on it but for
+  the two checks of what this repository's site sets: `defaultKernelName`,
+  and `autoStartDefaultKernel` in `overrides.json`. The package's README
+  says how to set them.
+- **`jupyter lite check` on Windows** fails in a check of JupyterLite's own:
+  it writes the address an extension is loaded from with a backslash, which
+  its schema refuses. The addon's own check passes. Not seen on Linux yet.
 
 ## 9. Hercutalk web
 
@@ -292,7 +312,8 @@ it stands alone.
 
 Steps 2 and 3 change nothing a visitor sees and can go to `main` early.
 
-**State (2026-11-29).** Steps 1 to 3 are done, in this branch.
+**State (2026-11-29).** Steps 1 to 5 are done, in this branch, and of step
+6 all but the scheduled lane.
 
 **Uploading.** PyPI's trusted publishing lets a workflow of this repository
 upload with no token kept as a secret. JupyterLite's own repositories use

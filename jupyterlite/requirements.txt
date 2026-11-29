@@ -2,3 +2,5 @@
 # Pinned, and moved on purpose (ADR-073).
 jupyterlite-core==0.8.7
 jupyterlab==4.5.11
+# What builds the wheel.
+hatchling==1.33.0
