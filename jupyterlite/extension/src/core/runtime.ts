@@ -7,6 +7,12 @@
 import { PageConfig } from '@jupyterlab/coreutils';
 import type { Contents } from '@jupyterlab/services';
 
+/** The number of the session API this kernel calls. The runtime says its
+ *  own in runtime.json (ShumwaySessionApi in Shumway.Web.csproj), and one of
+ *  another number is refused: the two change together, when an export below
+ *  changes its name, its arguments or what it answers. */
+export const SESSION_API = 1;
+
 /** The app's exports a kernel calls: NotebookSessions.cs in Shumway.Web. */
 export interface ISessionApi {
   SessionLimit(limit: number): Promise<number>;
@@ -124,6 +130,13 @@ async function start(contents: Contents.IManager): Promise<IRuntime> {
     // Asked for again each time: the name of the runtime's entry changes with
     // every publish of the demo.
     const manifest = await (await fetch(new URL('runtime.json', demo), { cache: 'no-cache' })).json();
+    if (manifest.api !== SESSION_API) {
+      const version = manifest.version ? `Shumway ${manifest.version}` : 'a Shumway that does not say its version';
+      throw new Error(
+        `The runtime at ${demo.href} (${version}) has session API ${JSON.stringify(manifest.api ?? null)}, `
+        + `and this kernel calls session API ${SESSION_API}. The site's kernel and its runtime are of `
+        + 'versions that do not go together.');
+    }
     const api: ISessionApi = await session.startRuntime({ entry: new URL(manifest.entry, demo).href });
     return { session, files, libraries, api };
   })();

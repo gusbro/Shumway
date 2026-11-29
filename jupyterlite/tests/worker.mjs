@@ -1,0 +1,93 @@
+// The service worker (src/Shumway.Web/wwwroot/sw.js), run with stand-ins for
+// what a browser gives a worker: which Cross-Origin-Embedder-Policy a
+// response gets, by its path and by the browser, for the demo with the
+// notebook site under it and for a notebook site with the worker at its own
+// root (`sw.js?notebooks=`).
+//
+//   node worker.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const source = fs.readFileSync(
+  fileURLToPath(new URL('../../src/Shumway.Web/wwwroot/sw.js', import.meta.url)), 'utf8');
+
+const CHROMIUM = 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36';
+const FIREFOX = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
+const SAFARI = 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+
+/** The worker at `address`, in a browser that says it is `userAgent`. Answers
+ *  the headers it gives the response to a request for `path`. */
+function worker(address, userAgent) {
+  const handlers = {};
+  const nothing = { match: async () => undefined, put: async () => {}, addAll: async () => {} };
+  const self = {
+    location: { href: address, origin: new URL(address).origin },
+    addEventListener: (name, handler) => { handlers[name] = handler; },
+    skipWaiting() {},
+    clients: { claim: async () => {} }
+  };
+  vm.runInNewContext(source, {
+    self, navigator: { userAgent }, URL, Headers, Response, Promise, setTimeout,
+    caches: { open: async () => nothing, match: async () => undefined, keys: async () => [], delete: async () => true },
+    fetch: async () => new Response('body', { status: 200, headers: { 'Content-Type': 'text/plain' } })
+  });
+  return async (path, mode = 'no-cors') => {
+    let answer = null;
+    handlers.fetch({
+      request: { method: 'GET', url: new URL(path, address).href, mode },
+      respondWith: (response) => { answer = response; }
+    });
+    assert.ok(answer, `the worker left ${path} to the browser`);
+    return (await answer).headers;
+  };
+}
+
+let failures = 0;
+async function check(name, body) {
+  try { await body(); console.log(`ok   ${name}`); }
+  catch (e) { failures++; console.log(`FAIL ${name}\n     ${e.message}`); }
+}
+const coep = async (headers) => (await headers).get('Cross-Origin-Embedder-Policy');
+
+await check('every response is isolated', async () => {
+  const headers = await worker('https://host/site/sw.js', CHROMIUM)('/site/index.html', 'navigate');
+  assert.equal(headers.get('Cross-Origin-Opener-Policy'), 'same-origin');
+  assert.equal(headers.get('Cross-Origin-Resource-Policy'), 'same-origin');
+  assert.equal(headers.get('Cross-Origin-Embedder-Policy'), 'require-corp');
+});
+
+for (const [browser, userAgent] of [['Chromium', CHROMIUM], ['Firefox', FIREFOX]]) {
+  await check(`the demo's worker, ${browser}: credentialless under jupyter/, require-corp elsewhere`, async () => {
+    const get = worker('https://host/site/sw.js', userAgent);
+    assert.equal(await coep(get('/site/jupyter/lab/index.html', 'navigate')), 'credentialless');
+    assert.equal(await coep(get('/site/jupyter/shumway/session.js')), 'credentialless');
+    assert.equal(await coep(get('/site/index.html', 'navigate')), 'require-corp');
+    assert.equal(await coep(get('/site/_framework/dotnet.native.worker.mjs')), 'require-corp');
+  });
+
+  await check(`a notebook site's own worker, ${browser}: credentialless everywhere`, async () => {
+    const get = worker('https://host/notes/sw.js?notebooks=', userAgent);
+    assert.equal(await coep(get('/notes/lab/index.html', 'navigate')), 'credentialless');
+    assert.equal(await coep(get('/notes/index.html', 'navigate')), 'credentialless');
+    assert.equal(await coep(get('/notes/shumway/_framework/dotnet.native.worker.mjs')), 'credentialless');
+  });
+}
+
+await check('a directory the address names is the notebooks\'', async () => {
+  const get = worker('https://host/site/sw.js?notebooks=books/', CHROMIUM);
+  assert.equal(await coep(get('/site/books/lab/index.html', 'navigate')), 'credentialless');
+  assert.equal(await coep(get('/site/jupyter/lab/index.html', 'navigate')), 'require-corp');
+});
+
+await check('WebKit: require-corp everywhere, in both', async () => {
+  const demo = worker('https://host/site/sw.js', SAFARI);
+  assert.equal(await coep(demo('/site/jupyter/lab/index.html', 'navigate')), 'require-corp');
+  assert.equal(await coep(demo('/site/index.html', 'navigate')), 'require-corp');
+  const own = worker('https://host/notes/sw.js?notebooks=', SAFARI);
+  assert.equal(await coep(own('/notes/lab/index.html', 'navigate')), 'require-corp');
+});
+
+console.log(`${failures} failed`);
+process.exit(failures ? 1 : 0);

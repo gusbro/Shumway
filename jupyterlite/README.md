@@ -82,7 +82,9 @@ it with short waits: a long query ends while the runtime answers, and with
 a timeout of 0, which nothing ends in, the cells say to reload the page,
 for a runtime that stops answering and for one that does not start. It
 checks the same notice in the demo's page, whose `stops` hook shortens the
-waits.
+waits. It also serves a `runtime.json` with another session API number, and
+checks that each cell says which number the runtime has and which the
+kernel calls.
 `fresh.mjs` serves the site as a host that lets a browser keep a file for
 ten minutes, and checks that a file whose name stays the same across
 publishes is asked of the server each time all the same, and that one named
@@ -91,13 +93,17 @@ published again, all of it.
 `answers.mjs` presses the buttons under an answer (Answers, below): Next,
 5, All and Stop, an All over a query with solutions without end that Stop
 ends, a cell run again, the key, and a restart.
-`mirror.mjs` and `threads.mjs` need neither. `mirror.mjs` checks that the
+`mirror.mjs`, `threads.mjs` and `worker.mjs` need neither. `mirror.mjs` checks that the
 push after a cell uses the listing of the engine's files that the cell's
 call took, and lists them again when a pull or another push touched them
 since, so that an older listing deletes nothing from the contents.
 `threads.mjs`, on shared memory and stand-ins for the runtime's thread
 workers, checks that a call still out wakes the threads that lost their
 wait, and no other.
+`worker.mjs` runs the service worker with stand-ins for a browser and checks
+the isolation headers it gives a response, by path and by browser: for the
+demo with the notebook site under it, and for a notebook site with the
+worker at its own root.
 
 A step of `kernel.mjs` that does not end in time (a cell has 90 s) ends the
 run, which says what the page did last and whether the page, its contents,
@@ -105,7 +111,7 @@ its storage and a new kernel still answer. With `NOTEBOOK_CHECK_OUTPUT` set
 to a directory, a screenshot and the page's console go there too; CI keeps
 them when the job fails.
 
-CI runs `mirror.mjs` and `threads.mjs` once, and `kernel.mjs`, `limit.mjs`,
+CI runs `mirror.mjs`, `threads.mjs` and `worker.mjs` once, and `kernel.mjs`, `limit.mjs`,
 `stall.mjs`, `answers.mjs` and `fresh.mjs` in Chromium, Firefox and WebKit
 (`.github/workflows/notebooks.yml`). It runs them on a pull request or a
 push to `main` that changes `jupyterlite/` or the engine: the answers a

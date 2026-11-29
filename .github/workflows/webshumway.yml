@@ -58,7 +58,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: notebook-site
-          key: notebook-site-${{ hashFiles('jupyterlite/**', 'src/Shumway.Web/wwwroot/isolate.js', 'src/Shumway.Web/wwwroot/session.js', 'src/Shumway.Web/wwwroot/mirror.js', 'src/Shumway.Web/wwwroot/libraries.js') }}
+          key: notebook-site-${{ hashFiles('jupyterlite/**', 'src/Shumway.Web/wwwroot/isolate.js', 'src/Shumway.Web/wwwroot/session.js', 'src/Shumway.Web/wwwroot/threads.js', 'src/Shumway.Web/wwwroot/mirror.js', 'src/Shumway.Web/wwwroot/libraries.js') }}
 
       - uses: actions/setup-node@v4
         if: steps.notebooks.outputs.cache-hit != 'true'

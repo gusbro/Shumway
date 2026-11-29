@@ -2,6 +2,8 @@
 // not start: a cell waits for a long query while the runtime answers a
 // trivial call; once it does not, or when the runtime did not start in
 // time, the cell says to reload the page, and so does every cell after it.
+// A runtime whose session API is not the kernel's is refused: the cell says
+// which the runtime has and which the kernel calls.
 // The site's options shorten the waits: shumwayRuntimePatience, and a
 // shumwayRuntimeTimeout or shumwayRuntimeStartTimeout of 0, which nothing
 // ends in. As text: JupyterLab reads an option of 0 as one that is not
@@ -10,6 +12,8 @@
 // waits shortened by its `stops` hook.
 //
 //   node stall.mjs <deployment dir> [chromium|firefox|webkit]
+import fs from 'node:fs';
+import path from 'node:path';
 import { webkit, chromium, firefox } from 'playwright';
 
 import { serve } from './serve.mjs';
@@ -25,9 +29,10 @@ const check = (ok, what, detail) => {
 };
 
 /** Opens the site with these options and runs each list of cells in a
- *  notebook of its own; answers each cell's reply, outputs and time. */
-async function cells(options, notebooks) {
-  const server = await serve(process.argv[2], options);
+ *  notebook of its own; answers each cell's reply, outputs and time. `routes`
+ *  are paths the server answers with something else than its file. */
+async function cells(options, notebooks, routes = {}) {
+  const server = await serve(process.argv[2], options, routes);
   const page = await (await browser.newContext()).newPage();
   const { diagnose } = watch(page, engineName);
   try {
@@ -157,6 +162,25 @@ try {
   const told = unstarted.texts.join(' ');
   check(unstarted.status === 'error' && /did not start in time/.test(told) && /Reload the page/.test(told),
     'a runtime that does not start in time: the cell says to reload the page', unstarted);
+
+  // A runtime of another session API: what the publish says of itself, with
+  // another number.
+  const manifest = JSON.parse(fs.readFileSync(path.join(process.argv[2], 'runtime.json'), 'utf8'));
+  check(Number.isInteger(manifest.api) && /^\d+\.\d+\.\d+/.test(manifest.version ?? ''),
+    'the runtime says its version and the number of its session API', manifest);
+  const [refused, refusedAgain] = await cells(null, [['X = 1.', 'X = 2.']], {
+    '/runtime.json': () => ({
+      body: JSON.stringify({ ...manifest, api: manifest.api + 98 }),
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+    })
+  });
+  const mismatch = (answer) => answer.status === 'error'
+    && answer.texts.join(' ').includes(`has session API ${manifest.api + 98}`)
+    && answer.texts.join(' ').includes(`calls session API ${manifest.api}`)
+    && answer.texts.join(' ').includes(`Shumway ${manifest.version}`);
+  check(mismatch(refused) && mismatch(refusedAgain),
+    'a runtime of another session API is refused: each cell says which it has and which the kernel calls',
+    [refused, refusedAgain]);
 
   // The demo: a query longer than the patience ends, with no notice; and
   // with no call answering in time the page says to reload.
