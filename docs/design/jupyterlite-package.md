@@ -323,11 +323,12 @@ Steps 2 and 3 change nothing a visitor sees and can go to `main` early.
 
 **State (2026-11-29).** Steps 1 to 7 are done, in this branch. The guide
 installs the wheel from a file: with step 9 it names the package on PyPI.
-The workflow of step 8 is written and has not run: it needs the branch on
-GitHub and the two indexes told who may publish the project
-(`jupyterlite/README.md`, Releasing). `Notebooks` has run on this branch
-once, by hand: every check passed but `both.mjs` on the package's site, for
-the reason section 8 gives. It has not run since that was fixed.
+`Notebooks` has run on this branch, by hand. Its first run failed in
+`both.mjs` on the package's site, for the reason section 8 gives. With that
+fixed every check passes in the three browsers. The workflow of step 8 and
+the weekly one are written and have not run: a workflow is run by hand only
+once it is on `main`. Step 8's also needs the two indexes told who may
+publish the project (`jupyterlite/README.md`, Releasing).
 
 **Uploading.** PyPI's trusted publishing lets a workflow of this repository
 upload with no token kept as a secret. The workflow is run by hand and not
