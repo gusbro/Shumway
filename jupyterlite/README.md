@@ -16,6 +16,8 @@ project comes to depend on this directory.
 | `extension/` | The JupyterLab extension. `src/core` is the kernel and names no language; `src/prolog` is what makes it the Prolog one. |
 | `jupyterlite_shumway_prolog_kernel/` | The Python package: the addon that puts the runtime and the isolation in a site `jupyter lite build` makes, and the schema of the kernel's settings. |
 | `pyproject.toml` | The wheel, `jupyterlite-shumway-prolog-kernel`: the extension, the runtime and the addon. |
+| `PACKAGE.md` | What the package says of itself where it is published: how to build a site with it. |
+| `next.mjs` | Points the extension at the newest JupyterLite, for the check that runs each week. |
 | `site/` | This repository's own site: its configuration and the example notebooks. |
 | `tests/` | Checks of a built site in headless browsers. |
 | `build.mjs` | Builds the extension, the wheel and, from the wheel, the site. |
@@ -161,6 +163,12 @@ CI runs `mirror.mjs`, `threads.mjs` and `worker.mjs` once, and `kernel.mjs`, `li
 (`.github/workflows/notebooks.yml`). It runs them on a pull request or a
 push to `main` that changes `jupyterlite/` or the engine: the answers a
 notebook shows come from the engine.
+
+Once a week CI builds the wheel and the site against the newest JupyterLite
+and JupyterLab, pre-releases included, and runs `kernel.mjs` in Chromium
+(`.github/workflows/notebooks-next.yml`). `next.mjs` moves the extension's
+dependencies for it. JupyterLite moves its API between minor versions, and
+the wheel says which ones it is built for.
 
 CI also builds a site as anyone would: in an environment with the wheel,
 what `tests/package-site.txt` lists and nothing else of this repository. It

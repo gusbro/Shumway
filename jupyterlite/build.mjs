@@ -98,7 +98,8 @@ fs.copyFileSync(manifest, path.join(staged, 'runtime.json'));
 for (const file of ['sw.js', 'isolate.js', 'session.js', 'threads.js', 'mirror.js', 'libraries.js'])
   fs.copyFileSync(path.join(runtimeScripts, file), path.join(staged, file));
 fs.writeFileSync(path.join(pythonPackage, '_version.py'), `__version__ = "${version}"\n`);
-fs.copyFileSync(path.join(repository, 'LICENSE'), path.join(here, 'LICENSE'));
+for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md'])
+  fs.copyFileSync(path.join(repository, file), path.join(here, file));
 
 // --- the extension ---------------------------------------------------------
 if (!fs.existsSync(path.join(extension, 'node_modules'))) run('npm', ['ci', '--no-audit', '--no-fund'], extension);

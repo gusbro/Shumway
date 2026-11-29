@@ -312,8 +312,8 @@ it stands alone.
 
 Steps 2 and 3 change nothing a visitor sees and can go to `main` early.
 
-**State (2026-11-29).** Steps 1 to 5 are done, in this branch, and of step
-6 all but the scheduled lane.
+**State (2026-11-29).** Steps 1 to 7 are done, in this branch. The guide
+installs the wheel from a file: with step 9 it names the package on PyPI.
 
 **Uploading.** PyPI's trusted publishing lets a workflow of this repository
 upload with no token kept as a secret. JupyterLite's own repositories use

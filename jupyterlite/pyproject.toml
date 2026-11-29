@@ -2,8 +2,9 @@
 # and the addon that puts them in a site `jupyter lite build` makes.
 #
 # Not built from here alone: build.mjs builds the extension, takes the
-# runtime from a publish of the demo and writes the version, which is
-# Shumway's, and then builds the wheel. See README.md.
+# runtime from a publish of the demo, the licence and the notices from the
+# repository's root, and writes the version, which is Shumway's. Then it
+# builds the wheel. See README.md.
 
 [build-system]
 requires = ["hatchling>=1.25"]
@@ -13,8 +14,9 @@ build-backend = "hatchling.build"
 name = "jupyterlite-shumway-prolog-kernel"
 dynamic = ["version"]
 description = "A JupyterLite kernel for Prolog: the Shumway engine, compiled to WebAssembly, runs in the page"
+readme = "PACKAGE.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
 requires-python = ">=3.10"
 keywords = ["jupyterlite", "jupyter", "kernel", "prolog", "webassembly"]
 classifiers = [
