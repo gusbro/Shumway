@@ -1,0 +1,186 @@
+# Publishes the notebook kernel's wheel (jupyterlite/README.md, Releasing).
+# Run by hand, from the commit to release: it builds the wheel, checks a site
+# built from it, uploads it, and then checks a site built from what the index
+# serves. To TestPyPI first.
+#
+# The upload uses the index's trusted publishing: the index is told once
+# which repository, workflow and environment may publish the project, and no
+# token is kept here.
+
+name: Notebook kernel release
+
+on:
+  workflow_dispatch:
+    inputs:
+      index:
+        description: Where the wheel goes
+        type: choice
+        options: [testpypi, pypi]
+        default: testpypi
+      post:
+        description: The number of a post release of this version of Shumway. Empty for the version itself
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notebook-kernel-release
+  cancel-in-progress: false
+
+jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # browser-wasm is not part of the SDK.
+      - name: Install the WebAssembly workload
+        run: dotnet workload install wasm-tools
+
+      - name: Publish the demo
+        run: dotnet publish src/Shumway.Web -c Release -o publish
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: jupyterlite/extension/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install what builds the wheel
+        run: python -m pip install -r jupyterlite/requirements.txt twine
+
+      - name: Build the wheel
+        env:
+          POST: ${{ inputs.post }}
+        run: node jupyterlite/build.mjs --runtime publish/wwwroot --wheel wheel ${POST:+--post "$POST"}
+
+      - name: Check what the index will show
+        run: python -m twine check wheel/*.whl
+
+      - name: Say the version
+        id: version
+        run: |
+          name=$(basename wheel/*.whl)
+          version=${name#jupyterlite_shumway_prolog_kernel-}
+          echo "version=${version%%-*}" >> "$GITHUB_OUTPUT"
+
+      # A site as anyone builds one, as .github/workflows/notebooks.yml does.
+      - name: Build a site from the wheel alone
+        run: |
+          python -m venv clean
+          clean/bin/python -m pip install wheel/*.whl -r jupyterlite/tests/package-site.txt
+          cd jupyterlite/site
+          rm -f .jupyterlite.doit.db
+          ../../clean/bin/python -m jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+
+      - name: Install the checks
+        working-directory: jupyterlite/tests
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: kernel.mjs
+        working-directory: jupyterlite/tests
+        timeout-minutes: 20
+        run: node kernel.mjs ../../package-site chromium
+
+      - name: both.mjs
+        working-directory: jupyterlite/tests
+        timeout-minutes: 10
+        run: node both.mjs ../../package-site chromium
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: wheel
+          retention-days: 30
+
+  upload:
+    needs: wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ inputs.index }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: dist
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: ${{ inputs.index == 'testpypi' && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}
+
+  # What the index serves, built into a site and checked.
+  verify:
+    needs: [wheel, upload]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: jupyterlite/tests/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # An index takes a while to serve what it was just given. Only the
+      # package comes from the index it went to: what it needs comes from
+      # PyPI, where a name is whose it says, and `pip check` then says
+      # whether what was installed is what the package asks for.
+      - name: Install the package from the index
+        env:
+          VERSION: ${{ needs.wheel.outputs.version }}
+          INDEX: ${{ inputs.index == 'testpypi' && '--index-url https://test.pypi.org/simple/' || '' }}
+        run: |
+          python -m venv clean
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if clean/bin/python -m pip install $INDEX --no-deps "jupyterlite-shumway-prolog-kernel==$VERSION"; then
+              break
+            fi
+            if [ "$attempt" = 10 ]; then exit 1; fi
+            sleep 30
+          done
+          clean/bin/python -m pip install jupyterlite-core -r jupyterlite/tests/package-site.txt
+          clean/bin/python -m pip check
+
+      - name: Build a site
+        run: |
+          cd jupyterlite/site
+          rm -f .jupyterlite.doit.db
+          ../../clean/bin/python -m jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+
+      - name: Install the checks
+        working-directory: jupyterlite/tests
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: kernel.mjs
+        working-directory: jupyterlite/tests
+        timeout-minutes: 20
+        run: node kernel.mjs ../../package-site chromium
+
+      - name: both.mjs
+        working-directory: jupyterlite/tests
+        timeout-minutes: 10
+        run: node both.mjs ../../package-site chromium

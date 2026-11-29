@@ -274,6 +274,40 @@ The build is cached by the contents of this directory and of the runtime
 scripts it copies, so a push that changes only the engine
 republishes the demo with the cached site.
 
+## Releasing
+
+`.github/workflows/notebook-kernel-release.yml` publishes the wheel. It is
+run by hand, from the commit to release, and asks two things:
+
+| Input | Meaning |
+|---|---|
+| `index` | `testpypi` or `pypi` |
+| `post` | empty for the version of Shumway itself, `0.9.4`. A number makes a post release, `0.9.4.post1`: a fix of the kernel with the same engine |
+
+It builds the wheel, builds a site from it in a clean environment and runs
+`kernel.mjs` and `both.mjs` on that site in Chromium. Then it uploads the
+wheel, installs the package from the index and checks a site built from
+that. An index takes a version once: a second run needs another `post`.
+
+Run it from a commit whose `Notebooks` run passed, which is the one that
+checks the three browsers. To TestPyPI first, and to PyPI when that run is
+green.
+
+The upload uses the index's trusted publishing, with no token kept in the
+repository. Each index is told once who may publish the project, in the
+project's publishing settings, or as a pending publisher before its first
+upload:
+
+| | |
+|---|---|
+| Project | `jupyterlite-shumway-prolog-kernel` |
+| Owner and repository | this repository's |
+| Workflow | `notebook-kernel-release.yml` |
+| Environment | `testpypi` on TestPyPI, `pypi` on PyPI |
+
+The two environments are made in the repository's settings. A rule on
+`pypi` that asks for an approval makes each upload to PyPI wait for one.
+
 ## Configuration
 
 The kernel's settings are in `site/jupyter-lite.json`, under

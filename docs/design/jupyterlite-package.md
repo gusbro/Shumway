@@ -307,16 +307,22 @@ it stands alone.
 | 5 | Our deployment built from the package | `webshumway.yml` and `notebooks.yml` use it; the published site is the same |
 | 6 | CI: the wheel as an artifact of every run, the site with a Python kernel beside ours, the scheduled lane against the newest JupyterLite | green |
 | 7 | What a user of the package reads: the README PyPI shows, a section of `docs/guide/jupyter.md` on a site of one's own, the licence and the third-party notices in the wheel | reviewed |
-| 8 | The release workflow, from a tag: build, check, upload. First to TestPyPI | a site built from TestPyPI passes |
+| 8 | The release workflow, run by hand from the commit to release: build, check, upload, and check what the index serves. First to TestPyPI | a site built from TestPyPI passes |
 | 9 | The first release on PyPI, and its announcement | published |
 
 Steps 2 and 3 change nothing a visitor sees and can go to `main` early.
 
 **State (2026-11-29).** Steps 1 to 7 are done, in this branch. The guide
 installs the wheel from a file: with step 9 it names the package on PyPI.
+The workflow of step 8 is written and has not run: it needs the branch on
+GitHub and the two indexes told who may publish the project
+(`jupyterlite/README.md`, Releasing). No workflow of this branch has run on
+GitHub yet.
 
 **Uploading.** PyPI's trusted publishing lets a workflow of this repository
-upload with no token kept as a secret. JupyterLite's own repositories use
+upload with no token kept as a secret. The workflow is run by hand and not
+by a tag, so a tag is made when one is wanted and publishes nothing by
+itself. JupyterLite's own repositories use
 Jupyter Releaser, which is built for a repository whose root is the
 package. Ours is a directory of a larger one, and a workflow of our own is
 simpler.
