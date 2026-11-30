@@ -65,7 +65,13 @@ public sealed class CatchFrameLifetimeTests
     [InlineData("p1", false)] [InlineData("p1", true)]
     [InlineData("p2", false)] [InlineData("p2", true)]
     [InlineData("p3", false)] [InlineData("p3", true)]
-    [InlineData("p4", false)] [InlineData("p4", true)]
+    [InlineData("p4", false)]
+    // Not on net48: its CI lanes attach a crash-dump tool as a debugger, which
+    // stops the process at each of the 60,100 .NET exceptions this case
+    // throws. On a busy machine that passes the hang limit.
+#if !NETFRAMEWORK
+    [InlineData("p4", true)]
+#endif
     [InlineData("p5", false)] [InlineData("p5", true)]
     [InlineData("p7", false)] [InlineData("p7", true)]
     [InlineData("p8", false)] [InlineData("p8", true)]
