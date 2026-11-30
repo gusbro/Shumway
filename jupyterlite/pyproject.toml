@@ -1,0 +1,56 @@
+# The notebook kernel as a package: the JupyterLab extension, the runtime
+# and the addon that puts them in a site `jupyter lite build` makes.
+#
+# Not built from here alone: build.mjs builds the extension, takes the
+# runtime from a publish of the demo, the licence and the notices from the
+# repository's root, and writes the version, which is Shumway's. Then it
+# builds the wheel. See README.md.
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jupyterlite-shumway-prolog-kernel"
+dynamic = ["version"]
+description = "A JupyterLite kernel for Prolog: the Shumway engine, compiled to WebAssembly, runs in the page"
+readme = "PACKAGE.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD-PARTY-NOTICES.md"]
+requires-python = ">=3.10"
+keywords = ["jupyterlite", "jupyter", "kernel", "prolog", "webassembly"]
+classifiers = [
+  "Framework :: Jupyter",
+  "Framework :: Jupyter :: JupyterLab",
+  "Framework :: Jupyter :: JupyterLab :: 4",
+  "Framework :: Jupyter :: JupyterLab :: Extensions",
+  "Framework :: Jupyter :: JupyterLab :: Extensions :: Prebuilt",
+  "Programming Language :: Prolog",
+  "Programming Language :: Python :: 3",
+]
+dependencies = [
+  "jupyterlite-core>=0.8.7,<0.9",
+]
+
+[project.urls]
+Homepage = "https://github.com/gusbro/Shumway"
+Documentation = "https://github.com/gusbro/Shumway/blob/main/docs/guide/jupyter.md"
+Source = "https://github.com/gusbro/Shumway/tree/main/jupyterlite"
+
+[project.entry-points."jupyterlite.addon.v0"]
+jupyterlite-shumway-prolog-kernel = "jupyterlite_shumway_prolog_kernel.addon:ShumwayAddon"
+
+[tool.hatch.version]
+path = "jupyterlite_shumway_prolog_kernel/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["jupyterlite_shumway_prolog_kernel"]
+# What build.mjs puts there, which git does not keep.
+artifacts = [
+  "jupyterlite_shumway_prolog_kernel/_version.py",
+  "jupyterlite_shumway_prolog_kernel/runtime/**",
+]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"extension/labextension" = "share/jupyter/labextensions/jupyterlite-shumway-prolog-kernel"
+"install.json" = "share/jupyter/labextensions/jupyterlite-shumway-prolog-kernel/install.json"

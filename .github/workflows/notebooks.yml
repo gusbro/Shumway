@@ -1,6 +1,8 @@
-# Builds the notebook site on the demo's wasm app and runs its checks in
-# headless browsers (ADR-073): jupyterlite/tests/kernel.mjs and limit.mjs, in
-# Chromium, Firefox and WebKit. See jupyterlite/README.md.
+# Builds the kernel's wheel and, from it, the notebook site on the demo's
+# wasm app, and runs its checks in headless browsers (ADR-073): those of
+# jupyterlite/tests, in Chromium, Firefox and WebKit. It also builds a site
+# from the wheel alone, with the runtime inside it, and checks that one.
+# See jupyterlite/README.md.
 #
 # The site's answers come from the engine, so a change to src/ runs it too.
 
@@ -63,12 +65,16 @@ jobs:
           cache-dependency-path: jupyterlite/extension/package-lock.json
 
       # No browser and no site: the notebook mirror's push, with and without
-      # the listing a cell's call took, and the wake of the runtime's threads.
+      # the listing a cell's call took, the wake of the runtime's threads, and
+      # the isolation headers the service worker gives.
       - name: mirror.mjs
         run: node jupyterlite/tests/mirror.mjs
 
       - name: threads.mjs
         run: node jupyterlite/tests/threads.mjs
+
+      - name: worker.mjs
+        run: node jupyterlite/tests/worker.mjs
 
       - uses: actions/setup-python@v5
         with:
@@ -79,8 +85,15 @@ jobs:
       - name: Install the site's builder
         run: python -m pip install -r jupyterlite/requirements.txt
 
-      - name: Build the notebook site
-        run: node jupyterlite/build.mjs --out site --with-demo publish/wwwroot
+      # The kernel's package, and the site built from it.
+      - name: Build the wheel and the notebook site
+        run: node jupyterlite/build.mjs --runtime publish/wwwroot --wheel wheel --out site --with-demo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: wheel
+          retention-days: 3
 
       - uses: actions/upload-artifact@v4
         with:
@@ -88,10 +101,37 @@ jobs:
           path: site
           retention-days: 3
 
+      # A site as anyone builds one: an environment with the wheel and no
+      # more of this repository, JupyterLite's Python kernel beside ours, and
+      # `jupyter lite build`. The site is this repository's, told to carry
+      # the runtime: its own settings name the demo's.
+      #
+      # The environment is activated, as its user has it. `jupyter` runs the
+      # `jupyter-lite` that is first on the path, and without this that is
+      # the one of the Python that built the wheel, which has no Python
+      # kernel.
+      - name: Build a site from the wheel alone
+        run: |
+          python -m venv clean
+          . clean/bin/activate
+          python -m pip install wheel/*.whl -r jupyterlite/tests/package-site.txt
+          cd jupyterlite/site
+          rm -f .jupyterlite.doit.db
+          jupyter lite build --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          jupyter lite check --output-dir ../../package-site/jupyter --shumway-runtime-url shumway/
+          # The build above is of that environment and no other.
+          test -d ../../package-site/jupyter/extensions/@jupyterlite/pyodide-kernel-extension
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-site
+          path: package-site
+          retention-days: 3
+
   browsers:
     needs: site
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -106,6 +146,11 @@ jobs:
         with:
           name: notebook-site
           path: site
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-site
+          path: package-site
 
       - uses: actions/setup-node@v4
         with:
@@ -155,6 +200,23 @@ jobs:
         env:
           NOTEBOOK_CHECK_OUTPUT: ${{ runner.temp }}/notebook-check
         run: node fresh.mjs ../../site ${{ matrix.browser }}
+
+      # The site built from the wheel alone: the runtime is in it, and its
+      # service worker is its own.
+      - name: kernel.mjs, the package's site
+        if: success() || failure()
+        timeout-minutes: 20
+        env:
+          NOTEBOOK_CHECK_OUTPUT: ${{ runner.temp }}/notebook-check
+        run: node kernel.mjs ../../package-site ${{ matrix.browser }}
+
+      # The Python kernel takes its runtime from a CDN.
+      - name: both.mjs, the package's site
+        if: success() || failure()
+        timeout-minutes: 10
+        env:
+          NOTEBOOK_CHECK_OUTPUT: ${{ runner.temp }}/notebook-check
+        run: node both.mjs ../../package-site ${{ matrix.browser }}
 
       - name: Keep the diagnosis of a hang
         if: failure()

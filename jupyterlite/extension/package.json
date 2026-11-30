@@ -1,5 +1,5 @@
 {
-  "name": "@shumway/jupyterlite-kernel",
+  "name": "jupyterlite-shumway-prolog-kernel",
   "version": "0.1.0",
   "private": true,
   "description": "A JupyterLite kernel for Prolog on the WebShumway runtime",

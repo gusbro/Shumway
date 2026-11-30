@@ -95,7 +95,15 @@
   <!-- ADR-073: a notebook page loads this app's runtime from another
        directory. The runtime's entry is published under a name that changes
        with its contents, which index.html's import map knows and a page
-       elsewhere does not: runtime.json, whose name is fixed, says it. -->
+       elsewhere does not: runtime.json, whose name is fixed, says it.
+       It also says which Shumway this is, and the number of the session API
+       (NotebookSessions.cs) a notebook kernel calls. A kernel refuses a
+       runtime of another number: the number changes when an export a kernel
+       calls changes its name, its arguments or what it answers, and the
+       kernel's SESSION_API changes with it. -->
+  <PropertyGroup>
+    <ShumwaySessionApi>1</ShumwaySessionApi>
+  </PropertyGroup>
   <Target Name="WriteRuntimeManifest" AfterTargets="Publish">
     <ItemGroup>
       <_RuntimeEntry Include="$(PublishDir)wwwroot\_framework\dotnet.*.js"
@@ -107,7 +115,7 @@
       <_RuntimeEntryName>@(_RuntimeEntry->'%(Filename)%(Extension)')</_RuntimeEntryName>
     </PropertyGroup>
     <WriteLinesToFile File="$(PublishDir)wwwroot\runtime.json" Overwrite="true"
-                      Lines="{ &quot;entry&quot;: &quot;_framework/$(_RuntimeEntryName)&quot; }" />
+                      Lines="{ &quot;entry&quot;: &quot;_framework/$(_RuntimeEntryName)&quot;, &quot;version&quot;: &quot;$(Version)&quot;, &quot;api&quot;: $(ShumwaySessionApi) }" />
   </Target>
 
   <!-- The browser cannot emit IL (see RuntimeCaps), so declare it as a link-time

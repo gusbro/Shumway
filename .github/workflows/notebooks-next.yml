@@ -1,0 +1,82 @@
+# The notebook kernel against the newest JupyterLite, pre-releases included,
+# once a week: JupyterLite moves its API between minor versions, and the
+# kernel's package says which ones it is built for (jupyterlite/pyproject.toml).
+# A failure here is a change to make before that JupyterLite is released; it
+# does not say anything is wrong with what is published.
+
+name: Notebooks, next JupyterLite
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notebooks-next
+  cancel-in-progress: true
+
+jobs:
+  next:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # browser-wasm is not part of the SDK.
+      - name: Install the WebAssembly workload
+        run: dotnet workload install wasm-tools
+
+      - name: Publish the demo
+        run: dotnet publish src/Shumway.Web -c Release -o publish
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # What builds the extension stays as requirements.txt pins it; what
+      # builds the site is the newest.
+      - name: Install the newest JupyterLite
+        run: |
+          python -m pip install -r jupyterlite/requirements.txt
+          python -m pip install --pre --upgrade jupyterlite-core
+          python -m pip list | grep -i -E "jupyterlite|jupyterlab "
+
+      - name: Point the extension at the newest JupyterLite and JupyterLab
+        run: node jupyterlite/next.mjs
+
+      - name: Build the wheel and the notebook site
+        run: node jupyterlite/build.mjs --runtime publish/wwwroot --wheel wheel --out site --with-demo
+
+      - name: Install the checks
+        working-directory: jupyterlite/tests
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      # One browser: what this looks for is in JupyterLite, not in a browser.
+      - name: kernel.mjs
+        working-directory: jupyterlite/tests
+        timeout-minutes: 20
+        env:
+          NOTEBOOK_CHECK_OUTPUT: ${{ runner.temp }}/notebook-check
+        run: node kernel.mjs ../../site chromium
+
+      - name: Keep the diagnosis of a hang
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: notebook-check-next
+          path: ${{ runner.temp }}/notebook-check
+          if-no-files-found: ignore
+          retention-days: 7

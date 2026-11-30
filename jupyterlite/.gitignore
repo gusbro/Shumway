@@ -3,3 +3,10 @@ extension/lib/
 extension/labextension/
 *.tsbuildinfo
 .jupyterlite.doit.db
+# What build.mjs puts in the package before it builds the wheel.
+jupyterlite_shumway_prolog_kernel/runtime/
+jupyterlite_shumway_prolog_kernel/_version.py
+LICENSE
+THIRD-PARTY-NOTICES.md
+dist/
+__pycache__/

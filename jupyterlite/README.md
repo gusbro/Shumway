@@ -14,15 +14,19 @@ project comes to depend on this directory.
 | Directory | Contents |
 |---|---|
 | `extension/` | The JupyterLab extension. `src/core` is the kernel and names no language; `src/prolog` is what makes it the Prolog one. |
-| `site/` | What `jupyter lite build` is given: its configuration and the example notebooks. |
-| `tests/` | Checks of the built site in headless browsers. |
-| `build.mjs` | Builds the extension and the site. |
+| `jupyterlite_shumway_prolog_kernel/` | The Python package: the addon that puts the runtime and the isolation in a site `jupyter lite build` makes, and the schema of the kernel's settings. |
+| `pyproject.toml` | The wheel, `jupyterlite-shumway-prolog-kernel`: the extension, the runtime and the addon. |
+| `PACKAGE.md` | What the package says of itself where it is published: how to build a site with it. |
+| `next.mjs` | Points the extension at the newest JupyterLite, for the check that runs each week. |
+| `site/` | This repository's own site: its configuration and the example notebooks. |
+| `tests/` | Checks of a built site in headless browsers. |
+| `build.mjs` | Builds the extension, the wheel and, from the wheel, the site. |
 
 The kernel does not hold the engine. It asks the demo's wasm app for a
 session and sends it request lines; the server that answers them is
-`src/Shumway.Jupyter`. The runtime's JavaScript (`isolate.js`, `session.js`,
-`mirror.js`, `libraries.js`) stays in `src/Shumway.Web/wwwroot`, and the build
-copies it into the site.
+`src/Shumway.Jupyter`. The runtime's JavaScript (`sw.js`, `isolate.js`,
+`session.js`, `threads.js`, `mirror.js`, `libraries.js`) stays in
+`src/Shumway.Web/wwwroot`, and the build copies it into the wheel.
 
 ## Building
 
@@ -34,16 +38,51 @@ python -m pip install -r jupyterlite/requirements.txt
 # The demo, whose runtime the notebooks run on.
 dotnet publish src/Shumway.Web -c Release
 
-# The demo at the root and the notebook site under jupyter/, as they are served.
-node jupyterlite/build.mjs --out <dir> \
-  --with-demo src/Shumway.Web/bin/Release/net10.0/publish/wwwroot
+# The wheel, and from it the demo at the root and the notebook site under
+# jupyter/, as they are served.
+node jupyterlite/build.mjs \
+  --runtime src/Shumway.Web/bin/Release/net10.0/publish/wwwroot \
+  --out <dir> --with-demo
 ```
 
-Without `--with-demo` the output is the notebook site alone, to be put in a
-directory `jupyter/` of a demo's publish. The site does not work without the
-demo beside it: its runtime and its service worker are the demo's.
+`build.mjs` builds the extension, puts the runtime of that publish in the
+Python package and builds the wheel, in `jupyterlite/dist` or where `--wheel`
+says. The wheel's version is Shumway's. With `--out` it installs the wheel
+into the Python it runs and builds this repository's site with
+`jupyter lite build`, where the wheel's addon does the rest:
+
+| | What `<dir>` is |
+|---|---|
+| `--out <dir> --with-demo` | a whole deployment: the demo's publish at the root, and the notebook site under `jupyter/` |
+| `--out <dir>` | the notebook site alone, to be put in a directory `jupyter/` of a demo's publish. It uses the demo's runtime and service worker, and does not work without the demo beside it |
+| `--out <dir> --standalone` | under `jupyter/`, a site with the runtime inside it and a service worker of its own, with no demo: what the wheel builds for anyone |
 
 `PYTHON` names the Python to use when it is not `python`.
+
+## The package
+
+A site of one's own needs the wheel and nothing of this repository:
+
+```bash
+python -m pip install jupyterlite-core jupyter-server <the wheel>
+jupyter lite build
+```
+
+`jupyter-server` is what lets `jupyter lite build` take the notebooks and
+files a site has in `files/`. The addon copies the runtime into the site's
+`shumway/`, puts the service worker at the site's root and the isolation
+script at the top of each page, and disables JupyterLite's own service
+worker: a page has one service worker in charge, and the one that isolates
+it has to be that one. Its options:
+
+| Option | Meaning |
+|---|---|
+| `--shumway-runtime-url <url>` | the site carries no runtime: it uses one already published on the same origin, at this address from the site's root, and that runtime's service worker. The site has to be the directory `jupyter/` of that runtime's site. Setting `runtimeUrl` in the site's `jupyter-lite.json` does the same, and is what this repository's site does |
+| `--shumway-isolation headers` | for a host that sends `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy`: no service worker of the site's, no script in the pages, and JupyterLite's own service worker is left on |
+
+`jupyter lite check` checks the settings against their schema, and that the
+site has the runtime, the isolation script in each page and JupyterLite's
+service worker disabled.
 
 ## Trying it
 
@@ -82,7 +121,9 @@ it with short waits: a long query ends while the runtime answers, and with
 a timeout of 0, which nothing ends in, the cells say to reload the page,
 for a runtime that stops answering and for one that does not start. It
 checks the same notice in the demo's page, whose `stops` hook shortens the
-waits.
+waits. It also serves a `runtime.json` with another session API number, and
+checks that each cell says which number the runtime has and which the
+kernel calls.
 `fresh.mjs` serves the site as a host that lets a browser keep a file for
 ten minutes, and checks that a file whose name stays the same across
 publishes is asked of the server each time all the same, and that one named
@@ -91,13 +132,25 @@ published again, all of it.
 `answers.mjs` presses the buttons under an answer (Answers, below): Next,
 5, All and Stop, an All over a query with solutions without end that Stop
 ends, a cell run again, the key, and a restart.
-`mirror.mjs` and `threads.mjs` need neither. `mirror.mjs` checks that the
+`mirror.mjs`, `threads.mjs` and `worker.mjs` need neither. `mirror.mjs` checks that the
 push after a cell uses the listing of the engine's files that the cell's
 call took, and lists them again when a pull or another push touched them
 since, so that an older listing deletes nothing from the contents.
 `threads.mjs`, on shared memory and stand-ins for the runtime's thread
 workers, checks that a call still out wakes the threads that lost their
 wait, and no other.
+`worker.mjs` runs the service worker with stand-ins for a browser and checks
+the isolation headers it gives a response, by path and by browser: for the
+demo with the notebook site under it, and for a notebook site with the
+worker at its own root.
+`both.mjs` is for a site built from the wheel with JupyterLite's Python
+kernel beside this one. Each kernel answers a cell, reads and writes the
+site's files, reads what the other wrote and asks for input, with a notebook
+of each open at once, and the page has one service worker: the site's. With
+`--headers` the server sends the isolation headers, for a site built with
+`--shumway-isolation headers`, and the one service worker is JupyterLite's.
+The Python kernel takes its runtime from a CDN, so this check needs the
+network.
 
 A step of `kernel.mjs` that does not end in time (a cell has 90 s) ends the
 run, which says what the page did last and whether the page, its contents,
@@ -105,11 +158,23 @@ its storage and a new kernel still answer. With `NOTEBOOK_CHECK_OUTPUT` set
 to a directory, a screenshot and the page's console go there too; CI keeps
 them when the job fails.
 
-CI runs `mirror.mjs` and `threads.mjs` once, and `kernel.mjs`, `limit.mjs`,
+CI runs `mirror.mjs`, `threads.mjs` and `worker.mjs` once, and `kernel.mjs`, `limit.mjs`,
 `stall.mjs`, `answers.mjs` and `fresh.mjs` in Chromium, Firefox and WebKit
 (`.github/workflows/notebooks.yml`). It runs them on a pull request or a
 push to `main` that changes `jupyterlite/` or the engine: the answers a
 notebook shows come from the engine.
+
+Once a week CI builds the wheel and the site against the newest JupyterLite
+and JupyterLab, pre-releases included, and runs `kernel.mjs` in Chromium
+(`.github/workflows/notebooks-next.yml`). `next.mjs` moves the extension's
+dependencies for it. JupyterLite moves its API between minor versions, and
+the wheel says which ones it is built for.
+
+CI also builds a site as anyone would: in an environment with the wheel,
+what `tests/package-site.txt` lists and nothing else of this repository. It
+is this repository's site with the runtime inside it. `kernel.mjs` and
+`both.mjs` run on it in the three browsers. Each run keeps the wheel as an
+artifact.
 
 ## Libraries
 
@@ -209,17 +274,63 @@ The build is cached by the contents of this directory and of the runtime
 scripts it copies, so a push that changes only the engine
 republishes the demo with the cached site.
 
+## Releasing
+
+`.github/workflows/notebook-kernel-release.yml` publishes the wheel. It is
+run by hand, from the commit to release, and asks two things:
+
+| Input | Meaning |
+|---|---|
+| `index` | `testpypi` or `pypi` |
+| `post` | empty for the version of Shumway itself, `0.9.4`. A number makes a post release, `0.9.4.post1`: a fix of the kernel with the same engine |
+
+It builds the wheel, builds a site from it in a clean environment and runs
+`kernel.mjs` and `both.mjs` on that site in Chromium. Then it uploads the
+wheel, installs the package from the index and checks a site built from
+that. An index takes a version once: a second run needs another `post`.
+
+Run it from a commit whose `Notebooks` run passed, which is the one that
+checks the three browsers. To TestPyPI first, and to PyPI when that run is
+green.
+
+The upload uses the index's trusted publishing, with no token kept in the
+repository. Each index is told once who may publish the project, in the
+project's publishing settings, or as a pending publisher before its first
+upload:
+
+| | |
+|---|---|
+| Project | `jupyterlite-shumway-prolog-kernel` |
+| Owner and repository | this repository's |
+| Workflow | `notebook-kernel-release.yml` |
+| Environment | `testpypi` on TestPyPI, `pypi` on PyPI |
+
+The two environments are made in the repository's settings. A rule on
+`pypi` that asks for an approval makes each upload to PyPI wait for one.
+
 ## Configuration
 
-`site/jupyter-lite.json` takes these options of this site's own:
+The kernel's settings are in `site/jupyter-lite.json`, under
+`litePluginSettings` and the kernel plugin's id:
 
-| Option | Meaning | Default |
+```json
+"litePluginSettings": {
+  "jupyterlite-shumway-prolog-kernel:kernel": {
+    "runtimeUrl": "../"
+  }
+}
+```
+
+| Setting | Meaning | Default |
 |---|---|---|
-| `shumwayRuntimeUrl` | where the demo is, from the site's root | `../` |
-| `shumwaySessionLimit` | how many kernels a page may hold | the app's, 10 |
-| `shumwayRuntimePatience` | seconds a step waits for the runtime before asking it a trivial call | 10 |
-| `shumwayRuntimeTimeout` | seconds that call has to answer, or the runtime is taken for stopped | 30 |
-| `shumwayRuntimeStartTimeout` | seconds the runtime has to download and boot | 180 |
+| `runtimeUrl` | the directory with `runtime.json` and `_framework`, from the site's root. This site sets `../`: the demo's | `shumway/` |
+| `sessionLimit` | how many kernels a page may hold | the runtime's, 10 |
+| `runtimePatience` | seconds a step waits for the runtime before asking it a trivial call | 10 |
+| `runtimeTimeout` | seconds that call has to answer, or the runtime is taken for stopped | 30 |
+| `runtimeStartTimeout` | seconds the runtime has to download and boot | 180 |
+
+`jupyterlite_shumway_prolog_kernel/schema/kernel.v0.schema.json` is their
+schema.
 
 A runtime that stops answering, or does not start in time, is one only a
 reload starts again: the cell that was waiting, and every cell after it in

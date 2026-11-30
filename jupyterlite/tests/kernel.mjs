@@ -66,8 +66,14 @@ const remoteUrl = `http://localhost:${remote.address().port}/`;
 
 const browser = await { webkit, chromium, firefox }[engineName].launch();
 const page = await (await browser.newContext()).newPage();
+// A first visit loads the page twice: not isolated, and then again once the
+// worker is in charge (isolate.js). The first load has started JupyterLab,
+// and what it was fetching is cut. An engine can report that as an error of
+// a page that is gone, so each error is kept with the load it came in.
+let loads = 0;
+page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) loads++; });
 const errors = [];
-page.on('pageerror', (e) => errors.push(e.message.split('\n')[0].slice(0, 200)));
+page.on('pageerror', (e) => errors.push({ load: loads, text: e.message.split('\n')[0].slice(0, 200) }));
 const missing = new Set();
 page.on('response', (r) => { if (r.status() === 404) missing.add(new URL(r.url()).pathname); });
 // The script with the graph drawer (graph.ts and dagre), which only a graph
@@ -647,7 +653,11 @@ try {
   console.log(`[${engineName}] did not get there: ${e.message.split('\n')[0]}`);
   if (hung(e)) await diagnose();
 }
-if (errors.length) console.log('page errors:', errors.slice(0, 6));
+const said = (list) => list.slice(0, 6).map((e) => e.text);
+const here = errors.filter((e) => e.load === loads);
+const gone = errors.filter((e) => e.load !== loads);
+if (here.length) console.log('page errors:', said(here));
+if (gone.length) console.log(`errors of a load the page replaced (it loaded ${loads} times):`, said(gone));
 if (missing.size) console.log('not found:', [...missing].slice(0, 8));
 console.log(`[${engineName}] ${failures} failed`);
 await guarded(browser.close(), MINUTE, 'closing the browser').catch((e) => console.log(e.message));

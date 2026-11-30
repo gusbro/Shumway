@@ -1,8 +1,12 @@
 // A static server that sends no isolation headers, as GitHub Pages sends
-// none: what isolates the pages has to be the service worker.
+// none: what isolates the pages has to be the service worker. It can be
+// told to send them, as a host that does.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+
+/** The plugin a site's settings for the kernels are under. */
+const KERNEL = 'jupyterlite-shumway-prolog-kernel:kernel';
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -15,13 +19,14 @@ const types = {
 
 /**
  * Serves `directory` on a free port of this machine.
- * @param {object} [siteOptions] options of the notebook site to serve it
- *        with, over those of its jupyter-lite.json
+ * @param {object} [kernelSettings] settings of the kernels to serve the
+ *        notebook site with, over those of its jupyter-lite.json
  * @param {{ [path: string]: () => { body: string, headers: object } }} [routes]
  *        paths answered by a function and not from the directory
+ * @param {object} [headers] headers to send with every file
  * @returns {Promise<{ url: string, close(): void }>} the address of its root
  */
-export async function serve(directory, siteOptions = null, routes = {}) {
+export async function serve(directory, kernelSettings = null, routes = {}, headers = {}) {
   const root = path.resolve(directory);
   if (!fs.existsSync(path.join(root, 'jupyter', 'lab', 'index.html')))
     throw new Error(`${root} is not a deployment: it has no jupyter/lab/index.html`);
@@ -42,11 +47,13 @@ export async function serve(directory, siteOptions = null, routes = {}) {
     }
     response.writeHead(200, {
       'Content-Type': types[path.extname(file)] ?? 'application/octet-stream',
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      ...headers
     });
-    if (siteOptions && name === '/jupyter/jupyter-lite.json') {
+    if (kernelSettings && name === '/jupyter/jupyter-lite.json') {
       const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
-      Object.assign(settings['jupyter-config-data'], siteOptions);
+      const plugins = (settings['jupyter-config-data'].litePluginSettings ??= {});
+      plugins[KERNEL] = { ...plugins[KERNEL], ...kernelSettings };
       response.end(JSON.stringify(settings));
       return;
     }

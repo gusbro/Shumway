@@ -71,10 +71,14 @@ const cached = (request) =>
 // workers whose scripts are in this site's _framework, a worker script needs
 // these headers too, and a worker registered under the notebook site is not
 // asked about what is outside it.
+// A notebook site that holds the runtime has this worker at its own root,
+// and registers it as `sw.js?notebooks=`: the whole site is notebooks.
 
 /** The directory this worker is served from: the root of its site. */
 const ROOT = new URL('./', self.location.href).pathname;
-const NOTEBOOKS = ROOT + 'jupyter/';
+/** The notebooks' directory: `jupyter/` under the demo's, or the one the
+ *  worker's address names, from ROOT and with its last `/`. */
+const NOTEBOOKS = ROOT + (new URL(self.location.href).searchParams.get('notebooks') ?? 'jupyter/');
 const WEBKIT = /AppleWebKit\//.test(navigator.userAgent)
   && !/Chrom(e|ium)\//.test(navigator.userAgent);
 const coep = (url) =>
@@ -111,9 +115,17 @@ function isolated(response, url) {
  * across publishes, so a cached copy CAN be stale, and serving it was: a normal
  * reload gave the new HTML with the old CSS, and only a cache-bypassing reload
  * looked right.
+ *
+ * A bundler's fingerprint is hex digits, and JupyterLite's own files carry
+ * seven of them. Seven letters can be a word, in a name that stays, so a
+ * fingerprint that short counts only with a digit in it. One in a thousand
+ * has none, and that file is asked of the server each time, as the files
+ * with no fingerprint are.
  */
 const immutable = (url) =>
-  url.pathname.includes('/_framework/') || /\.[a-z0-9]{8,}\.[a-z]+$/.test(url.pathname);
+  url.pathname.includes('/_framework/')
+  || /\.[a-z0-9]{8,}\.[a-z]+$/.test(url.pathname)
+  || /\.(?=[a-f]*[0-9])[0-9a-f]{7,}\.[a-z0-9]+$/.test(url.pathname);
 
 self.addEventListener('install', (event) => {
   // The shell, whose names we DO know. Everything else arrives via fetch.

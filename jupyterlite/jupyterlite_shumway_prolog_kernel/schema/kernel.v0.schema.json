@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Settings of the Shumway kernels",
+  "description": "What a site sets for the kernels: litePluginSettings of its jupyter-lite.json, under jupyterlite-shumway-prolog-kernel:kernel.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "runtimeUrl": {
+      "description": "The directory with runtime.json and _framework, from the site's root. It has to be on the site's own origin.",
+      "type": "string",
+      "default": "shumway/"
+    },
+    "sessionLimit": {
+      "description": "How many kernels a page may hold. The runtime's own number, 10, when it is not set.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "runtimePatience": {
+      "description": "Seconds a step waits for the runtime before asking it a trivial call.",
+      "type": "number",
+      "minimum": 0,
+      "default": 10
+    },
+    "runtimeTimeout": {
+      "description": "Seconds that call has to answer, or the runtime is taken for stopped.",
+      "type": "number",
+      "minimum": 0,
+      "default": 30
+    },
+    "runtimeStartTimeout": {
+      "description": "Seconds the runtime has to download and boot.",
+      "type": "number",
+      "minimum": 0,
+      "default": 180
+    }
+  }
+}

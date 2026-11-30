@@ -50,15 +50,15 @@ jobs:
       - name: Publish
         run: dotnet publish src/Shumway.Web -c Release -o publish
 
-      # The notebook site is made of jupyterlite/ and the runtime scripts
-      # build.mjs copies, not of the engine: a change to the engine alone
-      # reuses it.
+      # The notebook site is made of jupyterlite/, the runtime scripts
+      # build.mjs copies and the version, not of the engine: a change to the
+      # engine alone reuses it.
       - name: Restore the notebook site
         id: notebooks
         uses: actions/cache@v4
         with:
           path: notebook-site
-          key: notebook-site-${{ hashFiles('jupyterlite/**', 'src/Shumway.Web/wwwroot/isolate.js', 'src/Shumway.Web/wwwroot/session.js', 'src/Shumway.Web/wwwroot/mirror.js', 'src/Shumway.Web/wwwroot/libraries.js') }}
+          key: notebook-site-${{ hashFiles('jupyterlite/**', 'Directory.Build.props', 'src/Shumway.Web/wwwroot/isolate.js', 'src/Shumway.Web/wwwroot/session.js', 'src/Shumway.Web/wwwroot/threads.js', 'src/Shumway.Web/wwwroot/mirror.js', 'src/Shumway.Web/wwwroot/libraries.js') }}
 
       - uses: actions/setup-node@v4
         if: steps.notebooks.outputs.cache-hit != 'true'
@@ -78,7 +78,7 @@ jobs:
         if: steps.notebooks.outputs.cache-hit != 'true'
         run: |
           python -m pip install -r jupyterlite/requirements.txt
-          node jupyterlite/build.mjs --out notebook-site
+          node jupyterlite/build.mjs --runtime publish/wwwroot --out notebook-site
 
       - name: Put the notebook site under jupyter/
         run: cp -r notebook-site publish/wwwroot/jupyter

@@ -24,6 +24,14 @@ have their own terms.
   graphs a notebook draws. The site downloads them only for a notebook that
   draws one.
 
+## The engine for the browser
+
+- The demo as published, and the wheel of the notebook kernel
+  (`jupyterlite-shumway-prolog-kernel`), carry the **.NET runtime** for
+  WebAssembly (MIT License), built with the SDK when they are. The runtime's
+  own third-party notices are in its repository, `dotnet/runtime`. It is not
+  vendored in this repository.
+
 ## Acknowledgments
 
 - **Logtalk** (<https://logtalk.org/>, Apache License 2.0) — Shumway ships a

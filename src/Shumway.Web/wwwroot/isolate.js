@@ -20,6 +20,8 @@
 // the demo's worker, not one of its own: the runtime's threads are workers
 // whose scripts are in the demo's _framework, and a worker registered under
 // the notebook site does not reach them to add the headers they need.
+// A notebook site that holds the runtime has the worker at its own root, and
+// says so in the worker's address: data-worker="../sw.js?notebooks=".
 
 (() => {
   const TRIED = 'shumway.isolating';

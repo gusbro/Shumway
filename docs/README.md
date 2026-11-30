@@ -60,6 +60,7 @@ Detailed designs referenced from the code:
 - [foreign-predicates.md](design/foreign-predicates.md) — the `[PrologPredicate]` bridge.
 - [api-reference.md](design/api-reference.md) — the embedding API reference.
 - [inline-caching.md](design/inline-caching.md) — NOT BUILT; kept as a redirect to what shipped instead.
+- [jupyterlite-package.md](design/jupyterlite-package.md): the notebook kernel as a package, with what its wheel holds, what was measured first and the steps to a release.
 
 ## Benchmarks (`benchmarks/`)
 

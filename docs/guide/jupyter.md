@@ -408,7 +408,21 @@ Prolog kernel opens with this one.
 
 ## A site of your own
 
-[`jupyterlite/README.md`](../../jupyterlite/README.md) says how the site is
-built and checked, and what its options set: where the runtime is, how many
-sessions a page holds, and how long a step waits for the runtime before
-asking it whether it still answers.
+The kernel is a Python package, `jupyterlite-shumway-prolog-kernel`. With
+its wheel installed, JupyterLite builds a site that has the kernel:
+
+```bash
+python -m pip install jupyterlite-core jupyter-server <the wheel>
+jupyter lite build
+```
+
+The build puts the engine in the site and makes its pages cross-origin
+isolated, so the site works on a host that sends no headers.
+[`jupyterlite/PACKAGE.md`](../../jupyterlite/PACKAGE.md) says what the build
+adds, how to make Prolog the kernel a notebook starts with, what to do on a
+host that sends the headers, and the kernel's settings: how many sessions a
+page holds, and how long a step waits for the runtime before asking it
+whether it still answers.
+
+[`jupyterlite/README.md`](../../jupyterlite/README.md) says how the wheel
+and this site are built and checked.

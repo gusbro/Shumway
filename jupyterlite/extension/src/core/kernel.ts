@@ -13,7 +13,7 @@ import {
 import {
   completions, documentation, GRAPHVIZ, nameAt, nameBefore, render, type IOutput, type IRendered, type ITexts
 } from './render';
-import { DRIVE, runtime, RuntimeStopped, type IRuntime } from './runtime';
+import { DRIVE, runtime, RuntimeStopped, type IRuntime, type ISettings } from './runtime';
 
 /** What makes a kernel the Prolog one or the Logtalk one. */
 export interface IVariant {
@@ -51,10 +51,12 @@ let sessions = 0;
 
 export class ServerKernel extends BaseKernel implements IKernel {
   constructor(
-    options: IKernel.IOptions, variant: IVariant, contents: Contents.IManager, sessions: Session.IManager
+    options: IKernel.IOptions, variant: IVariant, contents: Contents.IManager, sessions: Session.IManager,
+    settings: ISettings
   ) {
     super(options);
     this._variant = variant;
+    this._settings = settings;
     this._contents = contents;
     this._sessions = sessions;
     // The directory of the notebook, as the engine sees it. A location may
@@ -100,7 +102,7 @@ export class ServerKernel extends BaseKernel implements IKernel {
 
   private async _start(): Promise<void> {
     try {
-      this._runtime = await runtime(this._contents);
+      this._runtime = await runtime(this._contents, this._settings);
       await this._open();
     } catch (reason) {
       this._refusal = reason instanceof Error ? reason.message : String(reason);
@@ -488,6 +490,7 @@ export class ServerKernel extends BaseKernel implements IKernel {
   private _runtime: IRuntime | null = null;
   /** Why there is no session, when there is none. */
   private _refusal: string | null = null;
+  private readonly _settings: ISettings;
   /** The server ended: the next cell opens another session. */
   private _stopped = false;
   private _running = false;
