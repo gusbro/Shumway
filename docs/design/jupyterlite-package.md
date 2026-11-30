@@ -285,9 +285,12 @@ WebKit:
   its tools as modules of the Python it is given.
 - **A first visit loads the page twice**, and the first load starts
   JupyterLab: it asks the server for 0.7 to 6 MB, by the browser and the
-  run, before the reload that isolates the page. The reload cuts what is still on its
-  way. `kernel.mjs` lists an error of a load the page replaced apart from
-  those of the page it runs on.
+  run, before the reload that isolates the page. The reload cuts what is
+  still on its way, and WebKit on Linux reports that as an error of the
+  page: `ChunkLoadError: Loading chunk 5531 failed.`, the chunk being
+  JupyterLab's core. `kernel.mjs` lists an error of a load the page
+  replaced apart from those of the page it runs on, and that is where the
+  run of `Notebooks` on this branch has it.
 - **What a page asks the server for**, measured on 2026-11-29 on a server
   that answers as GitHub Pages does (ten minutes of `max-age`, an `ETag`,
   "not modified"), with the worker before and after it took JupyterLite's
