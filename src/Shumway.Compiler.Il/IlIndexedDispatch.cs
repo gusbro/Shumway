@@ -74,6 +74,10 @@ public static class IlIndexedDispatch
     private const int RetrySize = 5;
     private const int TrustSize = 5;
 
+    /// <summary>The entry cursor of a call the index sends to <c>fail</c>:
+    /// no node runs. The code that takes an entry cursor fails on it.</summary>
+    internal const int FailCursor = -1;
+
     private static bool IsDispatchSwitch(Opcode op) => op is
         Opcode.SwitchOnTerm or Opcode.SwitchOnArg
         or Opcode.SwitchOnAtom or Opcode.SwitchOnInteger or Opcode.SwitchOnStructure
@@ -223,6 +227,12 @@ public static class IlIndexedDispatch
         foreach (int target in CollectDispatchTargets(code, start, end, switchTables))
         {
             if (addrToEntryCursor.ContainsKey(target)) continue;
+            // ADR-007, amendment: the target of a call no clause can match.
+            if (target >= start && target < end && (Opcode)code[target] == Opcode.Fail)
+            {
+                addrToEntryCursor[target] = FailCursor;
+                continue;
+            }
             if (bodyAddrToClause.TryGetValue(target, out int clause))
             {
                 addrToEntryCursor[target] = nodes.Count;

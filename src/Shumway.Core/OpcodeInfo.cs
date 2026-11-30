@@ -148,6 +148,8 @@ public static class OpcodeTable
         Set(Opcode.TryMeElse, 9, "try_me_else", OperandKind.Address, OperandKind.Count);
         Set(Opcode.RetryMeElse, 5, "retry_me_else", OperandKind.Address);
         Set(Opcode.TrustMe, 1, "trust_me");
+        // ADR-007, amendment: where an index sends a call no clause can match.
+        Set(Opcode.Fail, 1, "fail");
         // ADR-025 — unconditional intra-predicate branch (inline if-then-else).
         Set(Opcode.Jump, 5, "jump", OperandKind.Address);
         // ADR-025 — capture current B (not B0) as the inline-ITE commit

@@ -2870,7 +2870,7 @@ public sealed partial class IlPredicateCompiler
         // ADR-061: a continuation method that starts at its resume point
         // reaches neither the decision nor the nodes.
         if (CpsPruning) { }
-        else if (!TryEmitInlineIndexResolve(emit, info, nodeLabels))
+        else if (!TryEmitInlineIndexResolve(emit, info, nodeLabels, failLabel))
         {
             // Fallback. The functor id is emitted through EmitFunctorId
             // so a persisted-bundle .dll gets it patched at
@@ -2884,7 +2884,7 @@ public sealed partial class IlPredicateCompiler
             // instead of a linear compare chain.
             emit.LoadLocal(entry);
             emit.Switch(nodeLabels);
-            emit.Branch(failLabel);   // unreachable: resolver always returns a valid node
+            emit.Branch(failLabel);   // the resolver's FailCursor: no clause can match
         }
 
         // ---- Chain nodes: push the next-node CP (if any), run the clause body.
@@ -3073,7 +3073,7 @@ public sealed partial class IlPredicateCompiler
     /// is needed.</para></summary>
     private static bool TryEmitInlineIndexResolve(
         IlEmit emit, IlIndexedDispatchInfo info,
-        IlLabel[] nodeLabels, string salt = "")
+        IlLabel[] nodeLabels, IlLabel failLabel, string salt = "")
     {
         // `salt` makes the label / local names unique when several indexed members
         // share one IL method (region compilation) — empty for the standalone path.
@@ -3090,7 +3090,8 @@ public sealed partial class IlPredicateCompiler
         var keyLoc = emit.DeclareLocal<int>($"idx_key{salt}");
         var longLoc = emit.DeclareLocal<long>($"idx_long{salt}");
 
-        IlLabel Target(IndexTarget t) => t.IsNode ? gLabels[t.Value] : nodeLabels[t.Value];
+        IlLabel Target(IndexTarget t) => t.IsNode ? gLabels[t.Value]
+            : t.Value == IlIndexedDispatch.FailCursor ? failLabel : nodeLabels[t.Value];
 
         emit.Branch(gLabels[0]);
 

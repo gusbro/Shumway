@@ -1490,6 +1490,12 @@ public sealed partial class BytecodeInterpreter
                     break;
                 }
 
+                // ADR-007, amendment: an index sent the call here because no
+                // clause can match it.
+                case Opcode.Fail:
+                    if (!TryBacktrack()) return InterpreterResult.Failed;
+                    break;
+
                 // ADR-025 — unconditional intra-predicate branch (inline
                 // if-then-else: the then branch jumps over the else). The
                 // operand was made program-absolute by the linker's

@@ -339,6 +339,65 @@ PSTR and FOREIGN as first arguments in clause heads are treated as variable-like
 - **Indexed and non-indexed performance**: benchmark a 1000-fact predicate with indexing vs. without to confirm the expected speedup.
 - **Dynamic predicate without indexing**: assertz adds a clause; subsequent calls find it; no indexing applied.
 
+## Amendment (2026-11-30): a key no clause has goes to `fail`
+
+The example above sends a list, a compound and an atom the table does not
+have to `FailLabel`. The compiler never did: with no clause that has a
+variable at the indexed argument, each of them went to the chain of every
+clause, and every head was tried and failed. A table of 2,000 facts tried
+2,002 clauses for a key it does not have, and a call into a group of 100
+tried 102 for a member that is not there.
+
+**The rule.** A call whose key a level has no clause for can match only the
+clauses with a variable at that argument. With one such clause the call goes
+to it, with several to a chain of them, as before. With none it goes to
+`fail`. The rule holds at each indexed argument on its own: with two indexed
+arguments, a miss on the first goes on to look the second up when the first
+has a variable clause, and fails when it has none.
+
+**What counts as a miss.** The argument is bound, and no clause of the level
+can unify with it: an atom, an integer or a functor the table does not have,
+or a term of a kind no clause has (a list where every clause has an atom).
+An argument that is unbound, or an attributed variable, is never a miss and
+runs every clause. A clause whose argument is a float, a big integer or a
+string is kept with the variable clauses, so it is tried on every call.
+
+**The instruction.** `fail` is a new opcode, one byte, with no operand. It
+backtracks, and pushes or pops nothing. A predicate that needs it has one, in
+its dispatch area, before the first clause. The targets that reach it are
+ordinary addresses of the predicate: the linker moves them with the others,
+and a stored bundle holds them as it holds any other.
+
+The fail stub of the launcher (ADR-015) is not this. It starts with
+`trust_me`, which pops a choice point: it is the alternative a dynamic chain
+leaves, and a jump to it from an index would pop a choice point of the
+caller.
+
+**The tiers.**
+
+- Tier-0 runs the instruction.
+- Tier-1 IL gives a target that is a `fail` the entry cursor
+  `IlIndexedDispatch.FailCursor`, which is no node. The inline index
+  branches to the method's fail label, and the code after the run-time
+  resolver, which already fell to that label for an entry out of range,
+  does so for this one. The stored index graph keeps the cursor as it keeps
+  any other.
+- The wasm tier makes the instruction a place of its own that fails.
+
+**Left as it was.**
+
+- A dynamic predicate with a compiled index (`CompileIndexedDynamic`) keeps
+  the chain as its miss: its layout takes clauses in place.
+- A nested switch (ADR-027, ADR-028) has one default for an argument that
+  is not bound yet, which has to run the whole group, and for a key the
+  group does not have. It still runs the group for both.
+
+**Tests.** `Shumway.Tests.Compiler.Wam.IndexMissTests` pins where a miss
+goes, on the bytecode. `Shumway.Tests.Embedding.IndexMissTests` has the
+answers in Tier-0 and in Tier-1 with and without the WAM, and
+`Shumway.Tests.Wasm.WasmIndexMissTests` in the wasm tier, with Tier-0 as the
+oracle.
+
 ## Related ADRs
 
 - ADR-006 (Bytecode Encoding): indexing instructions and switch tables are part of the bytecode.

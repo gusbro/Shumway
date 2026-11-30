@@ -113,6 +113,10 @@ public sealed class BytecodeEmitter
 
     public void EmitTrustMe() => _bytes.Add((byte)Opcode.TrustMe);
 
+    /// <summary>ADR-007, amendment: the target of an index for a call no
+    /// clause can match.</summary>
+    public void EmitFail() => _bytes.Add((byte)Opcode.Fail);
+
     /// <summary>ADR-025 — unconditional intra-predicate branch. The target is a
     /// clause-local address at emit time; PredicateCompiler shifts it to
     /// predicate-local and the linker to program-absolute (dispatch site).</summary>

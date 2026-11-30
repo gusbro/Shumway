@@ -24,7 +24,8 @@ internal sealed class IndexGraph
 internal enum IndexNodeKind : byte { Term, Atom, Int, Struct }
 
 /// <summary>A branch target: another node (<see cref="IsNode"/>) or a terminal
-/// entry cursor.</summary>
+/// entry cursor, which is <see cref="IlIndexedDispatch.FailCursor"/> where no
+/// clause can match.</summary>
 internal readonly record struct IndexTarget(bool IsNode, int Value)
 {
     public static IndexTarget Node(int index) => new(true, index);

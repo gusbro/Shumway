@@ -624,6 +624,7 @@ public static class WasmPredicateCompiler
                 case Opcode.Try:
                 case Opcode.Retry:
                 case Opcode.Trust:
+                case Opcode.Fail:
                 case Opcode.Jump:
                 case Opcode.Meta:
                     if (ins.Op is Opcode.Call or Opcode.Execute or Opcode.DeallocateExecute
@@ -771,6 +772,7 @@ public static class WasmPredicateCompiler
                     return;
                 case Opcode.SkipIfCopied:
                     return;
+                case Opcode.Fail:   // ADR-007, amendment
                 case Opcode.AIntCmp:
                 case Opcode.Meta:
                 case Opcode.Nop:    // padding after the last instruction
@@ -3551,6 +3553,8 @@ public static class WasmPredicateCompiler
                 case Opcode.TryMeElse: EmitTryMeElse(ins); return false;
                 case Opcode.RetryMeElse: EmitRetryMeElse(ins); return false;
                 case Opcode.TrustMe: EmitTrustMe(ins); return false;
+                // ADR-007, amendment: the index sent the call here; no clause can match.
+                case Opcode.Fail: GoFail(); return true;
                 case Opcode.Jump: GoTo(Bias(ins) + ins.I0); return true;
                 case Opcode.AIntBin: EmitAIntBin(ins); return false;
                 case Opcode.AEvalPush: EmitAEvalPush(ins); return false;

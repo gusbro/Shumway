@@ -1308,7 +1308,7 @@ public sealed partial class IlPredicateCompiler
 
         // ---- Resolve (member entry, forward): pick the entry node from the indexed
         //      argument. Inline when the graph builds; else the runtime resolver. ----
-        if (!TryEmitInlineIndexResolve(emit, info, nodeLabels, salt))
+        if (!TryEmitInlineIndexResolve(emit, info, nodeLabels, ctx.FailLabel, salt))
         {
             var entry = emit.DeclareLocal<int>($"ridx_entry{salt}");
             emit.LoadArgument(0);
@@ -1321,7 +1321,7 @@ public sealed partial class IlPredicateCompiler
                 emit.LoadConstant(n);
                 emit.BranchIfEqual(nodeLabels[n]);
             }
-            emit.Branch(ctx.FailLabel);   // unreachable: resolver returns a valid node
+            emit.Branch(ctx.FailLabel);   // the resolver's FailCursor: no clause can match
         }
 
         // ---- Chain nodes: push the next-node region CP (if any), run the body.
@@ -1924,6 +1924,7 @@ public sealed partial class IlPredicateCompiler
         Opcode.SwitchOnAtomArg or Opcode.SwitchOnIntegerArg or Opcode.SwitchOnStructureArg => true,
         Opcode.Try or Opcode.Retry or Opcode.Trust => true,
         Opcode.TryMeElse or Opcode.RetryMeElse or Opcode.TrustMe => true,
+        Opcode.Fail => true,   // ADR-007, amendment: the index's miss
         Opcode.Nop => true,
         _ => false,
     };

@@ -995,6 +995,7 @@ public sealed class PredicateCompiler
             _ => 9 + 5 * (count - 1),    // try(9) + (count-2)*retry(5) + trust(5)
         };
         static int SwitchSize(int argIdx) => argIdx == 0 ? 17 : 21;
+        const int FailSize = 1;
         static int SubDispatchSize(int argIdx) => argIdx == 0 ? 5 : 9;
 
         // start the predicate-local layout after the
@@ -1018,17 +1019,28 @@ public sealed class PredicateCompiler
         int finalChainPos = pos;
         pos += ChainSize(n);
 
+        // ADR-007, amendment: a key a level has no clause for can match only
+        // the clauses with a variable at that argument. With none, the call
+        // goes to a `fail`, one for the predicate. A dynamic predicate keeps
+        // the chain: its layout takes clauses in place.
+        int failPos = -1;
+        if (!isDynamic)
+            foreach (var level in levels)
+                if (level.VarIdxs.Count == 0) { failPos = pos; pos += FailSize; break; }
+        int MissOf(ArgLevel level)
+            => failPos >= 0 && level.VarIdxs.Count == 0 ? failPos : level.VarLblPos;
+
         // Var-only chain (single-indexable-arg case): try/retry/trust
         // over just the var-headed clauses. The correct fallthrough for
         // a const/list/struct call value with no specific bucket. -1 =
         // "patch to the single var clause's body later"; only allocated
-        // when there are 2+ var clauses. When there are no var clauses
-        // it falls back to the full chain (heads fail there anyway).
+        // when there are 2+ var clauses. With no var clauses it is the
+        // `fail` above, or the full chain for a dynamic predicate.
         bool singleLevel = levels.Length == 1;
         if (singleLevel)
         {
             int vc = levels[0].VarIdxs.Count;
-            if (vc == 0)      levels[0].VarOnlyChainPos = finalChainPos;
+            if (vc == 0)      levels[0].VarOnlyChainPos = failPos >= 0 ? failPos : finalChainPos;
             else if (vc == 1) levels[0].VarOnlyChainPos = -2;   // patched below (distinct from list-bucket -1)
             else              { levels[0].VarOnlyChainPos = pos; pos += ChainSize(vc); }
         }
@@ -1047,7 +1059,7 @@ public sealed class PredicateCompiler
             // Empty-category fallthrough: the var-only chain in the
             // single-arg case, else the full var chain (multi-arg keeps
             // the next-level dispatch semantics on VarLblPos).
-            int emptyFallthrough = singleLevel ? lvl.VarOnlyChainPos : lvl.VarLblPos;
+            int emptyFallthrough = singleLevel ? lvl.VarOnlyChainPos : MissOf(lvl);
             int sub = SubDispatchSize(lvl.ArgIdx);
             if (lvl.HasAtoms)    { lvl.SwitchOnAtomPos = pos;      pos += sub; }
             if (lvl.HasInts)     { lvl.SwitchOnIntegerPos = pos;   pos += sub; }
@@ -1171,7 +1183,7 @@ public sealed class PredicateCompiler
             var lvl = levels[li];
             // An unmatched const/int/struct value matches only the
             // var-headed clauses (single-arg case) — not the full chain.
-            int miss = singleLevel ? lvl.VarOnlyChainPos : lvl.VarLblPos;
+            int miss = singleLevel ? lvl.VarOnlyChainPos : MissOf(lvl);
             if (lvl.HasAtoms)
             {
                 int defaultAddr = lvl.HasInts ? lvl.SwitchOnIntegerPos : miss;
@@ -1286,6 +1298,9 @@ public sealed class PredicateCompiler
 
         // 3b — final chain (full try/retry/trust over all clauses).
         EmitChain(emitter, Enumerable.Range(0, n).ToList(), clauseBodyPos, arity, dispatchSites);
+
+        // The `fail` of a miss, where pass 1 put it.
+        if (failPos >= 0) emitter.EmitFail();
 
         // 3b' — var-only chain (single-arg case, 2+ var-headed clauses).
         // Emitted right after the final chain so its layout position

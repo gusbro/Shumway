@@ -527,6 +527,16 @@ current_b := stack[offset + 2].Data  // previous CP
 stack_top := current_b  // (subject to E being lower)
 ```
 
+### fail (ADR-007, amendment)
+
+Operands: (none)
+Total size: 1 byte
+
+Where an index sends a call no clause can match: a key the predicate has no
+clause for, when no clause has a variable at that argument. It backtracks.
+It pushes and pops no choice point, so it is not the launcher's fail stub,
+which starts with `trust_me`.
+
 ### try (0x37)
 
 Operands: `address clause_addr`

@@ -372,6 +372,12 @@ public enum Opcode : byte
     /// it for a tier without the matcher.</summary>
     UnifyBlit = 0x6D,
 
+    /// <summary>ADR-007, amendment: <c>fail</c>. Where an index sends a call
+    /// that no clause can match: a key the predicate has no clause for, with
+    /// no clause that has a variable there. One per predicate that needs it,
+    /// in its dispatch area. It backtracks, and pushes or pops nothing.</summary>
+    Fail = 0x6E,
+
     // 0x67-0x70 once parked a "reserved specialised-builtin" family
     // (unify_eq, is_op, the comparison ops) that predated ADR-018's
     // arithmetic instruction set and the phase-26 inline `=/2`. Never

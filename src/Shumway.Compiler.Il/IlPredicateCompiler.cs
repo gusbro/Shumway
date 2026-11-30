@@ -790,6 +790,8 @@ public sealed partial class IlPredicateCompiler
         Opcode.SwitchOnAtom or Opcode.SwitchOnInteger or Opcode.SwitchOnStructure => true,
         Opcode.SwitchOnAtomArg or Opcode.SwitchOnIntegerArg
             or Opcode.SwitchOnStructureArg => true,
+        // ADR-007, amendment: where the index sends a call no clause can match.
+        Opcode.Fail => true,
         Opcode.Proceed or Opcode.Execute or Opcode.Call or Opcode.CallBuiltin => true,
         Opcode.EnterDynamic or Opcode.CheckVisible => true,
         _ => false,
