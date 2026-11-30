@@ -2,7 +2,8 @@
 // what a browser gives a worker: which Cross-Origin-Embedder-Policy a
 // response gets, by its path and by the browser, for the demo with the
 // notebook site under it and for a notebook site with the worker at its own
-// root (`sw.js?notebooks=`).
+// root (`sw.js?notebooks=`); and which files it asks of the server each time
+// and which it keeps, by their names.
 //
 //   node worker.mjs
 import assert from 'node:assert/strict';
@@ -18,9 +19,11 @@ const FIREFOX = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefo
 const SAFARI = 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
 /** The worker at `address`, in a browser that says it is `userAgent`. Answers
- *  the headers it gives the response to a request for `path`. */
+ *  the headers it gives the response to a request for `path`; `asked` has how
+ *  it asked the server for each. */
 function worker(address, userAgent) {
   const handlers = {};
+  const asked = [];
   const nothing = { match: async () => undefined, put: async () => {}, addAll: async () => {} };
   const self = {
     location: { href: address, origin: new URL(address).origin },
@@ -31,9 +34,12 @@ function worker(address, userAgent) {
   vm.runInNewContext(source, {
     self, navigator: { userAgent }, URL, Headers, Response, Promise, setTimeout,
     caches: { open: async () => nothing, match: async () => undefined, keys: async () => [], delete: async () => true },
-    fetch: async () => new Response('body', { status: 200, headers: { 'Content-Type': 'text/plain' } })
+    fetch: async (request, options) => {
+      asked.push(options?.cache ?? 'as the browser would');
+      return new Response('body', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+    }
   });
-  return async (path, mode = 'no-cors') => {
+  const get = async (path, mode = 'no-cors') => {
     let answer = null;
     handlers.fetch({
       request: { method: 'GET', url: new URL(path, address).href, mode },
@@ -42,6 +48,8 @@ function worker(address, userAgent) {
     assert.ok(answer, `the worker left ${path} to the browser`);
     return (await answer).headers;
   };
+  get.asked = asked;
+  return get;
 }
 
 let failures = 0;
@@ -87,6 +95,37 @@ await check('WebKit: require-corp everywhere, in both', async () => {
   assert.equal(await coep(demo('/site/index.html', 'navigate')), 'require-corp');
   const own = worker('https://host/notes/sw.js?notebooks=', SAFARI);
   assert.equal(await coep(own('/notes/lab/index.html', 'navigate')), 'require-corp');
+});
+
+// A file the worker keeps is asked for as the browser would, once: it is in
+// the worker's cache after. One it does not keep is asked of the server each
+// time, past the copy the browser has.
+const how = async (path) => {
+  const get = worker('https://host/site/sw.js', CHROMIUM);
+  await get(path);
+  return get.asked.at(-1);
+};
+
+await check('a file named by its contents is kept', async () => {
+  for (const path of [
+    '/site/_framework/dotnet.native.wasm',
+    '/site/main.5xk2j9a0bq.js',                                              // the demo's own
+    '/site/jupyter/build/1031.c394b07.js',                                   // JupyterLite's
+    '/site/jupyter/build/jlab_core.41dc500.js',
+    '/site/jupyter/extensions/some/static/remoteEntry.d056d8b46e21d1d3b43b.js'])
+    assert.equal(await how(path), 'as the browser would', path);
+});
+
+await check('a file whose name stays is asked of the server each time', async () => {
+  for (const path of [
+    '/site/jupyter/jupyter-lite.json',
+    '/site/jupyter/build/lab/bundle.js',
+    '/site/jupyter/build/schemas/all.json',
+    '/site/jupyter/build/fa-solid-900.woff2',
+    '/site/jupyter/shumway/session.js',
+    '/site/jupyter/files/some.default.json',     // seven letters that are a word
+    '/site/jupyter/files/some.defaced.js'])      // and seven that could be hex digits
+    assert.equal(await how(path), 'no-cache', path);
 });
 
 console.log(`${failures} failed`);

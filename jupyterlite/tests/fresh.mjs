@@ -29,7 +29,12 @@ const published = () => ({
 });
 const KEPT_NAME = '/jupyter/published.json';
 const NAMED_BY_CONTENTS = '/jupyter/published.0123456789abcdef.json';
-const server = await serve(process.argv[2], null, { [KEPT_NAME]: published, [NAMED_BY_CONTENTS]: published });
+// As JupyterLite names its own files, with seven hex digits.
+const NAMED_SHORT = '/jupyter/build/published.0a1b2c3.json';
+// Seven letters in the same place, in a name that stays.
+const KEPT_WORD = '/jupyter/published.default.json';
+const server = await serve(process.argv[2], null, { [KEPT_NAME]: published, [NAMED_BY_CONTENTS]: published,
+  [NAMED_SHORT]: published, [KEPT_WORD]: published });
 
 const browser = await { webkit, chromium, firefox }[engineName].launch();
 const page = await (await browser.newContext()).newPage();
@@ -47,18 +52,25 @@ try {
   await page.waitForFunction(() => window.crossOriginIsolated === true && !!navigator.serviceWorker.controller,
     null, { timeout: 180000, polling: 500 });
 
-  const asked = await guarded(page.evaluate(async ({ kept, named }) => {
+  const asked = await guarded(page.evaluate(async ({ kept, named, short, word }) => {
     const ask = async (path) => (await (await fetch(path)).json()).publish;
     return {
       kept: [await ask(kept), await ask(kept), await ask(kept)],
-      named: [await ask(named), await ask(named), await ask(named)]
+      named: [await ask(named), await ask(named), await ask(named)],
+      short: [await ask(short), await ask(short), await ask(short)],
+      word: [await ask(word), await ask(word), await ask(word)]
     };
-  }, { kept: KEPT_NAME, named: NAMED_BY_CONTENTS }), 2 * MINUTE, 'asking for the files');
+  }, { kept: KEPT_NAME, named: NAMED_BY_CONTENTS, short: NAMED_SHORT, word: KEPT_WORD }),
+  2 * MINUTE, 'asking for the files');
 
   check(asked.kept[0] < asked.kept[1] && asked.kept[1] < asked.kept[2],
     'a file whose name stays is asked of the server each time, whatever the browser may keep', asked);
   check(asked.named[0] === asked.named[1] && asked.named[1] === asked.named[2],
     'a file named by its contents is asked once', asked);
+  check(asked.short[0] === asked.short[1] && asked.short[1] === asked.short[2],
+    'a file named as JupyterLite names its own is asked once', asked);
+  check(asked.word[0] < asked.word[1] && asked.word[1] < asked.word[2],
+    'a file with a word where a fingerprint goes is asked each time', asked);
 } catch (e) {
   failures++;
   console.log(`[${engineName}] did not get there: ${e.message.split('\n')[0]}`);

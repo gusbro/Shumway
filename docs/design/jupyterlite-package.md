@@ -141,11 +141,19 @@ its own directory. It takes the directory of the notebooks as a parameter,
 so the same file serves the demo with the notebooks under it and a site
 that is all notebooks.
 
+It also takes JupyterLite's own files as named by their contents. It kept
+a file whose name has a fingerprint of eight characters or more, and asked
+the server for every other one in each load. JupyterLite's 287 scripts
+carry seven hex digits, so each load asked the server whether each of them
+had changed. A fingerprint of seven hex digits now counts when it has a
+digit in it, which a word in a name that stays has not (section 8).
+
 **The script in every page.** The addon writes
 `<script src="../shumway/isolate.js">` at the top of each page, as
-`build.mjs` does, so the reload of a first visit happens before JupyterLab
-starts. Registering the worker from the extension would change no page, and
-a first visit is 1 to 3 s slower with it (section 8, M4).
+`build.mjs` does, so the reload of a first visit comes as early as it can.
+The page has started JupyterLab by then all the same (section 8).
+Registering the worker from the extension would change no page, and a
+first visit is 1 to 3 s slower with it (section 8, M4).
 
 ## 6. Names that cannot change after the first release
 
@@ -275,6 +283,25 @@ WebKit:
   browsers. The workflows now activate the environment the site is built
   in and check that the site has the Python kernel, and `build.mjs` runs
   its tools as modules of the Python it is given.
+- **A first visit loads the page twice**, and the first load starts
+  JupyterLab: it asks the server for 0.7 to 6 MB, by the browser and the
+  run, before the reload that isolates the page. The reload cuts what is still on its
+  way. `kernel.mjs` lists an error of a load the page replaced apart from
+  those of the page it runs on.
+- **What a page asks the server for**, measured on 2026-11-29 on a server
+  that answers as GitHub Pages does (ten minutes of `max-age`, an `ETag`,
+  "not modified"), with the worker before and after it took JupyterLite's
+  files as named by their contents:
+
+  | | Before | After |
+  |---|---|---|
+  | A later visit, Chromium | 82 requests, all "not modified" | 26 |
+  | A later visit, Firefox | 83 requests, all "not modified" | 27 |
+  | A later visit, WebKit | 84 requests, 6.4 MB sent again | 28 requests, 1.1 MB |
+  | The reload of a first visit, Chromium | 120 requests | 71 |
+
+  The WebKit that Playwright runs sends no request that can be answered
+  "not modified". Whether Safari does was not measured.
 
 ## 9. Hercutalk web
 
