@@ -1,7 +1,8 @@
 # The notebook kernel as a package: plan
 
 A plan to publish the Prolog kernel of the notebooks as a package anyone can
-install into a JupyterLite site. Nothing in it is built.
+install into a JupyterLite site. Section 10 says which of its steps are
+done.
 
 **State (2026-11-29).** The Prolog variant is complete and published as one
 site, [gusbro.github.io/Shumway/jupyter](https://gusbro.github.io/Shumway/jupyter/),
