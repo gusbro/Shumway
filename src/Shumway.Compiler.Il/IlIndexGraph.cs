@@ -63,6 +63,57 @@ internal sealed class IndexNode
     /// bound yet. The same target for a table reached only with its argument
     /// bound.</summary>
     public IndexTarget MissTarget { get; init; }
+
+    /// <summary>A node of more keys than this finds one in a hash table. Up
+    /// to it, comparing them in turn is the faster search.</summary>
+    internal const int ScanLimit = 8;
+
+    // Open addressing over Keys, built at the first search: a slot holds the
+    // position of a key plus one, 0 when empty. At most half full, so a
+    // probe ends. Not a Dictionary: this is the whole index decision of a
+    // predicate compiled in parts, once per call. A race builds it twice.
+    private int[]? _slots;
+
+    /// <summary>The target of <paramref name="key"/>, or
+    /// <see cref="MissTarget"/> when the node has no entry for it.</summary>
+    public IndexTarget Find(int key)
+    {
+        int[] keys = Keys!;
+        if (keys.Length <= ScanLimit)
+        {
+            for (int i = 0; i < keys.Length; i++)
+                if (keys[i] == key) return Targets![i];
+            return MissTarget;
+        }
+        int[] slots = Volatile.Read(ref _slots) ?? BuildSlots();
+        int mask = slots.Length - 1;
+        for (int at = Slot(key) & mask; ; at = (at + 1) & mask)
+        {
+            int entry = slots[at];
+            if (entry == 0) return MissTarget;
+            if (keys[entry - 1] == key) return Targets![entry - 1];
+        }
+    }
+
+    private static int Slot(int key) => (int)(((uint)key * 0x9E3779B1u) >> 12);
+
+    private int[] BuildSlots()
+    {
+        int[] keys = Keys!;
+        int size = 16;
+        while (size < keys.Length * 2) size <<= 1;
+        var slots = new int[size];
+        int mask = size - 1;
+        for (int i = 0; i < keys.Length; i++)
+        {
+            int at = Slot(keys[i]) & mask;
+            // The first entry of a key is the one a scan finds.
+            while (slots[at] != 0 && keys[slots[at] - 1] != keys[i]) at = (at + 1) & mask;
+            if (slots[at] == 0) slots[at] = i + 1;
+        }
+        Volatile.Write(ref _slots, slots);
+        return slots;
+    }
 }
 
 /// <summary>Build (from the bytecode model) and runtime walk of an
@@ -327,13 +378,7 @@ internal static class IlIndexGraph
         }
     }
 
-    private static IndexTarget Lookup(IndexNode node, int key)
-    {
-        int[] keys = node.Keys!;
-        for (int i = 0; i < keys.Length; i++)
-            if (keys[i] == key) return node.Targets![i];
-        return node.MissTarget;
-    }
+    private static IndexTarget Lookup(IndexNode node, int key) => node.Find(key);
 
     /// <summary>The target of a discriminator that is not of the kind of the
     /// node's keys, as <see cref="SwitchTable.ForUnkeyed"/> decides it.</summary>

@@ -230,7 +230,7 @@ public sealed partial class IlPredicateCompiler
             // no marker, or the loader could not reserve the region's run later.
             emit.LoadConstant(_persistScratch
                 ? Shumway.Core.Activation.ResumeMarkerBase
-                : Shumway.Core.Activation.EncodeResumeMarker(functorId, cursor));
+                : Shumway.Core.Activation.EncodeResumeMarker(functorId, PartCursor(functorId, cursor)));
             return;
         }
         var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(functorId);
@@ -2649,6 +2649,9 @@ public sealed partial class IlPredicateCompiler
         {
             var callFids = new List<int>();
             TryDescribeSwitchedChainStructural(predicate, callFids, out var raw);
+            // Not for a predicate the indexed shape refuses for its size: the
+            // chain tries every clause, and the interpreter has the index.
+            if (raw is not null && IlIndexedDispatch.IsPastCursorBudget(predicate)) raw = null;
             memo = new IlShapeMemo(raw, callFids);
             predicate.IlSwitchedChainShapeMemo = memo;
         }
@@ -2771,16 +2774,23 @@ public sealed partial class IlPredicateCompiler
         lock (IndexedDelegateHolder.RegistrationLock)
         {
             int holderKey = _nextHolderKey;
-            var emitSelf = SelfFromHolder(holderKey);
-            var emit = NewPredicateEmit($"ShumwayIl_idx_{predicate.FunctorId}");
-            AttachRegisterFile(emit);   // ADR-060
-            EmitIndexedDispatchBody(emit, predicate, info, calleeMap, emitSelf,
-                typeof(Func<Activation, int, bool>));   // runtime path: SelfFromHolder → Func
+            var emit = EmitWholeIndexed(predicate, info, calleeMap, holderKey);
+            if (PartsApply && IlJitLimits.Exceeded(emit, out _))
+            {
+                // Past the JIT's limits as one method: in parts, each within them.
+                if (CompileIndexedInParts(predicate, info, calleeMap, holderKey,
+                        MethodLoad(emit, info)) is { } head)
+                    return head;
+                // No cut fits. The parts' emission reset the method state
+                // the tail reads, so the one method is emitted again.
+                emit = EmitWholeIndexed(predicate, info, calleeMap, holderKey);
+            }
             var del = FinishEmit(emit,
             $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
+            regionTailDone: true,
             declinePastJitLimits: DeclinesPastJitLimits(predicate));
             IndexedDelegateHolder.Register(holderKey, del);
-            _nextHolderKey = holderKey + 1;
+            _nextHolderKey = Math.Max(_nextHolderKey, holderKey + 1);
             return del;
         }
     }
@@ -2791,9 +2801,10 @@ public sealed partial class IlPredicateCompiler
         IlIndexedDispatchInfo info,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap,
         SelfDelegateEmitter emitSelf,
-        System.Type selfDelType)
+        System.Type selfDelType,
+        IndexedPart? part = null)
     {
-        if (CpFreeIndexedCensus)
+        if (CpFreeIndexedCensus && part is null)
             AnalyzeIndexedBucketGuards(predicate, info, calleeMap);
         int K = info.Nodes.Count;
         int N = info.Clauses.Count;
@@ -2804,8 +2815,11 @@ public sealed partial class IlPredicateCompiler
         // pushes would have to be the region's own, marker and retry plan.
         var guardPlan = PlanIndexedGuards(predicate, info, calleeMap, headFacts: true);
         var gcCtx = guardPlan is not null ? new GuardContEmitContext() : null;
-        int totalCallSites = CountNonTailCallOpcodes(predicate.BytecodeUnfused)
-            + (guardPlan?.ExtraDynSites ?? 0);
+        int totalCallSites = (guardPlan?.ExtraDynSites ?? 0);
+        if (part is null) totalCallSites += CountNonTailCallOpcodes(predicate.BytecodeUnfused);
+        else
+            foreach (var (s, e) in info.Clauses)
+                totalCallSites += CountNonTailCallOpcodes(predicate.BytecodeUnfused, s, e);
         // Cursor layout: 0 = initial (resolve); 1..K = chain node
         // (cursor = nodeIndex + 1); K+1.. = call-site forward resumes.
         int callBase = K + 1;
@@ -2846,6 +2860,9 @@ public sealed partial class IlPredicateCompiler
         // the cursor-0 resolve so the loop re-runs the index decision on the
         // new arguments.
         var selfEntry = emit.DefineLabel("idx_self_entry");
+        // A part has no index decision to loop back to: a call to the
+        // predicate itself goes through the head, as any other call.
+        IlLabel? selfTail = part is null ? selfEntry : null;
 
         // ---- Top: dispatch on the incoming cursor (arg 1). ----
         // one O(1) jump table (IL `switch`) over the dense cursor
@@ -2870,6 +2887,7 @@ public sealed partial class IlPredicateCompiler
         // ADR-061: a continuation method that starts at its resume point
         // reaches neither the decision nor the nodes.
         if (CpsPruning) { }
+        else if (part is not null) emit.Branch(failLabel);   // the head decides; a part is entered at a node
         else if (!TryEmitInlineIndexResolve(emit, info, nodeLabels, failLabel))
         {
             // Fallback. The functor id is emitted through EmitFunctorId
@@ -2909,6 +2927,18 @@ public sealed partial class IlPredicateCompiler
         for (int n = 0; n < K && !CpsPruning; n++)
         {
             emit.MarkLabel(nodeLabels[n]);
+            if (info.Nodes[n].Bridge >= 0)
+            {
+                // The chain goes on in another part: the head runs the node
+                // there, entered as a retry enters it.
+                part!.Head(emit);
+                emit.LoadArgument(0);
+                emit.LoadConstant(info.Nodes[n].Bridge);
+                // IlEmit gives a call before a ret the tail. prefix.
+                emit.CallVirtual(ContinuationInvokeMethod);
+                EmitReturn(emit);
+                continue;
+            }
             int next = info.Nodes[n].NextCursor;
             if (next >= 0) CpsRecordAlternative(next + 1);
             if (guardPlan is not null && guardPlan.GuardOk[info.Nodes[n].ClauseIndex])
@@ -2975,7 +3005,7 @@ public sealed partial class IlPredicateCompiler
                             calleeMap: calleeMap,
                             cursorBase: callBase,
                             selfFunctorId: predicate.FunctorId,
-                            selfTailLabel: selfEntry,
+                            selfTailLabel: selfTail,
                             forceLeafRuleInline: isGuardSlice,
                             localSalt: isGuardSlice ? $"_idxg{i}" : "",
                             guardContCtx: gcCtx,
@@ -3030,7 +3060,7 @@ public sealed partial class IlPredicateCompiler
                         calleeMap: calleeMap,
                         cursorBase: callBase,
                         selfFunctorId: predicate.FunctorId,
-                        selfTailLabel: selfEntry,
+                        selfTailLabel: selfTail,
                         localSalt: $"_idxfb{i}",
                         wakeEntry: WakeEntry.Clean);
                     emit.Branch(dynBody!);
@@ -3045,7 +3075,7 @@ public sealed partial class IlPredicateCompiler
                 calleeMap: calleeMap,
                 cursorBase: callBase,
                 selfFunctorId: predicate.FunctorId,
-                selfTailLabel: selfEntry);
+                selfTailLabel: selfTail);
         }
 
         if (gcCtx is not null)
@@ -3300,18 +3330,22 @@ public sealed partial class IlPredicateCompiler
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
     {
         int holderKey = _nextHolderKey;
-        var emitSelf = SelfFromHolder(holderKey);
-
-        var emit = NewPredicateEmit($"ShumwayIl_tryelse_{predicate.FunctorId}");
-        AttachRegisterFile(emit);   // ADR-060
-        EmitTryMeElseChainBody(emit, predicate, info, calleeMap, emitSelf,
-            typeof(Func<Activation, int, bool>));   // runtime path: SelfFromHolder → Func
-
+        var emit = EmitWholeChain(predicate, info, calleeMap, holderKey);
+        if (PartsApply && IlJitLimits.Exceeded(emit, out _))
+        {
+            // Past the JIT's limits as one method: in parts, each within them.
+            if (CompileChainInParts(predicate, info, calleeMap, holderKey, MethodLoad(emit)) is { } first)
+                return first;
+            // No cut fits. The parts' emission reset the method state the
+            // tail reads, so the one method is emitted again.
+            emit = EmitWholeChain(predicate, info, calleeMap, holderKey);
+        }
         var del = FinishEmit(emit,
             $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
+            regionTailDone: true,
             declinePastJitLimits: DeclinesPastJitLimits(predicate));
         IndexedDelegateHolder.Register(holderKey, del);
-        _nextHolderKey = holderKey + 1;
+        _nextHolderKey = Math.Max(_nextHolderKey, holderKey + 1);
         return del;
     }
 

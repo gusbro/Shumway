@@ -141,6 +141,8 @@ public sealed class CompiledPredicate
     internal object? IlSwitchedChainShapeMemo;
     /// <summary>See <see cref="IlIndexedShapeMemo"/>.</summary>
     internal object? IlIndexedAtomShapeMemo;
+    /// <summary>See <see cref="IlIndexedShapeMemo"/>.</summary>
+    internal object? IlIndexedPartsShapeMemo;
 
     /// <summary>ADR-034 — this predicate is a STATIC-style snapshot of a
     /// dynamic predicate's clauses (ADR-023 <c>BuildDynamicSnapshot</c>): no

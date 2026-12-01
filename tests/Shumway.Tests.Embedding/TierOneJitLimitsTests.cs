@@ -7,11 +7,16 @@ using Xunit;
 namespace Shumway.Tests.Embedding;
 
 /// <summary>A predicate with rules whose own method would be past the JIT's
-/// limits (<see cref="IlJitLimits"/>) stays on the interpreter, at run time and
-/// in a bundle with IL: the JIT compiles such a method without optimization,
-/// and the interpreter runs the predicate faster than that code does. A
-/// predicate of 300 guarded clauses is past them; one of 40 is not. A table of
-/// facts keeps its method either way.</summary>
+/// limits (<see cref="IlJitLimits"/>) is not compiled as that method: the JIT
+/// compiles it without optimization, and the interpreter runs the predicate
+/// faster than that code does. An indexed one is compiled in parts at run
+/// time; with the parts off, and in a bundle with IL, it stays on the
+/// interpreter. A predicate of 300 guarded clauses is past the limits; one of
+/// 40 is not.</summary>
+// Flips switches of the IL compiler, which are the process's: it runs alone,
+// in the gate's exclusive pass.
+[Collection("exclusive")]
+[Trait("Concurrency", "exclusive")]
 public sealed class TierOneJitLimitsTests
 {
     private static int Fid(string name, int arity) =>
@@ -47,18 +52,38 @@ public sealed class TierOneJitLimitsTests
     }
 
     [Fact]
-    public void APredicatePastTheLimitsStaysOnTheInterpreter_AndAnswersTheSame()
+    public void APredicatePastTheLimitsIsCompiledInParts_AndAnswersTheSame()
     {
-        var e = Promoting(Guarded("big", 300));
-        Answers(e, "big", 300);
-        Answers(e, "big", 300);
+        var e = Promoting(Guarded("parted", 300));
+        IlPredicateCompiler.LastPartCount = 0;
+        Answers(e, "parted", 300);
+        Answers(e, "parted", 300);
         Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
 
-        int big = Fid("big", 2);
-        Assert.False(e.IlPromotion.IsPromoted(big));
-        Assert.Contains(e.IlPromotion.UnpromotableEntries(),
-            u => u.FunctorId == big && u.Reason.Contains("past the JIT's limits"));
-        Answers(e, "big", 300);
+        Assert.True(e.IlPromotion.IsPromoted(Fid("parted", 2)));
+        Assert.True(IlPredicateCompiler.LastPartCount >= 2, "the predicate was not cut in parts");
+        Answers(e, "parted", 300);
+    }
+
+    [Fact]
+    public void WithThePartsOff_APredicatePastTheLimitsStaysOnTheInterpreter_AndAnswersTheSame()
+    {
+        bool before = IlPredicateCompiler.CompileInParts;
+        IlPredicateCompiler.CompileInParts = false;
+        try
+        {
+            var e = Promoting(Guarded("big", 300));
+            Answers(e, "big", 300);
+            Answers(e, "big", 300);
+            Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+
+            int big = Fid("big", 2);
+            Assert.False(e.IlPromotion.IsPromoted(big));
+            Assert.Contains(e.IlPromotion.UnpromotableEntries(),
+                u => u.FunctorId == big && u.Reason.Contains("past the JIT's limits"));
+            Answers(e, "big", 300);
+        }
+        finally { IlPredicateCompiler.CompileInParts = before; }
     }
 
     [Fact]
@@ -73,10 +98,10 @@ public sealed class TierOneJitLimitsTests
         Answers(e, "small", 40);
     }
 
-    // A call to a table of facts runs a dispatch and one head: compiled past the
-    // limits it measured about even with the interpreter, so it keeps its method.
+    // A table of facts past the limits is compiled either way: in parts, or,
+    // where it cannot be cut, as its one method.
     [Fact]
-    public void ATableOfFactsPastTheLimitsKeepsItsMethod()
+    public void ATableOfFactsPastTheLimitsIsCompiled()
     {
         var src = new StringBuilder(":- public facts/1.\n");
         for (int i = 0; i < 4200; i++) src.Append("facts(a").Append(i).Append(").\n");

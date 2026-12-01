@@ -642,6 +642,7 @@ public sealed partial class IlPredicateCompiler
         // for any switch-led shape; those remain as fallbacks for shapes it
         // doesn't model.
         if (TryDescribeIndexed(predicate, calleeMap, out _)) return true;
+        if (TryDescribeIndexedForParts(predicate, calleeMap, out _)) return true;
         if (TryDescribeIndexedAtomPredicate(predicate, calleeMap, out _)) return true;
         if (TryDescribeTryMeElseChain(predicate, calleeMap, out _)) return true;
         return TryDescribeSwitchedChain(predicate, calleeMap, out _);
@@ -765,6 +766,8 @@ public sealed partial class IlPredicateCompiler
         }
         if (unsupported.Count > 0) return string.Join(",", unsupported);
         if (callUnresolved) return "call->unresolved";
+        if (predicate.ClauseCount > 1 && IlIndexedDispatch.IsPastCursorBudget(predicate))
+            return "indexed, past one method's cursors";
         return "shape";
     }
 
@@ -851,6 +854,8 @@ public sealed partial class IlPredicateCompiler
         }
         if (TryDescribeIndexed(predicate, calleeMap, out var indexed))
             return CompileIndexedDispatch(predicate, indexed!, calleeMap);
+        if (TryDescribeIndexedForParts(predicate, calleeMap, out var wide))
+            return CompileIndexedPastCursorBudget(predicate, wide!, calleeMap);
         if (TryDescribeIndexedAtomPredicate(predicate, calleeMap, out var info))
             return CompileIndexedAtomPredicate(predicate, info!, calleeMap);
         if (TryDescribeTryMeElseChain(predicate, calleeMap, out var chain))

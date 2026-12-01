@@ -12,7 +12,8 @@ public sealed partial class IlPredicateCompiler
         TryMeElseChainInfo info,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap,
         SelfDelegateEmitter emitSelf,
-        System.Type selfDelType)
+        System.Type selfDelType,
+        ChainPart? part = null)
     {
         var clauses = info.Clauses;
         var failLabel = emit.DefineLabel("fail");
@@ -27,7 +28,11 @@ public sealed partial class IlPredicateCompiler
         // EmitClauseBody receives cursorBase=N so each Call site's
         // resume marker encodes a unique global cursor and the
         // matching label is in resumeLabels[siteIdx-1].
-        int N = clauses.Count;
+        // A part that is not the last has one cursor more, after its clauses:
+        // the bridge to the next part. Every clause of such a part has a
+        // next one to fall to.
+        bool bridge = part?.Next is not null;
+        int N = clauses.Count + (bridge ? 1 : 0);
 
         // ADR-031/034 pre-scan — recognise each non-last clause's CP-free
         // guard once (the stats count per invocation, and the ADR-034 fallback
@@ -58,8 +63,11 @@ public sealed partial class IlPredicateCompiler
                         }
                     }
                 }
-        int totalCallSites = CountNonTailCallOpcodes(predicate.BytecodeUnfused)
-            + extraDynSites;
+        int totalCallSites = extraDynSites;
+        if (part is null) totalCallSites += CountNonTailCallOpcodes(predicate.BytecodeUnfused);
+        else
+            foreach (var (s, e) in clauses)
+                totalCallSites += CountNonTailCallOpcodes(predicate.BytecodeUnfused, s, e);
         var resumeLabels = new IlLabel[totalCallSites];
         for (int j = 0; j < totalCallSites; j++)
             resumeLabels[j] = emit.DefineLabel($"call_resume_{j + 1}");
@@ -105,6 +113,9 @@ public sealed partial class IlPredicateCompiler
         // the clause it was called from).
         var selfEntry = emit.DefineLabel("chain_self_entry");
         emit.MarkLabel(selfEntry);
+        // The first clause of a part is not the predicate's: a call to the
+        // predicate itself goes through its delegate, as any other call.
+        IlLabel? selfTail = part is null ? selfEntry : null;
 
         int siteCounter = 0;
         for (int i = 0; i < clauses.Count; i++)
@@ -162,7 +173,7 @@ public sealed partial class IlPredicateCompiler
                             calleeMap: calleeMap,
                             cursorBase: N,
                             selfFunctorId: predicate.FunctorId,
-                            selfTailLabel: selfEntry,
+                            selfTailLabel: selfTail,
                             resetCursorBeforeSelfTail: true,
                             forceLeafRuleInline: isGuardSlice,
                             guardContCtx: gcCtx,
@@ -191,7 +202,7 @@ public sealed partial class IlPredicateCompiler
                         calleeMap: calleeMap,
                         cursorBase: N,
                         selfFunctorId: predicate.FunctorId,
-                        selfTailLabel: selfEntry,
+                        selfTailLabel: selfTail,
                         resetCursorBeforeSelfTail: true,
                         localSalt: $"_dynfb{i}",
                         wakeEntry: WakeEntry.Clean);
@@ -202,7 +213,7 @@ public sealed partial class IlPredicateCompiler
 
             // If there's a later clause, push an IL CP for it before
             // running this clause's body.
-            if (i < clauses.Count - 1)
+            if (i < N - 1)
             {
                 int alt = i + 1;
                 EmitPushIlChoicePoint(emit, effectiveSelf, e => e.LoadConstant(alt), predicate.Arity, alt);
@@ -220,9 +231,21 @@ public sealed partial class IlPredicateCompiler
                 calleeMap: calleeMap,
                 cursorBase: N,
                 selfFunctorId: predicate.FunctorId,
-                selfTailLabel: selfEntry,
+                selfTailLabel: selfTail,
                 resetCursorBeforeSelfTail: true,
                 wakeEntry: WakeEntry.Clean);
+        }
+
+        if (bridge)
+        {
+            // The chain goes on at the first clause of the next part.
+            emit.MarkLabel(clauseLabels[clauses.Count]);
+            part!.Next!(emit);
+            emit.LoadArgument(0);
+            emit.LoadConstant(0);
+            // IlEmit gives a call before a ret the tail. prefix.
+            emit.CallVirtual(ContinuationInvokeMethod);
+            EmitReturn(emit);
         }
 
         EmitGuardContEpilogues(emit, gcCtx, calleeMap, failLabel);   // ADR-033

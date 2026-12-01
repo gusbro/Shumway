@@ -54,7 +54,11 @@ internal sealed class IlIndexedDispatchInfo
     public required int EntryAddress { get; init; }
 }
 
-internal readonly record struct ChainNode(int ClauseIndex, int NextCursor);
+/// <param name="Bridge">In a part of a predicate compiled in several methods
+/// (<c>IlPredicateCompiler.CompileIndexedInParts</c>): the cursor of the head
+/// this node hands the call to, a node of another part. Such a node has no
+/// clause. -1 for a node that runs one.</param>
+internal readonly record struct ChainNode(int ClauseIndex, int NextCursor, int Bridge = -1);
 
 /// <summary>Recogniser + runtime resolver for <see cref="IlIndexedDispatchInfo"/>.
 /// Must be <c>public</c> so the persisted IL (loaded via
@@ -111,8 +115,45 @@ public static class IlIndexedDispatch
         IReadOnlyList<SwitchTable> switchTables,
         System.Func<Opcode, int, bool>? isBodyOpcodeEmittable,
         out IlIndexedDispatchInfo? info)
+        => TryDescribeBytes(code, start, end, expectedClauseCount, switchTables,
+            isBodyOpcodeEmittable, anySize: false, out info, out _);
+
+    /// <summary><see cref="TryDescribe"/> without the cursor budget of one
+    /// method, for a predicate compiled in several. The model is returned
+    /// only for a predicate past that budget.</summary>
+    internal static bool TryDescribePastCursorBudget(
+        Shumway.Compiler.Wam.CompiledPredicate predicate,
+        System.Func<Opcode, int, bool> isBodyOpcodeEmittable,
+        out IlIndexedDispatchInfo? info)
+    {
+        bool described = TryDescribeBytes(predicate.BytecodeUnfused, 0, predicate.BytecodeUnfused.Length,
+            predicate.ClauseCount, predicate.SwitchTables,
+            isBodyOpcodeEmittable, anySize: true, out info, out bool pastCursorBudget);
+        if (described && pastCursorBudget) return true;
+        info = null;
+        return false;
+    }
+
+    /// <summary>True iff the predicate has the indexed shape and is refused
+    /// only for its size: its nodes and call sites are past the cursor budget
+    /// of one method.</summary>
+    internal static bool IsPastCursorBudget(Shumway.Compiler.Wam.CompiledPredicate predicate)
+    {
+        TryDescribeBytes(predicate.BytecodeUnfused, 0, predicate.BytecodeUnfused.Length,
+            predicate.ClauseCount, predicate.SwitchTables,
+            isBodyOpcodeEmittable: null, anySize: false, out _, out bool pastCursorBudget);
+        return pastCursorBudget;
+    }
+
+    private static bool TryDescribeBytes(
+        byte[] code, int start, int end,
+        int expectedClauseCount,
+        IReadOnlyList<SwitchTable> switchTables,
+        System.Func<Opcode, int, bool>? isBodyOpcodeEmittable, bool anySize,
+        out IlIndexedDispatchInfo? info, out bool pastCursorBudget)
     {
         info = null;
+        pastCursorBudget = false;
         if (code.Length == 0 || start >= end) return false;
         var first = (Opcode)code[start];
         if (first != Opcode.SwitchOnTerm && first != Opcode.SwitchOnArg) return false;
@@ -247,7 +288,11 @@ public static class IlIndexedDispatch
         // resumes. The resume-marker encoding caps a predicate at
         // Activation.ResumeMarkerCursorStride cursors.
         int callSites = CountCalls(code, start, end);
-        if (nodes.Count + 1 + callSites >= Activation.ResumeMarkerCursorStride) return false;
+        if (nodes.Count + 1 + callSites >= Activation.ResumeMarkerCursorStride)
+        {
+            pastCursorBudget = true;
+            if (!anySize) return false;
+        }
 
         info = new IlIndexedDispatchInfo
         {
