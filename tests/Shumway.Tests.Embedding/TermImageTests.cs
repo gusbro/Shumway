@@ -20,6 +20,7 @@ public sealed class TermImageTests
         :- public lookup/2, mixed/1, text/1, loop/1, all/1, pair/3, fresh/2, perm/2, attv/1, back/1.
         :- public tbl/2, tree/2, patt/3, hd/2, frz/2, ptbl/2, ptree/2, ppatt/3, phd/2.
         :- public part/2, pv/2, frzp/2, ppart/2, ppv/2, nest/2, lpart/2, plpart/2.
+        :- public mem/2, pv2/2, ord/2, occ/2, pocc/2.
         :- use_module(library(coroutining)).
         id(X, X).
         lookup(K, V) :- t([k(a, 1), k(b, 2), k(c, 3), k(d, 4), k(e, 5), k(f, 6)], K, V).

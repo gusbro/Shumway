@@ -392,6 +392,8 @@ small(L, N) :- len(L, A), len(L, B), N is A + B.
     [InlineData(Shape.Rules, Route.AtLoad)]
     [InlineData(Shape.ChainCut, Route.AtLoad)]
     [InlineData(Shape.ChainAll, Route.AtLoad)]
+    [InlineData(Shape.Rules, Route.WhenHot)]
+    [InlineData(Shape.Calling, Route.WhenHot)]
     [InlineData(Shape.Calling, Route.AtLoad)]
     [InlineData(Shape.Calling, Route.NoBytecode)]
     [InlineData(Shape.Waking, Route.AtLoad)]

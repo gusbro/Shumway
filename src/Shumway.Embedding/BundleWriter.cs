@@ -345,7 +345,7 @@ public static class BundleWriter
     {
         Shumway.Builtins.StandardBuiltins.EnsureRegistered();
         var bare = new List<BundleEntry>();
-        var sources = new List<string>();
+        var sources = new List<BundleEntry>();
         foreach (var e in entries)
         {
             // Prefer the compiled bytecode (the .shmo) over re-consulting the
@@ -368,7 +368,7 @@ public static class BundleWriter
                     exports: e.Exports, imports: e.Imports,
                     dialect: e.Dialect, clauseTerms: e.ClauseTerms, flags: e.Flags));
             else if (!string.IsNullOrEmpty(e.Source))
-                sources.Add(e.Source);
+                sources.Add(e);
         }
         // A bundle that bakes the prelude runs on that prelude, not on the
         // engine's own: its helper predicates ($prelude$$disj_N) are numbered
@@ -384,7 +384,10 @@ public static class BundleWriter
             engine = new Shumway.Embedding.PrologEngine();
             if (bare.Count > 0 || engineLibraries.Count > 0) engine.LoadBundle(warm);
         }
-        foreach (var s in sources) engine.ConsultString(s);
+        // Under the entry's module name, as the load consults it: the code
+        // names a private predicate by its module.
+        foreach (var s in sources)
+            engine.ConsultStringInner(s.Source, recordInHistory: true, moduleNameFallback: s.ModuleName);
         engine.Query("true.");
         return engine;
     }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Shumway.Core;
 using Shumway.Embedding;
 using Xunit;
@@ -163,5 +164,44 @@ public sealed class BundlePromotionPolicyTests : IDisposable
         Assert.True(e.IlPromotion.IsPromoted(Fid("top", 1)), "top/1 not bound at load");
         Assert.NotNull(e.IlPromotion.TryGetCps(Fid("climb", 2)));
         Assert.Null(e.IlPromotion.TryGetCps(Fid("top", 1)));
+    }
+
+    // A bundle written from sources consults each one under its entry's name
+    // when it loads, so a private predicate is m$near/2 there. Code compiled
+    // for user$near/2 found no such predicate once its caller ran compiled.
+    [Fact]
+    public void ABundleWrittenFromSources_NamesAPrivatePredicateAsTheLoadDoes()
+    {
+        const string src = @"
+:- public calling/3.
+near(X, I) :- integer(X), X =:= I.
+calling(k1, X, Y) :- near(X, 1), Y = r(1).
+calling(k2, X, Y) :- near(X, 2), Y = r(2).
+calling(k3, X, Y) :- near(X, 3), Y = r(3).
+";
+        var bundle = BundleReader.FromBytes(BundleWriter.ToBytes(
+            new Bundle(new[] { new BundleEntry("m", src) }),
+            includeCompiledBytecode: true, includeCompiledIl: true));
+        var names = new List<string>();
+        foreach (var entry in bundle.Entries)
+            foreach (var pe in Shumway.Compiler.Il.IlPersistedEntryCodec.Decode(
+                         entry.CompiledIlEntries ?? Array.Empty<byte>()))
+                names.Add($"{pe.Name}/{pe.Arity}");
+        Assert.Contains("m$near/2", names);
+        Assert.DoesNotContain("user$near/2", names);
+
+        var e = new PrologEngine();
+        e.IlPromotion.PersistedThreshold = 1;
+        e.IlPromotion.PersistedCallsPerByte = 0;
+        e.LoadBundle(bundle);
+        // The first query runs the bytecode and asks for the code; the
+        // later ones run calling/3 compiled, and it calls near/2.
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal("r(2)", $"{e.Query("calling(k2, 2, Y).")["Y"]}");
+            Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        }
+        Assert.True(e.IlPromotion.IsPromoted(Fid("calling", 3)), "calling/3 does not run its compiled code");
+        Assert.True(e.IlPromotion.IsPromoted(Fid("m$near", 2)), "near/2 does not run its compiled code");
     }
 }
