@@ -1470,6 +1470,27 @@ public sealed partial class BytecodeInterpreter
                         && codeArr[padPc]
                            == (byte)Opcode.Nop;
                     int afterPc = pc + (demoted ? 9 : 5);
+                    // ADR-041, amendment: an entry of a dynamic chain, resumed
+                    // with the call's first argument bound, leaves its choice
+                    // point at the next entry that argument could match, not
+                    // at the next entry. After the retry above, which is what
+                    // restores the call's registers and its view of the
+                    // database: before it they are whatever ran last.
+                    if (afterPc < codeLen && codeArr[afterPc] == (byte)Opcode.CheckVisible
+                        && _engine.DynChainNext is { } nextCandidate)
+                    {
+                        Cell a0 = _engine.GetRegister(0);
+                        if (a0.Tag != Tag.Ref
+                            || _engine.GetHeap(_engine.Deref(a0.AsHeapIndex)).Tag != Tag.Ref)
+                        {
+                            int candidate = nextCandidate(_engine, pc, nextClause);
+                            if (candidate != nextClause)
+                            {
+                                nextClause = candidate;
+                                _engine.SetChoicePointAlternative(candidate);
+                            }
+                        }
+                    }
                     // Peephole fusion (see TryMeElse).
                     if (!TryInlineCheckVisible(code, codeArr, codeLen, afterPc,
                             deadSkipTo: nextClause))

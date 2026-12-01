@@ -117,6 +117,88 @@ solution.
 dispatching, so it stays O(clauses) and the `setup_call_cleanup` nest stays
 quadratic until that is addressed separately.
 
+## Amendment (2026-12-01): several candidates are iterated, not walked past
+
+Point 2 left the call with two or more candidates to the chain: "the
+selection declines and the chain runs from its head unchanged". So a call
+whose key several clauses carry tried every clause of the predicate, the
+ones before its first candidate, the ones between two, and the ones after
+its last. A predicate that is a table of facts grouped by its first
+argument is all such calls. Logtalk keeps its entity and predicate
+properties that way, built with `assertz` as files load, 4,838 and 4,514
+clauses after loading one tool, every key with two or more clauses; a look
+up of a property an entity does not have took 423 microseconds, against
+under 1.5 in another engine, and drawing one diagram executed 87 million
+`retry_me_else` for 0.6 million calls. The indexed recompile does not reach
+such a table: it happens at the setup of the next query, and a test run is
+one query.
+
+A call with several candidates now goes from one to the next and tries
+nothing else:
+
+1. **Entered at the first candidate, with a choice point at the second.**
+   `enter_dynamic` finds the first clause the call could match and its view
+   of the database holds, and the one after it. With no second, the first is
+   entered with no choice point, as a sole candidate always was. With one,
+   the selector pushes the choice point itself, its alternative the address
+   of the second candidate's chain instruction, and enters the first.
+2. **A resumed entry moves the choice point to the next candidate.** A
+   `retry_me_else` that opens a dynamic clause, resumed with the call's
+   first argument bound, asks the host for the next candidate after its
+   entry and leaves the choice point there, where it used to leave it at
+   its own `next`. With none left, it leaves it at the fail stub, and the
+   clause, being visible, drops it: **the last candidate leaves no choice
+   point**. The registers at that instruction are the call's, restored by
+   the backtrack, so the key is read from them again and the choice point
+   carries nothing new.
+3. **Candidates are the clauses the call can see.** The selector reads the
+   stamps a clause's `check_visible` reads and passes over a clause born
+   after the call began or retracted before it. So a call with one visible
+   candidate is deterministic even while retracted clauses of its key still
+   sit in the chain, which point 2 could not say: it counted entries.
+4. **The index is data beside the chain.** Each key has its entries in
+   clause order, in a sequence an `assertz` extends at the end and an
+   `asserta` at the front, searched by halving for the entry after a given
+   one; the clauses that match anything are one more such sequence, and the
+   candidates of a call are the two merged by position. It is kept by the
+   operations that change the chain, exists from the first clause, and
+   needs no threshold and no count of calls.
+5. **A retracted entry stays in its group until the sweep unlinks it.**
+   The logical update view requires it: a call that began before the
+   retract still has that clause among its solutions, and a group that
+   dropped the entry at the retract would send the call's choice point past
+   it. The sweep that re-threads the chain past retired entries, which runs
+   only once no choice point of any activation is inside the chain, is
+   where they leave the groups.
+
+What does not change, and why it is safe:
+
+- **A choice point's alternative is still an address of a chain
+  instruction of the predicate.** That is what dead-chain reclamation looks
+  for before it frees a clause's bytes, so its invariant stands as written.
+- **Order.** The candidates are taken in clause order and only clauses that
+  cannot match are passed over: a clause whose key is another key than the
+  call's cannot unify with it.
+- **Anything the index does not know answers the entry's own `next`.** An
+  entry not in the table's map, a chain that is not the flat one (the
+  indexed layout has chains of its own), an entry with no chain instruction
+  to resume at, an argument of a kind that keys nothing: the chain runs as
+  it always did. Right, and only slower.
+- **No instruction, no layout, no saved format.** The selection lives in
+  Tier-0 alone: IL and WebAssembly never compile code that opens with
+  `enter_dynamic`; they run a snapshot of the predicate, indexed as a
+  static one is, or leave it to the interpreter and this selector.
+- A call with its first argument not bound is not selected, as before.
+
+Also here: a call whose first argument is an empty packed string is `[]`,
+an atom to a clause, and was keyed as a list. It is not keyed now, and such
+a call runs the chain.
+
+Not covered, to be decided after measuring: a call with the first argument
+free and the second bound (the chain has one key, the first argument's),
+keys inside the first argument deeper than its functor, and whether the
+indexed recompile of a hot dynamic predicate is still worth keeping.
+
 ## Conformance case
 
 The repro above joins the regression suite: first-call `call_det(t(b), D)`

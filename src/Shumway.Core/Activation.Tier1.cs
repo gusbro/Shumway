@@ -640,6 +640,14 @@ public sealed partial class Activation
     /// this hook is what makes the cold Tier-0 chain honour that.</summary>
     public Func<Activation, int, int>? DynChainSelect { get; set; }
 
+    /// <summary>ADR-041, amendment: where a choice point inside a dynamic
+    /// chain goes next. Called when a chain entry at the given address is
+    /// resumed with the call's first argument bound, with the entry's own
+    /// <c>next</c>; returns the address of the next entry that argument
+    /// could match and the call can see, the fail stub when there is none,
+    /// or the <c>next</c> it was given when the host cannot tell.</summary>
+    public Func<Activation, int, int, int>? DynChainNext { get; set; }
+
     /// <summary>ISO number_chars/number_codes reads the characters as a term that
     /// must be a number (§8.16.8) — so `'-'1` (a quoted prefix minus) reads as -1,
     /// as does `- /**/1`. The custom number-token parser in

@@ -2138,6 +2138,7 @@ public sealed partial class PrologEngine
         IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? selectMap = null;
         engine.DynChainSelect = (e, pc) =>
             ChainPatcher.SelectDynChainCandidate(e, pc, selectMap);
+        engine.DynChainNext = ChainPatcher.NextDynChainCandidate;
         // ISO number_chars/number_codes fall back to the full term reader for the
         // operator/quoting cases the token parser can't cover (`'-'1` → -1).
         MetaBuiltins.WireNumberFromChars(engine);

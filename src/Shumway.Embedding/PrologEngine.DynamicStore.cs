@@ -662,6 +662,13 @@ public sealed partial class PrologEngine
         foreach (var e in chain.Entries) set.Add(e.ChunkAddr);
         foreach (var (a, _) in chain.DeadChunks) set.Add(a);
         set.Add(chain.HeadClauseAddr);
+        // A link still to be re-made leaves an entry in the chain that the
+        // lists above may no longer hold: a head that died and that an
+        // asserta then put another head in front of. A choice point resting
+        // on it is in the chain, and a sweep that missed it took out of the
+        // chain the clauses the call had yet to reach.
+        foreach (var (_, nextAddr) in chain.PendingBypass)
+            if (nextAddr > 0) set.Add(nextAddr - 1);
         return set;
     }
 
@@ -1032,6 +1039,7 @@ public sealed partial class PrologEngine
         }
         ChainRethreadLinks += chain.PendingBypass.Count;
         chain.PendingBypass.Clear();
+        chain.DropSwept();
         if (ChainAudit)
             ChainDeadLinkedMax = Math.Max(ChainDeadLinkedMax,
                 DeadChunksLinked(program, chain, engine.DynamicFailStubAddr));
@@ -1760,7 +1768,7 @@ public sealed partial class PrologEngine
         };
         // record into this engine's chain table: the
         // trampoline lives in this engine's buffer.
-        GetOrCreateChainTable(engine).Chains[fid] = chain;
+        GetOrCreateChainTable(engine).Register(fid, chain);
 
         // Sync the host's persistent program reference — engine.AppendCode
         // may have reallocated the buffer (owner engine); a non-owner
@@ -3260,7 +3268,7 @@ public sealed partial class PrologEngine
         {
             // Drop the stale chain record so MaterializeDynamicTrampoline
             // builds fresh state, then re-link the current store.
-            GetOrCreateChainTable(target).Chains.Remove(functorId);
+            GetOrCreateChainTable(target).Drop(functorId);
             MaterializeDynamicTrampoline(target, functorId);
             if (_dynStore.TryGetClauses(functorId, out var cs))
                 foreach (var c in cs)
@@ -3883,7 +3891,7 @@ public sealed partial class PrologEngine
         }
         if (entry.ChunkAddr >= 0)
             chain.DeadChunks.Add((entry.ChunkAddr, entry.ChunkLength));
-        chain.RetireEntry(entry);
+        chain.RetireEntry(entry, _dbGeneration.Value);
     }
 
     /// <summary>Builds the per-functor chain state by walking the linked
@@ -3898,7 +3906,7 @@ public sealed partial class PrologEngine
         IReadOnlyDictionary<int, int> addressMap,
         IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate> predicatesByAddress)
     {
-        DynChains.Chains.Clear();
+        DynChains.DropAll();
         var seen = new HashSet<int>();
         foreach (int fid in _dynStore.Functors)
             if (seen.Add(fid))
@@ -3961,7 +3969,7 @@ public sealed partial class PrologEngine
     private void PopulateDynChainFor(
         int fid, byte[] program, int predAddr, int predByteLength)
     {
-        DynChains.Chains.Remove(fid);
+        DynChains.Drop(fid);
         // Empty dynamic predicates still need chain state for incremental
         // assertz — the empty-stub clause's try_me_else <fail-stub> is the
         // first patch target. So default to an empty clause list rather
@@ -4057,12 +4065,17 @@ public sealed partial class PrologEngine
             && program[predAddr] == (byte)Shumway.Core.Opcode.EnterDynamic
             && program[predAddr + 1] == (byte)Shumway.Core.Opcode.SwitchOnTerm)
             DynamicCodePatcher.CollectIndexedVarEntries(program, predAddr, clauses, chain.IndexedVarEntries);
+        // The indexed layout has chains of its own; the selection by key is
+        // the flat chain's (ADR-041, amendment).
+        chain.Indexed = predByteLength > 2
+            && program[predAddr] == (byte)Shumway.Core.Opcode.EnterDynamic
+            && program[predAddr + 1] != (byte)Shumway.Core.Opcode.Execute;
         // Always record chain state when a tail-next exists, even when
         // _dynamicClauses is empty (declared-but-never-asserted dynamic
         // predicates have the empty-stub clause as the patch target for
         // the first incremental assertz).
         if (chain.Entries.Count > 0 || tailNextOperand >= 0)
-            DynChains.Chains[fid] = chain;
+            DynChains.Register(fid, chain);
     }
 
 }
