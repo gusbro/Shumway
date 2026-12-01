@@ -64,6 +64,13 @@ public interface IWasmCompileEnv
     /// <summary>The cell an atom immediate bakes as.</summary>
     long AtomCell(int atomId) => Cell.Atom(atomId).Data;
 
+    /// <summary>Whether <see cref="AtomCell"/> and <see cref="FunctorCell"/>
+    /// give the cells the module will run with. A relocating env gives
+    /// sentinels, resolved when the module is installed: their order says
+    /// nothing of the cells', so a search that orders the keys of an index
+    /// cannot be baked over them.</summary>
+    bool CellsAreFinal => true;
+
     /// <summary>The cell a functor immediate bakes as.</summary>
     long FunctorCell(int functorId) => Cell.Functor(functorId).Data;
 

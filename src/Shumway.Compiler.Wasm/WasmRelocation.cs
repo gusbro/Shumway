@@ -321,6 +321,8 @@ public sealed class RelocatingCompileEnv : IWasmCompileEnv
     public long AtomCell(int atomId)
         => CellSentinel(WasmRelocKind.Atom, Carried(AtomTable.GetById(atomId)!.Name), 0);
 
+    public bool CellsAreFinal => false;
+
     public long FunctorCell(int functorId)
     {
         var (n, a) = Named(functorId);
