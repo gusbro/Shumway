@@ -1634,7 +1634,7 @@ public sealed partial class BytecodeInterpreter
                     Cell a1 = DerefA1();
                     int target = a1.Tag == Tag.Atom
                         ? table.Lookup(a1.AsAtomId)
-                        : table.DefaultAddress;
+                        : table.ForUnkeyed(a1);
                     _engine.SetPc(target);
                     break;
                 }
@@ -1653,11 +1653,11 @@ public sealed partial class BytecodeInterpreter
                         // the table and fall to default.
                         target = value >= int.MinValue && value <= int.MaxValue
                             ? table.Lookup((int)value)
-                            : table.DefaultAddress;
+                            : table.MissAddress;
                     }
                     else
                     {
-                        target = table.DefaultAddress;
+                        target = table.ForUnkeyed(a1);
                     }
                     _engine.SetPc(target);
                     break;
@@ -1679,8 +1679,8 @@ public sealed partial class BytecodeInterpreter
                     {
                         // Lis would have routed through switch_on_term's list
                         // branch already; anything else here is a type
-                        // mismatch and falls to the default chain.
-                        target = table.DefaultAddress;
+                        // mismatch.
+                        target = table.ForUnkeyed(a1);
                     }
                     _engine.SetPc(target);
                     break;
@@ -1718,7 +1718,7 @@ public sealed partial class BytecodeInterpreter
                     Cell ak = DerefArg(argIdx);
                     int target = ak.Tag == Tag.Atom
                         ? table.Lookup(ak.AsAtomId)
-                        : table.DefaultAddress;
+                        : table.ForUnkeyed(ak);
                     _engine.SetPc(target);
                     break;
                 }
@@ -1735,11 +1735,11 @@ public sealed partial class BytecodeInterpreter
                         long value = ak.AsInt;
                         target = value >= int.MinValue && value <= int.MaxValue
                             ? table.Lookup((int)value)
-                            : table.DefaultAddress;
+                            : table.MissAddress;
                     }
                     else
                     {
-                        target = table.DefaultAddress;
+                        target = table.ForUnkeyed(ak);
                     }
                     _engine.SetPc(target);
                     break;
@@ -1760,7 +1760,7 @@ public sealed partial class BytecodeInterpreter
                     }
                     else
                     {
-                        target = table.DefaultAddress;
+                        target = table.ForUnkeyed(ak);
                     }
                     _engine.SetPc(target);
                     break;
@@ -1775,9 +1775,10 @@ public sealed partial class BytecodeInterpreter
                     int sub1    = BytecodeIO.ReadInt32(code, pc + 9);
                     int tableId = BytecodeIO.ReadInt32(code, pc + 13);
                     var table = _switchTables[tableId];
-                    int target = TrySubCell(DerefArg(argIdx), sub0, sub1, out Cell sub) && sub.Tag == Tag.Atom
-                        ? table.Lookup(sub.AsAtomId)
-                        : table.DefaultAddress;
+                    // A path that cannot be followed keeps the default.
+                    int target = !TrySubCell(DerefArg(argIdx), sub0, sub1, out Cell sub) ? table.DefaultAddress
+                        : sub.Tag == Tag.Atom ? table.Lookup(sub.AsAtomId)
+                        : table.ForUnkeyed(sub);
                     _engine.SetPc(target);
                     break;
                 }
@@ -1790,10 +1791,14 @@ public sealed partial class BytecodeInterpreter
                     int tableId = BytecodeIO.ReadInt32(code, pc + 13);
                     var table = _switchTables[tableId];
                     int target = table.DefaultAddress;
-                    if (TrySubCell(DerefArg(argIdx), sub0, sub1, out Cell sub) && sub.Tag == Tag.Int)
+                    if (TrySubCell(DerefArg(argIdx), sub0, sub1, out Cell sub))
                     {
-                        long v = sub.AsInt;
-                        if (v >= int.MinValue && v <= int.MaxValue) target = table.Lookup((int)v);
+                        if (sub.Tag != Tag.Int) target = table.ForUnkeyed(sub);
+                        else
+                        {
+                            long v = sub.AsInt;
+                            target = v >= int.MinValue && v <= int.MaxValue ? table.Lookup((int)v) : table.MissAddress;
+                        }
                     }
                     _engine.SetPc(target);
                     break;
@@ -1818,7 +1823,9 @@ public sealed partial class BytecodeInterpreter
                             target = table.Lookup(_engine.GetHeap(sub.AsHeapIndex).AsFunctorId);
                         else if (sub.Tag == Tag.Lis
                             || (sub.Tag == Tag.Pstr && sub.AsPstrLength > 0))
-                            target = table.Lookup(AtomTable.ConsFunctorId);
+                            target = table.Lookup(FunctorTable.Cons);
+                        else
+                            target = table.ForUnkeyed(sub);
                     }
                     _engine.SetPc(target);
                     break;

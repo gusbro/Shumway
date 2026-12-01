@@ -384,13 +384,51 @@ caller.
   any other.
 - The wasm tier makes the instruction a place of its own that fails.
 
-**Left as it was.**
+The three tiers decide a nested switch's fall-back by the same rule
+(`SwitchTable.ForUnkeyed`). The inline index of the IL tier now looks a
+list up where a structure switch on a path reaches one: it went to the
+default before, since ADR-028. The wasm tier does not read a string, and
+steps aside for one, as it does in the rest of the index: the interpreter
+runs the instruction.
 
-- A dynamic predicate with a compiled index (`CompileIndexedDynamic`) keeps
-  the chain as its miss: its layout takes clauses in place.
-- A nested switch (ADR-027, ADR-028) has one default for an argument that
-  is not bound yet, which has to run the whole group, and for a key the
-  group does not have. It still runs the group for both.
+**A bundle's tables.** A bundle stores the keys of a table by name, atoms
+or functors, by the instruction that reads it. The structure switch on a
+path (ADR-028) was missing there, so its functor ids were stored raw and
+no key was found in another process. Every call ran the whole bucket: the
+right answers, with no index. With a miss that fails those calls would
+fail, which is how it was found, in the library of constraints over the
+reals. The keys are stored by name.
+
+**Inside a bucket.** A nested switch (ADR-027, ADR-028) picks among the
+clauses of one bucket by a second argument, or by a term inside the first.
+It had one default for two cases that want opposite things, and ran the
+whole bucket for both. They are apart now:
+
+- The discriminator is not bound yet. It can become any key of the bucket,
+  so the whole bucket runs. This is the default, as before.
+- The discriminator is bound, and the bucket has no clause for it. Only the
+  clauses of the bucket with a variable there can match: the call goes to
+  the one, to a chain of them, or to `fail` when there is none. This is the
+  miss.
+
+A call into a bucket of 100 clauses for a member that is not there tried 102
+clauses, and tries none.
+
+What is taken for bound is what `switch_on_term` classifies: an atom, an
+integer, a float, a compound, a list, a string that is not empty. Anything
+else takes the default, an attributed variable and a big integer among
+them, and so does a path into the argument that cannot be followed. The
+default is always sound, since it has every clause of the bucket.
+
+A switch table has the two addresses, `DefaultAddress` and `MissAddress`.
+They are the same in a table of the first level, which the index reaches
+only with its argument bound. The table is stored with both, and so is a
+node of the IL tier's index graph: the wire form of a bundle changed, and
+its stamp was raised.
+
+**Left as it was.** A dynamic predicate with a compiled index
+(`CompileIndexedDynamic`) keeps the chain as its miss, at both levels: its
+layout takes clauses in place.
 
 **Tests.** `Shumway.Tests.Compiler.Wam.IndexMissTests` pins where a miss
 goes, on the bytecode. `Shumway.Tests.Embedding.IndexMissTests` has the

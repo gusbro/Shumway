@@ -1351,6 +1351,7 @@ internal sealed class BundleLoader
         foreach (var t in p.SwitchTables)
         {
             AddInt(t.DefaultAddress);
+            AddInt(t.MissAddress);
             AddInt(t.Count);
             for (int i = 0; i < t.Count; i++) { AddInt(t.Keys[i]); AddInt(t.Values[i]); }
         }

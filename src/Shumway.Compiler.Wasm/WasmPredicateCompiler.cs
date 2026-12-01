@@ -848,6 +848,7 @@ public static class WasmPredicateCompiler
                         var table = Sec(ins).Predicate.SwitchTables[tableId];
                         foreach (int v in table.Values) _leaders.Add(b + v);
                         _leaders.Add(b + table.DefaultAddress);
+                        _leaders.Add(b + table.MissAddress);
                         break;
                     }
                     case Opcode.Try:
@@ -10803,7 +10804,7 @@ public static class WasmPredicateCompiler
             Op(new Int32Constant((int)Tag.Int));
             Op(new Int32NotEqual());
             OpenIf();
-            GoTo(b + table.DefaultAddress);
+            GoUnkeyed(b, table);
             CloseNested();
             // The payload, sign-extended from 60 bits.
             Op(new LocalGet(LC0));
@@ -10821,7 +10822,7 @@ public static class WasmPredicateCompiler
                 GoTo(b + table.Values[k]);
                 CloseNested();
             }
-            GoTo(b + table.DefaultAddress);
+            GoTo(b + table.MissAddress);
         }
 
         private void EmitSwitchOnAtom(Instr ins, int reg, int tableId)
@@ -10836,6 +10837,52 @@ public static class WasmPredicateCompiler
                 Op(new Int64Equal());
                 OpenIf();
                 GoTo(b + table.Values[k]);
+                CloseNested();
+            }
+            GoUnkeyed(b, table);
+        }
+
+        /// <summary>ADR-007, amendment: LC0 holds a dereferenced discriminator
+        /// the table has no entry for, or one of another kind than its keys.
+        /// A bound term of a kind the index tells apart is a miss; anything
+        /// else takes the default, as <c>SwitchTable.ForUnkeyed</c> has it. A
+        /// packed string is a miss when it is not empty: its length is in
+        /// the cell.</summary>
+        private void GoUnkeyed(int b, SwitchTable table)
+        {
+            if (table.MissAddress == table.DefaultAddress) { GoTo(b + table.DefaultAddress); return; }
+            TagOfC0(); Op(new LocalSet(LT0));
+            // Not bound yet: the whole bucket. First, since it is the case
+            // that runs a bucket and the others end the call.
+            Op(new LocalGet(LT0));
+            Op(new Int32Constant((int)Tag.Ref));
+            Op(new Int32Equal());
+            OpenIf();
+            GoTo(b + table.DefaultAddress);
+            CloseNested();
+            // Cell.AsPstrLength: 26 bits from bit 32.
+            Op(new LocalGet(LT0));
+            Op(new Int32Constant((int)Tag.Pstr));
+            Op(new Int32Equal());
+            OpenIf();
+            {
+                Op(new LocalGet(LC0));
+                Op(new Int64Constant(0x03FF_FFFFL << 32));
+                Op(new Int64And());
+                Op(new Int64EqualZero());
+                OpenIf();
+                GoTo(b + table.DefaultAddress);
+                CloseNested();
+                GoTo(b + table.MissAddress);
+            }
+            CloseNested();
+            foreach (Tag tag in new[] { Tag.Atom, Tag.Int, Tag.Float, Tag.Str, Tag.Lis })
+            {
+                Op(new LocalGet(LT0));
+                Op(new Int32Constant((int)tag));
+                Op(new Int32Equal());
+                OpenIf();
+                GoTo(b + table.MissAddress);
                 CloseNested();
             }
             GoTo(b + table.DefaultAddress);
@@ -10854,7 +10901,7 @@ public static class WasmPredicateCompiler
             Op(new Int32Constant((int)Tag.Str));
             Op(new Int32NotEqual());
             OpenIf();
-            GoTo(b + table.DefaultAddress);
+            GoUnkeyed(b, table);
             CloseNested();
             // The functor cell at the Str payload's heap index.
             Op(new LocalGet(LC0)); Op(new Int32WrapInt64()); Op(new LocalSet(LT1));
@@ -10867,7 +10914,7 @@ public static class WasmPredicateCompiler
                 GoTo(b + table.Values[k]);
                 CloseNested();
             }
-            GoTo(b + table.DefaultAddress);
+            GoTo(b + table.MissAddress);
         }
 
         // ---- sub-argument indexing (ADR-027 / ADR-028) ----
@@ -10980,7 +11027,8 @@ public static class WasmPredicateCompiler
                 GoTo(b + table.Values[k]);
                 CloseNested();
             }
-            GoTo(miss);
+            // The terminal was reached: one the table has not, or of another kind.
+            GoUnkeyed(b, table);
         }
 
         /// <summary>switch_on_structure_sub: a Str terminal keys by its
@@ -11005,9 +11053,9 @@ public static class WasmPredicateCompiler
                 // and a table this one keys differently silently misses.
                 bool listed = false;
                 for (int k = 0; k < table.Count && !listed; k++)
-                    if (table.Keys[k] == AtomTable.ConsFunctorId)
+                    if (table.Keys[k] == FunctorTable.Cons)
                     { GoTo(b + table.Values[k]); listed = true; }
-                if (!listed) GoTo(miss);
+                if (!listed) GoTo(b + table.MissAddress);   // a list, and no clause keys one
             }
             CloseNested();
 
@@ -11015,7 +11063,7 @@ public static class WasmPredicateCompiler
             Op(new Int32Constant((int)Tag.Str));
             Op(new Int32NotEqual());
             OpenIf();
-            GoTo(miss);
+            GoUnkeyed(b, table);
             CloseNested();
 
             Op(new LocalGet(LC0)); Op(new Int32WrapInt64()); Op(new LocalSet(LT1));
@@ -11028,7 +11076,7 @@ public static class WasmPredicateCompiler
                 GoTo(b + table.Values[k]);
                 CloseNested();
             }
-            GoTo(miss);
+            GoTo(b + table.MissAddress);
         }
 
         // ---- choice points (the engine's own layout, cell for cell) ----

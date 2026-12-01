@@ -3093,6 +3093,46 @@ public sealed partial class IlPredicateCompiler
         IlLabel Target(IndexTarget t) => t.IsNode ? gLabels[t.Value]
             : t.Value == IlIndexedDispatch.FailCursor ? failLabel : nodeLabels[t.Value];
 
+        // ADR-007, amendment: a keyed node's discriminator of another kind. A
+        // node whose miss is its default has one target for it. Otherwise a
+        // block of its own tells a bound term of a kind the index classifies,
+        // a miss, from the rest, which takes the default
+        // (IlIndexGraph.TargetFor decides the same).
+        var unkeyedLabels = new IlLabel?[gnodes.Length];
+        IlLabel Unkeyed(int i, IndexNode node) => node.MissTarget == node.DefaultTarget
+            ? Target(node.DefaultTarget)
+            : unkeyedLabels[i] ??= emit.DefineLabel($"idx_g{i}_unkeyed{salt}");
+        void EmitUnkeyed(int i, IndexNode node)
+        {
+            if (unkeyedLabels[i] is not { } label) return;
+            emit.MarkLabel(label);
+            // Not bound yet: the whole bucket. First, since it is the case
+            // that runs a bucket and the others end the call.
+            EmitTagBranch(emit, tagLoc, (int)Tag.Ref, Target(node.DefaultTarget));
+            IlLabel miss = Target(node.MissTarget);
+            if (node.Kind == IndexNodeKind.Struct && node.Sub0 >= 0)
+            {
+                // Whether the table has the key of a list is known here: a
+                // list goes to its target, or is a miss.
+                IlLabel list = miss;
+                for (int k = 0; k < node.Keys!.Length; k++)
+                    if (node.Keys[k] == FunctorTable.Cons) list = Target(node.Targets![k]);
+                EmitTagBranch(emit, tagLoc, (int)Tag.Lis, list);
+                emit.LoadLocal(cellLoc);
+                EmitHelperCall(emit, IlIsNonEmptyPstrMethod);
+                emit.BranchIfTrue(list);
+            }
+            EmitTagBranch(emit, tagLoc, (int)Tag.Atom, miss);
+            EmitTagBranch(emit, tagLoc, (int)Tag.Int, miss);
+            EmitTagBranch(emit, tagLoc, (int)Tag.Float, miss);
+            EmitTagBranch(emit, tagLoc, (int)Tag.Str, miss);
+            EmitTagBranch(emit, tagLoc, (int)Tag.Lis, miss);
+            emit.LoadLocal(cellLoc);
+            EmitHelperCall(emit, IlIsNonEmptyPstrMethod);
+            emit.BranchIfTrue(miss);
+            emit.Branch(Target(node.DefaultTarget));
+        }
+
         emit.Branch(gLabels[0]);
 
         for (int i = 0; i < gnodes.Length; i++)
@@ -3160,7 +3200,7 @@ public sealed partial class IlPredicateCompiler
                 {
                     emit.LoadLocal(tagLoc);
                     emit.LoadConstant((int)Tag.Int);
-                    emit.UnsignedBranchIfNotEqual(Target(node.DefaultTarget));
+                    emit.UnsignedBranchIfNotEqual(Unkeyed(i, node));
                     emit.LoadLocalAddress(cellLoc);
                     EmitHelperCall(emit, CellAsIntGetter);
                     emit.StoreLocal(longLoc);
@@ -3171,7 +3211,8 @@ public sealed partial class IlPredicateCompiler
                         emit.LoadConstant((long)keys[k]);
                         emit.BranchIfEqual(Target(node.Targets![k]));
                     }
-                    emit.Branch(Target(node.DefaultTarget));
+                    emit.Branch(Target(node.MissTarget));
+                    EmitUnkeyed(i, node);
                     break;
                 }
 
@@ -3179,7 +3220,7 @@ public sealed partial class IlPredicateCompiler
                 {
                     emit.LoadLocal(tagLoc);
                     emit.LoadConstant((int)Tag.Atom);
-                    emit.UnsignedBranchIfNotEqual(Target(node.DefaultTarget));
+                    emit.UnsignedBranchIfNotEqual(Unkeyed(i, node));
                     emit.LoadLocalAddress(cellLoc);
                     EmitHelperCall(emit, CellAsAtomIdGetter);
                     emit.StoreLocal(keyLoc);
@@ -3190,21 +3231,21 @@ public sealed partial class IlPredicateCompiler
                         EmitAtomId(emit, keys[k]);          // patchable in persisted bundles
                         emit.BranchIfEqual(Target(node.Targets![k]));
                     }
-                    emit.Branch(Target(node.DefaultTarget));
+                    emit.Branch(Target(node.MissTarget));
+                    EmitUnkeyed(i, node);
                     break;
                 }
 
                 case IndexNodeKind.Struct:
                 {
-                    // ADR-028: for a structure-sub node whose terminal is a nested
-                    // list (Tag.Lis), the runtime resolver keys on the cons functor.
-                    // The inline fast path instead routes it to the (sound)
-                    // full-bucket default — the list-headed clause is in that chain,
-                    // so the answer is identical; only its fast-path determinism is
-                    // forgone. Str terminals (the common case) key precisely below.
+                    // ADR-028: a structure node on a path keys a nested list as
+                    // the cons functor. A node with a miss of its own looks a
+                    // list up in its unkeyed block, off the path of a
+                    // structure. A node whose miss is its default sends one to
+                    // that default, where every clause of the bucket is.
                     emit.LoadLocal(tagLoc);
                     emit.LoadConstant((int)Tag.Str);
-                    emit.UnsignedBranchIfNotEqual(Target(node.DefaultTarget));
+                    emit.UnsignedBranchIfNotEqual(Unkeyed(i, node));
                     // fid = engine.GetHeap(cellLoc.AsHeapIndex).AsFunctorId
                     emit.LoadArgument(0);
                     emit.LoadLocalAddress(cellLoc);
@@ -3221,7 +3262,8 @@ public sealed partial class IlPredicateCompiler
                         EmitFunctorId(emit, keys[k]);       // patchable in persisted bundles
                         emit.BranchIfEqual(Target(node.Targets![k]));
                     }
-                    emit.Branch(Target(node.DefaultTarget));
+                    emit.Branch(Target(node.MissTarget));
+                    EmitUnkeyed(i, node);
                     break;
                 }
             }

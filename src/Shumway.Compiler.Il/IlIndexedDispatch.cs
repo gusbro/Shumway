@@ -417,6 +417,7 @@ public static class IlIndexedDispatch
         if (tableId < 0 || tableId >= tables.Count) yield break;
         var t = tables[tableId];
         yield return t.DefaultAddress;
+        yield return t.MissAddress;
         for (int i = 0; i < t.Values.Count; i++) yield return t.Values[i];
     }
 
@@ -530,49 +531,48 @@ public static class IlIndexedDispatch
     {
         var table = tables[tableId];
         Cell a = DerefArg(engine, argIdx);
-        return a.Tag == Tag.Atom ? table.Lookup(a.AsAtomId) : table.DefaultAddress;
+        return a.Tag == Tag.Atom ? table.Lookup(a.AsAtomId) : table.ForUnkeyed(a);
     }
 
     private static int IntegerTarget(Activation engine, IReadOnlyList<SwitchTable> tables, int tableId, int argIdx)
     {
         var table = tables[tableId];
         Cell a = DerefArg(engine, argIdx);
-        if (a.Tag != Tag.Int) return table.DefaultAddress;
+        if (a.Tag != Tag.Int) return table.ForUnkeyed(a);
         long v = a.AsInt;
-        return v >= int.MinValue && v <= int.MaxValue ? table.Lookup((int)v) : table.DefaultAddress;
+        return v >= int.MinValue && v <= int.MaxValue ? table.Lookup((int)v) : table.MissAddress;
     }
 
     private static int StructureTarget(Activation engine, IReadOnlyList<SwitchTable> tables, int tableId, int argIdx)
     {
         var table = tables[tableId];
         Cell a = DerefArg(engine, argIdx);
-        if (a.Tag != Tag.Str) return table.DefaultAddress;
+        if (a.Tag != Tag.Str) return table.ForUnkeyed(a);
         int functorId = engine.GetHeap(a.AsHeapIndex).AsFunctorId;
         return table.Lookup(functorId);
     }
 
     // ADR-027 — second-level (sub-argument) targets. Mirror the interpreter's
     // SwitchOnAtomSub / SwitchOnIntegerSub: walk a bounded path from X[argIdx],
-    // then key the table on the atom / integer reached (default on a miss).
+    // then key the table on the atom / integer reached. A path that cannot be
+    // followed takes the default; a terminal of another kind is unkeyed.
     private static int AtomSubTarget(Activation engine, IReadOnlyList<SwitchTable> tables,
         int tableId, int argIdx, int sub0, int sub1)
     {
         var table = tables[tableId];
-        return TrySubCell(engine, DerefArg(engine, argIdx), sub0, sub1, out Cell sub) && sub.Tag == Tag.Atom
-            ? table.Lookup(sub.AsAtomId)
-            : table.DefaultAddress;
+        return !TrySubCell(engine, DerefArg(engine, argIdx), sub0, sub1, out Cell sub) ? table.DefaultAddress
+            : sub.Tag == Tag.Atom ? table.Lookup(sub.AsAtomId)
+            : table.ForUnkeyed(sub);
     }
 
     private static int IntegerSubTarget(Activation engine, IReadOnlyList<SwitchTable> tables,
         int tableId, int argIdx, int sub0, int sub1)
     {
         var table = tables[tableId];
-        if (TrySubCell(engine, DerefArg(engine, argIdx), sub0, sub1, out Cell sub) && sub.Tag == Tag.Int)
-        {
-            long v = sub.AsInt;
-            if (v >= int.MinValue && v <= int.MaxValue) return table.Lookup((int)v);
-        }
-        return table.DefaultAddress;
+        if (!TrySubCell(engine, DerefArg(engine, argIdx), sub0, sub1, out Cell sub)) return table.DefaultAddress;
+        if (sub.Tag != Tag.Int) return table.ForUnkeyed(sub);
+        long v = sub.AsInt;
+        return v >= int.MinValue && v <= int.MaxValue ? table.Lookup((int)v) : table.MissAddress;
     }
 
     // ADR-028 — structure-keyed sub target: key the table on the functor of the
@@ -586,7 +586,8 @@ public static class IlIndexedDispatch
             if (sub.Tag == Tag.Str)
                 return table.Lookup(engine.GetHeap(sub.AsHeapIndex).AsFunctorId);
             if (sub.Tag == Tag.Lis || (sub.Tag == Tag.Pstr && sub.AsPstrLength > 0))
-                return table.Lookup(AtomTable.ConsFunctorId);
+                return table.Lookup(FunctorTable.Cons);
+            return table.ForUnkeyed(sub);
         }
         return table.DefaultAddress;
     }

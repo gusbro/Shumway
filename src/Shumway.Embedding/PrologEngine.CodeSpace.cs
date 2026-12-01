@@ -87,6 +87,7 @@ public sealed partial class PrologEngine
         foreach (var t in p.SwitchTables)
         {
             h ^= (uint)t.DefaultAddress; h *= prime;
+            h ^= (uint)t.MissAddress; h *= prime;
             for (int i = 0; i < t.Count; i++)
             { h ^= (uint)t.Keys[i]; h *= prime; h ^= (uint)t.Values[i]; h *= prime; }
         }

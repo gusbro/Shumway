@@ -664,14 +664,28 @@ public sealed class PredicateCompiler
         // (ADR-028 soundness fix; ADR-027's wildcards-only default dropped the
         // ground clauses when a var-headed clause was present).
         public List<int> AllClauses = new();
+        // The clauses with a variable at the discriminating position, or what
+        // the table does not key (a float, a string). ADR-007, amendment: a
+        // bound discriminator the table has no entry for can match only these.
+        public List<int> Wild = new();
 
         // Positions resolved during layout.
         public int SwitchPos;
         public int TableId = -1;
         public readonly Dictionary<int, int> GroupPos = new();    // key -> chain pos (buckets >= 2)
         public int DefaultChainPos = -1;                          // full-bucket chain (>= 2), else -1
+        public int MissChainPos = -1;                             // chain of the wildcards (>= 2), else -1
 
         public int SwitchByteSize => IsSibling ? 9 : 17;
+    }
+
+    /// <summary>The nested switches of a level's buckets.</summary>
+    private static IEnumerable<SubSwitch> NestedSwitchesOf(ArgLevel level)
+    {
+        if (level.ListSub is not null) yield return level.ListSub;
+        foreach (var ss in level.StructGroupSub.Values) yield return ss;
+        foreach (var ss in level.AtomGroupSub.Values) yield return ss;
+        foreach (var ss in level.IntGroupSub.Values) yield return ss;
     }
 
     private enum SubKeyKind { Var, Atom, Int, Struct }
@@ -822,7 +836,7 @@ public sealed class PredicateCompiler
             foreach (var g in ground.Values) worst = Math.Max(worst, g.Count + wild.Count);
             if (worst >= bestWorst) return;   // strictly better only (sibling probed first wins ties)
 
-            var ss = new SubSwitch { Kind = kk, AllClauses = clauseSet.ToList() };
+            var ss = new SubSwitch { Kind = kk, AllClauses = clauseSet.ToList(), Wild = wild };
             setDim(ss);
             foreach (var (key, specifics) in ground)
             {
@@ -865,14 +879,17 @@ public sealed class PredicateCompiler
     /// the switch opcode (9 bytes sibling / 17 bytes sub), a group chain for every
     /// bucket with ≥ 2 clauses, then the full-bucket default chain (the unbound /
     /// missing-key target — ADR-028 soundness). Returns the position just past the
-    /// region.</summary>
-    private static int LayoutSubSwitch(SubSwitch ss, int pos)
+    /// region. With <paramref name="missChain"/>, a chain of the wildcards
+    /// follows when there are two or more: where a bound key the table does not
+    /// have goes (ADR-007, amendment).</summary>
+    private static int LayoutSubSwitch(SubSwitch ss, int pos, bool missChain)
     {
         ss.SwitchPos = pos;
         pos += ss.SwitchByteSize;
         foreach (var (key, group) in ss.Buckets)
             if (group.Count >= 2) { ss.GroupPos[key] = pos; pos += SubChainSize(group.Count); }
         if (ss.AllClauses.Count >= 2) { ss.DefaultChainPos = pos; pos += SubChainSize(ss.AllClauses.Count); }
+        if (missChain && ss.Wild.Count >= 2) { ss.MissChainPos = pos; pos += SubChainSize(ss.Wild.Count); }
         return pos;
     }
 
@@ -1026,7 +1043,8 @@ public sealed class PredicateCompiler
         int failPos = -1;
         if (!isDynamic)
             foreach (var level in levels)
-                if (level.VarIdxs.Count == 0) { failPos = pos; pos += FailSize; break; }
+                if (level.VarIdxs.Count == 0 || NestedSwitchesOf(level).Any(ss => ss.Wild.Count == 0))
+                { failPos = pos; pos += FailSize; break; }
         int MissOf(ArgLevel level)
             => failPos >= 0 && level.VarIdxs.Count == 0 ? failPos : level.VarLblPos;
 
@@ -1068,7 +1086,7 @@ public sealed class PredicateCompiler
                                            : emptyFallthrough;
 
             if (lvl.ListBucket.Count == 0)      lvl.ListLblPos = emptyFallthrough;
-            else if (lvl.ListSub != null)       { pos = LayoutSubSwitch(lvl.ListSub, pos); lvl.ListLblPos = lvl.ListSub.SwitchPos; }
+            else if (lvl.ListSub != null)       { pos = LayoutSubSwitch(lvl.ListSub, pos, !isDynamic); lvl.ListLblPos = lvl.ListSub.SwitchPos; }
             else if (lvl.ListBucket.Count == 1) lvl.ListLblPos = -1;  // patched after clause body offsets are known
             else                                { lvl.ListLblPos = pos; pos += ChainSize(lvl.ListBucket.Count); }
 
@@ -1079,21 +1097,21 @@ public sealed class PredicateCompiler
                 if (group.Count >= 2)
                 {
                     if (lvl.AtomGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos); lvl.AtomGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.AtomGroupPos[key] = ss.SwitchPos; }
                     else { lvl.AtomGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
             foreach (var (key, group) in lvl.IntBuckets)
                 if (group.Count >= 2)
                 {
                     if (lvl.IntGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos); lvl.IntGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.IntGroupPos[key] = ss.SwitchPos; }
                     else { lvl.IntGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
             foreach (var (key, group) in lvl.StructBuckets)
                 if (group.Count >= 2)
                 {
                     if (lvl.StructGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos); lvl.StructGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.StructGroupPos[key] = ss.SwitchPos; }
                     else { lvl.StructGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
         }
@@ -1174,7 +1192,14 @@ public sealed class PredicateCompiler
             int def = ss.AllClauses.Count >= 2 ? ss.DefaultChainPos
                     : ss.AllClauses.Count == 1 ? clauseBodyPos[ss.AllClauses[0]]
                     : missAddr;
-            return new SwitchTable(keys, values, def);
+            // ADR-007, amendment: a bound discriminator the table has no entry
+            // for can match only the wildcards. A dynamic predicate keeps the
+            // whole bucket.
+            int miss = isDynamic ? def
+                     : ss.Wild.Count >= 2 ? ss.MissChainPos
+                     : ss.Wild.Count == 1 ? clauseBodyPos[ss.Wild[0]]
+                     : failPos;
+            return new SwitchTable(keys, values, def, miss);
         }
 
         var switchTables = new List<SwitchTable>();
@@ -1262,6 +1287,8 @@ public sealed class PredicateCompiler
                     EmitChain(emitter, group, clauseBodyPos, arity, dispatchSites);
             if (ss.AllClauses.Count >= 2)
                 EmitChain(emitter, ss.AllClauses, clauseBodyPos, arity, dispatchSites);
+            if (ss.MissChainPos >= 0)
+                EmitChain(emitter, ss.Wild, clauseBodyPos, arity, dispatchSites);
         }
 
         // emit enter_dynamic at the very entry of every

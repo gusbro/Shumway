@@ -63,6 +63,11 @@ public static class FunctorTable
     /// Returns the functor id for <c>(atomId, arity)</c>, allocating a fresh id on first use.
     /// Thread-safe: concurrent callers interning the same pair always converge on a single id.
     /// </summary>
+    /// <summary>The functor of a list cell, <c>'.'/2</c>: the key a structure
+    /// table has for a clause with a list there. Not
+    /// <see cref="AtomTable.ConsFunctorId"/>, which is the atom's id.</summary>
+    public static int Cons => Intern(AtomTable.ConsFunctorId, 2);
+
     public static int Intern(int atomId, int arity)
     {
         if (arity < 0)
