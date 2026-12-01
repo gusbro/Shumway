@@ -741,6 +741,7 @@ public static class BundleWriter
                 Wakes = pe.Wakes,
                 Cost = pe.Cost,
                 SnapshotClauses = pe.SnapshotClauses,
+                Parts = pe.Parts,
             });
         }
         _lastEntriesTableBytes = Shumway.Compiler.Il.IlPersistedEntryCodec.Encode(persistedEntryList);

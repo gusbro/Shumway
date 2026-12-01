@@ -133,19 +133,29 @@ public sealed class TierOneJitLimitsTests
         finally { IlJitLimits.DeclineWhenExceeded = before; }
     }
 
-    [Fact]
-    public void ABundlesIlLeavesOutThePredicatePastTheLimits_WhichRunsItsBytecode()
+    // In parts, the bundle's IL holds the predicate past the limits. With the
+    // parts off it leaves it out, and the predicate runs its bytecode.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ABundlesIlHoldsThePredicatePastTheLimitsOnlyInParts(bool parts)
     {
-        var bundle = new Bundle(new[] { new BundleEntry("limits",
-            Guarded("bigb", 300) + Guarded("smallb", 40)) });
-        byte[] bytes = BundleWriter.ToBytes(bundle, includeCompiledBytecode: true, includeCompiledIl: true);
-        var e = new PrologEngine();   // threshold 0: only the bundle's IL is promoted
-        e.LoadBundle(BundleReader.FromBytes(bytes));
-        Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        bool before = IlPredicateCompiler.CompileInParts;
+        IlPredicateCompiler.CompileInParts = parts;
+        try
+        {
+            var bundle = new Bundle(new[] { new BundleEntry("limits",
+                Guarded("bigb", 300) + Guarded("smallb", 40)) });
+            byte[] bytes = BundleWriter.ToBytes(bundle, includeCompiledBytecode: true, includeCompiledIl: true);
+            var e = new PrologEngine();   // threshold 0: only the bundle's IL is promoted
+            e.LoadBundle(BundleReader.FromBytes(bytes));
+            Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
 
-        Assert.True(e.IlPromotion.IsPromoted(Fid("smallb", 2)));
-        Assert.False(e.IlPromotion.IsPromoted(Fid("bigb", 2)));
-        Answers(e, "bigb", 300);
-        Answers(e, "smallb", 40);
+            Assert.True(e.IlPromotion.IsPromoted(Fid("smallb", 2)));
+            Assert.Equal(parts, e.IlPromotion.IsPromoted(Fid("bigb", 2)));
+            Answers(e, "bigb", 300);
+            Answers(e, "smallb", 40);
+        }
+        finally { IlPredicateCompiler.CompileInParts = before; }
     }
 }

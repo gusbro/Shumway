@@ -245,7 +245,7 @@ public sealed partial class IlPredicateCompiler
             Kind = IlPatchKind.ResumeMarker,
             Name = name,
             Arity = arity,
-            Cursor = cursor,
+            Cursor = PartCursor(functorId, cursor),
         });
         emit.LoadConstant(sentinel);
     }
@@ -2935,7 +2935,7 @@ public sealed partial class IlPredicateCompiler
                 emit.LoadArgument(0);
                 emit.LoadConstant(info.Nodes[n].Bridge);
                 // IlEmit gives a call before a ret the tail. prefix.
-                emit.CallVirtual(ContinuationInvokeMethod);
+                emit.CallVirtual(InvokeOf(selfDelType));
                 EmitReturn(emit);
                 continue;
             }

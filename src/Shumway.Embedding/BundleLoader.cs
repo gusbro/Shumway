@@ -918,6 +918,8 @@ internal sealed class BundleLoader
             bool Wakes)> Bound;
         public Dictionary<int, byte[]>? IndexGraphs;   // runtime fid → dispatch graph
         public Dictionary<int, int>? RegionAliases;    // member fid → resume marker
+        // A predicate in several methods: its parts. Its delegate is the head.
+        public Dictionary<int, Shumway.Compiler.Il.PredicateDelegate[]>? Parts;
 
         private Dictionary<int, Shumway.Compiler.Il.PredicateDelegate>? _byFunctor;
 
@@ -1146,6 +1148,7 @@ internal sealed class BundleLoader
             regionMembersByMethod = null;
         Dictionary<string, Shumway.Compiler.Il.IlPredicateCompiler.CpsLayout>? cpsByMethod = null;
         HashSet<string>? wakingMethods = null;
+        Dictionary<string, Shumway.Compiler.Il.IlPersistedParts>? partsByMethod = null;
         if (entry.CompiledIlEntries is not null && entry.CompiledIlEntries.Length > 0)
         {
             methodInfo = new Dictionary<string, (string, int, int)>();
@@ -1159,8 +1162,11 @@ internal sealed class BundleLoader
                     (regionMembersByMethod ??= new())[pe.MethodName] = rm;
                 if (pe.Cps is { } layout) (cpsByMethod ??= new())[pe.MethodName] = layout;
                 if (pe.Wakes) (wakingMethods ??= new()).Add(pe.MethodName);
+                if (pe.Parts is { } inParts) (partsByMethod ??= new())[pe.MethodName] = inParts;
             }
         }
+        Dictionary<int, Shumway.Compiler.Il.PredicateDelegate[]>? partsByFunctor = null;
+        var partSlots = new List<(int Slot, Shumway.Compiler.Il.PredicateDelegate Delegate)>();
         var bound = new List<(int Slot, int FunctorId, Shumway.Compiler.Il.PredicateDelegate Delegate,
             bool Wakes)>();
         Dictionary<int, Shumway.Compiler.Il.IlPredicateCompiler.CpsLayout>? cpsLayouts = null;
@@ -1199,6 +1205,25 @@ internal sealed class BundleLoader
             // blocks extension-method fallback for the generic call shape.
             var del = (Shumway.Compiler.Il.PredicateDelegate)method.CreateDelegate(
                 typeof(Shumway.Compiler.Il.PredicateDelegate));
+            if (partsByMethod is not null && partsByMethod.TryGetValue(method.Name, out var partsLayout))
+            {
+                // The method is the first part. The predicate's delegate is
+                // the head over all of them, and each part's is in its slot.
+                var parts = new Shumway.Compiler.Il.PredicateDelegate[partsLayout.Methods.Length];
+                parts[0] = del;
+                for (int j = 1; j < parts.Length; j++)
+                {
+                    var partMethod = type.GetMethod(partsLayout.Methods[j],
+                            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+                        ?? throw new InvalidDataException(
+                            $"Persisted IL of '{entry.ModuleName}': method {partsLayout.Methods[j]} is missing.");
+                    parts[j] = (Shumway.Compiler.Il.PredicateDelegate)partMethod.CreateDelegate(
+                        typeof(Shumway.Compiler.Il.PredicateDelegate));
+                }
+                for (int j = 0; j < parts.Length; j++) partSlots.Add((slot + 1 + j, parts[j]));
+                (partsByFunctor ??= new())[functorId] = parts;
+                del = Shumway.Compiler.Il.IlPredicateCompiler.PersistedPartsHead(parts, partsLayout);
+            }
             if (cpsByMethod is not null && cpsByMethod.TryGetValue(method.Name, out var cpsLayout))
                 (cpsLayouts ??= new())[functorId] = cpsLayout;
             bound.Add((slot, functorId, del, wakingMethods?.Contains(method.Name) == true));
@@ -1229,13 +1254,16 @@ internal sealed class BundleLoader
         if (dF is not null && bound.Count > 0)
         {
             int size = bound.Max(b => b.Slot) + 1;
+            foreach (var (slot, _) in partSlots) size = Math.Max(size, slot + 1);
             var arr = new Shumway.Compiler.Il.PredicateDelegate[size];
             foreach (var (slot, _, del, _) in bound) arr[slot] = del;
+            foreach (var (slot, del) in partSlots) arr[slot] = del;
             dF.SetValue(null, arr);
         }
         return new PersistedIlModule
         {
             Bound = bound,
+            Parts = partsByFunctor,
             IndexGraphs = indexGraphs,
             RegionAliases = regionAliases,
             Type = type,
@@ -1737,7 +1765,12 @@ internal sealed class BundleLoader
         var del = module.DelegateOf(functorId)
             ?? throw new InvalidOperationException(
                 $"bundle entry '{entry.ModuleName}': no compiled method for functor {functorId}.");
-        System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(del.Method.MethodHandle);
+        // The head of a predicate in parts is compiled already: its parts are not.
+        if (module.Parts is not null && module.Parts.TryGetValue(functorId, out var parts))
+            foreach (var part in parts)
+                System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(part.Method.MethodHandle);
+        else
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(del.Method.MethodHandle);
         Shumway.Compiler.Il.IlPredicateCompiler.CpsCode? cps = null;
         if (module.CpsLayouts?.ContainsKey(functorId) == true)
         {

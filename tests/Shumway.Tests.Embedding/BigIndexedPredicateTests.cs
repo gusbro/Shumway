@@ -267,23 +267,11 @@ public sealed class BigIndexedPredicateTests
         WithParts(true, () =>
         {
             const int clauses = 900;
-            var text = new StringBuilder(":- use_module(library(coroutining)).\n:- public woken/3.\n")
-                .Append("far(X, I) :- integer(X), ( X =:= I -> true ; X > 100000 -> fail ; X =:= I ).\n");
-            for (int i = 0; i < clauses; i++)
-                text.Append("woken(k").Append(i).Append(", V, Y) :- V = ").Append(i).Append(", far(")
-                    .Append(i).Append(", ").Append(i).Append("), Y = r(").Append(i).Append(").\n");
-            string src = text.ToString();
+            string src = Waking(clauses);
             var e = Promoting(src);
             var oracle = Interpreting(src);
             IlPredicateCompiler.LastPartCount = 0;
-            var goals = new[]
-            {
-                ($"(freeze(V, V > {clauses - 4}), woken(K, V, Y))", "K-Y"),
-                ($"(freeze(V, V =:= {clauses / 2}), woken(k{clauses / 2}, V, Y))", "Y"),
-                ("(freeze(V, V =:= 5), woken(k6, V, Y))", "Y"),
-                ("(freeze(V, V < 2), woken(K, V, Y), Y \\== r(0), !)", "K-Y"),
-                ($"(freeze(V, (V =:= 3 ; V =:= {clauses - 1})), woken(K, V, _))", "K-V"),
-            };
+            var goals = WakingGoals(clauses);
             foreach (var (goal, template) in goals) All(e, goal, template);
             Assert.True(e.IlPromotion.WaitForPendingPromotions(120_000), "promotion did not settle");
 
@@ -291,6 +279,173 @@ public sealed class BigIndexedPredicateTests
             Assert.True(IlPredicateCompiler.LastPartCount >= 2, "the predicate was not cut in parts");
             foreach (var (goal, template) in goals)
                 Assert.Equal(All(oracle, goal, template), All(e, goal, template));
+            return 0;
+        });
+    }
+
+    // The part a thread is emitting is that thread's own state. A bundle's
+    // parts are emitted on the thread that writes the bundle, while the
+    // workers compile other predicates: one of those, here, with this thread
+    // as if in the middle of a part.   small(X, Y) :- far(X, 1), far(X, 1), Y = ok.
+    [Fact]
+    public void ThePartBeingEmitted_IsItsThreadsOwn()
+    {
+        var emitting = typeof(IlPredicateCompiler).GetField("_emitPartCursorBase",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.True(emitting is not null, "the compiler no longer keeps the part it emits in _emitPartCursorBase");
+        bool regions = IlPredicateCompiler.RegionCompile;
+        IlPredicateCompiler.RegionCompile = false;   // small/2 in a method of its own, with resume points
+        emitting!.SetValue(null, 3 << 20);
+        try
+        {
+            var e = Promoting(@"
+:- public small/2.
+len([], 0).
+len([_|T], N) :- len(T, M), N is M + 1.
+small(L, N) :- len(L, A), len(L, B), N is A + B.
+");
+            Assert.True(e.Query("small([a, b, c], N), N == 6.").Success);
+            Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+            Assert.True(e.IlPromotion.IsPromoted(Fid("small", 2)));
+            Assert.True(e.Query("small([a, b, c], N), N == 6.").Success,
+                "compiled, small/2 lost its way back from a call");
+            Assert.False(e.Query("small([a], 3).").Success);
+        }
+        finally
+        {
+            emitting.SetValue(null, 0);
+            IlPredicateCompiler.RegionCompile = regions;
+        }
+    }
+
+    private static string Waking(int clauses)
+    {
+        var text = new StringBuilder(":- use_module(library(coroutining)).\n:- public woken/3.\n")
+            .Append("far(X, I) :- integer(X), ( X =:= I -> true ; X > 100000 -> fail ; X =:= I ).\n");
+        for (int i = 0; i < clauses; i++)
+            text.Append("woken(k").Append(i).Append(", V, Y) :- V = ").Append(i).Append(", far(")
+                .Append(i).Append(", ").Append(i).Append("), Y = r(").Append(i).Append(").\n");
+        return text.ToString();
+    }
+
+    private static (string Goal, string Template)[] WakingGoals(int clauses) => new[]
+    {
+        ($"(freeze(V, V > {clauses - 4}), woken(K, V, Y))", "K-Y"),
+        ($"(freeze(V, V =:= {clauses / 2}), woken(k{clauses / 2}, V, Y))", "Y"),
+        ("(freeze(V, V =:= 5), woken(k6, V, Y))", "Y"),
+        ("(freeze(V, V < 2), woken(K, V, Y), Y \\== r(0), !)", "K-Y"),
+        ($"(freeze(V, (V =:= 3 ; V =:= {clauses - 1})), woken(K, V, _))", "K-V"),
+    };
+
+    // ---- In a bundle: the parts are methods of the bundle's code ----
+
+    public enum Shape { Table, Rules, ChainCut, ChainAll, Calling, Waking }
+
+    /// <summary>How the bundle's code reaches the engine: bound when the
+    /// predicate is hot, bound when the bundle loads, or alone, the bundle
+    /// carrying no bytecode.</summary>
+    public enum Route { WhenHot, AtLoad, NoBytecode }
+
+    private static (string Name, int Arity, string Source, (string Goal, string Template)[] Goals) Case(Shape shape)
+    {
+        switch (shape)
+        {
+            case Shape.Table:
+                return ("wide", 2, Grouped("wide", 20, 60), new[]
+                {
+                    ("wide(G, M)", "G-M"), ("wide(g7, M)", "M"), ("wide(G, m59)", "G"), ("wide(g3, nomember)", "x"),
+                    ("wide(nogroup, M)", "M"), ("wide(f(x), M)", "M"),
+                    ("(wide(G, m60), wide(G, M), M \\== m1, M \\== m2, !)", "G-M"),
+                });
+            case Shape.Rules:
+                return ("walk", 3, Walk("walk", 900), new[]
+                {
+                    ("walk(k0, 0, R)", "R"), ("walk(k897, 10, R)", "R"), ("walk(nokey, 0, R)", "R"),
+                    ("walk(K, 0, _)", "K"), ("(member(K, [k0, k450, k899]), walk(K, 0, R))", "K-R"),
+                });
+            case Shape.ChainCut:
+            case Shape.ChainAll:
+            {
+                string name = shape == Shape.ChainCut ? "chaincut" : "chainall";
+                return (name, 2, Chain(name, 400, shape == Shape.ChainCut), new[]
+                {
+                    ($"{name}(0, Y)", "Y"), ($"{name}(200, Y)", "Y"), ($"{name}(399, Y)", "Y"), ($"{name}(-1, Y)", "Y"),
+                    ($"(member(X, [3, 398, 405]), {name}(X, Y))", "X-Y"), ($"({name}(399, Y), Y \\== none, !)", "Y"),
+                });
+            }
+            case Shape.Calling:
+                return ("calling", 3, Calling("calling", 900), new[]
+                {
+                    ("calling(k0, 0, Y)", "Y"), ("calling(k450, 450, Y)", "Y"), ("calling(k899, 899, Y)", "Y"),
+                    ("calling(k7, 8, Y)", "Y"), ("calling(K, 898, Y)", "K-Y"), ("calling(K, 3, Y)", "K-Y"),
+                    ("(member(X, [5, 895]), calling(K, X, Y))", "K-Y"),
+                });
+            default:
+                return ("woken", 3, Waking(900), WakingGoals(900));
+        }
+    }
+
+    [Theory]
+    [InlineData(Shape.Table, Route.WhenHot)]
+    [InlineData(Shape.Table, Route.AtLoad)]
+    [InlineData(Shape.Table, Route.NoBytecode)]
+    [InlineData(Shape.Rules, Route.AtLoad)]
+    [InlineData(Shape.ChainCut, Route.AtLoad)]
+    [InlineData(Shape.ChainAll, Route.AtLoad)]
+    [InlineData(Shape.Calling, Route.AtLoad)]
+    [InlineData(Shape.Calling, Route.NoBytecode)]
+    [InlineData(Shape.Waking, Route.AtLoad)]
+    public void InABundle_ThePartsAreItsCode_AndAnswerTheSame(Shape shape, Route route)
+    {
+        WithParts(true, () =>
+        {
+            var (name, arity, src, goals) = Case(shape);
+            byte[] bytes = BundleWriter.ToBytes(new Bundle(new[] { new BundleEntry("bigparts", src) }),
+                includeCompiledBytecode: route != Route.NoBytecode, includeCompiledIl: true,
+                stripWam: route == Route.NoBytecode);
+            var bundle = BundleReader.FromBytes(bytes);
+
+            IlPersistedParts? parts = null;
+            foreach (var entry in bundle.Entries)
+                foreach (var pe in IlPersistedEntryCodec.Decode(entry.CompiledIlEntries ?? Array.Empty<byte>()))
+                    if (pe.Name == name && pe.Arity == arity) parts = pe.Parts;
+            Assert.True(parts is { Methods.Length: >= 2 }, $"{name}/{arity} is not in parts in the bundle");
+            bool chain = shape is Shape.ChainCut or Shape.ChainAll;
+            Assert.Equal(chain, parts!.Graph is null);
+
+            var e = new PrologEngine();
+            // When hot: at its first call, whatever its code costs.
+            e.IlPromotion.PersistedThreshold = route == Route.WhenHot ? 1 : 0;
+            e.IlPromotion.PersistedCallsPerByte = 0;
+            e.LoadBundle(bundle);
+            if (shape == Shape.Waking) Assert.True(e.Query("use_module(library(coroutining)).").Success);
+            foreach (var (goal, template) in goals) All(e, goal, template);
+            Assert.True(e.IlPromotion.WaitForPendingPromotions(120_000), "promotion did not settle");
+            Assert.True(e.IlPromotion.IsPromoted(Fid(name, arity)), $"{name}/{arity} does not run its compiled code");
+
+            var oracle = Interpreting(src);
+            foreach (var (goal, template) in goals)
+                Assert.Equal(All(oracle, goal, template), All(e, goal, template));
+            return 0;
+        });
+    }
+
+    // Guards the test above: with the parts off the bundle holds the
+    // predicate in one method, or as bytecode.
+    [Fact]
+    public void InABundle_WithThePartsOff_ThereAreNone()
+    {
+        WithParts(false, () =>
+        {
+            foreach (var shape in new[] { Shape.Table, Shape.Rules })
+            {
+                var (name, arity, src, _) = Case(shape);
+                byte[] bytes = BundleWriter.ToBytes(new Bundle(new[] { new BundleEntry("bigparts", src) }),
+                    includeCompiledBytecode: true, includeCompiledIl: true);
+                foreach (var entry in BundleReader.FromBytes(bytes).Entries)
+                    foreach (var pe in IlPersistedEntryCodec.Decode(entry.CompiledIlEntries ?? Array.Empty<byte>()))
+                        Assert.False(pe.Name == name && pe.Arity == arity && pe.Parts is not null);
+            }
             return 0;
         });
     }

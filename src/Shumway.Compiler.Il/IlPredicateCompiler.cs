@@ -489,6 +489,12 @@ public sealed partial class IlPredicateCompiler
         typeof(Activation).GetMethod(nameof(Activation.Continuation))!;
     private static readonly MethodInfo ContinuationInvokeMethod =
         typeof(Func<Activation, int, bool>).GetMethod("Invoke")!;
+    private static readonly MethodInfo PredicateInvokeMethod =
+        typeof(PredicateDelegate).GetMethod("Invoke")!;
+
+    // The Invoke of the delegate type a method names its own delegates by.
+    private static MethodInfo InvokeOf(Type delegateType)
+        => delegateType == typeof(PredicateDelegate) ? PredicateInvokeMethod : ContinuationInvokeMethod;
 
     /// <summary>A region returning to another region's continuation runs it
     /// with a tail call instead of returning to the dispatch loop.</summary>
@@ -1106,7 +1112,7 @@ public sealed partial class IlPredicateCompiler
             record: IlDumpPath is not null);
         try
         {
-            return EmitPersistedBody(emit, predicate, delegatesField, slot, calleeMap);
+            return EmitPersistedBody(emit, typeBuilder, methodName, predicate, delegatesField, slot, calleeMap);
         }
         catch (Exception ex) when (ex is NotSupportedException or IlEmitException)
         {
@@ -1119,6 +1125,8 @@ public sealed partial class IlPredicateCompiler
 
     private System.Reflection.Emit.MethodBuilder EmitPersistedBody(
         IlEmit emit,
+        System.Reflection.Emit.TypeBuilder typeBuilder,
+        string methodName,
         CompiledPredicate predicate,
         System.Reflection.FieldInfo? delegatesField,
         int slot,
@@ -1134,6 +1142,7 @@ public sealed partial class IlPredicateCompiler
         // reset the per-method member-cursor output so a non-region method
         // doesn't inherit the previous region's table.
         LastRegionMemberCursors = null;
+        LastPersistedParts = null;
 
         // Prereq-i for the Stage-9 bundle prune: region compilation in the persisted-IL
         // path. A region method bakes its absorbed members' bodies in, so once it ships
@@ -1189,6 +1198,12 @@ public sealed partial class IlPredicateCompiler
                     regionTailDone: true);
             }
         }
+
+        // Past the limits of one method: in parts, the first of them here.
+        if (predicate.ClauseCount > 1 && delegatesField is not null
+            && FindPersistedCut(predicate, slot, calleeMap) is { } cut)
+            return EmitPersistedParts(emit, typeBuilder, methodName, predicate, cut,
+                delegatesField, slot, calleeMap);
 
         if (predicate.ClauseCount == 1)
         {

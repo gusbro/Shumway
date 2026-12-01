@@ -43,8 +43,9 @@ public sealed partial class IlPredicateCompiler
 
     private static int HeadCursor(int part, int cursor) => ((part + 1) << PartCursorShift) | cursor;
 
-    // While a part is emitted: its HeadCursor base. 0 otherwise.
-    private static int _emitPartCursorBase;
+    // While a part is emitted: its HeadCursor base. 0 otherwise. A thread's
+    // own, as the owner it is read with: compiles run on several threads.
+    [ThreadStatic] private static int _emitPartCursorBase;
 
     /// <summary>The cursor a resume marker of <paramref name="functorId"/>
     /// carries. In a part, a point of the predicate being emitted takes the
@@ -69,10 +70,8 @@ public sealed partial class IlPredicateCompiler
         public SelfDelegateEmitter? Next { get; init; }
     }
 
-    // Runtime methods only: a persisted method cannot name a holder slot.
     private static bool PartsApply
-        => CompileInParts && IlJitLimits.DeclineWhenExceeded
-           && _persistPatches is null && !CpsEmitting && !WamCps;
+        => CompileInParts && IlJitLimits.DeclineWhenExceeded && !CpsEmitting && !WamCps;
 
     /// <summary>The indexed model of a predicate past the cursor budget of one
     /// method, when it can be compiled in parts.</summary>
@@ -395,6 +394,202 @@ public sealed partial class IlPredicateCompiler
             return null;
         }
         finally { _nextHolderKey = nextKey; }
+    }
+
+    // ---- In a bundle: the parts are methods of the bundle's type ----
+
+    /// <summary>Set by <see cref="EmitPersistedMethod"/>: the parts it emitted
+    /// the predicate in, or null for one method.</summary>
+    public IlPersistedParts? LastPersistedParts { get; private set; }
+
+    // A predicate of less bytecode goes straight into its persisted method:
+    // the trial emission that finds a cut is for the large ones.
+    private const int PersistedPartsProbeBytes = 1024;
+
+    /// <summary>A cut of a predicate that leaves every part within the limits.</summary>
+    private sealed class PersistedCut
+    {
+        public IndexedPartPlan? Plan { get; init; }
+        public byte[]? Graph { get; init; }
+        public TryMeElseChainInfo? Chain { get; init; }
+        public int[]? PartOfClause { get; init; }
+        public required int Count { get; init; }
+    }
+
+    /// <summary>The cut a predicate past the limits of one method is persisted
+    /// in; null when it is one method. Found on trial methods of a scratch
+    /// type, whose patch sites are dropped: the bundle's type gets the parts
+    /// that fit and nothing else. A predicate past the cursor budget with no
+    /// cut that fits keeps its bytecode.</summary>
+    private PersistedCut? FindPersistedCut(CompiledPredicate predicate, int slot,
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap)
+    {
+        if (!PartsApply || _persistPatches is not { } patches) return null;
+        // The shapes in the order the one method tries them.
+        TryMeElseChainInfo? chain = null;
+        bool pastCursors = false;
+        if (TryDescribeIndexed(predicate, calleeMap, out var indexed)) { }
+        else if (TryDescribeIndexedForParts(predicate, calleeMap, out indexed)) pastCursors = true;
+        else if (TryDescribeIndexedAtomPredicate(predicate, calleeMap, out _)) return null;
+        else if (!TryDescribeTryMeElseChain(predicate, calleeMap, out chain)
+                 && !TryDescribeSwitchedChain(predicate, calleeMap, out chain)) return null;
+        if (!pastCursors && predicate.BytecodeUnfused.Length < PersistedPartsProbeBytes) return null;
+        byte[]? graph = null;
+        if (indexed is not null)
+        {
+            if (IlIndexGraph.Build(indexed) is not { } built)
+                return pastCursors ? throw new IlJitLimitsException("its index has no graph") : null;
+            graph = IndexGraphCodec.Encode(built);
+        }
+
+        int sites = patches.Count, sentinel = _persistNextSentinel;
+        try
+        {
+            var scratch = CpsTypeBuilder(predicate.FunctorId);
+            // A field of the scratch type's own: its module cannot name the
+            // bundle type's.
+            System.Reflection.FieldInfo trialField = scratch.DefineField("delegates", typeof(PredicateDelegate[]),
+                System.Reflection.FieldAttributes.Public | System.Reflection.FieldAttributes.Static);
+            int trials = 0;
+            IlEmit Trial()
+            {
+                var emit = IlEmit.BuildMethod(scratch, $"trial{trials++}",
+                    System.Reflection.MethodAttributes.Public | System.Reflection.MethodAttributes.Static,
+                    System.Reflection.CallingConventions.Standard, record: false);
+                AttachRegisterFile(emit);   // ADR-060
+                BeginMethodEmission();
+                return emit;
+            }
+
+            var whole = Trial();
+            var self = SelfFromArrayField(trialField, slot);
+            if (indexed is not null)
+                EmitIndexedDispatchBody(whole, predicate, indexed, calleeMap, self, typeof(PredicateDelegate));
+            else
+                EmitTryMeElseChainBody(whole, predicate, chain!, calleeMap, self, typeof(PredicateDelegate));
+            EmitRegionTail(whole);
+            if (!pastCursors && !IlJitLimits.Exceeded(whole, out _)) return null;
+
+            double load = indexed is not null ? MethodLoad(whole, indexed) : MethodLoad(whole);
+            int clauses = indexed?.Clauses.Count ?? chain!.Clauses.Count;
+            int parts = Math.Max(2, (int)Math.Ceiling(load / PartFill));
+            for (int attempt = 0; attempt < PartAttempts; attempt++)
+            {
+                parts = Math.Min(parts, clauses);
+                if (parts > MaxParts) break;
+                var plan = indexed is not null ? CutIndexedParts(indexed, parts) : null;
+                int[]? partOfClause = chain is not null ? CutClauses(chain.Clauses, parts) : null;
+                var cut = new PersistedCut
+                {
+                    Plan = plan, Graph = graph, Chain = chain, PartOfClause = partOfClause,
+                    Count = plan?.Parts.Length ?? partOfClause![clauses - 1] + 1,
+                };
+                bool fits = true;
+                for (int j = 0; j < cut.Count && fits; j++)
+                {
+                    var emit = Trial();
+                    EmitPersistedPartBody(emit, predicate, cut, j, calleeMap, trialField, slot);
+                    EmitRegionTail(emit);
+                    fits = !IlJitLimits.Exceeded(emit, out _);
+                }
+                if (fits) return cut;
+                if (parts == clauses) break;   // a clause alone is past a limit
+                parts = parts * 3 / 2 + 1;
+            }
+            return pastCursors ? throw new IlJitLimitsException("no cut of its clauses fits a method") : null;
+        }
+        finally
+        {
+            patches.RemoveRange(sites, patches.Count - sites);
+            _persistNextSentinel = sentinel;
+            // The predicate's own method is emitted next, from a clean state.
+            BeginMethodEmission();
+        }
+    }
+
+    /// <summary>The body of part <paramref name="j"/> of a cut. The head's
+    /// delegate is in the predicate's slot and the parts' in the slots after
+    /// it.</summary>
+    private void EmitPersistedPartBody(IlEmit emit, CompiledPredicate predicate, PersistedCut cut, int j,
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap,
+        System.Reflection.FieldInfo delegatesField, int slot)
+    {
+        var self = SelfFromArrayField(delegatesField, slot + 1 + j);
+        _emitPartCursorBase = HeadCursor(j, 0);
+        try
+        {
+            if (cut.Plan is { } plan)
+            {
+                EmitIndexedDispatchBody(emit, predicate, plan.Parts[j], calleeMap, self, typeof(PredicateDelegate),
+                    new IndexedPart { Head = SelfFromArrayField(delegatesField, slot) });
+                return;
+            }
+            var run = new List<(int Start, int End)>();
+            int[] partOfClause = cut.PartOfClause!;
+            for (int i = 0; i < partOfClause.Length; i++)
+                if (partOfClause[i] == j) run.Add(cut.Chain!.Clauses[i]);
+            EmitTryMeElseChainBody(emit, predicate, new TryMeElseChainInfo { Clauses = run }, calleeMap, self,
+                typeof(PredicateDelegate),
+                new ChainPart
+                {
+                    Next = j + 1 < cut.Count ? SelfFromArrayField(delegatesField, slot + 2 + j) : null,
+                });
+        }
+        finally { _emitPartCursorBase = 0; }
+    }
+
+    /// <summary>Emits the parts of a cut into the bundle's type: the first in
+    /// the predicate's own method, the others in methods after it.</summary>
+    private System.Reflection.Emit.MethodBuilder EmitPersistedParts(
+        IlEmit first, System.Reflection.Emit.TypeBuilder type, string methodName,
+        CompiledPredicate predicate, PersistedCut cut,
+        System.Reflection.FieldInfo delegatesField, int slot,
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap)
+    {
+        var names = new string[cut.Count];
+        System.Reflection.Emit.MethodBuilder? own = null;
+        for (int j = 0; j < cut.Count; j++)
+        {
+            names[j] = j == 0 ? methodName : $"Part{j}_{methodName}";
+            IlEmit emit = first;
+            if (j > 0)
+            {
+                emit = IlEmit.BuildMethod(type, names[j],
+                    System.Reflection.MethodAttributes.Public | System.Reflection.MethodAttributes.Static,
+                    System.Reflection.CallingConventions.Standard, record: IlDumpPath is not null);
+                AttachRegisterFile(emit);   // ADR-060
+                BeginMethodEmission();
+            }
+            try
+            {
+                EmitPersistedPartBody(emit, predicate, cut, j, calleeMap, delegatesField, slot);
+                var method = FinishPersistedEmit(emit,
+                    $"persist fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity}"
+                    + $" part {j + 1}/{cut.Count}");
+                own ??= method;
+            }
+            catch (Exception ex) when (j > 0 && (ex is NotSupportedException or IlEmitException))
+            {
+                emit.Abandon();   // the first is the caller's to abandon
+                throw;
+            }
+        }
+        LastPersistedParts = new IlPersistedParts
+        {
+            Methods = names, Graph = cut.Graph,
+            PartOfNode = cut.Plan?.PartOfNode, CursorOfNode = cut.Plan?.CursorOfNode,
+        };
+        return own!;
+    }
+
+    /// <summary>The head of a predicate a bundle holds in parts, over the
+    /// delegates the loader bound to its parts' methods.</summary>
+    public static PredicateDelegate PersistedPartsHead(PredicateDelegate[] parts, IlPersistedParts layout)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+        ArgumentNullException.ThrowIfNull(layout);
+        IndexGraph? graph = layout.Graph is null ? null : IndexGraphCodec.Decode(layout.Graph);
+        return new PartsHead(parts, graph, layout.PartOfNode, layout.CursorOfNode).Run;
     }
 
     /// <summary>The delegate callers run. Cursor 0 is a call: the index picks

@@ -434,8 +434,8 @@ inside the limits, it runs in 2.1 s against the interpreter's 3.0 s.
 
 A predicate of several clauses past the limits is compiled in several
 methods, each inside them (next section). What cannot be compiled that way
-is a clause that is past the limits alone, and any predicate in a bundle's
-IL. Its one method is declined: emitted, measured against the limits and dropped
+is a clause that is past the limits alone. Its one method is declined:
+emitted, measured against the limits and dropped
 (`IlJitLimitsException`), and the predicate stays on the interpreter. The
 promotion diagnostics give the reason as
 `compile-failed:past the JIT's limits` and the limit crossed. A bundle with
@@ -508,9 +508,60 @@ it. `SHUMWAY_IL_PARTS=0` turns the parts off: a predicate past the cursor
 budget stays on the interpreter, and one past the JIT's limits is handled
 as in the section above.
 
-A bundle's IL has no parts yet: a persisted method cannot name the slots
-the parts find each other through. Such a predicate keeps its bytecode in
-the bundle and is compiled in parts at run time, when it gets hot.
+A bundle linked with compiled IL holds such a predicate in parts too
+(`IlPredicateCompiler.FindPersistedCut` and `EmitPersistedParts`):
+
+- The parts are methods of the bundle's type. The first is the predicate's
+  own method and the others follow it. Their delegates take the slots after
+  the predicate's in the array a persisted method names delegates through:
+  a part names the head by the predicate's slot, and the next part of a
+  chain by its own slot plus one.
+- The head is not in the bundle. The loader binds the parts' methods and
+  builds the head a run-time compile builds (`PersistedPartsHead`), from
+  what the bundle's table of entries keeps for the predicate
+  (`IlPersistedParts`): the methods of its parts, the index graph and, by
+  node, its part and its cursor there. A chain with no index keeps the
+  methods alone.
+- The cut is found before the bundle's type gets a method. The whole
+  predicate, and then each part of a cut, is emitted into a scratch type and
+  measured, and the patch sites of those trials are dropped. A method
+  cannot be taken back out of a type, and one past the limits left in it
+  would be dead code of the size of the predicate. Only a predicate of
+  1,024 bytes of bytecode or more is tried that way. A smaller one goes
+  straight into its method, as before.
+- A resume marker of a part is a patch the loader resolves, with the
+  cursor in the head's form.
+- When the predicate takes its code (ADR-061) the compile worker compiles
+  every part. The head is plain code, and compiling it compiles none of
+  them.
+
+A predicate past the cursor budget with no cut that fits keeps its bytecode
+in the bundle. The bundle format stamp changes: an entry of the table says
+whether its predicate is in parts.
+
+The same loops from a bundle linked with compiled IL, measured the same
+way, each build linking and running its own bundle and every predicate
+taking its code after 32 calls (`SHUMWAY_IL_BUNDLE_PROMOTE=32,0,0`). Before,
+the bundle held `s/2` and `sm/2` as one method past the JIT's limits and
+`sg/2` as the chain that tried every clause, and left the rules as bytecode.
+
+| Loop | Before | After |
+|---|---|---|
+| `s(k1000, _)` | 2,492 | 278 |
+| `s(k2000, _)`, the last key | 2,912 | 242 |
+| `sg(g10, m50)` | 176,666 | 276 |
+| `sm(g5, m25)` | 651 | 277 |
+| `sg(g10, _)`, each of 100 solutions | 5,622 | 267 |
+| `sg(_, m50)`, each of 20 solutions | 26,850 | 299 |
+| `s(_, _)`, each of 2,000 solutions | 2,061 | 383 |
+| `s(nokey, _)` | 457,500 | 169 |
+| `sg(g10, nomember)` | 379,500 | 190 |
+| `c(k150, _)` | 39,923 | 18,071 |
+| `c(zz, _)`, the last clause | 77,285 | 73,571 |
+| `ch(150, _)` | 36,714 | 10,040 |
+
+The bundle of that program is 417,402 bytes before and 239,033 after: it
+no longer carries a method past the limits.
 
 Measured against the build before this section, back to back in the order
 A B B A, twice, processor capped at 99%, each loop warm: nanoseconds a

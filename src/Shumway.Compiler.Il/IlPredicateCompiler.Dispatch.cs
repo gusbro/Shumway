@@ -244,7 +244,7 @@ public sealed partial class IlPredicateCompiler
             emit.LoadArgument(0);
             emit.LoadConstant(0);
             // IlEmit gives a call before a ret the tail. prefix.
-            emit.CallVirtual(ContinuationInvokeMethod);
+            emit.CallVirtual(InvokeOf(selfDelType));
             EmitReturn(emit);
         }
 
