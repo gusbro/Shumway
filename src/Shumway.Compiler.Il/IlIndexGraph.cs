@@ -124,7 +124,7 @@ internal static class IlIndexGraph
     private const int SwitchOnTermSize = 17;
     private const int SwitchOnArgSize = 21;
 
-    private static bool IsSwitch(Opcode op) => op is
+    internal static bool IsSwitch(Opcode op) => op is
         Opcode.SwitchOnTerm or Opcode.SwitchOnArg or
         Opcode.SwitchOnAtom or Opcode.SwitchOnInteger or Opcode.SwitchOnStructure or
         Opcode.SwitchOnAtomArg or Opcode.SwitchOnIntegerArg or Opcode.SwitchOnStructureArg or
@@ -176,7 +176,7 @@ internal static class IlIndexGraph
 
     /// <summary>The bytecode addresses a switch at <paramref name="pc"/> can
     /// branch to.</summary>
-    private static IEnumerable<int> SwitchTargets(
+    internal static IEnumerable<int> SwitchTargets(
         byte[] code, IReadOnlyList<SwitchTable> tables, int pc)
     {
         switch ((Opcode)code[pc])

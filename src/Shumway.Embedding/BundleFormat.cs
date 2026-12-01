@@ -143,7 +143,7 @@ public static class BundleFormat
         // what they hold (CompiledModuleCodec, TermCodec). By hand: a change
         // to any of them raises this, which BundleStampTests asks for when
         // the image of a fixed bundle changes.
-        Mix("wire form", 6);
+        Mix("wire form", 7);
         return h;
     }
 

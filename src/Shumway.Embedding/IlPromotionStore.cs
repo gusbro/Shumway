@@ -114,6 +114,8 @@ public sealed partial class IlPromotionStore
         // What compiling the code costs: the IL bytes of its methods; zero
         // when the bundle does not say.
         public int Cost;
+        // The clauses a call tries in the bytecode it runs meanwhile.
+        public int Tries = 1;
         public long Count;
         public bool Requested;
         // Installed or withdrawn: the functor no longer waits for this code.
@@ -136,8 +138,8 @@ public sealed partial class IlPromotionStore
     /// considered at all. It needs no <see cref="Threshold"/>: nothing is
     /// emitted. Zero, read when the bundle loads, binds the code at load
     /// instead: each method compiles at its first call, on the thread that
-    /// calls it. <c>SHUMWAY_IL_BUNDLE_PROMOTE=threshold[,freeBytes[,callsPerByte]]</c>
-    /// sets the three defaults.</summary>
+    /// calls it. <c>SHUMWAY_IL_BUNDLE_PROMOTE=threshold[,freeBytes[,callsPerByte[,clausesPerCall]]]</c>
+    /// sets the four defaults.</summary>
     public int PersistedThreshold { get; set; } = DefaultPersistedThreshold;
 
     /// <summary>What <see cref="PersistedThreshold"/> starts at in a new engine.</summary>
@@ -163,24 +165,37 @@ public sealed partial class IlPromotionStore
     /// at the threshold.</summary>
     public int PersistedCallsPerByte { get; set; } = PersistedDefaults.CallsPerByte;
 
-    private static readonly (int Threshold, int FreeBytes, int CallsPerByte) PersistedDefaults =
+    /// <summary>ADR-061: the clauses a call is taken to try. A call of a
+    /// predicate whose bytecode tries more, having no index, counts as that
+    /// many times more calls: interpreting it costs in proportion. Zero
+    /// counts every call as one.</summary>
+    public int PersistedClausesPerCall { get; set; } = PersistedDefaults.ClausesPerCall;
+
+    private static readonly (int Threshold, int FreeBytes, int CallsPerByte, int ClausesPerCall) PersistedDefaults =
         ReadPersistedDefaults(Environment.GetEnvironmentVariable("SHUMWAY_IL_BUNDLE_PROMOTE"));
 
-    internal static (int Threshold, int FreeBytes, int CallsPerByte) ReadPersistedDefaults(string? spec)
+    internal static (int Threshold, int FreeBytes, int CallsPerByte, int ClausesPerCall) ReadPersistedDefaults(
+        string? spec)
     {
-        int threshold = 32, freeBytes = 64_000, callsPerByte = 4;
+        int threshold = 32, freeBytes = 64_000, callsPerByte = 4, clausesPerCall = 4;
         string[] parts = (spec ?? "").Split(',');
         if (parts.Length > 0 && int.TryParse(parts[0], out int t) && t >= 0) threshold = t;
         if (parts.Length > 1 && int.TryParse(parts[1], out int f) && f >= 0) freeBytes = f;
         if (parts.Length > 2 && int.TryParse(parts[2], out int c) && c >= 0) callsPerByte = c;
-        return (threshold, freeBytes, callsPerByte);
+        if (parts.Length > 3 && int.TryParse(parts[3], out int k) && k >= 0) clausesPerCall = k;
+        return (threshold, freeBytes, callsPerByte, clausesPerCall);
     }
 
     // IL bytes of the code taken so far, against PersistedFreeBytes.
     private long _persistedTaken;
 
-    private bool Earned(int cost, long count)
-        => _persistedTaken + cost <= PersistedFreeBytes || count >= (long)cost * PersistedCallsPerByte;
+    private bool Earned(int cost, long count, int tries)
+    {
+        if (_persistedTaken + cost <= PersistedFreeBytes) return true;
+        long owed = (long)cost * PersistedCallsPerByte;
+        int perCall = PersistedClausesPerCall;
+        return perCall > 0 && tries > perCall ? count * tries >= owed * perCall : count >= owed;
+    }
 
     /// <summary>Whether a bundle offers compiled code for the functor, not yet bound.</summary>
     public bool HasOffer(int functorId) => _offers.ContainsKey(functorId);
@@ -199,17 +214,17 @@ public sealed partial class IlPromotionStore
     /// Tier-0, and the code waits for the tier.</summary>
     public void OfferPersisted(int functorId, bool wakes, bool isDynamic,
         Func<(PredicateDelegate Delegate, IlPredicateCompiler.CpsCode? Cps)> bind,
-        Action<string>? failed = null, int cost = 0, bool followsTier = false)
+        Action<string>? failed = null, int cost = 0, bool followsTier = false, int tries = 1)
     {
         if (!DynamicCodeSupported || _delegates.ContainsKey(functorId) || _offers.ContainsKey(functorId)
             || _pendingCompiles.Contains(functorId))
             return;
         if (followsTier)
         {
-            _heldForTier[functorId] = new HeldOffer(wakes, isDynamic, bind, failed, cost);
+            _heldForTier[functorId] = new HeldOffer(wakes, isDynamic, bind, failed, cost, tries);
             if (!IlTierOn) return;
         }
-        Stand(functorId, wakes, isDynamic, bind, failed, cost);
+        Stand(functorId, wakes, isDynamic, bind, failed, cost, tries);
         // With no tier on, the linker made every site bytecode-only; these
         // have to count their dispatches.
         if (Threshold <= 0 && Wasm is not { Enabled: true })
@@ -218,13 +233,13 @@ public sealed partial class IlPromotionStore
 
     private void Stand(int functorId, bool wakes, bool isDynamic,
         Func<(PredicateDelegate Delegate, IlPredicateCompiler.CpsCode? Cps)> bind,
-        Action<string>? failed, int cost)
+        Action<string>? failed, int cost, int tries)
     {
         _mutationStamp.TryGetValue(functorId, out int stamp);
         _offers[functorId] = new Offer
         {
             FunctorId = functorId, Wakes = wakes, IsDynamic = isDynamic, Bind = bind, Stamp = stamp,
-            Failed = failed, Cost = cost,
+            Failed = failed, Cost = cost, Tries = tries,
         };
         _bundleCode.Add(functorId);
         _unpromotable.Remove(functorId);
@@ -232,7 +247,7 @@ public sealed partial class IlPromotionStore
 
     private sealed record HeldOffer(bool Wakes, bool IsDynamic,
         Func<(PredicateDelegate Delegate, IlPredicateCompiler.CpsCode? Cps)> Bind,
-        Action<string>? Failed, int Cost);
+        Action<string>? Failed, int Cost, int Tries);
 
     // Code offered only while the IL tier is on, by functor.
     private readonly Dictionary<int, HeldOffer> _heldForTier = new();
@@ -252,7 +267,7 @@ public sealed partial class IlPromotionStore
             if (on)
             {
                 if (!_delegates.ContainsKey(fid) && !_offers.ContainsKey(fid) && !_pendingCompiles.Contains(fid))
-                    Stand(fid, held.Wakes, held.IsDynamic, held.Bind, held.Failed, held.Cost);
+                    Stand(fid, held.Wakes, held.IsDynamic, held.Bind, held.Failed, held.Cost, held.Tries);
             }
             else if (_offers.TryGetValue(fid, out var standing) && !standing.Requested)
             {
@@ -283,7 +298,7 @@ public sealed partial class IlPromotionStore
         if (!_completedCompiles.IsEmpty) DrainCompletedCompiles();
         if (offer.Done) return true;
         if (offer.Requested || PromotionsSuspended || ++offer.Count < PersistedThreshold
-            || !Earned(offer.Cost, offer.Count))
+            || !Earned(offer.Cost, offer.Count, offer.Tries))
             return false;
         return Request(offer);
     }
@@ -333,7 +348,7 @@ public sealed partial class IlPromotionStore
         // Threshold zero: nothing waits for its calls.
         if (PromotionsSuspended
             || (PersistedThreshold > 0
-                && (++waiting.Count < PersistedThreshold || !Earned(waiting.Cost, waiting.Count))))
+                && (++waiting.Count < PersistedThreshold || !Earned(waiting.Cost, waiting.Count, 1))))
             return;
         RequestBound(functorId, waiting);
     }

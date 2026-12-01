@@ -79,6 +79,10 @@ public static class PersistedIlBuilder
         /// delegate's, and those of its continuation methods).</summary>
         public int Cost { get; init; }
 
+        /// <summary>ADR-061: the clauses a call tries in the predicate's
+        /// bytecode (<see cref="IlPredicateCompiler.ClausesACallTries"/>).</summary>
+        public int Tries { get; init; } = 1;
+
         /// <summary>ADR-023: for a dynamic predicate's snapshot, the clauses
         /// it was compiled from; zero for any other predicate.</summary>
         public int SnapshotClauses { get; init; }
@@ -315,6 +319,7 @@ public static class PersistedIlBuilder
                 Cps = cps,
                 Wakes = IlPredicateCompiler.WakePoints,
                 Cost = IlPredicateCompiler.TakePersistedIlBytes(),
+                Tries = IlPredicateCompiler.ClausesACallTries(pred),
                 SnapshotClauses = pred.IsDynamicSnapshot ? pred.ClauseCount : 0,
                 BytecodeEntered = IlPredicateCompiler.TakeBytecodeEntered(),
             });

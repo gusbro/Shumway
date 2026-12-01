@@ -958,7 +958,7 @@ internal sealed class BundleLoader
     /// table: the image is not touched. Functor ids are this process's.</summary>
     private sealed class PersistedIlIndex
     {
-        public required List<(int FunctorId, bool Wakes, bool HasCps, int Cost, int SnapshotClauses)> Predicates;
+        public required List<(int FunctorId, bool Wakes, bool HasCps, int Cost, int Tries, int SnapshotClauses)> Predicates;
         public Dictionary<int, byte[]>? IndexGraphs;   // runtime fid → dispatch graph
         public Dictionary<int, int>? RegionAliases;    // member fid → resume marker
     }
@@ -976,7 +976,7 @@ internal sealed class BundleLoader
             foreach (var pe in Shumway.Compiler.Il.IlPersistedEntryCodec.Decode(bytes))
             {
                 int fid = Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern(pe.Name, permanent: true).Id, pe.Arity);
-                index.Predicates.Add((fid, pe.Wakes, pe.Cps is not null, pe.Cost, pe.SnapshotClauses));
+                index.Predicates.Add((fid, pe.Wakes, pe.Cps is not null, pe.Cost, pe.Tries, pe.SnapshotClauses));
                 if (pe.IndexGraph is { Length: > 0 } graph)
                     (index.IndexGraphs ??= new())[fid] = graph;
                 if (pe.RegionMembers is { Count: > 0 } members)
@@ -1657,7 +1657,7 @@ internal sealed class BundleLoader
                     (aliasRoots ??= new()).Add(Activation.DecodeResumeMarker(marker).FunctorId);
         PersistedIlModule? module = null;
         bool unbindable = false, offered = false;
-        foreach (var (functorId, wakes, hasCps, cost, snapshotClauses) in index.Predicates)
+        foreach (var (functorId, wakes, hasCps, cost, tries, snapshotClauses) in index.Predicates)
         {
             int fid = functorId;
             // A dynamic predicate's snapshot holds the clauses the bundle had:
@@ -1673,7 +1673,7 @@ internal sealed class BundleLoader
             if (!atLoad && withBytecode?.Contains(fid) != false && aliasRoots?.Contains(fid) != true)
             {
                 E.IlPromotion.OfferPersisted(fid, wakes, E._dynStore.IsDynamic(fid),
-                    () => BindOffered(entry, fid), _ => WarnUnbindable(entry), cost, followsTier);
+                    () => BindOffered(entry, fid), _ => WarnUnbindable(entry), cost, followsTier, tries);
                 offered |= E.IlPromotion.HasOffer(fid);
                 continue;
             }

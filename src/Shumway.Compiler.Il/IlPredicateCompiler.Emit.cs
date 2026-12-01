@@ -2450,6 +2450,72 @@ public sealed partial class IlPredicateCompiler
     /// the [start, end) byte offsets of each clause's body
     /// in the predicate's bytecode. Cursor N during IL dispatch runs
     /// the body at <c>Clauses[N]</c>.</summary>
+    /// <summary>ADR-061: the fewest clauses the predicate's bytecode gives a
+    /// call to try, whatever its arguments: every way through its index that
+    /// reaches a clause counts, and the shortest chain is the answer. With no
+    /// index it is all of them; with one that tells every clause apart, one.</summary>
+    public static int ClausesACallTries(CompiledPredicate predicate)
+    {
+        byte[] code = predicate.BytecodeUnfused;
+        if (code.Length == 0) return 1;
+        int least = int.MaxValue;
+        var seen = new HashSet<int>();
+        var pending = new Stack<int>();
+        pending.Push(0);
+        while (pending.Count > 0)
+        {
+            int pc = pending.Pop();
+            if ((uint)pc >= (uint)code.Length || !seen.Add(pc)) continue;
+            var op = (Opcode)code[pc];
+            if (IlIndexGraph.IsSwitch(op))
+            {
+                foreach (int target in IlIndexGraph.SwitchTargets(code, predicate.SwitchTables, pc))
+                    pending.Push(target);
+                continue;
+            }
+            int tried = op switch
+            {
+                Opcode.Fail => 0,
+                Opcode.Try => ClausesOfTryBlock(code, pc),
+                Opcode.TryMeElse => ClausesOfMeElseChain(code, pc),
+                _ => 1,
+            };
+            if (tried > 0 && tried < least) least = tried;
+        }
+        return least == int.MaxValue ? 1 : least;
+    }
+
+    // try, retry ..., trust: one instruction a clause, one after the other.
+    private static int ClausesOfTryBlock(byte[] code, int pc)
+    {
+        int clauses = 1;
+        pc += OpcodeTable.Get(Opcode.Try).Size;
+        int retry = OpcodeTable.Get(Opcode.Retry).Size;
+        while (pc < code.Length && (Opcode)code[pc] == Opcode.Retry)
+        {
+            clauses++;
+            pc += retry;
+        }
+        return pc < code.Length && (Opcode)code[pc] == Opcode.Trust ? clauses + 1 : clauses;
+    }
+
+    // try_me_else and retry_me_else name the next clause's own instruction.
+    private static int ClausesOfMeElseChain(byte[] code, int pc)
+    {
+        int clauses = 0;
+        while (pc < code.Length)
+        {
+            var op = (Opcode)code[pc];
+            if (op == Opcode.TrustMe) return clauses + 1;
+            if (op is not (Opcode.TryMeElse or Opcode.RetryMeElse)) break;
+            clauses++;
+            int next = BytecodeIO.ReadInt32(code, pc + 1);
+            if (next <= pc) break;
+            pc = next;
+        }
+        return Math.Max(1, clauses);
+    }
+
     private sealed class TryMeElseChainInfo
     {
         public required IReadOnlyList<(int Start, int End)> Clauses { get; init; }
