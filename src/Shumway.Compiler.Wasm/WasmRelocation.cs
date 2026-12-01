@@ -28,7 +28,19 @@ public enum WasmRelocKind : byte
     Functor,
     /// <summary>The module's own id.</summary>
     ModuleId,
+    /// <summary>The cell of a key of an ordered table: (table, rank), in the
+    /// arity and the offset. Which key has the rank is decided at install.</summary>
+    OrderedKey,
+    /// <summary>The cursor of the key at that rank.</summary>
+    OrderedCursor,
 }
+
+/// <summary>The keys of an index a module searches by halving, when their
+/// cells are known only where it is installed: each key by name, with the
+/// cursor its clauses start at. The install resolves the cells, orders the
+/// keys by them, and writes each rank's cell and cursor at its sites.</summary>
+public sealed record WasmOrderedKeys(
+    bool Functors, IReadOnlyList<(string Name, int Arity)> Keys, IReadOnlyList<int> Cursors);
 
 /// <summary>One relocation: what to resolve, and where in the module its
 /// sentinel sits. A sentinel may be emitted at several sites; each site is
@@ -322,6 +334,25 @@ public sealed class RelocatingCompileEnv : IWasmCompileEnv
         => CellSentinel(WasmRelocKind.Atom, Carried(AtomTable.GetById(atomId)!.Name), 0);
 
     public bool CellsAreFinal => false;
+
+    private readonly List<WasmOrderedKeys> _orderedKeys = new();
+
+    public IReadOnlyList<WasmOrderedKeys> OrderedKeyTables => _orderedKeys;
+
+    public int OrderedKeys(bool functors, IReadOnlyList<int> keys, IReadOnlyList<int> cursors)
+    {
+        var names = new (string, int)[keys.Count];
+        for (int i = 0; i < names.Length; i++)
+            names[i] = functors ? Named(keys[i]) : (Carried(AtomTable.GetById(keys[i])!.Name), 0);
+        _orderedKeys.Add(new WasmOrderedKeys(functors, names, new List<int>(cursors)));
+        return _orderedKeys.Count - 1;
+    }
+
+    public long OrderedKeyCell(int table, int rank)
+        => CellSentinelBase | (uint)Slot(WasmRelocKind.OrderedKey, "", table, rank, wide: true);
+
+    public int OrderedKeyCursor(int table, int rank)
+        => IntSentinelBase + Slot(WasmRelocKind.OrderedCursor, "", table, rank, wide: false);
 
     public long FunctorCell(int functorId)
     {

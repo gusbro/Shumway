@@ -689,13 +689,21 @@ So:
 - `run` finds the partition of a cursor by halving the partitions, where it
   tested them one after the other: a large member is tens of partitions.
 - A switch of more than `KeyScanLimit` (8) keys is searched by halving
-  them, ordered by their cells, down to eight compared in turn. The order
-  is baked only where the cells are the ones the module runs with
-  (`IWasmCompileEnv.CellsAreFinal`): integer keys always, atoms and
-  functors in a module compiled for this process. A module baked for
-  another process carries sentinels for those cells, resolved when it is
-  installed, and keeps the comparisons in turn. Ordering them at install is
-  a relocation of its own, not done.
+  them, ordered by their cells, down to eight compared in turn. Integer
+  keys are the same in every process, and so are the cells of atoms and
+  functors in a module compiled for the process that runs it
+  (`IWasmCompileEnv.CellsAreFinal`): there the order is baked.
+- A module baked for another process carries sentinels for the cells of
+  atoms and functors, resolved when it is installed, and their order is
+  not known before. It carries each such table by name
+  (`WasmOrderedKeys`: every key with the cursor its clauses start at) and
+  names a key and its cursor by rank, two relocations of their own
+  (`OrderedKey`, `OrderedCursor`). The install resolves the cells of a
+  table, orders its keys by them, and writes each rank's cell and cursor at
+  its sites. The cursor has to be written too: which clause a rank leads to
+  follows from the order. With continuation functions a jump names the
+  function of its cursor as well, which a rank does not say, and such a
+  module keeps the comparisons in turn.
 
 Milliseconds for a million calls (or solutions), the best of two rounds,
 with the page on one processor through the timed passes:

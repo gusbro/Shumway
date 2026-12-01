@@ -71,6 +71,20 @@ public interface IWasmCompileEnv
     /// cannot be baked over them.</summary>
     bool CellsAreFinal => true;
 
+    /// <summary>Where the cells are not final: a table of keys, atoms or
+    /// functors, each with the cursor its clauses start at, whose order is
+    /// decided where the module is installed. The module names a key and its
+    /// cursor by rank in that order (<see cref="OrderedKeyCell"/>,
+    /// <see cref="OrderedKeyCursor"/>). -1 when the env keeps no such table.</summary>
+    int OrderedKeys(bool functors, IReadOnlyList<int> keys, IReadOnlyList<int> cursors) => -1;
+
+    /// <summary>The cell of the key at <paramref name="rank"/> of a table
+    /// <see cref="OrderedKeys"/> gave.</summary>
+    long OrderedKeyCell(int table, int rank) => throw new NotSupportedException();
+
+    /// <summary>The cursor of the key at <paramref name="rank"/>.</summary>
+    int OrderedKeyCursor(int table, int rank) => throw new NotSupportedException();
+
     /// <summary>The cell a functor immediate bakes as.</summary>
     long FunctorCell(int functorId) => Cell.Functor(functorId).Data;
 

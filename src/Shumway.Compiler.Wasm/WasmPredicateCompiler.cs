@@ -10874,7 +10874,7 @@ public static class WasmPredicateCompiler
             Op(new Int64Constant(4));
             Op(new Int64ShiftRightSigned());
             Op(new LocalSet(LC1));
-            EmitKeySearch(b, table, key => key, () => Op(new LocalGet(LC1)), ordered: true);
+            EmitKeySearch(b, table, key => key, () => Op(new LocalGet(LC1)), KeysAre.Literal);
             GoTo(b + table.MissAddress);
         }
 
@@ -10883,68 +10883,99 @@ public static class WasmPredicateCompiler
             int b = Bias(ins);
             var table = Sec(ins).Predicate.SwitchTables[tableId];
             RegLoad(reg); Op(new LocalSet(LC0)); Deref();
-            EmitKeySearch(b, table, key => _env.AtomCell(key), () => Op(new LocalGet(LC0)), _env.CellsAreFinal);
+            EmitKeySearch(b, table, key => _env.AtomCell(key), () => Op(new LocalGet(LC0)), KeysAre.Atoms);
             GoUnkeyed(b, table);
         }
+
+        // What the keys of a switch are: values that are the same in every
+        // process, or atoms or functors, whose cells a process gives.
+        private enum KeysAre { Literal, Atoms, Functors }
 
         /// <summary>The search of a switch's keys: jumps to the target of the
         /// key <paramref name="load"/> pushes, and falls through when the
         /// table has no entry for it. Past <see cref="KeyScanLimit"/> keys
-        /// the comparisons halve them, when the cells are the ones the module
-        /// runs with (<paramref name="ordered"/>): a comparison a key made
-        /// a call of the last of 2,000 pay for all of them.</summary>
-        private void EmitKeySearch(int b, SwitchTable table, Func<int, long> cellOf, Action load, bool ordered)
+        /// the comparisons halve them, ordered by their cells: compared in
+        /// turn, a call of the last of 2,000 keys paid for all of them. Where
+        /// the cells are not the ones the module runs with, the order is the
+        /// install's (<see cref="IWasmCompileEnv.OrderedKeys"/>), and the
+        /// module names each key and its cursor by rank.</summary>
+        private void EmitKeySearch(int b, SwitchTable table, Func<int, long> cellOf, Action load, KeysAre kind)
         {
-            int n = table.Count;
+            // The first entry of a key is the one a scan finds.
+            var seen = new HashSet<int>();
+            var keys = new List<int>(table.Count);
+            var targets = new List<int>(table.Count);
+            for (int k = 0; k < table.Count; k++)
+                if (seen.Add(table.Keys[k]))
+                {
+                    keys.Add(table.Keys[k]);
+                    targets.Add(b + table.Values[k]);
+                }
+            int n = keys.Count;
             var cells = new long[n];
             var order = new int[n];
             for (int k = 0; k < n; k++)
             {
-                cells[k] = cellOf(table.Keys[k]);
+                cells[k] = cellOf(keys[k]);
                 order[k] = k;
             }
-            if (!ordered || n <= KeyScanLimit)
+            Func<int, long> cellAt = rank => cells[order[rank]];
+            Action<int> goAt = rank => GoTo(targets[order[rank]]);
+            if (n > KeyScanLimit && (kind == KeysAre.Literal || _env.CellsAreFinal))
             {
-                EmitKeyScan(b, table, cells, order, 0, n, load);
+                Array.Sort(order, (x, y) => cells[x].CompareTo(cells[y]));
+                EmitKeyHalving(0, n, cellAt, goAt, load);
                 return;
             }
-            // By cell, and by position within a cell: a scan finds the first
-            // entry of a key.
-            Array.Sort(order, (x, y) => cells[x] != cells[y] ? cells[x].CompareTo(cells[y]) : x.CompareTo(y));
-            int distinct = 0;
-            for (int k = 0; k < n; k++)
-                if (k == 0 || cells[order[k]] != cells[order[k - 1]]) order[distinct++] = order[k];
-            EmitKeyHalving(b, table, cells, order, 0, distinct, load);
+            // CPS: a jump to a cursor names its function too, which a rank
+            // does not say.
+            if (n > KeyScanLimit && !_cps)
+            {
+                var cursors = new List<int>(n);
+                foreach (int target in targets) cursors.Add(CursorOf(target));
+                int ordered = _env.OrderedKeys(kind == KeysAre.Functors, keys, cursors);
+                if (ordered >= 0)
+                {
+                    EmitKeyHalving(0, n, rank => _env.OrderedKeyCell(ordered, rank), rank =>
+                    {
+                        Op(new Int32Constant(_env.OrderedKeyCursor(ordered, rank)));
+                        Op(new LocalSet(LCur));
+                        BrDispatch();
+                    }, load);
+                    return;
+                }
+            }
+            EmitKeyScan(0, n, cellAt, goAt, load);
         }
 
-        private void EmitKeyScan(int b, SwitchTable table, long[] cells, int[] order, int lo, int hi, Action load)
+        private void EmitKeyScan(int lo, int hi, Func<int, long> cellAt, Action<int> goAt, Action load)
         {
-            for (int k = lo; k < hi; k++)
+            for (int rank = lo; rank < hi; rank++)
             {
                 load();
-                Op(new Int64Constant(cells[order[k]]));
+                Op(new Int64Constant(cellAt(rank)));
                 Op(new Int64Equal());
                 OpenIf();
-                GoTo(b + table.Values[order[k]]);
+                goAt(rank);
                 CloseNested();
             }
         }
 
-        private void EmitKeyHalving(int b, SwitchTable table, long[] cells, int[] order, int lo, int hi, Action load)
+        private void EmitKeyHalving(int lo, int hi, Func<int, long> cellAt, Action<int> goAt, Action load)
         {
             if (hi - lo <= Math.Max(1, KeyScanLimit))
             {
-                EmitKeyScan(b, table, cells, order, lo, hi, load);
+                EmitKeyScan(lo, hi, cellAt, goAt, load);
                 return;
             }
             int mid = lo + (hi - lo) / 2;
             load();
-            Op(new Int64Constant(cells[order[mid]]));
+            Op(new Int64Constant(cellAt(mid)));
             Op(new Int64LessThanSigned());
             OpenIf();
-            EmitKeyHalving(b, table, cells, order, lo, mid, load);
+            EmitKeyHalving(lo, mid, cellAt, goAt, load);
             OpenElse();
-            EmitKeyHalving(b, table, cells, order, mid, hi, load);
+            EmitKeyHalving(mid, hi, cellAt, goAt, load);
             CloseNested();
         }
 
@@ -11012,7 +11043,7 @@ public static class WasmPredicateCompiler
             // The functor cell at the Str payload's heap index.
             Op(new LocalGet(LC0)); Op(new Int32WrapInt64()); Op(new LocalSet(LT1));
             EmitKeySearch(b, table, key => _env.FunctorCell(key), () => CellLoadDyn(LHeapB, LT1),
-                _env.CellsAreFinal);
+                KeysAre.Functors);
             GoTo(b + table.MissAddress);
         }
 
@@ -11116,7 +11147,7 @@ public static class WasmPredicateCompiler
             int miss = b + table.DefaultAddress;
             EmitSubWalk(ins.I0, ins.I1, ins.I2, miss, ins.Pc);
             EmitKeySearch(b, table, key => atoms ? _env.AtomCell(key) : Cell.Int(key).Data,
-                () => Op(new LocalGet(LC0)), ordered: !atoms || _env.CellsAreFinal);
+                () => Op(new LocalGet(LC0)), atoms ? KeysAre.Atoms : KeysAre.Literal);
             // The terminal was reached: one the table has not, or of another kind.
             GoUnkeyed(b, table);
         }
@@ -11158,7 +11189,7 @@ public static class WasmPredicateCompiler
 
             Op(new LocalGet(LC0)); Op(new Int32WrapInt64()); Op(new LocalSet(LT1));
             EmitKeySearch(b, table, key => _env.FunctorCell(key), () => CellLoadDyn(LHeapB, LT1),
-                _env.CellsAreFinal);
+                KeysAre.Functors);
             GoTo(b + table.MissAddress);
         }
 
