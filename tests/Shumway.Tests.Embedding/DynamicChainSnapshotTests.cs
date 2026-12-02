@@ -113,6 +113,38 @@ public sealed class DynamicChainSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void TheIndexReadsTheFactsImages_AndLeavesNoTermOnThem()
+    {
+        // ADR-063: Clause.Term would build the term and keep it on the clause.
+        bool saved = DynamicCodePatcher.SnapshotsOn;
+        int savedK = DynamicCodePatcher.SnapshotFactor;
+        DynamicCodePatcher.SnapshotsOn = true;
+        DynamicCodePatcher.SnapshotFactor = 1;
+        DynamicCodePatcher.ResetSelCounters(Fid("t", 3));
+        DynamicCodePatcher.DynSelDiag = true;
+        try
+        {
+            var e = Engine();
+            Assert.True(e.Query("fill, warm, findall(P, t(17, P, 2), _).").Success);
+            Assert.Equal(1L, DynamicCodePatcher.SnapBuilt);
+            int images = 0;
+            foreach (var entry in e.DynChains.Chains[Fid("t", 3)].Entries)
+                if (entry.Clause.HeadImage is not null)
+                {
+                    images++;
+                    Assert.False(entry.Clause.HasTerm);
+                }
+            Assert.True(images >= 1000, $"{images} facts kept as images");
+        }
+        finally
+        {
+            DynamicCodePatcher.DynSelDiag = false;
+            DynamicCodePatcher.SnapshotsOn = saved;
+            DynamicCodePatcher.SnapshotFactor = savedK;
+        }
+    }
+
+    [Fact]
     public void ACallThatTakesOneClauseNeverPaysForOne()
     {
         const string unique = @"

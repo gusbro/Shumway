@@ -66,7 +66,7 @@ internal sealed partial class DynamicCodePatcher
                 return null;
             }
             if (!DynChainState.VisibleAt(e, view, prog)) continue;
-            clauses.Add(WithHead(e.Clause));
+            clauses.Add(e.Clause);
             targets.Add(at);
         }
         if (clauses.Count < SnapshotMinClauses) return null;
@@ -108,14 +108,6 @@ internal sealed partial class DynamicCodePatcher
         if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapBuilt++;
         return snapshot;
     }
-
-    // A fact asserted at run time is kept as the image of its head (ADR-063):
-    // the index reads a term of it made for the build, so the clause stays an
-    // image.
-    private static Clause WithHead(Clause c)
-        => c.HasTerm || c.HeadImage is not { } image
-            ? c
-            : new Clause(ClauseKind.Fact, TermImageReader.ToTerm(image), c.Position);
 }
 
 /// <summary>ADR-041, amendment of 2026-12-02: the index a dynamic predicate's
