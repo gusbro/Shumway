@@ -3189,9 +3189,12 @@ public sealed partial class PrologEngine
             // Retired entries are not part of the view: they are the chain's
             // deferred bookkeeping, not clauses.
             bool diverged = store.Count != chain.LiveCount;
-            if (!diverged)
+            if (!diverged && !EachHasItsOwnLiveEntry(chain, store))
             {
-                var storeSet = new HashSet<Clause>(store, ReferenceEqualityComparer.Instance);
+                // Not ReferenceEqualityComparer: a Clause is equal only to
+                // itself, and its own hash is cheap where the runtime's
+                // identity hash is slow the first time an object is hashed.
+                var storeSet = new HashSet<Clause>(store);
                 foreach (var e in chain.Entries)
                     if (!e.Retired && !storeSet.Contains(e.Clause)) { diverged = true; break; }
             }
@@ -3204,6 +3207,16 @@ public sealed partial class PrologEngine
             // compares equal.
             RebuildEngineFidChainView(engine, fid);
         }
+    }
+
+    // As many stored clauses as live entries, each with a live entry of its
+    // own: the same clauses, with no set to build. False when a clause has no
+    // sole entry (none, or more than one), which the set compare settles.
+    private static bool EachHasItsOwnLiveEntry(DynChainState chain, IReadOnlyList<Clause> store)
+    {
+        for (int i = 0; i < store.Count; i++)
+            if (!chain.TryGetSoleEntry(store[i], out _)) return false;
+        return true;
     }
 
     /// <summary>rebuilds one functor's dynamic-dispatch view in
