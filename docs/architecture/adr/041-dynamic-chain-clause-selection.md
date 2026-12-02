@@ -262,23 +262,26 @@ calls go through it.
    (`Activation.AppendCode`), and its switch tables join the program's, as
    ADR-054 appends a shadow region. It is built in the middle of a query,
    at a call, from the chain as it is then, and needs no setup and no
-   source clauses.
+   source clauses. Its tables take slots past every table a query has set
+   up, and the queries after it keep them there, as they keep the tables
+   of adopted code. An activation that has other tables in those slots, one
+   set up before the snapshot was built and interrupted by a nested query,
+   keeps selecting on the chain.
 4. **Dispatch.** `enter_dynamic` reads the view generation as always, and
    the selection hook, which already finds the predicate's chain, sends the
    call to the snapshot when the predicate has one. A predicate with none
    is selected as before.
 5. **When it is built.** The selector counts, per predicate, the clauses it
-   offers calls since the chain last changed: the size of the call's key
-   group, or every live clause for a call whose first argument is not
-   bound. When that count reaches K times the predicate's clauses, the
-   snapshot is built. Building costs about as much per clause as the chain
-   spends on a few candidates, so a predicate whose calls the selector
-   already narrows to one or two clauses never reaches the count, and one
-   whose calls keep going through many pays for its snapshot with a
-   fraction of what it already spent. K is fixed by measuring the two costs
-   when this is implemented; from the profile above it is between 15 and
-   20. Only a chain of at least 8 clauses, all with a chain instruction and
-   a `check_visible`, gets one.
+   offers calls past each call's first since the chain last changed: the
+   size of the call's key group less one, or every live clause less one
+   for a call whose first argument is not bound. When that count reaches K
+   times the predicate's clauses, the snapshot is built at that call. A
+   predicate whose calls the selector narrows to one clause never reaches
+   the count, and one whose calls keep going through many pays for its
+   snapshot with a fraction of what it already spent. K is 16. Only a chain
+   of at least 8 clauses, all with a chain instruction and a
+   `check_visible`, gets one, and only the activation that owns the code
+   space's buffer builds it.
 6. **Retired by any change to the chain.** An `assertz` or `asserta` of the
    predicate, the sweep that unlinks its dead entries, the indexed
    recompile, and anything that builds the code space again retire its
@@ -293,22 +296,26 @@ calls go through it.
    runs retires the snapshot for new calls, and the call goes on through
    its choice points in the snapshot, seeing the clauses it began with: the
    logical update view.
-8. **Dead entries.** The sweep unlinks a dead entry only while no choice
-   point is inside the predicate's chain; now also while none is inside one
-   of its snapshots not yet released. A choice point a snapshot makes
-   resumes inside the snapshot, at a `retry` or a `trust`, which the
-   chain's address range does not cover. This amends the invariant of
-   ADR-015 on unlinking dead entries, and the line of the 2026-12-01
-   amendment that a choice point's alternative is an address of a chain
-   instruction of the predicate.
+8. **Dead entries.** The sweep's condition does not change: it unlinks
+   dead entries while no choice point is inside the predicate's chain, and
+   a choice point a snapshot makes is not, since it resumes at a `retry` or
+   a `trust` of the snapshot. So the sweep can run while a call is open in
+   the snapshot. It retires the snapshot before it drops the entries it
+   unlinks, and the release of point 6 follows the reached snapshot's
+   jumps, so the clause chunks the call can still resume into stay until
+   no activation reaches the snapshot. ADR-015's invariant on unlinking
+   dead entries holds as written.
 9. **Recursion.** A clause's code is the chain's, so a call it makes to its
    own predicate goes through `enter_dynamic`, and reaches the snapshot
    only if it is still live. ADR-054 linked its shadow under a functor of
    its own to get this; here it holds by construction.
-10. **The indexed recompile** is not applied to a predicate that has a live
-    snapshot. A snapshot is built only over the flat chain, where the
-    selector works.
-11. **Not in debug code**, as the indexed recompile is not.
+10. **The indexed recompile** does not change. A snapshot is built only
+    over the flat chain, where the selector works; a predicate the next
+    query's setup compiles indexed has its chain built again, which retires
+    its snapshot (point 6). Whether the recompile still earns its cost next
+    to the snapshot is measured after this one.
+11. **Not in debug code**, as the indexed recompile is not, nor while a
+    debugger is attached or evaluating.
 12. **When the interpreter sends a call into a snapshot built at that call,
     it reads the program again.** Building it appends to the code space,
     and the interpreter skips that check after an instruction that stays
@@ -353,11 +360,12 @@ Tests, every answer checked against the chain with no snapshot:
 - an `assertz` and an `asserta` during an enumeration: the enumeration does
   not see the clause, a call that begins after it does, from outside and
   from a clause of the predicate itself;
-- the sweep with a choice point inside a retired snapshot keeps the dead
-  clauses, and with none it reclaims them; fails when point 8 is undone;
+- the sweep under a call open in the snapshot: the call still returns the
+  clauses it began with while new clauses take the freed bytes; fails when
+  a retired snapshot is not kept as dropped code;
 - a query nested in another on the same code space;
-- a snapshot built at a call whose code was appended past the program the
-  interpreter had read; fails when point 12 is undone.
+- a selection hook that appends code past the program the interpreter had
+  read; fails when point 12 is undone.
 
 ## Conformance case
 

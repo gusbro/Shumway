@@ -114,6 +114,45 @@ public sealed class PredicateCompiler
         return result;
     }
 
+    /// <summary>ADR-041, amendment of 2026-12-02: the index a static predicate
+    /// with these clauses' heads gets, whose leaf for clause i is a <c>jump</c>
+    /// to <paramref name="targets"/>[i], an absolute address the link leaves as
+    /// it is (the jump is no dispatch site). Null when no argument has a key.</summary>
+    public static CompiledPredicate? CompileIndexOver(
+        IReadOnlyList<Clause> clauses, IReadOnlyList<int> targets, int functorId, int arity)
+    {
+        int n = clauses.Count;
+        if (n == 0 || targets.Count != n) return null;
+        var perArgInfo = new ArgInfo[arity][];
+        var indexableArgs = new List<int>();
+        for (int k = 0; k < arity; k++)
+        {
+            var infos = new ArgInfo[n];
+            bool keyed = false;
+            for (int i = 0; i < n; i++)
+            {
+                infos[i] = ClassifyArg(clauses[i], k);
+                keyed |= infos[i].Kind != ArgKind.Var && infos[i].Kind != ArgKind.Other;
+            }
+            perArgInfo[k] = infos;
+            if (keyed) indexableArgs.Add(k);
+        }
+        if (indexableArgs.Count == 0) return null;
+        var leaves = new CompiledClause[n];
+        var positions = new Shumway.Compiler.Lexer.SourcePosition[n];
+        for (int i = 0; i < n; i++)
+        {
+            var code = new byte[5];
+            code[0] = (byte)Opcode.Jump;
+            BytecodeIO.WriteInt32(code, 1, targets[i]);
+            leaves[i] = new CompiledClause(code, functorId, arity, registerCount: 0, permanentCount: 0,
+                System.Array.Empty<CallSite>());
+            positions[i] = clauses[i].Position;
+        }
+        return CompileIndexed(leaves, clauses, perArgInfo, indexableArgs, functorId, arity,
+            clauses[0].Position, positions, isDynamic: false, emitDebugInfo: false);
+    }
+
     /// <summary>Collapse each `cut; deallocate_proceed` and `cut; proceed`
     /// adjacency into its fused opcode, in place. Opcode-aligned walk (never
     /// mis-reads an operand byte as a cut); the fused opcode reuses the cut's

@@ -18,7 +18,7 @@ namespace Shumway.Embedding;
 /// buffers, generation clock, flags, clause store and the incremental-assert
 /// helpers — the seam narrows in a later pass.
 /// </summary>
-internal sealed class DynamicCodePatcher
+internal sealed partial class DynamicCodePatcher
 {
     private readonly PrologEngine E;
 
@@ -120,7 +120,7 @@ internal sealed class DynamicCodePatcher
 
     // The caller checks once after a batch: a pass walks every live
     // activation's stack.
-    private static void Drop(DynChainTable table, DroppedCode code)
+    internal static void Drop(DynChainTable table, DroppedCode code)
         => (table.Dropped ??= new()).Add(code);
 
     /// <summary>Releases the code dropped from <paramref name="table"/>'s buffer
@@ -2010,6 +2010,7 @@ internal sealed class DynamicCodePatcher
         SelSole = SelNone = SelDeclined = 0;
         SelMany = SelNext = SelLast = 0;
         SelLookups = 0;
+        SnapBuilt = SnapCalls = SnapRetired = 0;
         SelDiagFid = fid;
     }
 
@@ -2078,6 +2079,24 @@ internal sealed class DynamicCodePatcher
         var prog = engine.CurrentProgram;
         if (prog is null) return -2;
 
+        // Amendment of 2026-12-02: a quiet predicate's calls go through the
+        // index built over its chain.
+        if (state.Snapshot is { } snapshot)
+        {
+            if (snapshot.UsableBy(engine))
+            {
+                if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
+                return snapshot.Entry;
+            }
+        }
+        else if (state.Offered >= (long)SnapshotFactor * state.LiveCount && !state.SnapshotRefused
+                 && SnapshotsOn && TryBuildSnapshot(engine, table, state, fid, prog) is { } built
+                 && built.UsableBy(engine))
+        {
+            if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
+            return built.Entry;
+        }
+
         // Flat-chain layouts only. An indexed promotion's buckets also start
         // with try_me_else, so the per-entry check below cannot tell them
         // apart — discriminate at the trampoline's `execute` target instead:
@@ -2110,13 +2129,20 @@ internal sealed class DynamicCodePatcher
             if (a0.Tag == Tag.Ref)
             {
                 a0 = engine.GetHeap(engine.Deref(a0.AsHeapIndex));
-                if (a0.Tag == Tag.Ref) return SelDiag(fid, -2, "unbound-a0");
+                if (a0.Tag == Tag.Ref)
+                {
+                    state.Offered += state.LiveCount - 1;
+                    return SelDiag(fid, -2, "unbound-a0");
+                }
             }
             // A tag that keys nothing -- a float, a bigint -- cannot rule any
             // clause out, so every entry stays a candidate and there is more
             // than one of them (the sole-entry case returned above).
             if (DynFirstArgKey.OfCall(engine, a0) is not { } callKey)
+            {
+                state.Offered += state.LiveCount - 1;
                 return SelDiag(fid, -2, "unkeyed-a0");
+            }
             if (!state.SelectsByKey || !IterateCandidates)
             {
                 if (state.NoCandidate(callKey)) return SelDiag(fid, -1, "no-candidate");
@@ -2413,6 +2439,30 @@ internal sealed class DynChainState
     private readonly Dictionary<DynFirstArgKey, DynKeyGroup> _byKey = new();
     private readonly DynKeyGroup _matchAnything = new();
     private readonly List<DynChainEntry> _retiredInGroups = new();
+
+    /// <summary>Amendment of 2026-12-02: the index the predicate's calls go
+    /// through while the chain does not change, and the clauses the selector
+    /// has offered calls past each call's first since it last changed, which
+    /// decide when to build one. Refused: the chain's shape or its heads rule one out until it
+    /// changes.</summary>
+    public DynChainSnapshot? Snapshot;
+    public long Offered;
+    public bool SnapshotRefused;
+
+    // Any change to the chain but a retract: a retracted clause stays a leaf
+    // of the snapshot, and its check_visible turns away the calls that see
+    // the retract.
+    private void ChainChanged()
+    {
+        Offered = 0;
+        SnapshotRefused = false;
+        if (Snapshot is not { } snapshot) return;
+        Snapshot = null;
+        snapshot.Retire();
+        if (DynamicCodePatcher.DynSelDiag
+            && (DynamicCodePatcher.SelDiagFid == 0 || DiagFid == DynamicCodePatcher.SelDiagFid))
+            DynamicCodePatcher.SnapRetired++;
+    }
     // Clause order: an append counts up, a prepend down.
     private long _lastSeq, _firstSeq = 1;
     // Each entry of this chain by the address of its chain instruction: the
@@ -2448,6 +2498,7 @@ internal sealed class DynChainState
 
     public void Detach()
     {
+        ChainChanged();
         if (_entryAt is not { } map) return;
         foreach (var e in Entries) Forget(map, e);
         foreach (var e in _retiredInGroups) Forget(map, e);
@@ -2464,6 +2515,7 @@ internal sealed class DynChainState
     /// the groups: no choice point can be among them any more.</summary>
     public void DropSwept()
     {
+        ChainChanged();
         foreach (var e in _retiredInGroups)
         {
             if (e.Owner != this) continue;
@@ -2491,6 +2543,8 @@ internal sealed class DynChainState
         // entry's group is the call's, with no lookup.
         DynKeyGroup? keyed = after is not null && after.Key == callKey ? after.Group : null;
         if (keyed is null) _byKey.TryGetValue(callKey, out keyed);
+        if (after is null && (keyed?.Live ?? 0) + _matchAnything.Live is > 1 and var offered)
+            Offered += offered - 1;
         var a = keyed is null ? default
             : keyed.After(after, view, mine: after is not null && after.Key == callKey);
         var b = _matchAnything.Count == 0 ? default
@@ -2508,7 +2562,7 @@ internal sealed class DynChainState
 
     // What the entry's check_visible would decide. Where its stamps cannot
     // be read it counts as visible, and its own check has the last word.
-    private static bool VisibleAt(DynChainEntry e, long view, byte[] prog)
+    internal static bool VisibleAt(DynChainEntry e, long view, byte[] prog)
     {
         int died = e.DiedOperandAddr;
         if (died < sizeof(long) || died + sizeof(long) > prog.Length) return true;
@@ -2680,6 +2734,7 @@ internal sealed class DynChainState
     /// stale link behind it.</summary>
     public void AppendEntry(DynChainEntry e)
     {
+        ChainChanged();
         Entries.Add(e); Index(e, first: false); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries++;
         if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
@@ -2694,6 +2749,7 @@ internal sealed class DynChainState
     /// started at, which now follows this one; -1 for none.</summary>
     public void PrependEntry(DynChainEntry e, int oldHeadAddr)
     {
+        ChainChanged();
         // A head that holds no live clause (the empty stub, or a retired
         // entry: a head retires in place, its record bypasses nothing) is
         // now behind this entry, where every dispatch would walk it. The
@@ -2724,6 +2780,7 @@ internal sealed class DynChainState
 
     public void ClearEntries()
     {
+        ChainChanged();
         if (_entryAt is { } map)
         {
             foreach (var e in Entries) Forget(map, e);

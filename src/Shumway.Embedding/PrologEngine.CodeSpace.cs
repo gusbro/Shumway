@@ -387,6 +387,17 @@ public sealed partial class PrologEngine
         return at;
     }
 
+    /// <summary>ADR-041, amendment of 2026-12-02: the first slot a dynamic
+    /// predicate's snapshot index may put its tables in, for an activation
+    /// whose list holds <paramref name="listCount"/>: past them and past every
+    /// adopted one, so the slots are the same in every query after.</summary>
+    internal int SnapshotTableBase(int listCount) => QueryTableBase(listCount);
+
+    /// <summary>A debug session keeps a record per buffer of what is in it, and
+    /// debug code is stepped clause by clause: no snapshot index then.</summary>
+    internal bool DynamicSnapshotsBlocked
+        => _debugEvalDepth > 0 || DebugSession is not null || _flags.EmitDebugInfo || _flags.DebugCodegen;
+
     /// <summary>Makes what <paramref name="engine"/> just linked into the
     /// host's buffer part of the linked program. False, and nothing changed,
     /// when it cannot be: the caller lays the program out again.</summary>

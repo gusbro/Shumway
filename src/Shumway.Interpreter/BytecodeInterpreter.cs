@@ -1561,7 +1561,11 @@ public sealed partial class BytecodeInterpreter
                         int sel = select(_engine, pc);
                         if (sel >= 0)
                         {
-                            _engine.SetPc(sel); inClause = true;
+                            // ADR-041, amendment of 2026-12-02: building a
+                            // snapshot at this call appended to the program,
+                            // and the view must be read again before it runs.
+                            _engine.SetPc(sel);
+                            inClause = !engineDriven || _engine.ProgramGeneration == cachedGen;
                             break;
                         }
                         if (sel == -1)

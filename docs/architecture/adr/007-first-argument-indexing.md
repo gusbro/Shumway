@@ -250,6 +250,8 @@ Implementation strategy: when a predicate is declared `:- dynamic`, the compiler
 
 The bytecode encoding leaves room for this: the dynamic predicate.s Phase-1 bytecode is just `try_me_else` chains; in later work a separate code path or runtime decision can dispatch to an indexed version.
 
+ADR-041 (amendment of 2026-12-02) gives this intent its run-time form on Tier 0: once a predicate's calls have gone through many of its clauses since it last changed, an index over its chain is built at a call, and its calls go through it until an `assertz`, an `asserta` or the sweep changes the chain.
+
 ### Auto-declaration of dynamic predicates
 
 When the first operation on a previously unknown predicate is an `assertz`/`asserta` (no prior `consult` or declaration), the predicate is **auto-declared as dynamic** with a warning. This matches SWI-Prolog's default and is the principle of least surprise.

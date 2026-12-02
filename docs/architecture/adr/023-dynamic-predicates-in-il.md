@@ -137,6 +137,9 @@ only ever be correct-for-its-snapshot or absent.
   eviction counter + re-armable Tier-0 pin, and `EvictDelegate(fid)`.
 - The IL compiler is unchanged — it only ever sees the static-style snapshot
   `CompiledPredicate`, never the `enter_dynamic` layout.
+- On Tier 0, ADR-041 (amendment of 2026-12-02) indexes a quiet dynamic
+  predicate over the clauses its chain already holds, without compiling them
+  again. This snapshot is still the one Tier-1 runs.
 
 ## Alternatives considered
 
