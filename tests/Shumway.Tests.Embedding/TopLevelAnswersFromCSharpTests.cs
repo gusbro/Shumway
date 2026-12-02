@@ -44,4 +44,20 @@ public sealed class TopLevelAnswersFromCSharpTests
         Assert.Equal(x.ToString(), goal.Args[0].ToString());
         Assert.Equal("..(3, 5)", goal.Args[1].ToString());
     }
+
+    [Fact]
+    public void TheResiduesComeAsAListOfTermsToWorkWith()
+    {
+        var engine = new PrologEngine();
+        engine.UseClpfd();
+        Solution s = engine.Query("X #> 3, X #< 10, Y #= X + 1, copy_term([X, Y], [X, Y], Gs).");
+        List<Term> constraints = s.Get<List<Term>>("Gs");
+        foreach (Term c in constraints)
+            Assert.NotEmpty(AstTermRenderer.Render(c, 1200, engine.Operators));
+
+        // Among them, the domain of X, on the variable s["X"] names.
+        var x = Assert.IsType<VarTerm>(s["X"]);
+        Assert.Contains(constraints, c => c is CompoundTerm { Functor: "in", Args: [VarTerm v, var dom] }
+            && v.Name == x.Name && dom.ToString() == "..(4, 9)");
+    }
 }
