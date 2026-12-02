@@ -1455,11 +1455,10 @@ internal sealed class ConsultPipeline
         // takes effect for every clause that follows it in the same source: the
         // stream is consumed lazily (below) so a `:- use_module` /
         // `:- set_prolog_flag` executed in the loop registers its operators /
-        // flags into E._operators before the next clause is parsed. Two paths stay
-        // eager (materialised), neither of which needs mid-file operator ordering:
-        // the cached one-time prelude parse, and any source using `:- include`
-        // (whose textual splice, handled by IncludeExpander with its own op
-        // ordering, needs the whole list).
+        // flags into E._operators before the next clause is parsed. An included
+        // file is read by the same reader, from where the loop reaches its
+        // directive (ISO 7.4.2.7, SourceInclusion). Only the prelude is read
+        // eagerly: its parse is cached process-wide.
         //
         // ADR-035 — every position a consult produces knows which file it came
         // from; the FileId travels with the position because compilation happens
@@ -1469,11 +1468,7 @@ internal sealed class ConsultPipeline
         _pendingLibrarySource = false;
         ClauseReader? liveReader = null;
         IEnumerable<Clause> rawClauses;
-        if (preludeSource && s_preludeClauses is { } cached)
-        {
-            rawClauses = cached;
-        }
-        else if (preludeSource || librarySource || HasIncludeDirective(source))
+        if (preludeSource)
         {
             // The prelude AST is cached process-wide (s_preludeClauses), so its
             // parse must not depend on which engine constructs first: default
@@ -1481,61 +1476,36 @@ internal sealed class ConsultPipeline
             // lexer would read the prelude's `{G}` DCG clauses as ADR-022
             // native-goal blocks and every later engine would share the
             // poisoned AST (cross-process children then die in '$native_run').
-            var parseFlags = preludeSource
-                ? new Shumway.Compiler.Parsing.PrologFlags()
-                : E._flags;
-            var parseOps = preludeSource
-                ? Shumway.Compiler.Parsing.OperatorTable.Default()
-                : E._operators;
-            var reader = new ClauseReader(
-                new Lexer(source, !preludeSource && E._flags.CharConversionEnabled
-                        ? E._flags.CharConversion : null)
-                { FileId = E._debugFileId },
-                parseOps, parseFlags)
-            { ModuleLayerProvider = preludeSource ? null : E.ModuleOperatorLayer };
-            // A user file recovers per clause here too, so carrying an
-            // `:- include` does not change how its own bad clauses read. The
-            // prelude and the libraries do not: they are engine-internal
-            // sources, and one silently short of a clause is a broken engine.
-            // (Text pulled in by an include still aborts the load — the
-            // expander parses it in one go.)
-            var list = (preludeSource || librarySource
-                ? reader.ReadAll()
-                : ReadRecovering(reader, E)).ToList();
-            if (preludeSource)
+            if (s_preludeClauses is not { } list)
+            {
+                list = new ClauseReader(
+                    new Lexer(source) { FileId = E._debugFileId },
+                    Shumway.Compiler.Parsing.OperatorTable.Default(),
+                    new Shumway.Compiler.Parsing.PrologFlags()).ReadAll().ToList();
                 System.Threading.Volatile.Write(ref s_preludeClauses, list);
-            // ISO 7.4.2.7 `:- include(File)` — textual inclusion.
-            rawClauses = Shumway.Compiler.Parsing.IncludeExpander.Expand(
-                list,
-                // ADR-071: text with no file of its own includes relative to
-                // the engine's directory when it has one.
-                E._consultBaseDir ?? (E._directory.IsPerEngine ? E._directory.Current : null),
-                E._operators, E._flags);
+            }
+            rawClauses = list;
+            // Recorded so predicate_property/2 reports the prelude's predicates
+            // as built_in (they are library predicates in Prolog, not
+            // user-defined); a directive has no head.
+            foreach (var c in list)
+                if (c.Kind != ClauseKind.Directive)
+                    E._preludeFunctors.Add(HeadFunctorIdOf(c));
         }
         else
         {
             // Lazy: each clause is parsed on demand as the loop pulls it, so a
             // directive executed mid-loop affects the parse of the clauses after it.
-            var lazyReader = new ClauseReader(
+            liveReader = new ClauseReader(
                 new Lexer(source, E._flags.CharConversionEnabled ? E._flags.CharConversion : null)
                 { FileId = E._debugFileId },
                 E._operators, E._flags)
             { ModuleLayerProvider = E.ModuleOperatorLayer };
-            liveReader = lazyReader;
-            rawClauses = ReadRecovering(lazyReader, E);
+            // A user file recovers per clause, in the text an include brings in
+            // as in its own. A library source does not: it is engine-internal,
+            // and one silently short of a clause is a broken engine.
+            rawClauses = librarySource ? liveReader.ReadAll() : ReadRecovering(liveReader, E);
         }
-
-        // Record the prelude's predicates so predicate_property/2 reports them as
-        // built_in (they are library predicates in Prolog, not user-defined). Only
-        // the prelude reaches here as a materialised list; a directive has no head.
-        if (preludeSource || librarySource)
-            foreach (var c in (List<Clause>)rawClauses)
-                if (c.Kind != ClauseKind.Directive)
-                {
-                    int headFid = HeadFunctorIdOf(c);
-                    E._preludeFunctors.Add(headFid);
-                    if (librarySource) E._libraryFunctors.Add(headFid);
-                }
 
         // a source-carrying bundle entry consults under the
         // entry's module name (the per-file fallback ShmoCompiler resolved
@@ -1705,6 +1675,9 @@ internal sealed class ConsultPipeline
             FileExists: name => System.IO.File.Exists(E._directory.Resolve(name)),
             Unsupported: cond => E.Warn($"warning: unsupported :- if/elif condition ({cond}) — treated as false")));
 
+        // The reader applies some directives as it reads them: not one in a
+        // branch this loop skips.
+        if (liveReader is not null) liveReader.Including = () => conditional.Including;
         foreach (var rawClause0 in rawClauses)
         {
             // Conditional-compilation directives update the include state and are
@@ -1714,6 +1687,23 @@ internal sealed class ConsultPipeline
                 && conditional.TryConsume(condWrap.Args[0]))
                 continue;
             if (!conditional.Including) continue;
+            // ISO 7.4.2.7: the directive stands for the text of its file,
+            // read next by the same reader.
+            if (Shumway.Compiler.Parsing.SourceInclusion.IsIncludeDirective(rawClause0, out Term includeSpec))
+            {
+                Include(liveReader ?? throw new InvalidOperationException(
+                    "the prelude includes no file"), includeSpec);
+                continue;
+            }
+            // Recorded so predicate_property/2 reports a library's predicates as
+            // built_in (library surface, not the user's program); a directive
+            // has no head.
+            if (librarySource && rawClause0.Kind != ClauseKind.Directive)
+            {
+                int headFid = HeadFunctorIdOf(rawClause0);
+                E._preludeFunctors.Add(headFid);
+                E._libraryFunctors.Add(headFid);
+            }
             // In-file term_expansion hooks + a same-file directive that needs
             // them (lazy_lists' `:- lazy_list_iterator(...)` macro directives).
             // Hooks normally compile only when this consult commits, so
@@ -2760,12 +2750,6 @@ internal sealed class ConsultPipeline
     // module-local generated_clauses/1). call('$mqual'(Module, Goal)) threads the
     // module through the meta-dispatch — the same mechanism a clause body's calls
     // get. The default `user` module needs no qualification (everything is bare).
-    // Whether the source has a `:- include(...)` textual-inclusion directive
-    // (which forces the eager consult path — IncludeExpander needs the whole
-    // clause list). Matched precisely so the ordinary include/3 list predicate
-    // (clpz calls it 6×) does not force clpz off the incremental path, where its
-    // `:- use_module(library(atts))` must activate the `attribute` operator before
-    // its later `:- attribute` line parses.
     /// <summary>Records each template in a <c>:- meta_predicate</c> Spec — a
     /// single template, a <c>','</c>-conjunction of them, or a
     /// <c>Module:Template</c> (stored under the bare name: that is the form a
@@ -2798,10 +2782,6 @@ internal sealed class ConsultPipeline
         }
     }
 
-    private static bool HasIncludeDirective(string source) =>
-        System.Text.RegularExpressions.Regex.IsMatch(
-            source, @"(^|\n)\s*:-\s*include\s*\(");
-
     /// <summary>Consult with parse-error recovery (issue #109): a clause that
     /// does not parse is a per-clause diagnostic on the warning sink, not the
     /// end of the load — the reader resyncs to the next terminator dot and the
@@ -2816,11 +2796,13 @@ internal sealed class ConsultPipeline
     /// it.</para></summary>
     private static IEnumerable<Clause> ReadRecovering(ClauseReader reader, PrologEngine E)
     {
-        string where = E._currentLoadFile is { } f ? $"{f}:" : "";
+        string source = E._currentLoadFile is { } f ? $"{f}:" : "";
         foreach (var entry in reader.ReadAllCollectingErrors())
         {
             if (entry.IsError)
             {
+                // ISO 7.4.2.7: an included file's error names that file.
+                string where = entry.File is { } included ? $"{included}:" : source;
                 if (E.StrictConsultSyntax)
                     throw entry.ResourceDetail is { } culprit
                         ? new Shumway.Core.PrologRuntimeException("resource_error", culprit)
@@ -2885,6 +2867,50 @@ internal sealed class ConsultPipeline
             if (elided.Length <= DirectiveTextLimit) return prefix + elided;
         }
         return prefix + text[..DirectiveTextLimit] + "...";
+    }
+
+    /// <summary>ISO 7.4.2.7 <c>:- include(Spec)</c>: <paramref name="reader"/>
+    /// reads the text of the file next. A relative name resolves against the
+    /// directory of the text that names it. A file that cannot be included is
+    /// reported as a raising directive is, and the load goes on.</summary>
+    private void Include(ClauseReader reader, Term spec)
+    {
+        string? dir = reader.IncludedFile is { } including
+            ? Path.GetDirectoryName(including)
+            // ADR-071: text with no file of its own includes relative to the
+            // engine's directory when it has one.
+            : E._consultBaseDir ?? (E._directory.IsPerEngine ? E._directory.Current : null);
+        string? file = Shumway.Compiler.Parsing.SourceInclusion.Resolve(spec, dir, LibraryText, out Term? formal);
+        if (file is not null)
+        {
+            var open = new List<string?>(reader.IncludedFiles) { E._currentLoadFile };
+            formal = Shumway.Compiler.Parsing.SourceInclusion.Cycle(spec, file, open);
+        }
+        if (formal is null)
+        {
+            try
+            {
+                reader.Include(Shumway.Compiler.Parsing.SourceInclusion.LexerFor(file!, E._flags), file!);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                formal = new CompoundTerm("permission_error", new Term[]
+                    { new AtomTerm("open"), new AtomTerm("source_sink"), spec });
+            }
+        }
+        E.Warn($"Warning: directive raised: {DescribeDirective(new CompoundTerm("include", new[] { spec }))}: "
+            + AstTermRenderer.Render(Shumway.Compiler.Parsing.SourceInclusion.Ball(formal), 999,
+                E.Operators, quoted: true));
+
+        // library(Name): the library's source on the search path.
+        string? LibraryText(string name)
+        {
+            foreach (string libDir in E.EnumerateLibraryDirs())
+                if (Shumway.Compiler.Parsing.SourceInclusion.Existing(name, libDir) is { } found)
+                    return found;
+            return null;
+        }
     }
 
     /// <summary>A <c>:- set_prolog_flag(F, V)</c> directive, set as the runtime

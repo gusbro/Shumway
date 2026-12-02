@@ -26,21 +26,26 @@ public sealed class ClauseOrError
     /// a resource limit.</summary>
     public string? ResourceDetail { get; }
 
+    /// <summary>The included file the error is in; null when it is in the
+    /// source itself (ISO 7.4.2.7, <see cref="ClauseReader.Include"/>).</summary>
+    public string? File { get; }
+
     private ClauseOrError(Clause? clause, string? errorMessage, SourcePosition errorPosition,
-        string? resourceDetail = null)
+        string? resourceDetail = null, string? file = null)
     {
         Clause = clause;
         ErrorMessage = errorMessage;
         ErrorPosition = errorPosition;
         ResourceDetail = resourceDetail;
+        File = file;
     }
 
     public static ClauseOrError Ok(Clause clause)
         => new(clause, null, default);
 
-    public static ClauseOrError Error(string message, SourcePosition position)
-        => new(null, message, position);
+    public static ClauseOrError Error(string message, SourcePosition position, string? file = null)
+        => new(null, message, position, file: file);
 
-    public static ClauseOrError ResourceLimit(string detail, SourcePosition position)
-        => new(null, $"resource_error({detail})", position, detail);
+    public static ClauseOrError ResourceLimit(string detail, SourcePosition position, string? file = null)
+        => new(null, $"resource_error({detail})", position, detail, file);
 }

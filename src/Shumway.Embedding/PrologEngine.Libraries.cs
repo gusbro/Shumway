@@ -825,7 +825,7 @@ public sealed partial class PrologEngine
     // The library directories in resolution order: dynamic facts first (so a
     // program's own :- file_search_path / library_directory wins), then the
     // API/env/shipped dirs.
-    private IEnumerable<string> EnumerateLibraryDirs()
+    internal IEnumerable<string> EnumerateLibraryDirs()
     {
         int fsp = FunctorTable.Intern(AtomTable.Intern("file_search_path", permanent: true).Id, 2);
         if (_dynStore.TryGetClauses(fsp, out var fspClauses))

@@ -26,8 +26,49 @@ namespace Shumway.Compiler.Parsing;
 /// </summary>
 public sealed class Parser
 {
-    private readonly Lexer.Lexer _lexer;
+    private Lexer.Lexer _lexer;
     private OperatorTable _operators;
+
+    // ISO 7.4.2.7: the texts an include left to resume, innermost last, each
+    // with the tokens already read ahead of it.
+    private List<(Lexer.Lexer Lexer, Token[] Lookahead)>? _resume;
+
+    /// <summary>The lexer of the text being read now.</summary>
+    internal Lexer.Lexer CurrentLexer => _lexer;
+
+    /// <summary>Reads <paramref name="lexer"/> next, up to its end, and then
+    /// resumes the text being read now where it stopped. The included text
+    /// lexes as this text does at this point.</summary>
+    internal void EnterText(Lexer.Lexer lexer)
+    {
+        CopyLexingSettings(_lexer, lexer);
+        (_resume ??= new()).Add((_lexer, _lookahead.ToArray()));
+        _lookahead.Clear();
+        _lexer = lexer;
+    }
+
+    /// <summary>At the end of an included text: resumes the text that included
+    /// it, which goes on lexing as the included text ended. False when no text
+    /// is left to resume.</summary>
+    internal bool LeaveText()
+    {
+        if (_resume is not { Count: > 0 }) return false;
+        var (outer, lookahead) = _resume[^1];
+        _resume.RemoveAt(_resume.Count - 1);
+        CopyLexingSettings(_lexer, outer);
+        _lexer = outer;
+        _lookahead.Clear();
+        _lookahead.AddRange(lookahead);
+        return true;
+    }
+
+    private static void CopyLexingSettings(Lexer.Lexer from, Lexer.Lexer to)
+    {
+        to.ArityCompat = from.ArityCompat;
+        to.DigitSeparators = from.DigitSeparators;
+        to.LenientQuoteCharLiteral = from.LenientQuoteCharLiteral;
+        to.LenientEscapes = from.LenientEscapes;
+    }
 
     /// <summary>ADR-046 — retargets the parser at another operator layer
     /// mid-stream. Called by the ClauseReader when a <c>:- module/2</c>
@@ -36,6 +77,9 @@ public sealed class Parser
         => _operators = operators;
     private readonly PrologFlags _flags;
     private readonly List<Token> _lookahead = new();
+
+    // The last token this clause consumed was its end dot.
+    private bool _endConsumed;
 
     /// <summary>arity_compat — true once the
     /// current clause has consumed a <c>--&gt;</c> atom token. Embedded
@@ -109,6 +153,7 @@ public sealed class Parser
     public Term ReadClauseTerm()
     {
         _sawDcgArrow = false;   // new clause starts here
+        _endConsumed = false;
         Term t = ReadTermInternal(1200, out _);
         Token tok = NextToken();
         if (tok.Kind != TokenKind.Dot)
@@ -136,6 +181,13 @@ public sealed class Parser
     /// </summary>
     public void SkipToClauseTerminator()
     {
+        // The error was met on the clause's own end: the next clause starts
+        // here, and skipping to a dot would drop it.
+        if (_endConsumed)
+        {
+            _endConsumed = false;
+            return;
+        }
         while (true)
         {
             Token tok;
@@ -1127,6 +1179,7 @@ public sealed class Parser
         {
             t = _lexer.NextToken();
         }
+        _endConsumed = t.Kind == TokenKind.Dot;
         // DCG detection for Arity native goals: record that
         // the current clause consumed the --> arrow. (A quoted '-->'
         // atom is indistinguishable from the operator token here —

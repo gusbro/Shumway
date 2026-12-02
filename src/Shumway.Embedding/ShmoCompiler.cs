@@ -119,7 +119,8 @@ public static class ShmoCompiler
         string source = Shumway.Core.TextFile.ReadAllText(path);
         string fallback = Path.GetFileNameWithoutExtension(path);
         var result = TryCompileSource(source, fallback, buildMode,
-            includeBaseDir: Path.GetDirectoryName(Path.GetFullPath(path)), withSource: withSource);
+            includeBaseDir: Path.GetDirectoryName(Path.GetFullPath(path)), withSource: withSource,
+            sourceFile: Path.GetFullPath(path));
         if (result.Errors.Count > 0)
         {
             var first = result.Errors[0];
@@ -157,6 +158,42 @@ public static class ShmoCompiler
         return result.Object!;
     }
 
+    /// <summary>ISO 7.4.2.7 <c>:- include(Spec)</c>: <paramref name="reader"/>
+    /// reads the text of the file next, and the result is null; or why it
+    /// cannot. A relative name resolves against the directory of the text that
+    /// names it, <c>library(Name)</c> on the library search path.</summary>
+    private static string? IncludeFailure(ClauseReader reader, Term spec, string? baseDir,
+        IReadOnlyList<string>? libraryDirs, Shumway.Compiler.Parsing.PrologFlags flags, string? sourceFile)
+    {
+        string? dir = reader.IncludedFile is { } including ? Path.GetDirectoryName(including) : baseDir;
+        string? file = Shumway.Compiler.Parsing.SourceInclusion.Resolve(spec, dir, name =>
+        {
+            if (libraryDirs is not null)
+                foreach (string libDir in libraryDirs)
+                    if (Shumway.Compiler.Parsing.SourceInclusion.Existing(name, libDir) is { } found)
+                        return found;
+            return null;
+        }, out Term? formal);
+        if (file is not null)
+            formal = Shumway.Compiler.Parsing.SourceInclusion.Cycle(spec, file,
+                new List<string?>(reader.IncludedFiles) { sourceFile });
+        if (formal is null)
+        {
+            try
+            {
+                reader.Include(Shumway.Compiler.Parsing.SourceInclusion.LexerFor(file!, flags), file!);
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                formal = new CompoundTerm("permission_error", new Term[]
+                    { new AtomTerm("open"), new AtomTerm("source_sink"), spec });
+            }
+        }
+        return $":- include({AstTermRenderer.RenderQuoted(spec)}): "
+            + AstTermRenderer.RenderQuoted(Shumway.Compiler.Parsing.SourceInclusion.Ball(formal));
+    }
+
     /// <summary>Compiles <paramref name="source"/> with C-style error
     /// recovery: a <see cref="Shumway.Compiler.Parsing.ParseException"/>
     /// on one clause is captured as an error and the parser resyncs to
@@ -180,7 +217,8 @@ public static class ShmoCompiler
         Func<PredicateRef, bool>? clauseFilter = null,
         string? includeBaseDir = null,
         bool withSource = false,
-        IReadOnlyList<string>? libraryDirs = null)
+        IReadOnlyList<string>? libraryDirs = null,
+        string? sourceFile = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         Shumway.Builtins.StandardBuiltins.EnsureRegistered();
@@ -196,7 +234,6 @@ public static class ShmoCompiler
 
         var errors = new List<ShmoCompileError>();
         var warnings = new List<ShmoCompileError>();
-        var allClauses = new List<Clause>();
         // `shumway-compile --arity` pre-enables the Arity
         // compatibility mode for the whole file (the in-file
         // set_prolog_flag(arity_compat, _) directive can still flip it).
@@ -209,45 +246,35 @@ public static class ShmoCompiler
         // call semantics (undeclared predicate → implicit empty
         // dynamic) to this module's unresolved references.
         bool arityEverOn = arityCompat;
-        var operatorTable = OperatorTable.Default();
-        foreach (var entry in new ClauseReader(new Lexer(source),
-                     operatorTable, readerFlags)
-                 .ReadAllCollectingErrors(maxErrors))
+        // Read as the first pass below takes each clause, as the consult reads:
+        // an `:- include` that pass keeps has its file read next by this reader
+        // (ISO 7.4.2.7, SourceInclusion).
+        var reader = new ClauseReader(new Lexer(source), OperatorTable.Default(), readerFlags);
+        IEnumerable<Clause> ReadClauses()
         {
+            foreach (var entry in reader.ReadAllCollectingErrors(maxErrors))
+            {
+                arityEverOn |= readerFlags.ArityCompat;
+                if (entry.IsError)
+                    errors.Add(new ShmoCompileError(
+                        entry.File is null ? entry.ErrorMessage! : WithoutPosition(entry),
+                        entry.ErrorPosition.Line, entry.ErrorPosition.Column, entry.File));
+                else if (entry.Clause is not null)
+                    yield return entry.Clause;
+            }
             arityEverOn |= readerFlags.ArityCompat;
-            if (entry.IsError)
-                errors.Add(new ShmoCompileError(entry.ErrorMessage!,
-                    entry.ErrorPosition.Line, entry.ErrorPosition.Column));
-            else if (entry.Clause is not null)
-                allClauses.Add(entry.Clause);
         }
-        arityEverOn |= readerFlags.ArityCompat;
-        if (errors.Count >= maxErrors)
-            return new ShmoCompileResult(null, errors, warnings);
 
-        // ISO `:- include(File)` — textual inclusion (IncludeExpander), so
-        // `shumway-compile loader.pl` compiles the whole included tree into
-        // one object. Included files parse against the same operator table
-        // (an :- op/3 in an earlier include is live for later siblings).
-        // Errors inside an included file surface as a compile error naming
-        // that file (no per-included-file recovery in this first cut).
-        if (Shumway.Compiler.Parsing.IncludeExpander.HasInclude(allClauses))
+        // An included file's diagnostic names the file apart, so its text
+        // does not repeat the position.
+        static string WithoutPosition(ClauseOrError entry)
         {
-            try
-            {
-                allClauses = Shumway.Compiler.Parsing.IncludeExpander.Expand(
-                    allClauses, includeBaseDir, operatorTable, readerFlags);
-            }
-            catch (Exception ex) when (ex is Shumway.Compiler.Parsing.ParseException
-                                       or FileNotFoundException or InvalidOperationException)
-            {
-                errors.Add(ex is Shumway.Compiler.Parsing.ParseException
-                               { IncludedFile: { } included } pe
-                    ? new ShmoCompileError(pe.Detail, pe.Position.Line, pe.Position.Column, included)
-                    : new ShmoCompileError(ex.Message, 0, 0));
-                return new ShmoCompileResult(null, errors, warnings);
-            }
+            string prefix = $"{entry.ErrorPosition.Line}:{entry.ErrorPosition.Column}: ";
+            return entry.ErrorMessage!.StartsWith(prefix, StringComparison.Ordinal)
+                ? entry.ErrorMessage[prefix.Length..]
+                : entry.ErrorMessage;
         }
+
         // First pass: walk raw (untransformed) clauses to read
         // directives (so we know which predicates are dynamic) and
         // collect the raw bodies. We need the raw bodies for two
@@ -343,7 +370,10 @@ public static class ShmoCompiler
             Unsupported: cond => warnings.Add(ShmoCompileError.At(
                 $"unsupported :- if/elif condition ({cond}) treated as false", conditionAt))));
 
-        foreach (var clause in allClauses)
+        // The reader applies some directives as it reads them: not one in a
+        // branch this pass skips.
+        reader.Including = () => conditional.Including;
+        foreach (var clause in ReadClauses())
         {
             if (clause.Kind == ClauseKind.Directive
                 && clause.Term is CompoundTerm { Functor: ":-", Args: [var conditionBody] })
@@ -352,6 +382,14 @@ public static class ShmoCompiler
                 if (conditional.TryConsume(conditionBody)) continue;
             }
             if (!conditional.Including) continue;
+            // ISO 7.4.2.7: the directive stands for the text of its file.
+            if (Shumway.Compiler.Parsing.SourceInclusion.IsIncludeDirective(clause, out Term includeSpec))
+            {
+                string? including = reader.IncludedFile;
+                if (IncludeFailure(reader, includeSpec, includeBaseDir, libraryDirs, readerFlags, sourceFile) is { } why)
+                    errors.Add(new ShmoCompileError(why, clause.Position.Line, clause.Position.Column, including));
+                continue;
+            }
             if (clause.Kind == ClauseKind.Directive
                 && clause.Term is CompoundTerm d
                 && d.Functor == ":-" && d.Args.Length == 1)
@@ -532,6 +570,8 @@ public static class ShmoCompiler
                 continue;
             rawClauses.Add(clause);
         }
+        if (errors.Count >= maxErrors)
+            return new ShmoCompileResult(null, errors, warnings);
         if (errors.Count > 0)
             return new ShmoCompileResult(null, errors, warnings) { GoalsLeftOut = goalsLeftOut };
 
@@ -1146,7 +1186,7 @@ public static class ShmoCompiler
         string fallback = Path.GetFileNameWithoutExtension(path);
         return TryCompileSource(source, fallback, buildMode, maxErrors, arityCompat,
             includeBaseDir: Path.GetDirectoryName(Path.GetFullPath(path)), withSource: withSource,
-            libraryDirs: libraryDirs);
+            libraryDirs: libraryDirs, sourceFile: Path.GetFullPath(path));
     }
 
     // ------------------------------------------------------------------------
