@@ -822,9 +822,8 @@ internal sealed class DynamicCodePatcher
         foreach (var site in compiledClause.CallSites)
         {
             int operandPos = bodyAddr + bodyContentLocalStart + site.OpcodeOffset + 1;
-            int target = addrMap.TryGetValue(site.CalleeFunctorId, out int addr)
-                ? addr
-                : Shumway.Core.CallTarget.ForUndefined(site.CalleeFunctorId);
+            int target = E.OutlivingCallTarget(engine, site.CalleeFunctorId);
+            prog = engine.CurrentProgram!;
             Shumway.Core.BytecodeIO.WriteInt32(prog, operandPos, target);
         }
         RelocateDispatchSites(prog, compiledClause, bodyAddr + bodyContentLocalStart);
@@ -1299,9 +1298,8 @@ internal sealed class DynamicCodePatcher
         foreach (var site in compiledClause.CallSites)
         {
             int operandPos = bodyAddr + bodyContentLocalStart + site.OpcodeOffset + 1;
-            int target = addrMap.TryGetValue(site.CalleeFunctorId, out int addr)
-                ? addr
-                : Shumway.Core.CallTarget.ForUndefined(site.CalleeFunctorId);
+            int target = E.OutlivingCallTarget(engine, site.CalleeFunctorId);
+            prog = engine.CurrentProgram!;
             Shumway.Core.BytecodeIO.WriteInt32(prog, operandPos, target);
         }
         RelocateDispatchSites(prog, compiledClause, bodyAddr + bodyContentLocalStart);
@@ -2663,6 +2661,12 @@ internal sealed class DynChainTable
     /// with the consult broadcast, batches land in several engines'
     /// buffers, each with its own positions.</summary>
     public List<(int AbsPos, int FunctorId)>? LiveConsultUnresolved;
+
+    /// <summary>The copies of rule helpers linked into this buffer while a
+    /// query ran, with the compile each came from: a query whose setup linked
+    /// the helper into its own code calls the copy from what it asserts
+    /// (PrologEngine.TryMaterializeAssertHelper).</summary>
+    public Dictionary<int, (Shumway.Compiler.Wam.CompiledPredicate Pred, int Addr)>? HelperCopies;
 
     /// <summary>ADR-041 — trampolines materialised mid-query (live consult /
     /// runtime auto-promotion): absolute <c>enter_dynamic</c> address → functor

@@ -165,6 +165,11 @@ honest (`../design/cell-layout-detail.md` §Validation rules):
   it can run, and the sweep frees what nothing references. IL emitted at run
   time holds its literals as objects, never as ids. (ADR-015, addendum on
   the literal pools.)
+- **Code linked while a query runs never calls the query's own code.** That
+  code goes when the query ends, and the next query lays other code over its
+  bytes. An asserted clause, a helper, a trampoline, a live link or a shadow
+  calls a copy that stays, or the undefined sentinel. (ADR-015, amendment of
+  2026-12-02.)
 
 ## Compilation tiers
 
