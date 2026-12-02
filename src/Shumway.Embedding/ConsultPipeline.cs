@@ -1311,6 +1311,56 @@ internal sealed class ConsultPipeline
         E.RecordDeclaredEmpty(discontiguous, multifile);
     }
 
+    /// <summary>The static clauses the <paramref name="declared"/> predicates
+    /// have in <paramref name="moduleName"/> go to the dynamic store, ahead of
+    /// the clauses the source being consulted gives them. Adds each such
+    /// functor to <paramref name="moved"/>.</summary>
+    private void MoveStaticClausesToDynamic(List<(int Key, int Fid, string? Qualifier)> declared,
+        string moduleName, Func<ModuleRewrite.Context> multifileCtx, ref HashSet<int>? moved)
+    {
+        Dictionary<int, int>? keyOf = null;
+        foreach (var (key, fid, qualifier) in declared)
+            if ((qualifier is null || qualifier == moduleName) && E._dynStore.IsDynamic(key)
+                && E.MayHaveStaticClauses(fid))
+                (keyOf ??= new())[fid] = key;
+        if (keyOf is null || !E._modules.TryGetValue(moduleName, out var manifest)) return;
+        // One pass over the module for all of them, as the abolish below.
+        List<(int Fid, Clause Clause)>? taken = null;
+        int kept = 0;
+        for (int i = 0; i < manifest.Clauses.Count; i++)
+        {
+            var c = manifest.Clauses[i];
+            if (c.Kind != ClauseKind.Directive && HeadFunctorIdOf(c) is int hf && keyOf.ContainsKey(hf)
+                && DynamicForm(c) is { } d)
+            {
+                (taken ??= new()).Add((hf, d));
+                continue;
+            }
+            if (kept != i) manifest.Clauses[kept] = c;
+            kept++;
+        }
+        if (taken is null) return;
+        manifest.Clauses.RemoveRange(kept, manifest.Clauses.Count - kept);
+        foreach (var (fid, c) in taken)
+        {
+            (moved ??= new()).Add(fid);
+            int key = keyOf[fid];
+            StoreDynamicClause(c, key, moduleName, isMultifile: false, multifileCtx,
+                insertAt: -1, ownsDynamics: key != fid);
+            if (E._liveConsultEngine is { } le) E.AppendDynamicClauseIncremental(le, key, c);
+        }
+
+        // A grammar rule is stored by the clause it translates to, as the
+        // routing of a dynamic predicate's clauses does; one that does not
+        // translate to a single clause stays where it is.
+        Clause? DynamicForm(Clause c)
+        {
+            if (c.Kind != ClauseKind.DcgRule) return c;
+            var t = Shumway.Compiler.Parsing.DcgTransform.Apply(new[] { c }, failFast: !E._flags.DebugCodegen);
+            return t.Count == 1 && t[0].Kind != ClauseKind.DcgRule ? t[0] : null;
+        }
+    }
+
     /// <summary>abolishes the named functor in the given
     /// module: drops every matching clause from the module manifest
     /// (and removes the functor from any companion sets:
@@ -1556,6 +1606,10 @@ internal sealed class ConsultPipeline
         // under its target's key.
         List<(string Target, Clause Clause)>? foreignStatic = null;
         Dictionary<Clause, (int Key, string Target)>? foreignDynamic = null;
+        // The predicates this source declares dynamic (with the module a
+        // qualified declaration names), and those whose static clauses went.
+        List<(int Key, int Fid, string? Qualifier)>? declaredDynamic = null;
+        HashSet<int>? staticTurnedDynamic = null;
         HashSet<int>? pendingDiscontiguous = null;
         HashSet<int>? pendingMultifile = null;
         List<(string Owner, int Key)>? pendingMultifileKeys = null;
@@ -1883,6 +1937,7 @@ internal sealed class ConsultPipeline
                     int key = qm is not null ? E.DatabaseFunctorFor(qm, fid)
                         : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
                     E._dynStore.MarkDynamic(key);
+                    (declaredDynamic ??= new()).Add((key, fid, qm));
                     // Remember the declaring module (separate compilation seeds
                     // each dynamic from its declaring module's .shmo exactly
                     // once). First declarer wins.
@@ -2268,11 +2323,21 @@ internal sealed class ConsultPipeline
                 foreach (int fid in redefined)
                 {
                     int key = ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
-                    if (E._dynStore.IsDynamic(key)) wereDynamic.Add(key);
+                    if (!E._dynStore.IsDynamic(key)) continue;
+                    wereDynamic.Add(key);
+                    if (E.MayHaveStaticClauses(fid)) (staticTurnedDynamic ??= new()).Add(fid);
                 }
                 AbolishPredicatesInModule(moduleName, redefined);
                 foreach (int key in wereDynamic) E._dynStore.MarkDynamic(key);
             }
+
+            // A consult adds clauses: a predicate this source declares dynamic
+            // keeps the static clauses an earlier load gave it, as its first.
+            // A load that replaces (reconsult, a module) has abolished them.
+            if (declaredDynamic is not null && !reconsult && !moduleDirectiveSeen
+                && moduleName == PrologEngine.DefaultModuleName)
+                MoveStaticClausesToDynamic(declaredDynamic, moduleName, MultifileCtx,
+                    ref staticTurnedDynamic);
 
             var keptClauses = new List<Clause>(clauses.Count);
             _dynRoutedThisConsult = null;
@@ -2708,6 +2773,16 @@ internal sealed class ConsultPipeline
             // member of, a caller that inlined it.
             E.IlPromotion.StaticClausesChanged(fid);
         }
+        // A predicate this consult turned dynamic: what was compiled from its
+        // static clauses goes too, under the bare name and the module's own.
+        if (staticTurnedDynamic is not null)
+            foreach (int bare in staticTurnedDynamic)
+                foreach (int fid in new[] { bare, PrologEngine.MangleFunctor(moduleName, bare) })
+                    if (changedHeads.Add(fid))
+                    {
+                        E.InvalidateIlForFunctor(fid);
+                        E.IlPromotion.StaticClausesChanged(fid);
+                    }
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them
         // before the initialization goals run — those goals are the program, and a breakpoint

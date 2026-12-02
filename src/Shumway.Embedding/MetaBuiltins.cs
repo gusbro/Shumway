@@ -545,7 +545,10 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("consult", 1, Consult,
             Database, "consult(+File)",
             "Loads File and adds its clauses to the database, appending to any "
-            + "existing predicates. File is an atom path; a .shum extension is loaded "
+            + "existing predicates. A predicate File declares dynamic keeps the static "
+            + "clauses it had, as its first clauses, and a goal running the load calls "
+            + "it as a dynamic predicate from then on. File is an atom path; a .shum "
+            + "extension is loaded "
             + "as a compiled bundle, everything else is read as Prolog source. A file of "
             + "a module with an export list makes its exports callable from user; so "
             + "does a bundle, for each such module that no other module of it imports. "

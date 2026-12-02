@@ -1437,6 +1437,10 @@ public sealed partial class PrologEngine
     /// <summary>True iff <paramref name="functorId"/> is the functor of any
     /// loaded predicate — static, dynamic, or builtin. Backs the
     /// ground-mode case of <c>current_predicate/1</c>.</summary>
+    /// <summary>False when no module has a static clause or declaration of
+    /// <paramref name="functorId"/>'s head; true may still mean none.</summary>
+    internal bool MayHaveStaticClauses(int functorId) => StaticHeadFunctors().Contains(functorId);
+
     internal bool HasPredicate(int functorId)
     {
         if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(functorId, out _))
@@ -1739,6 +1743,10 @@ public sealed partial class PrologEngine
                 "implicit_dynamic mid-query trampoline materialise: "
                 + "CurrentFunctorAddresses is not a mutable Dictionary — "
                 + "no auto-promote path available.");
+        // A predicate a consult turned dynamic leaves its static entry, which
+        // code linked before calls: that entry leads to the trampoline now.
+        if (mutableMap.TryGetValue(fid, out int staticEntry))
+            RedirectStaticEntry(engine, fid, staticEntry, trampolineAddr);
         mutableMap[fid] = trampolineAddr;
 
         // Populate _dynChains[fid] manually. We can't use
@@ -1779,6 +1787,42 @@ public sealed partial class PrologEngine
     /// <summary>Trampolines made for dynamic predicates a running goal had no
     /// entry for, and chains of a goal built again. For tests.</summary>
     internal long LiveTrampolinesMade, ChainViewRebuilds;
+
+    /// <summary>Static entries <see cref="RedirectStaticEntry"/> turned into a
+    /// jump to a trampoline. For tests.</summary>
+    internal long StaticEntriesRedirected;
+
+    // The entry of fid's own static code, in the buffer of a goal that runs
+    // while fid turns dynamic, becomes `execute <trampoline>`. Every predicate
+    // entry is >= 5 bytes, and only fresh calls read it (a CP's bp points at a
+    // later clause). The code there is fid's own, or the user module's local
+    // of that name (the bare name is its alias); an address shared with
+    // another predicate (an import, a library's alias) stays. The address keeps
+    // naming the static predicate: a CallIl site of it heals to the entry, and
+    // the view it was built in never promotes it again (ChangedAfter).
+    private void RedirectStaticEntry(Activation engine, int fid, int entry, int trampoline)
+    {
+        byte[] prog = engine.CurrentProgram!;
+        if (entry < 0 || Shumway.Core.CallTarget.IsUnresolved(entry) || Activation.IsResumeMarker(entry)
+            || entry + 5 > engine.ProgramLength
+            || (Opcode)prog[entry] == Opcode.EnterDynamic
+            || engine.HostProgram is not LinkedProgram { Map: { } linked }
+            || !linked.TryGetValue(entry, out var old)
+            || (old.FunctorId != fid && old.FunctorId != MangleFunctor(DefaultModuleName, fid)))
+            return;
+        prog[entry] = (byte)Opcode.Execute;
+        Shumway.Core.BytecodeIO.WriteInt32(prog, entry + 1, trampoline);
+        // Compiled code of the static predicate, and code that copied its
+        // clauses in, leaves new calls.
+        InvalidateIlForFunctor(fid);
+        IlPromotion.StaticClausesChanged(fid);
+        if (old.FunctorId != fid)
+        {
+            InvalidateIlForFunctor(old.FunctorId);
+            IlPromotion.StaticClausesChanged(old.FunctorId);
+        }
+        StaticEntriesRedirected++;
+    }
 
     // Trampolines a goal made in the host's buffer, with the count of
     // invalidations when it did: the next setup adopts those whose buffer it

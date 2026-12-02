@@ -4,7 +4,7 @@
 
 Shipped ([Phase 8](../../history/phase-8-closure.md)). Amended 2026-10-31,
 2026-11-24 and 2026-11-25: the code a query links lives in the one buffer
-(see the end).
+(see the end). Amended 2026-12-02: a static predicate a load turns dynamic.
 
 Implemented in chunks 114–128 (the closure doc maps them):
 
@@ -719,6 +719,36 @@ attach takes 0.016 s on the desktop, against 0.32 to 0.45 s. In a page it
 takes 0.15 s, against 1.2 to 1.4 s; the first message to an object of a
 library takes what it took, and the attach 0.4 s more. The steps measured
 add up to about 1 s less.
+
+## Amendment (2026-12-02): a static predicate a load turns dynamic
+
+A source can declare dynamic a predicate that an earlier load defined with
+static clauses. The store took the declaration and the code did not. A goal
+that made the load went on running the static clauses, through its own calls
+and through code linked before the load, and did not see the clauses it
+asserted after it. A caller compiled to Tier-1 kept the static clauses it
+had copied in, in later queries too. After a consult the static clauses also
+stayed in the module next to the dynamic ones, so a direct call and a call
+through a static caller answered differently in every later query.
+
+- A consult adds clauses: the static ones become the predicate's first
+  dynamic clauses, and the source's own follow them. A reconsult, and the
+  reload of a module, abolish them as before. SICStus redefines the
+  predicate in both cases; the goal that made the load sees it dynamic at
+  once there too.
+- When the trampoline is made in the buffer of a running goal, the entry of
+  the static code becomes `execute <trampoline>`, and the code linked before
+  the load reaches the dynamic predicate through it. The address still names
+  the static predicate: a CallIl site whose delegate went heals to that
+  entry, and the view it was compiled in does not promote it again. Only the
+  predicate's own code is redirected. In user that is the module's local of
+  the name, of which the bare name is an alias; an address the name shares
+  with an import or a library's alias stays.
+- The compiled code of the static predicate, and code that copied its
+  clauses in, leave new calls, under the bare name and under the module's
+  own.
+
+Tests: `StaticTurnedDynamicTests`.
 
 ## Quick reference
 
