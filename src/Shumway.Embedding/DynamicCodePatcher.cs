@@ -1989,6 +1989,10 @@ internal sealed class DynamicCodePatcher
     /// candidate, and one that found none left.</summary>
     internal static long SelMany, SelNext, SelLast;
 
+    /// <summary>Resumptions whose entry was found in the table's map, not
+    /// as the one the selection last sent a choice point to.</summary>
+    internal static long SelLookups;
+
     /// <summary>ADR-041, amendment: off (<c>SHUMWAY_DYNSEL_CANDIDATES=0</c>),
     /// a call with several candidates runs the chain from its head, as it
     /// did before. For measuring one against the other, and for tests.</summary>
@@ -2005,6 +2009,7 @@ internal sealed class DynamicCodePatcher
     {
         SelSole = SelNone = SelDeclined = 0;
         SelMany = SelNext = SelLast = 0;
+        SelLookups = 0;
         SelDiagFid = fid;
     }
 
@@ -2140,6 +2145,7 @@ internal sealed class DynamicCodePatcher
                     if ((Shumway.Core.Opcode)prog[alt] != Shumway.Core.Opcode.RetryMeElse)
                         return SelDiag(fid, -2, "alt-op");
                     engine.PushChoicePoint(FunctorTable.Lookup(fid).Arity, alt);
+                    table.ResumeAt = second;
                     if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SelMany++;
                     return first + ChainEntryHeaderSize(prog, first);
                 }
@@ -2166,15 +2172,19 @@ internal sealed class DynamicCodePatcher
     {
         if (!IterateCandidates
             || GetChainTable(engine) is not { } table
-            || !table.EntryAt.TryGetValue(entryPc, out var entry)
-            || entry.Owner is not { SelectsByKey: true } state
             || engine.CurrentProgram is not { } prog)
             return physicalNext;
+        DynChainEntry? entry = table.ResumeAt;
+        bool remembered = entry is not null && entry.EntryAddr == entryPc
+            && entry.Owner is { } owner && owner.IsAttachedTo(table);
+        if (!remembered && !table.EntryAt.TryGetValue(entryPc, out entry)) return physicalNext;
+        if (entry!.Owner is not { SelectsByKey: true } state) return physicalNext;
         Cell a0 = engine.GetRegister(0);
         if (a0.Tag == Tag.Ref) a0 = engine.GetHeap(engine.Deref(a0.AsHeapIndex));
         if (a0.Tag == Tag.Ref || DynFirstArgKey.OfCall(engine, a0) is not { } callKey)
             return physicalNext;
         bool tally = DynSelDiag && (SelDiagFid == 0 || state.DiagFid == SelDiagFid);
+        if (tally && !remembered) SelLookups++;
         if (state.NextCandidate(callKey, entry, engine.CurrentViewGen, prog) is not { } next)
         {
             if (engine.DynamicFailStubAddr <= 0) return physicalNext;
@@ -2186,6 +2196,7 @@ internal sealed class DynamicCodePatcher
             || (Shumway.Core.Opcode)prog[addr] != Shumway.Core.Opcode.RetryMeElse)
             return physicalNext;
         if (tally) SelNext++;
+        table.ResumeAt = next;
         return addr;
     }
 
@@ -2421,6 +2432,11 @@ internal sealed class DynChainState
     /// next: the flat chain, every entry with an address to resume at.</summary>
     public bool SelectsByKey => !Indexed && _unaddressed == 0;
 
+    /// <summary>Whether the chain is registered in <paramref name="table"/>:
+    /// then each entry still in its groups is in the table's map, at its
+    /// own address.</summary>
+    public bool IsAttachedTo(DynChainTable table) => ReferenceEquals(_entryAt, table.EntryAt);
+
     public void Attach(Dictionary<int, DynChainEntry> entryAt)
     {
         _entryAt = entryAt;
@@ -2461,6 +2477,7 @@ internal sealed class DynChainState
             if (e.EntryAddr < 0) _unaddressed--;
             else if (_entryAt is { } map) Forget(map, e);
             e.Owner = null;
+            e.Group = null;
         }
         _retiredInGroups.Clear();
     }
@@ -2470,7 +2487,10 @@ internal sealed class DynChainState
     /// that the call's view of the database holds; null for none.</summary>
     public DynChainEntry? NextCandidate(DynFirstArgKey callKey, DynChainEntry? after, long view, byte[] prog)
     {
-        _byKey.TryGetValue(callKey, out var keyed);
+        // A call walking its candidates resumes at one keyed as it is: that
+        // entry's group is the call's, with no lookup.
+        DynKeyGroup? keyed = after is not null && after.Key == callKey ? after.Group : null;
+        if (keyed is null) _byKey.TryGetValue(callKey, out keyed);
         var a = keyed is null ? default
             : keyed.After(after, view, mine: after is not null && after.Key == callKey);
         var b = _matchAnything.Count == 0 ? default
@@ -2709,8 +2729,8 @@ internal sealed class DynChainState
             foreach (var e in Entries) Forget(map, e);
             foreach (var e in _retiredInGroups) Forget(map, e);
         }
-        foreach (var e in Entries) e.Owner = null;
-        foreach (var e in _retiredInGroups) e.Owner = null;
+        foreach (var e in Entries) { e.Owner = null; e.Group = null; }
+        foreach (var e in _retiredInGroups) { e.Owner = null; e.Group = null; }
         _retiredInGroups.Clear();
         _unaddressed = 0;
         _lastSeq = 0;
@@ -2739,6 +2759,7 @@ internal sealed class DynChainState
         if (!e.Key.MatchesEverything && !_byKey.TryGetValue(e.Key, out group!))
             _byKey[e.Key] = group = new DynKeyGroup();
         if (first) group.AddFirst(e); else group.AddLast(e);
+        e.Group = group;
         if (e.EntryAddr < 0) _unaddressed++;
         else if (_entryAt is { } map) map[e.EntryAddr] = e;
     }
@@ -2824,6 +2845,13 @@ internal sealed class DynChainTable
     /// inside a chain holds. Each chain keeps its own entries in it
     /// (<see cref="DynChainState.Attach"/>).</summary>
     public readonly Dictionary<int, DynChainEntry> EntryAt = new();
+
+    /// <summary>The entry the selection last sent a choice point to. A call
+    /// walking its candidates resumes exactly there next, and this finds it
+    /// without <see cref="EntryAt"/>: it counts only while the entry is in
+    /// its chain's groups and the chain is this table's, which is when the
+    /// map holds it at that address.</summary>
+    public DynChainEntry? ResumeAt;
 
     public void Register(int functorId, DynChainState chain)
     {
@@ -3138,6 +3166,8 @@ internal sealed class DynChainEntry
     /// the chain whose groups hold it (null once it has left them).</summary>
     public long Seq;
     public DynChainState? Owner;
+    /// <summary>The group of <see cref="Owner"/> the entry is in, while it is.</summary>
+    public DynKeyGroup? Group;
 
     /// <summary>The live entries of the entry's group before and after it,
     /// in clause order; null at the ends, and both once it is retired.</summary>

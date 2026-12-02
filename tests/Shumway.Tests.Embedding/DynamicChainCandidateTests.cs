@@ -46,7 +46,7 @@ public sealed class DynamicChainCandidateTests(ITestOutputHelper o)
     // A table of its own for each goal, built in the query that calls it.
     private static bool Holds(string goal) => Engine().Query($"mk, mix, {goal}").Success;
 
-    private static (long Many, long Next, long Last, long Sole, long None, long Declined) Tally(
+    private static (long Many, long Next, long Last, long Sole, long None, long Declined, long Lookups) Tally(
         string goal, bool succeeds = true)
     {
         var e = Engine();
@@ -56,7 +56,8 @@ public sealed class DynamicChainCandidateTests(ITestOutputHelper o)
         try { Assert.Equal(succeeds, e.Query(goal).Success); }
         finally { DynamicCodePatcher.DynSelDiag = false; }
         return (DynamicCodePatcher.SelMany, DynamicCodePatcher.SelNext, DynamicCodePatcher.SelLast,
-            DynamicCodePatcher.SelSole, DynamicCodePatcher.SelNone, DynamicCodePatcher.SelDeclined);
+            DynamicCodePatcher.SelSole, DynamicCodePatcher.SelNone, DynamicCodePatcher.SelDeclined,
+            DynamicCodePatcher.SelLookups);
     }
 
     private static T WithCandidates<T>(bool on, Func<T> body)
@@ -89,6 +90,22 @@ public sealed class DynamicChainCandidateTests(ITestOutputHelper o)
         // The first of a group: one candidate entered, none tried after it.
         var first = Tally("g(7, 1), !.");
         Assert.Equal((1L, 0L, 0L), (first.Many, first.Next, first.Last));
+    }
+
+    [Fact]
+    public void AWalkResumesAtTheEntryItWasSentTo_WithoutTheMap()
+    {
+        // Each of the ninety-eight resumptions is the entry the selection had
+        // just sent the choice point to.
+        var walk = Tally("g(7, 100).");
+        Assert.Equal((98L, 0L), (walk.Next, walk.Lookups));
+
+        // Guards it: a walk of g(3, _) resumed after each solution of the
+        // inner walk of g(4, _) finds its entry in the map, and its answers
+        // are still the group's, in order.
+        var nested = Tally("findall(A-B, (g(3, A), A < 4, g(4, B), B < 3), L), "
+            + "L == [1-1, 1-2, 2-1, 2-2, 3-1, 3-2].");
+        Assert.True(nested.Lookups > 0, "the outer walk never resumed after the inner one");
     }
 
     // Guards the test above: with the iteration off such a call is handed
