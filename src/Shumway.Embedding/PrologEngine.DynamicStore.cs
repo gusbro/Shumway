@@ -1365,17 +1365,22 @@ public sealed partial class PrologEngine
         foreach (var manifest in _modules.Values)
         {
             bool isGlobal = !manifest.IsExportQualified;
+            int previous = -1;
             foreach (var c in manifest.Clauses)
             {
-                if (TryDefinedHeadFid(c, out int hf))
+                if (!TryDefinedHeadFid(c, out int hf)) continue;
+                // A predicate's clauses mostly come together: its functor
+                // goes in once for the run.
+                if (hf != previous)
                 {
                     set.Add(hf);
                     if (isGlobal) global.Add(hf);
-                    // Which of them a grammar rule defines, for
-                    // predicate_property(H, non_terminal): the same scan
-                    // already has the clause in hand.
-                    if (c.Kind == ClauseKind.DcgRule) nonTerminals.Add(hf);
+                    previous = hf;
                 }
+                // Which of them a grammar rule defines, for
+                // predicate_property(H, non_terminal): the same scan
+                // already has the clause in hand.
+                if (c.Kind == ClauseKind.DcgRule) nonTerminals.Add(hf);
             }
             // A `:- discontiguous` / `:- multifile` declaration makes the
             // predicate exist even with no clauses of its own.
