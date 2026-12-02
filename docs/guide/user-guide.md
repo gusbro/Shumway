@@ -334,6 +334,26 @@ if (sol["X"]!.TryAsText(out string text)) Console.WriteLine(text);
 `Get<string>(name)` uses it, so a `string` binding works whichever way the
 Prolog side produced the text.
 
+### Answers as the top level writes them
+
+A `Solution` holds bindings, and a variable that is only constrained has
+none: after `X in 3..5`, `s["X"]` is a variable. `TopLevelSession`, in
+`Shumway.TopLevel`, answers as the top level does:
+
+```csharp
+using Shumway.TopLevel;
+
+var engine = new PrologEngine();
+engine.UseClpfd();
+using var run = new TopLevelSession(engine).StartQuery("X in 3..5.");
+while (run.MoveNext())
+    Console.WriteLine(run.Format(80));   // X in 3..5
+```
+
+To have the constraints as terms, ask for them with `copy_term/3`: after
+`X in 3..5, copy_term(X, X, Gs)`, `Gs` is the list of goals that state them,
+`[X in 3..5]`.
+
 ### Loading constraint and coroutining libraries
 
 The attributed-variable libraries are opt-in:
