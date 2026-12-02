@@ -72,7 +72,8 @@ internal sealed partial class DynamicCodePatcher
         if (clauses.Count < SnapshotMinClauses) return null;
 
         int arity = FunctorTable.Lookup(fid).Arity;
-        var index = PredicateCompiler.CompileIndexOver(clauses, targets, fid, arity);
+        uint unindexed = state.UnseenArgs(fid);
+        var index = PredicateCompiler.CompileIndexOver(clauses, targets, fid, arity, state.BoundArgs);
         if (index is null)
         {
             state.SnapshotRefused = true;
@@ -103,10 +104,36 @@ internal sealed partial class DynamicCodePatcher
             host._adoptedTables.RemoveAll(t => placed.Contains(t.Table));
         }
         var snapshot = new DynChainSnapshot(host, table, start, start + link.Bytecode.Length,
-            tableBase, placed.Count > 0 ? placed[0] : null, atoms, Forget);
-        state.Snapshot = snapshot;
+            tableBase, placed.Count > 0 ? placed[0] : null, atoms, Forget, unindexed);
+        state.SnapshotBuilt(snapshot);
         if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapBuilt++;
         return snapshot;
+    }
+
+    /// <summary>Whether the call <paramref name="engine"/> is entering may
+    /// match a clause added to the chain since its snapshot was built: one
+    /// keyed as its first argument, or one that matches any.</summary>
+    private static bool MayMatchOutside(Activation engine, DynChainState state)
+    {
+        Cell a0 = engine.GetRegister(0);
+        if (a0.Tag == Tag.Ref) a0 = engine.GetHeap(engine.Deref(a0.AsHeapIndex));
+        if (a0.Tag == Tag.Ref || DynFirstArgKey.OfCall(engine, a0) is not { } callKey) return true;
+        return state.HasOutside(callKey, engine.CurrentViewGen);
+    }
+
+    /// <summary>Those of <paramref name="args"/>, one bit per argument, that
+    /// the call <paramref name="engine"/> is entering has bound.</summary>
+    private static uint BoundAmong(Activation engine, uint args)
+    {
+        uint bound = 0;
+        for (int k = 0; args != 0; k++, args >>= 1)
+        {
+            if ((args & 1) == 0) continue;
+            Cell c = engine.GetRegister(k);
+            if (c.Tag == Tag.Ref) c = engine.GetHeap(engine.Deref(c.AsHeapIndex));
+            if (c.Tag != Tag.Ref && c.Tag != Tag.AttVar) bound |= 1u << k;
+        }
+        return bound;
     }
 }
 
@@ -129,9 +156,14 @@ internal sealed class DynChainSnapshot
     /// <summary>The end of its bytes.</summary>
     public readonly int End;
 
+    /// <summary>The arguments it does not index, no call having bound them
+    /// when it was built: a call that binds one has it built again.</summary>
+    public readonly uint Unindexed;
+
     public DynChainSnapshot(PrologEngine host, DynChainTable table, int entry, int end,
-        int tableBase, SwitchTable? firstTable, int[] atoms, System.Action forget)
+        int tableBase, SwitchTable? firstTable, int[] atoms, System.Action forget, uint unindexed)
     {
+        Unindexed = unindexed;
         _host = host;
         _table = table;
         Entry = entry;

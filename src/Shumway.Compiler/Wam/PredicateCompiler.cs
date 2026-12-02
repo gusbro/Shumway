@@ -117,9 +117,12 @@ public sealed class PredicateCompiler
     /// <summary>ADR-041, amendment of 2026-12-02: the index a static predicate
     /// with these clauses' heads gets, whose leaf for clause i is a <c>jump</c>
     /// to <paramref name="targets"/>[i], an absolute address the link leaves as
-    /// it is (the jump is no dispatch site). Null when no argument has a key.</summary>
+    /// it is (the jump is no dispatch site). Only the arguments in
+    /// <paramref name="argMask"/> are indexed, one bit each; an argument past
+    /// the 32nd always is. Null when none of them has a key.</summary>
     public static CompiledPredicate? CompileIndexOver(
-        IReadOnlyList<Clause> clauses, IReadOnlyList<int> targets, int functorId, int arity)
+        IReadOnlyList<Clause> clauses, IReadOnlyList<int> targets, int functorId, int arity,
+        uint argMask = uint.MaxValue)
     {
         int n = clauses.Count;
         if (n == 0 || targets.Count != n) return null;
@@ -127,6 +130,7 @@ public sealed class PredicateCompiler
         var indexableArgs = new List<int>();
         for (int k = 0; k < arity; k++)
         {
+            if (k < 32 && (argMask & (1u << k)) == 0) continue;
             var infos = new ArgInfo[n];
             bool keyed = false;
             for (int i = 0; i < n; i++)

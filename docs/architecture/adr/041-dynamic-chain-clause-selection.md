@@ -252,11 +252,15 @@ calls go through it.
    clause's entry in the chain, past its chain instruction, onto its
    `check_visible`: the address the selector enters a clause at
    (`ChainEntryHeaderSize`). No clause is compiled again. A `jump` keeps
-   the cut barrier the call set, as it does in the indexed recompile.
+   the cut barrier the call set, as it does in the indexed recompile. A
+   fact asserted at run time is kept as the image of its head (ADR-063),
+   and the index reads its keys from the image's cells: no term is built
+   for it, and none is left on the clause.
 2. **The clauses it holds.** The chain's live entries when it is built, in
    chain order, less those retracted before then. A clause retracted
    afterwards stays a leaf, and its `check_visible` turns away the calls
-   that began after the retract.
+   that began after the retract. A clause added afterwards is not in it
+   (point 6).
 3. **Where it lives.** It is appended to the code space the way an
    `assertz` in the middle of a query appends a clause
    (`Activation.AppendCode`), and its switch tables join the program's, as
@@ -269,33 +273,56 @@ calls go through it.
    keeps selecting on the chain.
 4. **Dispatch.** `enter_dynamic` reads the view generation as always, and
    the selection hook, which already finds the predicate's chain, sends the
-   call to the snapshot when the predicate has one. A predicate with none
-   is selected as before.
+   call to the snapshot when the predicate has one and the call cannot
+   match a clause added since it was built (point 6). Any other call is
+   selected as before.
 5. **When it is built.** The selector counts, per predicate, the clauses it
-   offers calls past each call's first since the chain last changed: the
+   offers calls past each call's first since a snapshot was last built: the
    size of the call's key group less one, or every live clause less one
    for a call whose first argument is not bound. When that count reaches K
    times the predicate's clauses, the snapshot is built at that call. A
    predicate whose calls the selector narrows to one clause never reaches
    the count, and one whose calls keep going through many pays for its
-   snapshot with a fraction of what it already spent. K is 16. Only a chain
-   of at least 8 clauses, all with a chain instruction and a
-   `check_visible`, gets one, and only the activation that owns the code
-   space's buffer builds it.
-6. **Retired by any change to the chain.** An `assertz` or `asserta` of the
-   predicate, the sweep that unlinks its dead entries, the indexed
+   snapshot with a fraction of what it already spent. K is 16: building
+   costs 2 to 5 microseconds per clause once the compiler is warm, and the
+   selector about 0.27 per clause it offers. Only a chain of at least 8
+   clauses, all with a chain instruction and a `check_visible`, gets one,
+   and only the activation that owns the code space's buffer builds it.
+
+   The snapshot indexes the arguments the predicate's calls have come bound
+   in, which the selector notes, one bit per argument: an argument no call
+   binds only makes the index larger and slower to build. A call through
+   the snapshot that binds an argument it leaves out has it built again
+   with that one, once per argument at most, since the bits are never
+   cleared. A chain whose keys are all in arguments no call binds is
+   refused until a call binds another.
+6. **Clauses added after it, and retirement.** An `assertz` or `asserta` of
+   the predicate leaves its snapshot in place. Every entry has a place in
+   clause order, an append counting up and a prepend down, and the snapshot
+   holds the places the chain had when it was built. While no clause has
+   been added since, every call goes to the snapshot. Once one has, the
+   hook asks the selector's groups whether the call's key group, or the
+   group of clauses that match any first argument, holds an entry outside
+   those places that the call's view can see. A call that may match such a
+   clause is selected on the chain, which holds every clause in order, and
+   what the selector offers it counts toward point 5: when the count
+   reaches K times the clauses, the snapshot is built again over the whole
+   chain. A call whose first argument is free, or keyed by nothing, may
+   match any added clause.
+
+   The sweep that unlinks the predicate's dead entries, the indexed
    recompile, and anything that builds the code space again retire its
    snapshot: no new call enters it, and the count of point 5 starts over. A
    `retract` alone does not, by point 2. A retired snapshot is dropped code,
    released once no activation reaches it, as a bypassed clause chunk is
    (`ReleaseUnreached`, which follows the address operands of reached code,
    so a reached snapshot keeps the chunks its leaves jump to).
-7. **The call in flight.** A call enters a snapshot only while it is live,
-   so its view of the database holds exactly the clauses the snapshot
-   holds, less those its `check_visible` turns away. A change made while it
-   runs retires the snapshot for new calls, and the call goes on through
-   its choice points in the snapshot, seeing the clauses it began with: the
-   logical update view.
+7. **The call in flight.** A call enters a snapshot only when the snapshot
+   holds every clause the call's view can see and match, less those its
+   `check_visible` turns away. A clause added while the call runs is
+   outside its view, and a snapshot retired while it runs is no concern of
+   it: the call goes on through its choice points in the snapshot, seeing
+   the clauses it began with, the logical update view.
 8. **Dead entries.** The sweep's condition does not change: it unlinks
    dead entries while no choice point is inside the predicate's chain, and
    a choice point a snapshot makes is not, since it resumes at a `retry` or
@@ -325,9 +352,11 @@ What does not change: clause code, the chain, its patching by `assertz`
 and `retract`, the selector, and every saved format, since a snapshot
 exists only at run time. Dynamic predicates still execute on Tier 0;
 Tier-1 and the wasm tier compile their own snapshot (ADR-023, ADR-054) and
-never see this one. `enter_dynamic` already calls the selection hook; a
-predicate with a snapshot costs it one more field read and saves it the
-selector's lookup.
+never see this one. `enter_dynamic` already calls the selection hook. A
+call to a predicate with a snapshot costs it a few field reads and a
+register per argument the snapshot leaves out, and saves it the selector's
+lookup; once clauses were added since the snapshot was built, the lookup of
+the call's key is back.
 
 Consequences:
 
@@ -338,15 +367,24 @@ Consequences:
   also where Tier-1 does not reach: during a consult, in the query that
   changed it, under Native AOT, and for a table too large for the wasm
   tier.
-- A snapshot costs its index: from the profile, a fifth of what ADR-023's
-  snapshot costs (15 to 25 ms for the table above), and a `jump` of 5 bytes
-  per clause where that copies every clause.
-- A predicate asserted between most of its calls keeps the selector, and
-  each `assertz` retires its snapshot. An index that an `assertz` extends
-  is the next step, decided after measuring this one.
+- A snapshot costs its index: 2 to 5 microseconds per clause once the
+  compiler is warm (10 to 25 ms for the table above, where ADR-023's
+  snapshot takes 115 to 200 ms), and a `jump` of 5 bytes per clause where
+  that copies every clause.
+- A predicate asserted between its calls keeps its snapshot for the calls
+  that cannot match the new clauses. A table filled by key, as a memo table
+  is, has the selector serve the new keys, each a sole candidate, and the
+  snapshot serve the rest. A clause that matches any first argument sends
+  every call to the chain until the snapshot is built again.
+- The snapshot is not extended in place: its buckets are runs of `try`,
+  `retry` and `trust`, a key no clause has goes to a `fail` the predicate
+  shares, and every nested switch of ADR-027 and ADR-028 would need the
+  clause put in it. The layout that takes clauses in place, the indexed
+  recompile's, has no nested switches.
 - With the wasm tier on, dropped code is not released, and retired
   snapshots stay until the code space is built again. Point 5 bounds how
-  many: each one follows K times its predicate's clauses in calls.
+  many: each one follows K times its predicate's clauses in calls, or a
+  call binding an argument no call had bound before.
 
 Tests, every answer checked against the chain with no snapshot:
 
@@ -359,7 +397,17 @@ Tests, every answer checked against the chain with no snapshot:
   snapshot is not retired;
 - an `assertz` and an `asserta` during an enumeration: the enumeration does
   not see the clause, a call that begins after it does, from outside and
-  from a clause of the predicate itself;
+  from a clause of the predicate itself, and the snapshot is not retired;
+- an `assertz` and an `asserta` keep the snapshot: calls with another key
+  stay in it, and a call with the clause's key is selected on the chain
+  and returns it; a clause that matches any first argument sends every call
+  to the chain until the snapshot is built again, with it;
+- the arguments the calls bind: a snapshot over the second argument alone
+  is smaller than one over all three; a call that binds the first has it
+  built again with that one; a chain whose only keys are in an argument no
+  call binds is refused until a call binds another; each fails when its
+  part is undone;
+- the index reads a fact's head image and leaves no term on the clause;
 - the sweep under a call open in the snapshot: the call still returns the
   clauses it began with while new clauses take the freed bytes; fails when
   a retired snapshot is not kept as dropped code;

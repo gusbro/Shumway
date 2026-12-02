@@ -2079,22 +2079,51 @@ internal sealed partial class DynamicCodePatcher
         var prog = engine.CurrentProgram;
         if (prog is null) return -2;
 
-        // Amendment of 2026-12-02: a quiet predicate's calls go through the
-        // index built over its chain.
-        if (state.Snapshot is { } snapshot)
+        // Amendment of 2026-12-02: a predicate's calls go through the index
+        // built over its chain, but for a call that may match a clause added
+        // since: the snapshot does not hold it, and the call is selected on
+        // the chain.
+        var snapshot = state.Snapshot;
+        bool usable = snapshot is not null && snapshot.UsableBy(engine);
+        if (usable && (state.Outside == 0 || !MayMatchOutside(engine, state)))
         {
-            if (snapshot.UsableBy(engine))
+            uint wider = snapshot!.Unindexed == 0 ? 0 : BoundAmong(engine, snapshot.Unindexed);
+            if (wider == 0)
             {
                 if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
                 return snapshot.Entry;
             }
+            // The call binds an argument the snapshot does not index. It is
+            // built again with that one too: once per argument at most, since
+            // the arguments calls bind are never forgotten.
+            state.BoundArgs |= wider;
+            state.RetireSnapshot();
+            if (TryBuildSnapshot(engine, table, state, fid, prog) is { } rebuilt && rebuilt.UsableBy(engine))
+            {
+                if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
+                return rebuilt.Entry;
+            }
         }
-        else if (state.Offered >= (long)SnapshotFactor * state.LiveCount && !state.SnapshotRefused
-                 && SnapshotsOn && TryBuildSnapshot(engine, table, state, fid, prog) is { } built
-                 && built.UsableBy(engine))
+        else if (SnapshotsOn && state.LiveCount >= SnapshotMinClauses && (snapshot is null || usable))
         {
-            if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
-            return built.Entry;
+            // The snapshot indexes the arguments calls bind (a chain refused
+            // for having no key among them gets another try with one more).
+            if (state.UnseenArgs(fid) is var unseen and not 0
+                && BoundAmong(engine, unseen) is var bound and not 0)
+            {
+                state.BoundArgs |= bound;
+                state.SnapshotRefused = false;
+            }
+            // Built, or built again over the clauses added since the last one.
+            if (state.Offered >= (long)SnapshotFactor * state.LiveCount && !state.SnapshotRefused)
+            {
+                state.RetireSnapshot();
+                if (TryBuildSnapshot(engine, table, state, fid, prog) is { } built && built.UsableBy(engine))
+                {
+                    if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
+                    return built.Entry;
+                }
+            }
         }
 
         // Flat-chain layouts only. An indexed promotion's buckets also start
@@ -2441,21 +2470,74 @@ internal sealed class DynChainState
     private readonly List<DynChainEntry> _retiredInGroups = new();
 
     /// <summary>Amendment of 2026-12-02: the index the predicate's calls go
-    /// through while the chain does not change, and the clauses the selector
-    /// has offered calls past each call's first since it last changed, which
-    /// decide when to build one. Refused: the chain's shape or its heads rule one out until it
+    /// through, and the clauses the selector has offered calls past each
+    /// call's first since one was last built, which decide when to build the
+    /// next. Refused: the chain's shape or its heads rule one out until it
     /// changes.</summary>
     public DynChainSnapshot? Snapshot;
     public long Offered;
     public bool SnapshotRefused;
 
-    // Any change to the chain but a retract: a retracted clause stays a leaf
-    // of the snapshot, and its check_visible turns away the calls that see
-    // the retract.
+    /// <summary>The arguments calls have come bound in, one bit each, kept
+    /// when the chain changes: the snapshot indexes these alone. A predicate
+    /// of more than 32 arguments has every bit.</summary>
+    public uint BoundArgs;
+    private uint _argBits;
+
+    /// <summary>The arguments of <paramref name="fid"/> no call has bound yet.</summary>
+    public uint UnseenArgs(int fid)
+    {
+        if (_argBits == 0)
+        {
+            int arity = FunctorTable.Lookup(fid).Arity;
+            _argBits = arity >= 32 ? uint.MaxValue : (1u << arity) - 1;
+            if (arity > 32) BoundArgs = uint.MaxValue;
+        }
+        return _argBits & ~BoundArgs;
+    }
+
+    /// <summary>Clauses added to the chain since the snapshot was built. It
+    /// does not hold them: a call that may match one is selected on the
+    /// chain.</summary>
+    public int Outside;
+
+    // The clause order the snapshot holds: what the chain held when it was built.
+    private long _snapLo, _snapHi;
+
+    public void SnapshotBuilt(DynChainSnapshot snapshot)
+    {
+        Snapshot = snapshot;
+        Outside = 0;
+        _snapLo = _firstSeq;
+        _snapHi = _lastSeq;
+    }
+
+    /// <summary>Whether a call keyed <paramref name="callKey"/>, with this
+    /// view, may match a clause added since the snapshot was built.</summary>
+    public bool HasOutside(DynFirstArgKey callKey, long view)
+        => (_byKey.TryGetValue(callKey, out var keyed) && keyed.HasOutside(_snapLo, _snapHi, view))
+           || _matchAnything.HasOutside(_snapLo, _snapHi, view);
+
+    // The sweep, the chain cleared or detached. A retracted clause stays a
+    // leaf of the snapshot, and its check_visible turns away the calls that
+    // see the retract.
     private void ChainChanged()
     {
         Offered = 0;
         SnapshotRefused = false;
+        RetireSnapshot();
+    }
+
+    // An assertz or an asserta: the snapshot stays, for the calls that cannot
+    // match the new clause.
+    private void ChainGrew()
+    {
+        SnapshotRefused = false;
+        if (Snapshot is not null) Outside++;
+    }
+
+    public void RetireSnapshot()
+    {
         if (Snapshot is not { } snapshot) return;
         Snapshot = null;
         snapshot.Retire();
@@ -2734,7 +2816,7 @@ internal sealed class DynChainState
     /// stale link behind it.</summary>
     public void AppendEntry(DynChainEntry e)
     {
-        ChainChanged();
+        ChainGrew();
         Entries.Add(e); Index(e, first: false); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries++;
         if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
@@ -2749,7 +2831,7 @@ internal sealed class DynChainState
     /// started at, which now follows this one; -1 for none.</summary>
     public void PrependEntry(DynChainEntry e, int oldHeadAddr)
     {
-        ChainChanged();
+        ChainGrew();
         // A head that holds no live clause (the empty stub, or a retired
         // entry: a head retires in place, its record bypasses nothing) is
         // now behind this entry, where every dispatch would walk it. The
@@ -3114,6 +3196,17 @@ internal sealed class DynKeyGroup
         }
         // With no retired entry left, every call goes by the live ones.
         if (_count == Live) _lastRetired = long.MinValue;
+    }
+
+    /// <summary>Whether a call with this view may see an entry here whose
+    /// place in clause order is outside <paramref name="lo"/> to
+    /// <paramref name="hi"/>.</summary>
+    public bool HasOutside(long lo, long hi, long view)
+    {
+        if (_count == 0) return false;
+        if (view < _lastRetired)
+            return _items[_start].Seq < lo || _items[_start + _count - 1].Seq > hi;
+        return FirstLive is { } first && (first.Seq < lo || LastLive!.Seq > hi);
     }
 
     // The position of the first entry after seq; _count for none.

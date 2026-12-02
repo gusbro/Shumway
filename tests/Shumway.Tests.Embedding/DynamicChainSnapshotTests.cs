@@ -30,7 +30,8 @@ public sealed class DynamicChainSnapshotTests : IDisposable
 
     // Forty groups of twenty-five by the first argument; the second is a
     // compound, the third a small integer, a few clauses match any first
-    // argument, and a few are rules.
+    // argument, and a few are rules. The warm-up's calls bind each argument,
+    // so the snapshot indexes them all.
     private const string Table = @"
         :- dynamic(t/3).
         fill :-
@@ -41,7 +42,7 @@ public sealed class DynamicChainSnapshotTests : IDisposable
             assertz((t(E, rule(E), R) :- integer(E), R is E * 2)),
             assertz(t([a|_], list, 1)),
             assertz(t(s(x), str, 2)).
-        warm :- forall(between(1, 3, _), \+ t(_, nope, _)).
+        warm :- forall(between(1, 3, _), (\+ t(_, nope, _), \+ t(nope, nope, _), \+ t(_, nope, nope))).
         ";
 
     private static PrologEngine Engine(string program = Table)
@@ -72,6 +73,26 @@ public sealed class DynamicChainSnapshotTests : IDisposable
             Assert.True(sol.Success, goal);
             return new Run(sol["L"]!.ToString()!, DynamicCodePatcher.SnapBuilt,
                 DynamicCodePatcher.SnapCalls, DynamicCodePatcher.SnapRetired, e.ChainReclaims);
+        }
+        finally
+        {
+            DynamicCodePatcher.DynSelDiag = false;
+            DynamicCodePatcher.SnapshotsOn = saved;
+            DynamicCodePatcher.SnapshotFactor = savedK;
+        }
+    }
+
+    private static T Tallied<T>(string fn, int arity, Func<T> body)
+    {
+        bool saved = DynamicCodePatcher.SnapshotsOn;
+        int savedK = DynamicCodePatcher.SnapshotFactor;
+        DynamicCodePatcher.SnapshotsOn = true;
+        DynamicCodePatcher.SnapshotFactor = 1;
+        DynamicCodePatcher.ResetSelCounters(Fid(fn, arity));
+        DynamicCodePatcher.DynSelDiag = true;
+        try
+        {
+            return body();
         }
         finally
         {
@@ -116,32 +137,81 @@ public sealed class DynamicChainSnapshotTests : IDisposable
     public void TheIndexReadsTheFactsImages_AndLeavesNoTermOnThem()
     {
         // ADR-063: Clause.Term would build the term and keep it on the clause.
-        bool saved = DynamicCodePatcher.SnapshotsOn;
-        int savedK = DynamicCodePatcher.SnapshotFactor;
-        DynamicCodePatcher.SnapshotsOn = true;
-        DynamicCodePatcher.SnapshotFactor = 1;
-        DynamicCodePatcher.ResetSelCounters(Fid("t", 3));
-        DynamicCodePatcher.DynSelDiag = true;
-        try
+        int images = Tallied("t", 3, () =>
         {
             var e = Engine();
             Assert.True(e.Query("fill, warm, findall(P, t(17, P, 2), _).").Success);
             Assert.Equal(1L, DynamicCodePatcher.SnapBuilt);
-            int images = 0;
+            int n = 0;
             foreach (var entry in e.DynChains.Chains[Fid("t", 3)].Entries)
                 if (entry.Clause.HeadImage is not null)
                 {
-                    images++;
+                    n++;
                     Assert.False(entry.Clause.HasTerm);
                 }
-            Assert.True(images >= 1000, $"{images} facts kept as images");
-        }
-        finally
+            return n;
+        });
+        Assert.True(images >= 1000, $"{images} facts kept as images");
+    }
+
+    // The snapshot's size and the arguments it leaves out, after the query.
+    private static (int Bytes, uint Unindexed, string Answer) SnapshotAfter(string query)
+    {
+        var e = Engine();
+        var sol = e.Query(query);
+        Assert.True(sol.Success, query);
+        var snapshot = e.DynChains.Chains[Fid("t", 3)].Snapshot;
+        Assert.NotNull(snapshot);
+        return (snapshot!.End - snapshot.Entry, snapshot.Unindexed, sol["L"]!.ToString()!);
+    }
+
+    [Fact]
+    public void TheSnapshotIndexesOnlyTheArgumentsCallsBind()
+    {
+        const string goal = @"findall(E-Q, t(E, p(3), Q), L)";
+        var second = Tallied("t", 3, () =>
         {
-            DynamicCodePatcher.DynSelDiag = false;
-            DynamicCodePatcher.SnapshotsOn = saved;
-            DynamicCodePatcher.SnapshotFactor = savedK;
-        }
+            var run = SnapshotAfter($@"fill, forall(between(1, 3, _), \+ t(_, nope, _)), {goal}.");
+            Assert.Equal(1L, DynamicCodePatcher.SnapBuilt);
+            return run;
+        });
+        var all = Tallied("t", 3, () =>
+        {
+            var run = SnapshotAfter($"fill, warm, {goal}.");
+            Assert.Equal(1L, DynamicCodePatcher.SnapBuilt);
+            return run;
+        });
+        Assert.Equal(0b101u, second.Unindexed);
+        Assert.Equal(0u, all.Unindexed);
+        Assert.Equal(all.Answer, second.Answer);
+        Assert.True(second.Bytes < all.Bytes, $"{second.Bytes} bytes for the second argument, {all.Bytes} for all");
+    }
+
+    [Fact]
+    public void ACallThatBindsAnArgumentTheSnapshotLacks_HasItBuiltWithThatOne()
+    {
+        var run = Same(@"findall(E-Q, t(E, p(3), Q), _), findall(P-Q, t(17, P, Q), L)",
+            setup: @"fill, forall(between(1, 3, _), \+ t(_, nope, _))");
+        Assert.Equal(2L, run.Built);
+        Assert.Equal(1L, run.Retired);
+        uint unindexed = Tallied("t", 3, () => SnapshotAfter(
+            @"fill, forall(between(1, 3, _), \+ t(_, nope, _)), findall(E-Q, t(E, p(3), Q), _),
+              findall(P-Q, t(17, P, Q), L).").Unindexed);
+        Assert.Equal(0b100u, unindexed);
+    }
+
+    [Fact]
+    public void AChainRefusedForTheArgumentsCallsBind_IsTriedAgainWhenOneMoreIsBound()
+    {
+        // A float keys nothing: a snapshot over the second argument alone is refused.
+        const string loose = @"
+            :- dynamic(v/2).
+            fill :- forall(between(1, 50, I), assertz(v(I, 1.5))).
+            probe :- forall(between(1, 3, _), \+ v(_, nope)).
+            ";
+        var run = Same("probe, v(7, _), probe, findall(I, v(9, I), L)",
+            fn: "v", arity: 2, program: loose, setup: "fill");
+        Assert.Equal(1L, run.Built);
     }
 
     [Fact]
@@ -182,7 +252,33 @@ public sealed class DynamicChainSnapshotTests : IDisposable
                           ( memberchk(new, L2) -> B = in ; B = out ),
                           atomic_list_concat([A, B], '_', L)");
         Assert.Equal("out_in", run.Answer);
-        Assert.True(run.Retired >= 1, "the assert did not retire the snapshot");
+        Assert.Equal(0L, run.Retired);
+    }
+
+    [Theory]
+    [InlineData("assertz")]
+    [InlineData("asserta")]
+    public void AnAssertKeepsTheSnapshot_AndACallThatMayMatchTheClauseGoesByTheChain(string assert)
+    {
+        // Calls keyed 8 cannot match t(7, new, 0) and stay in the snapshot;
+        // calls keyed 7 are selected on the chain, which holds it.
+        var run = Same($@"findall(P, t(8, P, _), _), {assert}(t(7, new, 0)),
+                          forall(between(1, 50, _), t(8, _, _)),
+                          findall(P, t(7, P, _), L1), findall(P, t(8, P, _), L2), L = L1 / L2");
+        Assert.Equal(1L, run.Built);
+        Assert.Equal(0L, run.Retired);
+    }
+
+    [Fact]
+    public void AClauseThatMatchesAnyFirstArgument_SendsEveryCallToTheChain_UntilTheSnapshotIsBuiltAgain()
+    {
+        // The calls selected on the chain count as before: K times the
+        // clauses later, the snapshot is built again, with the new clause.
+        var run = Same(@"assertz(t(_, wild, 0)), forall(between(1, 100, _), \+ t(8, nope, _)),
+                         findall(P, t(8, P, _), L)");
+        Assert.Equal(2L, run.Built);
+        Assert.Equal(1L, run.Retired);
+        Assert.Contains("wild", run.Answer);
     }
 
     [Fact]
@@ -192,7 +288,7 @@ public sealed class DynamicChainSnapshotTests : IDisposable
             :- dynamic(g/2).
             fill :- forall(between(1, 30, I), assertz(g(I, I))),
                     assertz((g(grow, N) :- N == go, assertz(g(new, N)), g(new, N))).
-            warm :- forall(between(1, 3, _), \+ g(_, nope)).
+            warm :- forall(between(1, 3, _), (\+ g(_, nope), \+ g(nope, _))).
             ";
         // A snapshot that outlived the assert would not hold g(new, go).
         var run = Same(@"findall(done, g(grow, go), L)", fn: "g", arity: 2, program: grow);
