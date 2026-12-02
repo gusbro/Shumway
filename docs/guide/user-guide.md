@@ -334,6 +334,37 @@ if (sol["X"]!.TryAsText(out string text)) Console.WriteLine(text);
 `Get<string>(name)` uses it, so a `string` binding works whichever way the
 Prolog side produced the text.
 
+### Constraints in an answer
+
+`engine.Query("X in 3..5.")` returns `X` unbound. A `Solution` has the values
+of the variables, not their constraints.
+
+To get the answer the top level prints, use `TopLevelSession` from
+`Shumway.TopLevel`:
+
+```csharp
+using Shumway.TopLevel;
+
+var engine = new PrologEngine();
+engine.UseClpfd();
+using var run = new TopLevelSession(engine).StartQuery("X in 3..5.");
+while (run.MoveNext())
+    Console.WriteLine(run.Format(80));   // X in 3..5
+```
+
+To work with the constraints in C#, get them as a list of terms with
+`copy_term/3`:
+
+```csharp
+Solution s = engine.Query("X #> 3, X #< 10, Y #= X + 1, copy_term([X, Y], [X, Y], Gs).");
+List<Term> constraints = s.Get<List<Term>>("Gs");
+foreach (Term c in constraints)
+    Console.WriteLine(AstTermRenderer.Render(c, 1200, engine.Operators));
+```
+
+Each constraint is a `Term`. Its variables have the same names as `s["X"]`
+and `s["Y"]`.
+
 ### Loading constraint and coroutining libraries
 
 The attributed-variable libraries are opt-in:
