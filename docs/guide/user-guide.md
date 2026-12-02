@@ -211,6 +211,8 @@ false.
 - `?- [file1, file2, …].` consults each file of the list, in order (the
   Edinburgh syntax). An extensionless name is retried as `name.pl`;
   `consult/1` accepts the same list.
+- In a file, `:- include(File).` gives the program you would get by pasting
+  the file where the directive is.
 - `?- [user].` enters clauses **interactively**: each input line is read
   behind a `|: ` prompt and collected until Ctrl-D / Ctrl-Z+Enter or a
   line reading `end_of_file.`, and the collected text is then consulted

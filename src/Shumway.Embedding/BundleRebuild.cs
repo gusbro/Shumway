@@ -148,7 +148,7 @@ public static class BundleRebuild
                 ? ShmoCompiler.TryCompileSource(source.Text, Path.GetFileNameWithoutExtension(source.Path),
                     mode, arityCompat: r.ArityCompat,
                     includeBaseDir: Path.GetDirectoryName(Path.GetFullPath(source.Path)), withSource: r.WithSource,
-                    libraryDirs: c.LibraryDirs)
+                    libraryDirs: c.LibraryDirs, sourceFile: Path.GetFullPath(source.Path))
                 : ShmoCompiler.TryCompileFile(source.Path, mode, arityCompat: r.ArityCompat, withSource: r.WithSource,
                     libraryDirs: c.LibraryDirs);
             obj = res.Object ?? throw Failed(what, res.Errors.FirstOrDefault()?.Message ?? "the compile failed");

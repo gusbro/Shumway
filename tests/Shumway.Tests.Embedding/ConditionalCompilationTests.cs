@@ -90,4 +90,60 @@ public sealed class ConditionalCompilationTests
             """);
         Assert.True(e.Query("t(yes).").Success);
     }
+
+    // A directive the reader applies as it reads (op/3, set_prolog_flag/2,
+    // define/1) took effect in a skipped branch too: the reader read it before
+    // the consult knew the branch was skipped.
+
+    [Theory]
+    [InlineData(":- op(700, xfx, ===>).", @"\+ current_op(_, _, ===>)")]
+    [InlineData(":- set_prolog_flag(double_quotes, atom).",
+        @"current_prolog_flag(double_quotes, F), F \== atom, g(X), \+ atom(X)")]
+    [InlineData(":- define(kk = 42).", "h(kk)")]
+    public void ADirectiveInASkippedBranchChangesNothing(string directive, string unchanged)
+    {
+        var e = new PrologEngine();
+        e.ConsultString(":- if(fail).\n" + directive + "\n:- endif.\n"
+            + "g(\"ab\").\nh(kk).\n");
+        Assert.True(e.Query("g(_), h(_).").Success);   // not vacuous: the text loaded
+        Assert.True(e.Query(unchanged + ".").Success);
+    }
+
+    [Fact]
+    public void AnOperatorOfTheKeptBranchIsDefinedAndNotOneOfASkippedBranch()
+    {
+        var e = new PrologEngine { Warnings = new StringWriter() };
+        e.ConsultString("""
+            :- if(fail).
+            :- op(700, xfx, ===>).
+            :- elif(true).
+            :- op(700, xfx, ~~>).
+            :- if(fail).
+            :- op(700, xfx, <~~).
+            :- endif.
+            :- else.
+            :- op(700, xfx, <==).
+            :- endif.
+            f(a ~~> b).
+            """);
+        Assert.True(e.Query("f(T), T =.. ['~~>', a, b].").Success);
+        Assert.True(e.Query(@"\+ current_op(_, _, ===>), \+ current_op(_, _, <~~), \+ current_op(_, _, <==).").Success);
+    }
+
+    [Fact]
+    public void ACompileDefinesNoOperatorOfASkippedBranch()
+    {
+        string source = """
+            :- if(fail).
+            :- op(700, xfx, ===>).
+            :- else.
+            :- op(700, xfx, ~~>).
+            :- endif.
+            f(a ~~> b).
+            """;
+        Assert.True(ShmoCompiler.TryCompileSource(source).Success);
+        var res = ShmoCompiler.TryCompileSource(source + "\ng(a ===> b).\n");
+        var err = Assert.Single(res.Errors);
+        Assert.Contains("===>", err.Message);
+    }
 }

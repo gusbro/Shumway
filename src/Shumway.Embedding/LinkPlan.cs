@@ -169,7 +169,7 @@ public sealed class LinkPlan
                         ? ShmoCompiler.TryCompileSource(text, Path.GetFileNameWithoutExtension(path),
                             ShmoBuildMode.Release,
                             includeBaseDir: Path.GetDirectoryName(Path.GetFullPath(path)),
-                            libraryDirs: LibraryDirs)
+                            libraryDirs: LibraryDirs, sourceFile: Path.GetFullPath(path))
                         : ShmoCompiler.TryCompileFile(path, ShmoBuildMode.Release, libraryDirs: LibraryDirs);
                     foreach (var w in res.Warnings)
                         Report($"{w.Where(path)}: warning: {w.Message}");
