@@ -14,7 +14,10 @@ public sealed partial class PrologEngine
     /// consulting Arity sources that use <c>{...}</c> blocks. Without an explicit
     /// call the engine auto-discovers a class named <c>Shumway.Native.Interop</c>
     /// in the loaded assemblies.</summary>
-    public void UseNativeInterop(Type interopClass) => _native.UseNativeInterop(interopClass);
+    public void UseNativeInterop(
+        [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(
+            System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods)]
+        Type interopClass) => _native.UseNativeInterop(interopClass);
 
     internal System.Reflection.MethodInfo? ResolveNativeInterop(string name)
         => _native.ResolveNativeInterop(name);

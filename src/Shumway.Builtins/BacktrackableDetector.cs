@@ -76,6 +76,8 @@ internal static class BacktrackableDetector
 
     private const int MaxDepth = 6;
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Reached only when RuntimeCaps.SupportsRuntimeCodegen holds, never under Native AOT or in the browser.")]
     private static bool Reaches(MethodBase method, HashSet<MethodBase> seen, int depth)
     {
         if (method is null || depth > MaxDepth || !seen.Add(method)) return false;
@@ -100,6 +102,8 @@ internal static class BacktrackableDetector
 
     // Walks the IL stream (stepping each instruction by its operand size) and
     // yields the target of every call (0x28) / callvirt (0x6F) / newobj (0x73).
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Reached only when RuntimeCaps.SupportsRuntimeCodegen holds, never under Native AOT or in the browser.")]
     private static IEnumerable<MethodBase?> EnumerateCalls(MethodBase method, byte[] il)
     {
         Type[] typeArgs = method.DeclaringType is { IsGenericType: true } dt

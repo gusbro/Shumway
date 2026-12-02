@@ -286,7 +286,9 @@ public static class RegisterMarshalling
     }
 
     /// <summary>A [PrologTerm] value's cell; null goes the Term way.</summary>
-    public static Cell PrologTermCell<T>(Activation engine, PrologEngine host, T value)
+    public static Cell PrologTermCell<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(
+        System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods)] T>(
+        Activation engine, PrologEngine host, T value)
         where T : IPrologCell
         => value is null ? CellViaTerm(engine, host, value!) : value.ToPrologCell(engine, host);
 

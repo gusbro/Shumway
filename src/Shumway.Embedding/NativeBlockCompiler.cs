@@ -313,6 +313,8 @@ public static class NativeBlockCompiler
         /// (which materializes / marshals / writes back). Bails a block whose native
         /// call uses an out-scalar parameter — those write back to a block-local and
         /// stay on the interpreter.</summary>
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+            Justification = "A block is compiled only where RuntimeCaps.SupportsRuntimeCodegen holds (TryCompile); elsewhere it is interpreted.")]
         private Expression EmitNativeCall(CCallExpr c, NativeRuntime.NativeResolution res)
         {
             var sig = res.Signature!;
@@ -475,6 +477,10 @@ public static class NativeBlockCompiler
 
         // ----- marshalling -------------------------------------------------
 
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+            Justification = "A block is compiled only where RuntimeCaps.SupportsRuntimeCodegen holds (TryCompile); elsewhere it is interpreted.")]
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2060",
+            Justification = "A block is compiled only where RuntimeCaps.SupportsRuntimeCodegen holds (TryCompile); elsewhere it is interpreted.")]
         private Expression ReadInput(NativeVar v)
         {
             int reg = _regOffset + _varIndex[v.Name];
@@ -486,6 +492,10 @@ public static class NativeBlockCompiler
                 FromTermGeneric.MakeGenericMethod(NativeBlockTyping.ModelType(v.Kind)), term);
         }
 
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+            Justification = "A block is compiled only where RuntimeCaps.SupportsRuntimeCodegen holds (TryCompile); elsewhere it is interpreted.")]
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2060",
+            Justification = "A block is compiled only where RuntimeCaps.SupportsRuntimeCodegen holds (TryCompile); elsewhere it is interpreted.")]
         private Expression UnifyOutput(NativeVar v)
         {
             int reg = _regOffset + _varIndex[v.Name];

@@ -1,0 +1,51 @@
+# Native AOT, every two weeks and by hand: no one publishes it routinely, and
+# it broke unseen once (#304), but it is not worth time on every push. The
+# REPL as docs/guide/native-aot.md publishes it, a query that loads a library,
+# then the embedding API as a native program of its own
+# (tests/Shumway.Smoke.Aot). On Linux: clang links, no MSVC to arm.
+
+name: Native AOT
+
+on:
+  schedule:
+    - cron: '0 6 1,15 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-aot
+  cancel-in-progress: true
+
+jobs:
+  native-aot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Native toolchain
+        run: sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+
+      - name: Interop by type
+        run: dotnet test tests/Shumway.Tests.Embedding/ -c Release -f net10.0 --filter Category=Aot --nologo -v q
+
+      - name: Publish the REPL
+        run: dotnet publish src/Shumway.Repl/ -f net10.0 -r linux-x64 -c Release -p:PublishAot=true --nologo -v q
+
+      - name: The native REPL answers, with a library loaded
+        run: |
+          out=$(echo "X #= 1 + 2." | src/Shumway.Repl/bin/Release/net10.0/linux-x64/publish/shumway --clpfd)
+          echo "$out"
+          echo "$out" | grep -q "X = 3"
+
+      - name: Publish the embedding smoke
+        run: dotnet publish tests/Shumway.Smoke.Aot -c Release -r linux-x64 --nologo -v q
+
+      - name: Run the embedding smoke
+        run: tests/Shumway.Smoke.Aot/bin/Release/net10.0/linux-x64/publish/shumway-smoke-aot

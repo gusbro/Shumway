@@ -29,13 +29,19 @@ public sealed partial class PrologEngine
     /// registered via <see cref="RegisterConverter{T}"/>. Lazily
     /// allocated; null when the engine only uses the built-in
     /// scalar mappings.</summary>
-    private Dictionary<Type, (object ToTerm, object FromTerm)>? _userConverters;
+    private Dictionary<Type, UserConverter>? _userConverters;
+
+    // A registered pair, typed, and untyped for a type known only at run time.
+    private sealed record UserConverter(object ToTerm, object FromTerm,
+        Func<PrologEngine, object?, Term> ToTermUntyped, Func<Term, object?> FromTermUntyped);
 
     /// <summary>Whether the host registered a converter
     /// (<see cref="RegisterConverter{T}"/>). Generated bridges read and write
     /// a value's cells directly only when it did not: a registered converter
     /// takes precedence over every built-in mapping, and it sees terms.</summary>
     public bool HasUserConverters => _userConverters is { Count: > 0 };
+
+    internal bool HasUserConverterFor(Type type) => _userConverters?.ContainsKey(type) == true;
 
     /// <summary>register a custom C#-type ↔ Prolog-term
     /// pair for <typeparamref name="T"/>. Takes precedence over the
@@ -49,7 +55,8 @@ public sealed partial class PrologEngine
         ArgumentNullException.ThrowIfNull(toTerm);
         ArgumentNullException.ThrowIfNull(fromTerm);
         _userConverters ??= new();
-        _userConverters[typeof(T)] = (toTerm, fromTerm);
+        _userConverters[typeof(T)] = new UserConverter(toTerm, fromTerm,
+            (engine, value) => toTerm(engine, (T)value!), term => fromTerm(term));
     }
 
     /// <summary>converts <paramref name="value"/> to a
@@ -116,6 +123,10 @@ public sealed partial class PrologEngine
         [DynamicallyAccessedMembers(ConventionConverters.ConventionMembers)] Type type,
         object? value)
     {
+#if !NETFRAMEWORK
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported || ConvertsByType)
+            return ToTermByType(type, value);
+#endif
         // the cached delegate is now compiled (engine.ToTerm<T>((T)v))
         // instead of a wrapper that re-ran MethodInfo.Invoke + a fresh object[] per
         // element of every converted collection. Expression.Compile interprets
@@ -128,6 +139,7 @@ public sealed partial class PrologEngine
         return del(this, value);
     }
 
+    [RequiresDynamicCode("Makes ToTerm<T> for a type known only at run time.")]
     private static Func<PrologEngine, object?, Term> BuildToTermDelegate(
         [DynamicallyAccessedMembers(ConventionConverters.ConventionMembers)] Type t)
     {
@@ -147,11 +159,16 @@ public sealed partial class PrologEngine
         [DynamicallyAccessedMembers(ConventionConverters.ConventionMembers)] Type type,
         Term term)
     {
+#if !NETFRAMEWORK
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported || ConvertsByType)
+            return FromTermByType(type, term);
+#endif
         if (!_fromTermDynamicCache.TryGetValue(type, out var del))
             del = _fromTermDynamicCache.GetOrAdd(type, BuildFromTermDelegate(type));
         return del(this, term);
     }
 
+    [RequiresDynamicCode("Makes FromTerm<T> for a type known only at run time.")]
     private static Func<PrologEngine, Term, object?> BuildFromTermDelegate(
         [DynamicallyAccessedMembers(ConventionConverters.ConventionMembers)] Type t)
     {
@@ -170,6 +187,60 @@ public sealed partial class PrologEngine
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<
         Type, Func<PrologEngine, Term, object?>> _fromTermDynamicCache = new();
 
+    /// <summary>Tests only: the dynamic bridge goes by type, as it does where no
+    /// code can be generated (Native AOT), so the two ways can be compared.</summary>
+    internal static bool ConvertsByType;
+
+    /// <summary>Tests only: whether the generic bridge was made for <paramref name="type"/>.</summary>
+    internal static bool BridgeMadeFor(Type type)
+        => _toTermDynamicCache.ContainsKey(type) || _fromTermDynamicCache.ContainsKey(type);
+
+    // ToTerm<T> for a type known only at run time, with no generic method made
+    // for it: the same tiers in the same order, each for the type.
+    private Term ToTermByType(
+        [DynamicallyAccessedMembers(ConventionConverters.ConventionMembers)] Type type,
+        object? value)
+    {
+        if (_userConverters is not null && _userConverters.TryGetValue(type, out var user))
+            return user.ToTermUntyped(this, value);
+        if (TermConverters.TryToTerm(type, value, out Term result))
+            return result;
+        if (CompositeConverters.TryToTerm(this, type, value, out result))
+            return result;
+        if (ConventionConverters.TryToTerm(this, type, value, out result))
+            return result;
+        throw NoConverterByType(type);
+    }
+
+    // An element converted by its type finds a [PrologTerm] type's generated
+    // methods by name, which Native AOT keeps only for a type converted directly.
+    private static InvalidOperationException NoConverterByType(Type type) => new(
+        $"No term converter registered for type '{type.FullName}'. "
+        + "Register one with engine.RegisterConverter<T>(toTerm, fromTerm), "
+        + "or add [PrologTerm] to a partial type to get generated converters. "
+        + "Under Native AOT a [PrologTerm] type inside a collection is not found: register a converter for it.");
+
+    // FromTerm<T> likewise.
+    private object? FromTermByType(
+        [DynamicallyAccessedMembers(ConventionConverters.ConventionMembers)] Type type,
+        Term term)
+    {
+        ArgumentNullException.ThrowIfNull(term);
+        if (_userConverters is not null && _userConverters.TryGetValue(type, out var user))
+            return user.FromTermUntyped(term);
+        if (TermConverters.TryFromTerm(type, term, out object? result))
+            return result;
+        if (CompositeConverters.TryFromTerm(this, type, term, out result))
+            return result;
+        if (ConventionConverters.TryFromTerm(this, type, term, out result))
+            return result;
+        throw NoConverterByType(type);
+    }
+
+    [RequiresUnreferencedCode(
+        "Finds the [PrologPredicate] methods of the instance's run-time type by "
+        + "reflection, and nothing else keeps them: a trimmed application must keep "
+        + "them itself, with [DynamicallyAccessedMembers] or [DynamicDependency].")]
     public void RegisterPredicates(object instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
@@ -224,6 +295,8 @@ public sealed partial class PrologEngine
     /// the runtime's default <c>Assembly.Load</c> probe path as a
     /// last resort. Returns <c>null</c> if every probe misses; the
     /// caller surfaces a file-not-found.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile", "IL3000",
+        Justification = "An assembly with no file of its own (a single-file app) answers null.")]
     internal static string? ResolveForeignAssemblyPath(string name, string? bundleDir)
     {
         if (bundleDir is not null)
@@ -242,7 +315,7 @@ public sealed partial class PrologEngine
         {
             string nameNoExt = System.IO.Path.GetFileNameWithoutExtension(name);
             var asm = System.Reflection.Assembly.Load(nameNoExt);
-            return asm.Location;
+            return asm.Location.Length > 0 ? asm.Location : null;
         }
         catch { return null; }
     }
@@ -286,7 +359,7 @@ public sealed partial class PrologEngine
     // Naming the set once keeps the annotations on the overloads honest and identical.
     internal const DynamicallyAccessedMemberTypes PredicateMembers =
         DynamicallyAccessedMemberTypes.PublicMethods
-        | DynamicallyAccessedMemberTypes.NonPublicMethods;
+        | DynamicallyAccessedMemberTypes.NonPublicMethodsWithInherited;
 
     private void RegisterPredicatesImpl(
         [DynamicallyAccessedMembers(PredicateMembers)] Type type,

@@ -1197,7 +1197,12 @@ public static class ShmoLinker
             // here is a real bug, not an operator-ordering quirk.
             // Stage 10: --dump-il has no IL to dump unless the bundle builds it, so it
             // implies --with-compiled-il (the dump fires from inside the persisted build).
-            if (config.IncludeCompiledIl || config.DumpIlPath is not null)
+            bool buildsIl = config.IncludeCompiledIl || config.DumpIlPath is not null;
+            if (buildsIl && !Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
+                Emit(LinkSeverity.Warning, "no_compiled_il",
+                    "compiled IL is built with Reflection.Emit, which this runtime (Native AOT) "
+                    + "does not have: the bundle carries bytecode only.");
+            if (buildsIl && Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
             {
                 // Stage 9b-3: region-prune region-compiles the bundle (so absorbed
                 // members live inside region methods) and skips emitting a standalone IL
