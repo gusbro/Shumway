@@ -158,6 +158,10 @@ internal static class NativeCall
 
     private static Func<IntPtr, object?[], object?> BuildInvoker(Type retType, Type[] paramTypes)
     {
+        if (!Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
+            throw new InvalidOperationException(
+                ":- native: calling a native library needs code generated at run time, "
+                + "which this runtime (Native AOT, or a browser) does not have.");
         var key = new System.Text.StringBuilder(retType.FullName).Append('(');
         foreach (var p in paramTypes) key.Append(p.FullName).Append(',');
         string shape = key.Append(')').ToString();
@@ -170,6 +174,8 @@ internal static class NativeCall
         }
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "BuildInvoker refuses first where RuntimeCaps.SupportsRuntimeCodegen does not hold.")]
     private static Func<IntPtr, object?[], object?> BuildInvokerCore(Type retType, Type[] paramTypes)
     {
         var dm = new DynamicMethod(

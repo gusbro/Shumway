@@ -74,10 +74,19 @@ public sealed class IlEmit
         new[] { typeof(object[]) }.Concat(ParameterTypes).ToArray();
     private static readonly object[] NoLiterals = Array.Empty<object>();
 
-    // Dynamic methods live in a module of their own.
-    private static readonly Module DynamicModule =
-        AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Shumway.Il.DynamicMethods"), AssemblyBuilderAccess.Run)
-            .DefineDynamicModule("DynamicMethods");
+    // Dynamic methods live in a module of their own. A class apart, whose
+    // initializer can say why it may define an assembly.
+    private static class DynamicMethods
+    {
+        internal static readonly Module Module;
+
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+            Justification = "Tier-1 runs only where RuntimeCaps.SupportsRuntimeCodegen holds, which Native AOT and the browser never do.")]
+        static DynamicMethods() =>
+            Module = AssemblyBuilder.DefineDynamicAssembly(
+                    new AssemblyName("Shumway.Il.DynamicMethods"), AssemblyBuilderAccess.Run)
+                .DefineDynamicModule("DynamicMethods");
+    }
 
     private readonly ILGenerator _il;
     private readonly DynamicMethod? _dynamic;
@@ -121,9 +130,11 @@ public sealed class IlEmit
 
     /// <summary>A method of its own (a <see cref="DynamicMethod"/>), which may
     /// reach any member. Its delegate closes over the method's literal table.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Tier-1 runs only where RuntimeCaps.SupportsRuntimeCodegen holds, which Native AOT and the browser never do.")]
     public static IlEmit NewDynamicMethod(string name, bool record)
     {
-        var dm = new DynamicMethod(name, ReturnType, LiteralParameterTypes, DynamicModule, skipVisibility: true);
+        var dm = new DynamicMethod(name, ReturnType, LiteralParameterTypes, DynamicMethods.Module, skipVisibility: true);
         return new IlEmit(dm.GetILGenerator(), dm, null, record, argShift: 1, null, new List<object>());
     }
 

@@ -242,11 +242,7 @@ internal static class ReplTopLevel
             try { engine.UseNativeLibrary(System.IO.Path.GetFullPath(dll)); }
             catch (Exception ex) { Console.Error.WriteLine($"% could not load native library {dll}: {ex.Message}"); }
         }
-        foreach (string dll in foreignDlls)
-        {
-            try { engine.RegisterForeignAssembly(System.IO.Path.GetFullPath(dll)); }
-            catch (Exception ex) { Console.Error.WriteLine($"% could not load foreign assembly {dll}: {ex.Message}"); }
-        }
+        LoadForeignAssemblies(engine, foreignDlls);
 
         // ADR-035 — --debug opens a debug session before anything is consulted, because
         // debuggability is a property of the code, decided when it is compiled: an engine
@@ -698,7 +694,7 @@ internal static class ReplTopLevel
                 return 1;
             }
         // The executable references this assembly: it runs this very top level.
-        string self = typeof(ReplTopLevel).Assembly.Location;
+        string self = AssemblyFile();
         if (string.IsNullOrEmpty(self))
         {
             Console.Error.WriteLine("% --save-toplevel needs shumway's own assembly on disk "
@@ -717,6 +713,32 @@ internal static class ReplTopLevel
         if (!result.Success) return 1;
         if (!_quiet) Console.WriteLine($"% saved {result.OutputPath}");
         return 0;
+    }
+
+    // Empty where the assembly has no file of its own: a single-file or native
+    // shumway, which the caller refuses.
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile", "IL3000",
+        Justification = "The caller refuses an empty location.")]
+    private static string AssemblyFile() => typeof(ReplTopLevel).Assembly.Location;
+
+    // --foreign-dll: an assembly loaded from disk, which a native (AOT) shumway
+    // cannot do. The REPL is published either for a JIT, untrimmed, or native.
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Refused where assemblies cannot be loaded; a JIT build of shumway is not trimmed.")]
+    private static void LoadForeignAssemblies(PrologEngine engine, List<string> foreignDlls)
+    {
+        if (foreignDlls.Count == 0) return;
+        if (!Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
+        {
+            Console.Error.WriteLine("% --foreign-dll: a native (AOT) shumway cannot load an assembly; "
+                + "run the framework-dependent shumway.");
+            return;
+        }
+        foreach (string dll in foreignDlls)
+        {
+            try { engine.RegisterForeignAssembly(System.IO.Path.GetFullPath(dll)); }
+            catch (Exception ex) { Console.Error.WriteLine($"% could not load foreign assembly {dll}: {ex.Message}"); }
+        }
     }
 
     // Where the link of --save-toplevel's objects finds a library they use, as

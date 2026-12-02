@@ -344,6 +344,8 @@ public sealed partial class IlPredicateCompiler
     /// entry and the cold method as delegates; the alternatives' table filled.
     /// Every method is compiled here, on the caller's thread (the compile
     /// worker's): one left for its first call would compile on the engine's.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "created is a type built here with Reflection.Emit, which the trimmer never saw.")]
     public static CpsCode BindCps(Type created, CpsLayout layout, int functorId)
     {
         // A bundle's type carries its own tail-call stubs.
@@ -407,6 +409,8 @@ public sealed partial class IlPredicateCompiler
         };
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Tier-1 runs only where RuntimeCaps.SupportsRuntimeCodegen holds, which Native AOT and the browser never do.")]
     private static TypeBuilder CpsTypeBuilder(int functorId)
     {
         var ab = AssemblyBuilder.DefineDynamicAssembly(
@@ -1297,6 +1301,8 @@ public sealed partial class IlPredicateCompiler
         public static readonly MethodInfo Jump = Stubs.Jump;
         public static readonly MethodInfo Fail = Stubs.Fail;
 
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+            Justification = "Tier-1 runs only where RuntimeCaps.SupportsRuntimeCodegen holds, which Native AOT and the browser never do.")]
         private static (MethodInfo Jump, MethodInfo Fail) Build()
         {
             var ab = AssemblyBuilder.DefineDynamicAssembly(

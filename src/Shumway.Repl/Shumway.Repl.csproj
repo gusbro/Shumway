@@ -41,6 +41,20 @@
     <ProjectReference Include="..\Shumway.TopLevel\Shumway.TopLevel.csproj" />
   </ItemGroup>
 
+  <!-- Embedding loads the engine's libraries by assembly name at first use;
+       nothing references the assembly statically, so a Native AOT publish must
+       be told to keep it. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="Shumway.Libraries" />
+  </ItemGroup>
+
+  <!-- Native AOT generates no code at run time, so Tier-1 never runs there: the
+       switch lets the compiler fold RuntimeCaps.SupportsRuntimeCodegen and drop
+       the IL compiler, and the Reflection.Emit it would keep. -->
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <RuntimeHostConfigurationOption Include="Shumway.RuntimeCodegen" Value="false" Trim="true" />
+  </ItemGroup>
+
   <!-- ADR-038 — ship the repo lib/ next to the executable so the engine's
        default library search path (AppContext.BaseDirectory/lib) resolves
        library(X) for both `dotnet run` and a published build. -->

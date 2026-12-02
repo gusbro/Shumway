@@ -368,6 +368,8 @@ public static class ShmoViaConsult
                 clause.Position);
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile", "IL3000",
+        Justification = "An empty location (a single-file app) falls back to the current time.")]
     private static System.DateTime BakedSourceTimeUtc()
     {
         try

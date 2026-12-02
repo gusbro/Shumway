@@ -110,6 +110,65 @@ internal static class TermConverters
         return false;
     }
 
+    /// <summary><see cref="TryToTerm{T}"/> for a type known only at run time,
+    /// through that method's instance for the type: a program compiled ahead of
+    /// time has those, where a generic method made at run time may have no
+    /// code.</summary>
+    public static bool TryToTerm(Type type, object? value, out Term result)
+    {
+        if (value is Term direct)
+        {
+            result = direct;
+            return true;
+        }
+        if (type == typeof(int)) return TryToTerm((int)value!, out result);
+        if (type == typeof(long)) return TryToTerm((long)value!, out result);
+        if (type == typeof(short)) return TryToTerm((short)value!, out result);
+        if (type == typeof(byte)) return TryToTerm((byte)value!, out result);
+        if (type == typeof(uint)) return TryToTerm((uint)value!, out result);
+        if (type == typeof(ulong)) return TryToTerm((ulong)value!, out result);
+        if (type == typeof(double)) return TryToTerm((double)value!, out result);
+        if (type == typeof(float)) return TryToTerm((float)value!, out result);
+        if (type == typeof(bool)) return TryToTerm((bool)value!, out result);
+        if (type == typeof(char)) return TryToTerm((char)value!, out result);
+        if (type == typeof(string)) return TryToTerm((string)value!, out result);
+        if (type == typeof(BigInteger)) return TryToTerm((BigInteger)value!, out result);
+        result = null!;
+        return false;
+    }
+
+    /// <summary><see cref="TryFromTerm{T}"/> for a type known only at run time,
+    /// as <see cref="TryToTerm(Type, object?, out Term)"/>.</summary>
+    public static bool TryFromTerm(Type type, Term term, out object? result)
+    {
+        if (typeof(Term).IsAssignableFrom(type))
+        {
+            if (type.IsInstanceOfType(term))
+            {
+                result = term;
+                return true;
+            }
+            throw new InvalidCastException(
+                $"FromTerm<{type.Name}> received a {term.GetType().Name}; "
+                + "the term is not of the requested AST subclass.");
+        }
+        bool found;
+        if (type == typeof(int)) { found = TryFromTerm(term, out int v); result = v; }
+        else if (type == typeof(long)) { found = TryFromTerm(term, out long v); result = v; }
+        else if (type == typeof(short)) { found = TryFromTerm(term, out short v); result = v; }
+        else if (type == typeof(byte)) { found = TryFromTerm(term, out byte v); result = v; }
+        else if (type == typeof(uint)) { found = TryFromTerm(term, out uint v); result = v; }
+        else if (type == typeof(ulong)) { found = TryFromTerm(term, out ulong v); result = v; }
+        else if (type == typeof(double)) { found = TryFromTerm(term, out double v); result = v; }
+        else if (type == typeof(float)) { found = TryFromTerm(term, out float v); result = v; }
+        else if (type == typeof(bool)) { found = TryFromTerm(term, out bool v); result = v; }
+        else if (type == typeof(char)) { found = TryFromTerm(term, out char v); result = v; }
+        else if (type == typeof(string)) { found = TryFromTerm(term, out string v); result = v; }
+        else if (type == typeof(BigInteger)) { found = TryFromTerm(term, out BigInteger v); result = v; }
+        else { found = false; result = null; }
+        return found;
+    }
+
     /// <summary>Default-direction FromTerm. Returns <c>true</c> when
     /// <typeparamref name="T"/> is a built-in supported scalar and
     /// fills <paramref name="result"/>; <c>false</c> when the type is

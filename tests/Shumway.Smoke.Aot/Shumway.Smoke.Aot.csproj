@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Native AOT smoke (issue #304): the embedding API published as a
+         native program. Not in the solution: the Native AOT workflow publishes and runs it
+         (`dotnet publish tests/Shumway.Smoke.Aot -c Release -r <rid>`).
+         PublishAot is set here and not on the command line: a global one
+         reaches the source generator, which is not a program. Set here, it
+         also turns code generation off for `dotnet run`, which then checks
+         the native program's answers under the JIT. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>shumway-smoke-aot</AssemblyName>
+    <RootNamespace>Shumway.Smoke.Aot</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- ToTerm<T>/FromTerm<T> keep T's public methods, for the [PrologTerm]
+         conventions; for an array type that is System.Array's, among them
+         Array.CreateInstance, which the AOT compiler reports at each call
+         (IL3050). Nothing calls it. -->
+    <NoWarn>$(NoWarn);IL3050</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Shumway.Embedding\Shumway.Embedding.csproj" />
+    <ProjectReference Include="..\..\src\Shumway.Libraries\Shumway.Libraries.csproj" />
+    <ProjectReference Include="..\..\src\Shumway.SourceGen\Shumway.SourceGen.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <!-- Loaded by assembly name at first use; see Shumway.Repl.csproj. -->
+  <ItemGroup>
+    <TrimmerRootAssembly Include="Shumway.Libraries" />
+  </ItemGroup>
+
+</Project>

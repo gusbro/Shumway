@@ -35,20 +35,33 @@ internal static class ConventionConverters
 
     public static bool TryToTerm<[DynamicallyAccessedMembers(ConventionMembers)] T>(
         PrologEngine engine, T value, out Term result)
-    {
-        if (value is null) { result = null!; return false; }
-        var entry = EntryFor<T>();
-        if (entry.ToTerm is null) { result = null!; return false; }
-        result = entry.ToTerm(engine, value!);
-        return true;
-    }
+        => TryToTerm(engine, typeof(T), value, out result);
 
     public static bool TryFromTerm<[DynamicallyAccessedMembers(ConventionMembers)] T>(
         PrologEngine engine, Term term, out T result)
     {
-        var entry = EntryFor<T>();
-        if (entry.FromTerm is null) { result = default!; return false; }
-        result = (T)entry.FromTerm(engine, term)!;
+        if (!TryFromTerm(engine, typeof(T), term, out object? value)) { result = default!; return false; }
+        result = (T)value!;
+        return true;
+    }
+
+    /// <summary>The conventions of a type known only at run time.</summary>
+    public static bool TryToTerm(PrologEngine engine,
+        [DynamicallyAccessedMembers(ConventionMembers)] Type type, object? value, out Term result)
+    {
+        if (value is null) { result = null!; return false; }
+        var entry = EntryFor(type);
+        if (entry.ToTerm is null) { result = null!; return false; }
+        result = entry.ToTerm(engine, value);
+        return true;
+    }
+
+    public static bool TryFromTerm(PrologEngine engine,
+        [DynamicallyAccessedMembers(ConventionMembers)] Type type, Term term, out object? result)
+    {
+        var entry = EntryFor(type);
+        if (entry.FromTerm is null) { result = null; return false; }
+        result = entry.FromTerm(engine, term);
         return true;
     }
 
@@ -60,14 +73,15 @@ internal static class ConventionConverters
     internal const DynamicallyAccessedMemberTypes ConventionMembers =
         DynamicallyAccessedMemberTypes.PublicMethods;
 
-    // Looked up through a typed helper rather than GetOrAdd's factory lambda: the
-    // lambda's Type parameter carries no annotation, so the trimmer would lose
-    // track of T there and warn. Racing callers may each build an entry; the
-    // dictionary keeps one, which is what the factory overload guarantees too.
-    private static ConvertersEntry EntryFor<[DynamicallyAccessedMembers(ConventionMembers)] T>()
-        => _cache.TryGetValue(typeof(T), out var hit)
+    // Looked up through an annotated helper rather than GetOrAdd's factory
+    // lambda: the lambda's Type parameter carries no annotation, so the trimmer
+    // would lose track of the type there and warn. Racing callers may each build
+    // an entry; the dictionary keeps one, which is what the factory overload
+    // guarantees too.
+    private static ConvertersEntry EntryFor([DynamicallyAccessedMembers(ConventionMembers)] Type type)
+        => _cache.TryGetValue(type, out var hit)
             ? hit
-            : _cache.GetOrAdd(typeof(T), BuildEntry(typeof(T)));
+            : _cache.GetOrAdd(type, BuildEntry(type));
 
     private static ConvertersEntry BuildEntry(
         [DynamicallyAccessedMembers(ConventionMembers)] Type type)

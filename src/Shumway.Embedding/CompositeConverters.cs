@@ -50,28 +50,26 @@ internal static class CompositeConverters
         + "trimmed app must root the element types of [PrologTerm] collections "
         + "itself. See ElementTypeLimitation.";
 
-    // The reflection below never touches a user type's members: it reads Item1 /
+    public static bool TryToTerm<T>(PrologEngine engine, T value, out Term result)
+        => TryToTerm(engine, typeof(T), value, out result);
+
+    /// <summary>The composite mappings of a type known only at run time; the
+    /// generic form is this for <c>typeof(T)</c>.</summary>
+    // The reflection here never touches a user type's members: it reads Item1 /
     // Item2 / Key / Value off closed framework generics (Tuple<,>, ValueTuple<,>,
-    // KeyValuePair<,>) and constructs List<>/Dictionary<,>/Nullable<>, all reached
-    // only after matching the open type against a typeof(...) literal. Those
-    // members belong to types the application itself constructs to make the call,
-    // so they are rooted independently of this tier. Annotating T instead would
-    // preserve fields and properties on every user type ever converted, to keep
-    // members that are not the user's.
-    [UnconditionalSuppressMessage("Trimming", "IL2090",
-        Justification = "Reflects only over closed framework generics matched by "
-        + "typeof literal; their members are rooted by the caller constructing the "
-        + "value it passes in.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2087",
-        Justification = "Same: the constructed types are framework collections "
-        + "matched by typeof literal, not caller-supplied types.")]
+    // KeyValuePair<,>), reached only after matching the open type against a
+    // typeof(...) literal, on a value the application built and passes in.
+    // Annotating the type instead would preserve fields and properties on every
+    // user type ever converted, to keep members that are not the user's.
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "Reads the members of a closed framework generic matched by "
+        + "typeof literal, on a value of it the caller built.")]
     [UnconditionalSuppressMessage("Trimming", "IL2062",
         Justification = ElementTypeLimitation)]
     [UnconditionalSuppressMessage("Trimming", "IL2072",
         Justification = ElementTypeLimitation)]
-    public static bool TryToTerm<T>(PrologEngine engine, T value, out Term result)
+    public static bool TryToTerm(PrologEngine engine, Type type, object? value, out Term result)
     {
-        var type = typeof(T);
 
         // Nullable<T>: ToTerm sees T = Nullable<TInner> here; the
         // generic boxing happens in the (object)value cast. A null
@@ -115,6 +113,20 @@ internal static class CompositeConverters
 
             if (def == typeof(Tuple<,>) || def == typeof(ValueTuple<,>))
             {
+#if !NETFRAMEWORK
+                // Native AOT keeps no metadata for a tuple's fields; both kinds
+                // of tuple answer them through ITuple.
+                if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
+                    && value is System.Runtime.CompilerServices.ITuple tuple)
+                {
+                    result = new CompoundTerm("-", new Term[]
+                    {
+                        engine.ToTermDynamic(args[0], tuple[0]),
+                        engine.ToTermDynamic(args[1], tuple[1]),
+                    });
+                    return true;
+                }
+#endif
                 // Reflectively read .Item1 / .Item2 — works for both
                 // System.Tuple (class) and System.ValueTuple (struct).
                 var item1 = type.GetField("Item1")?.GetValue(value)
@@ -131,6 +143,12 @@ internal static class CompositeConverters
 
             if (def == typeof(KeyValuePair<,>))
             {
+#if !NETFRAMEWORK
+                if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+                    throw new NotSupportedException(
+                        $"ToTerm<{type}>: Native AOT keeps no metadata for a KeyValuePair's "
+                        + "properties; convert the dictionary that holds it, or register a converter.");
+#endif
                 var key = type.GetProperty("Key")!.GetValue(value);
                 var val = type.GetProperty("Value")!.GetValue(value);
                 result = new CompoundTerm("-", new Term[]
@@ -145,12 +163,33 @@ internal static class CompositeConverters
                 || def == typeof(IReadOnlyDictionary<,>))
             {
                 if (value is null) { result = new AtomTerm("[]"); return true; }
+#if !NETFRAMEWORK
+                // Native AOT keeps no metadata for a KeyValuePair's properties: the
+                // entries come through the non-generic enumerator, unless a
+                // converter for the pair takes each one whole.
+                if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
+                    && value is IDictionary entries && !engine.HasUserConverterFor(PairType(type)))
+                {
+                    var pairs = new List<Term>();
+                    var walk = entries.GetEnumerator();
+                    while (walk.MoveNext())
+                        pairs.Add(new CompoundTerm("-", new Term[]
+                        {
+                            engine.ToTermDynamic(args[0], walk.Key),
+                            engine.ToTermDynamic(args[1], walk.Value),
+                        }));
+                    Term tail = new AtomTerm("[]");
+                    for (int i = pairs.Count - 1; i >= 0; i--)
+                        tail = new CompoundTerm(".", new Term[] { pairs[i], tail });
+                    result = tail;
+                    return true;
+                }
+#endif
                 // Build list-of-pairs by routing each KVP through ToTermDynamic
                 // with KeyValuePair<K,V> as the element type — that hits the
                 // pair handler above and naturally honours any user converter
                 // registered on KeyValuePair.
-                var kvpType = typeof(KeyValuePair<,>).MakeGenericType(args);
-                result = BuildList(engine, kvpType, (IEnumerable)value);
+                result = BuildList(engine, PairType(type), (IEnumerable)value);
                 return true;
             }
         }
@@ -159,32 +198,41 @@ internal static class CompositeConverters
         return false;
     }
 
-    [UnconditionalSuppressMessage("Trimming", "IL2087",
-        Justification = "Activator.CreateInstance is called only on framework "
-        + "collection types (List<>, Dictionary<,>) matched by typeof literal, "
-        + "whose constructors the caller's own use already roots.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2090",
-        Justification = "See TryToTerm: framework generics only.")]
-    [UnconditionalSuppressMessage("Trimming", "IL2062",
-        Justification = ElementTypeLimitation)]
-    [UnconditionalSuppressMessage("Trimming", "IL2072",
-        Justification = ElementTypeLimitation)]
     public static bool TryFromTerm<T>(PrologEngine engine, Term term, out T result)
     {
-        var type = typeof(T);
+        if (!TryFromTerm(engine, typeof(T), term, out object? value)) { result = default!; return false; }
+        result = (T)value!;
+        return true;
+    }
+
+    /// <summary>The composite mappings of a type known only at run time; the
+    /// generic form is this for <c>typeof(T)</c>.</summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2067",
+        Justification = "Builds a framework collection, tuple or pair by its constructor, "
+        + "which trimming keeps only if the program uses it: a trimmed application that "
+        + "reads one must use it itself. Native AOT refuses before here.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "See TryToTerm: framework generics only.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2072",
+        Justification = ElementTypeLimitation)]
+    [UnconditionalSuppressMessage("Trimming", "IL2062",
+        Justification = ElementTypeLimitation)]
+    [UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Key and Value of a KeyValuePair<,>, a framework generic.")]
+    public static bool TryFromTerm(PrologEngine engine, Type type, Term term, out object? result)
+    {
 
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Nullable<>))
         {
             if (term is AtomTerm { Name: "none" })
             {
-                result = default!;        // Nullable<TInner> default is null
+                result = null;        // Nullable<TInner> default is null
                 return true;
             }
             if (term is CompoundTerm { Functor: "some", Args.Length: 1 } sc)
             {
                 var inner = type.GetGenericArguments()[0];
-                var payload = engine.FromTermDynamic(inner, sc.Args[0]);
-                result = (T)payload!;
+                result = engine.FromTermDynamic(inner, sc.Args[0]);
                 return true;
             }
             throw new InvalidCastException(
@@ -195,9 +243,14 @@ internal static class CompositeConverters
         {
             var elementType = type.GetElementType()!;
             var items = ReadList(engine, elementType, term);
+#if NETFRAMEWORK
             var arr = Array.CreateInstance(elementType, items.Count);
+#else
+            // The array type itself, which the caller has: none is made here.
+            var arr = Array.CreateInstanceFromArrayType(type, items.Count);
+#endif
             for (int i = 0; i < items.Count; i++) arr.SetValue(items[i], i);
-            result = (T)(object)arr;
+            result = arr;
             return true;
         }
 
@@ -205,16 +258,24 @@ internal static class CompositeConverters
         {
             var def = type.GetGenericTypeDefinition();
             var args = type.GetGenericArguments();
+#if !NETFRAMEWORK
+            // What follows builds its value by reflection over a constructor, which
+            // Native AOT does not keep for a type the program does not build itself.
+            if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported && IsBuiltByReflection(def))
+                throw new NotSupportedException(
+                    $"FromTerm<{type}>: Native AOT builds no {def.Name.Split('`')[0]} from a term; "
+                    + "ask for an array, or register a converter for the type (RegisterConverter).");
+#endif
 
             if (def == typeof(List<>) || def == typeof(IList<>)
                 || def == typeof(IEnumerable<>) || def == typeof(IReadOnlyList<>)
                 || def == typeof(ICollection<>) || def == typeof(IReadOnlyCollection<>))
             {
-                var listType = typeof(List<>).MakeGenericType(args[0]);
+                var listType = def == typeof(List<>) ? type : Concrete(typeof(List<>), args, type);
                 var list = (IList)Activator.CreateInstance(listType)!;
                 foreach (var item in ReadList(engine, args[0], term))
                     list.Add(item);
-                result = (T)list;
+                result = list;
                 return true;
             }
 
@@ -225,7 +286,7 @@ internal static class CompositeConverters
                         $"FromTerm<Tuple<,>> expects '-(A,B)', got {term}.");
                 var a = engine.FromTermDynamic(args[0], pc.Args[0]);
                 var b = engine.FromTermDynamic(args[1], pc.Args[1]);
-                result = (T)Activator.CreateInstance(type, a, b)!;
+                result = Activator.CreateInstance(type, a, b)!;
                 return true;
             }
 
@@ -236,7 +297,7 @@ internal static class CompositeConverters
                         $"FromTerm<(,)> expects '-(A,B)', got {term}.");
                 var a = engine.FromTermDynamic(args[0], pc.Args[0]);
                 var b = engine.FromTermDynamic(args[1], pc.Args[1]);
-                result = (T)Activator.CreateInstance(type, a, b)!;
+                result = Activator.CreateInstance(type, a, b)!;
                 return true;
             }
 
@@ -247,30 +308,72 @@ internal static class CompositeConverters
                         $"FromTerm<KeyValuePair<,>> expects '-(K,V)', got {term}.");
                 var k = engine.FromTermDynamic(args[0], pc.Args[0]);
                 var v = engine.FromTermDynamic(args[1], pc.Args[1]);
-                result = (T)Activator.CreateInstance(type, k, v)!;
+                result = Activator.CreateInstance(type, k, v)!;
                 return true;
             }
 
             if (def == typeof(Dictionary<,>) || def == typeof(IDictionary<,>)
                 || def == typeof(IReadOnlyDictionary<,>))
             {
-                var dictType = typeof(Dictionary<,>).MakeGenericType(args);
+                var dictType = def == typeof(Dictionary<,>) ? type : Concrete(typeof(Dictionary<,>), args, type);
                 var dict = (IDictionary)Activator.CreateInstance(dictType)!;
-                var kvpType = typeof(KeyValuePair<,>).MakeGenericType(args);
+                var kvpType = PairType(type);
                 foreach (var kvp in ReadList(engine, kvpType, term))
                 {
                     var key = kvpType.GetProperty("Key")!.GetValue(kvp);
                     var val = kvpType.GetProperty("Value")!.GetValue(kvp);
                     dict[key!] = val;
                 }
-                result = (T)dict;
+                result = dict;
                 return true;
             }
         }
 
-        result = default!;
+        result = null;
         return false;
     }
+
+    private static bool IsBuiltByReflection(Type definition)
+        => definition == typeof(List<>) || definition == typeof(IList<>)
+            || definition == typeof(IEnumerable<>) || definition == typeof(IReadOnlyList<>)
+            || definition == typeof(ICollection<>) || definition == typeof(IReadOnlyCollection<>)
+            || definition == typeof(Tuple<,>) || definition == typeof(ValueTuple<,>)
+            || definition == typeof(KeyValuePair<,>)
+            || definition == typeof(Dictionary<,>) || definition == typeof(IDictionary<,>)
+            || definition == typeof(IReadOnlyDictionary<,>);
+
+    /// <summary>The <c>KeyValuePair&lt;K, V&gt;</c> a dictionary type holds,
+    /// found among the interfaces it has: none is made here.</summary>
+    [UnconditionalSuppressMessage("Trimming", "IL2070",
+        Justification = "The interfaces of a framework dictionary type matched by typeof literal.")]
+    private static Type PairType(Type dictionaryType)
+    {
+        foreach (var i in dictionaryType.GetInterfaces())
+            if (i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>)
+                && i.GetGenericArguments()[0] is { IsGenericType: true } pair
+                && pair.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+                return pair;
+        throw new InvalidOperationException($"{dictionaryType} enumerates no KeyValuePair<,>.");
+    }
+
+    /// <summary>The concrete collection an interface target is built as. It is
+    /// made at run time, which Native AOT cannot do: there the caller is told to
+    /// ask for the concrete type.</summary>
+    private static Type Concrete(Type definition, Type[] args, Type target)
+    {
+#if !NETFRAMEWORK
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            throw new NotSupportedException(
+                $"FromTerm<{target}>: Native AOT cannot make the {definition.Name.Split('`')[0]} "
+                + "this would build; ask for that concrete type, or an array.");
+#endif
+        return MakeConcrete(definition, args);
+    }
+
+    [RequiresDynamicCode("Makes a generic collection type at run time.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2055",
+        Justification = "List<> and Dictionary<,> put no annotation on their type parameters.")]
+    private static Type MakeConcrete(Type definition, Type[] args) => definition.MakeGenericType(args);
 
     /// <summary>Builds a Prolog cons list (right-associated under
     /// <c>./2</c>, terminated by the atom <c>[]</c>) from any
