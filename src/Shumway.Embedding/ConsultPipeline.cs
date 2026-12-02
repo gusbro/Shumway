@@ -1320,13 +1320,20 @@ internal sealed class ConsultPipeline
     /// Module-scoped, so other modules' clauses for the same functor
     /// are left alone (matters for multifile predicates).</summary>
     private void AbolishPredicateInModule(string moduleName, int fid)
+        => AbolishPredicatesInModule(moduleName, new HashSet<int> { fid });
+
+    // One pass over the module's clauses for all of them: a reconsult of a
+    // file into a large module abolishes thousands of predicates, and a pass
+    // per predicate walked the module once for each.
+    private void AbolishPredicatesInModule(string moduleName, HashSet<int> fids)
     {
+        if (fids.Count == 0) return;
         if (E._modules.TryGetValue(moduleName, out var manifest))
         {
             int kept = 0;
             for (int i = 0; i < manifest.Clauses.Count; i++)
             {
-                if (HeadFunctorIdOf(manifest.Clauses[i]) != fid)
+                if (!fids.Contains(HeadFunctorIdOf(manifest.Clauses[i])))
                 {
                     if (kept != i) manifest.Clauses[kept] = manifest.Clauses[i];
                     kept++;
@@ -1334,18 +1341,25 @@ internal sealed class ConsultPipeline
             }
             if (kept < manifest.Clauses.Count)
                 manifest.Clauses.RemoveRange(kept, manifest.Clauses.Count - kept);
-            manifest.PublicFunctors.Remove(fid);
-            manifest.ModeDeclarations.Remove(fid);
+            foreach (int fid in fids)
+            {
+                manifest.PublicFunctors.Remove(fid);
+                manifest.ModeDeclarations.Remove(fid);
+            }
         }
 
-        int key = E.ModuleOwnsDynamics(moduleName) ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
-        if (manifest is not null)
+        bool ownsDynamics = E.ModuleOwnsDynamics(moduleName);
+        foreach (int fid in fids)
         {
-            manifest.DiscontiguousFunctors.Remove(key);
-            manifest.MultifileFunctors.Remove(key);
+            int key = ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
+            if (manifest is not null)
+            {
+                manifest.DiscontiguousFunctors.Remove(key);
+                manifest.MultifileFunctors.Remove(key);
+            }
+            if (E._dynStore.IsDynamic(key) || E._dynStore.HasClauses(key))
+                E.AbolishDynamic(key);
         }
-        if (E._dynStore.IsDynamic(key) || E._dynStore.HasClauses(key))
-            E.AbolishDynamic(key);
 
         // The trimmed manifest is caught by the per-module transform cache's
         // fingerprint at the next product build (the regenerating module
@@ -2244,19 +2258,20 @@ internal sealed class ConsultPipeline
                 foreach (var c0 in clauses)
                     if (c0.Kind != ClauseKind.Directive)
                         redefined.Add(HeadFunctorIdOf(c0));
+                if (pendingMultifile is not null) redefined.ExceptWith(pendingMultifile);
+                // A `:- dynamic` in this source has already run; abolishing
+                // would undo the declaration the file just made and route
+                // its own clauses as static. Only the clauses go — including
+                // whatever was asserted since the last load, which is what
+                // reloading a file means.
+                var wereDynamic = new List<int>();
                 foreach (int fid in redefined)
                 {
-                    if (pendingMultifile?.Contains(fid) == true) continue;
-                    // A `:- dynamic` in this source has already run; abolishing
-                    // would undo the declaration the file just made and route
-                    // its own clauses as static. Only the clauses go — including
-                    // whatever was asserted since the last load, which is what
-                    // reloading a file means.
                     int key = ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
-                    bool wasDynamic = E._dynStore.IsDynamic(key);
-                    AbolishPredicateInModule(moduleName, fid);
-                    if (wasDynamic) E._dynStore.MarkDynamic(key);
+                    if (E._dynStore.IsDynamic(key)) wereDynamic.Add(key);
                 }
+                AbolishPredicatesInModule(moduleName, redefined);
+                foreach (int key in wereDynamic) E._dynStore.MarkDynamic(key);
             }
 
             var keptClauses = new List<Clause>(clauses.Count);

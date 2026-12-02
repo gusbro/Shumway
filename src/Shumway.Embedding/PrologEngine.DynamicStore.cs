@@ -1100,8 +1100,7 @@ public sealed partial class PrologEngine
         {
             foreach (var c in manifest.InspectableClauses)
             {
-                if (!TryExtractDefinedHead(c, out string n, out int a)) continue;
-                int fid = FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a);
+                if (!TryDefinedHeadFid(c, out int fid)) continue;
                 if (!index.TryGetValue(fid, out var list)) index[fid] = list = new List<Clause>();
                 list.Add(TranslatedForListing(c));
             }
@@ -1219,12 +1218,8 @@ public sealed partial class PrologEngine
             if (IsLibraryModule(name)) continue;
             foreach (var c in manifest.InspectableClauses)
             {
-                if (TryExtractDefinedHead(c, out string n, out int a))
-                {
-                    int fid = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
-                    if (fid == functorId) yield return TranslatedForListing(c);
-                }
+                if (TryDefinedHeadFid(c, out int fid) && fid == functorId)
+                    yield return TranslatedForListing(c);
             }
         }
         if (_dynStore.TryGetClauses(functorId, out var dyn))
@@ -1238,10 +1233,8 @@ public sealed partial class PrologEngine
         {
             if (IsLibraryModule(name)) continue;
             foreach (var c in manifest.InspectableClauses)
-                if (TryExtractDefinedHead(c, out string n, out int a))
+                if (TryDefinedHeadFid(c, out int fid))
                 {
-                    int fid = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
                     // A dialect shim consults into `user`, so the module
                     // filter above cannot catch its predicates — the
                     // functor-level prelude set (librarySource consults)
@@ -1374,10 +1367,8 @@ public sealed partial class PrologEngine
             bool isGlobal = !manifest.IsExportQualified;
             foreach (var c in manifest.Clauses)
             {
-                if (TryExtractDefinedHead(c, out string n, out int a))
+                if (TryDefinedHeadFid(c, out int hf))
                 {
-                    int hf = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
                     set.Add(hf);
                     if (isGlobal) global.Add(hf);
                     // Which of them a grammar rule defines, for
@@ -2473,12 +2464,7 @@ public sealed partial class PrologEngine
     {
         foreach (var c in clauses)
         {
-            if (TryExtractDefinedHead(c, out string n, out int a))
-            {
-                int cfid = FunctorTable.Intern(
-                    AtomTable.Intern(n, permanent: true).Id, a);
-                if (cfid == fid) return true;
-            }
+            if (TryDefinedHeadFid(c, out int cfid) && cfid == fid) return true;
         }
         return false;
     }
@@ -2501,8 +2487,7 @@ public sealed partial class PrologEngine
         if (TryDemangleModule(fid, out string module, out int bare) && _modules[module].OwnsDynamics)
         {
             foreach (var c in _modules[module].InspectableClauses)
-                if (TryExtractDefinedHead(c, out string n, out int a)
-                    && FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a) == bare)
+                if (TryDefinedHeadFid(c, out int cfid) && cfid == bare)
                     return true;
             return false;
         }
@@ -2515,12 +2500,7 @@ public sealed partial class PrologEngine
             if (manifest.OwnsDynamics) continue;
             foreach (var c in manifest.InspectableClauses)
             {
-                if (TryExtractDefinedHead(c, out string n, out int a))
-                {
-                    int cfid = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
-                    if (cfid == fid) return true;
-                }
+                if (TryDefinedHeadFid(c, out int cfid) && cfid == fid) return true;
             }
         }
         return false;

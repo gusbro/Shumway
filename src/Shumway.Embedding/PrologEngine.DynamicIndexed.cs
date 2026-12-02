@@ -65,7 +65,6 @@ public sealed partial class PrologEngine
     internal void AssociateEngineWithCurrentChains(Activation engine)
         => ChainPatcher.AssociateEngineWithCurrentChains(engine);
 
-    internal static int TryReuseFreeChunk(
-        List<(int Addr, int Length)> freeChunks, int needed)
+    internal static int TryReuseFreeChunk(FreeCodeList freeChunks, int needed)
         => DynamicCodePatcher.TryReuseFreeChunk(freeChunks, needed);
 }

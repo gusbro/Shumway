@@ -263,10 +263,7 @@ public sealed partial class PrologEngine
     /// none left.</summary>
     internal bool HasFreeCodeChunk(Activation engine, int bytes)
     {
-        if (GetChainTable(engine) is not { } table) return false;
-        foreach (var (_, length) in table.FreeChunks)
-            if (length >= bytes) return true;
-        return false;
+        return GetChainTable(engine) is { } table && table.FreeChunks.HasHole(bytes);
     }
 
     /// <summary>The query <paramref name="engine"/> ran is over: its code goes.

@@ -832,8 +832,7 @@ public sealed partial class PrologEngine
         // the next real query's setup does the deferred work.
         if (LoadProfEnabled)
         {
-            long free = 0;
-            foreach (var (_, length) in DynChains.FreeChunks) free += length;
+            long free = DynChains.FreeChunks.FreeBytes;
             ProfProductDrop("setup " + ProfSetupCalls + " buffer: length " + _persistentLength
                 + " link " + _persistentLengthAtLink + " free " + free + " mutations " + _persistentMutationsSinceCompact);
         }
@@ -2743,6 +2742,28 @@ public sealed partial class PrologEngine
             case CompoundTerm c: name = c.Functor; arity = c.Args.Length; return true;
             default: name = ""; arity = 0; return false;
         }
+    }
+
+    /// <summary>The functor of the predicate <paramref name="clause"/>
+    /// defines, as <see cref="TryExtractDefinedHead"/> reads it. A fact or a
+    /// rule keeps it in its memo, which the scans over every module's clauses
+    /// read: interning each head's name was most of their cost.</summary>
+    internal static bool TryDefinedHeadFid(Clause clause, out int fid)
+    {
+        bool memoized = clause.Kind is ClauseKind.Fact or ClauseKind.Rule;
+        if (memoized && clause.HeadFidMemo != 0)
+        {
+            fid = clause.HeadFidMemo - 1;
+            return true;
+        }
+        if (!TryExtractDefinedHead(clause, out string name, out int arity))
+        {
+            fid = 0;
+            return false;
+        }
+        fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+        if (memoized) clause.HeadFidMemo = fid + 1;
+        return true;
     }
 
     /// <summary>The indicator of the predicate a clause defines, which for a

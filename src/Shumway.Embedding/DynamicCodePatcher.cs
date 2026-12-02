@@ -256,7 +256,7 @@ internal sealed class DynamicCodePatcher
     /// <summary>Puts [<paramref name="addr"/>, + <paramref name="length"/>) on
     /// the free list, merged with the free ranges next to it: kept ascending, so
     /// the bytes of versions dropped together make one hole a whole link fits.</summary>
-    internal static void FreeBytes(List<(int Addr, int Length)> freeChunks, int addr, int length)
+    internal static void FreeBytes(FreeCodeList freeChunks, int addr, int length)
     {
         if (TraceFree)
         {
@@ -265,20 +265,7 @@ internal sealed class DynamicCodePatcher
                     System.Console.Error.WriteLine($"[FREE-OVERLAP] freeing {addr}+{length} overlaps free {fa}+{fl}\n{System.Environment.StackTrace}");
             System.Console.Error.WriteLine($"[FREE] 0x{addr:X}+{length}{TraceFrames()}");
         }
-        int i = 0;
-        while (i < freeChunks.Count && freeChunks[i].Addr < addr) i++;
-        int end = addr + length;
-        if (i < freeChunks.Count && freeChunks[i].Addr == end)
-        {
-            end += freeChunks[i].Length;
-            freeChunks.RemoveAt(i);
-        }
-        if (i > 0 && freeChunks[i - 1].Addr + freeChunks[i - 1].Length == addr)
-        {
-            addr = freeChunks[i - 1].Addr;
-            freeChunks.RemoveAt(--i);
-        }
-        freeChunks.Insert(i, (addr, end - addr));
+        freeChunks.Free(addr, length);
         if (TraceFree && (freeChunks.Count & (freeChunks.Count - 1)) == 0 && freeChunks.Count >= 1024)
             System.Console.Error.WriteLine($"[FREE-LIST] {freeChunks.Count} fragments");
     }
@@ -1932,20 +1919,11 @@ internal sealed class DynamicCodePatcher
         return sb.ToString();
     }
 
-    internal static int TryReuseFreeChunk(
-        List<(int Addr, int Length)> freeChunks, int needed)
+    internal static int TryReuseFreeChunk(FreeCodeList freeChunks, int needed)
     {
-        for (int i = 0; i < freeChunks.Count; i++)
-        {
-            var (addr, length) = freeChunks[i];
-            if (length < needed) continue;
-            if (TraceFree) System.Console.Error.WriteLine($"[REUSE] 0x{addr:X}+{needed}{TraceFrames()}");
-            int leftover = length - needed;
-            if (leftover > 0) freeChunks[i] = (addr + needed, leftover);
-            else freeChunks.RemoveAt(i);
-            return addr;
-        }
-        return -1;
+        int addr = freeChunks.Take(needed);
+        if (TraceFree && addr >= 0) System.Console.Error.WriteLine($"[REUSE] 0x{addr:X}+{needed}{TraceFrames()}");
+        return addr;
     }
 
     /// <summary>Test hook: returns the absolute byte offset of clause
@@ -2866,13 +2844,12 @@ internal sealed class DynChainTable
         Chains.Clear();
     }
 
-    /// <summary>Chunk-150 free-list of dead-clause bytecode regions
-    /// in this table's buffer. <c>garbage_collect_clauses</c> moves a
-    /// predicate's <see cref="DynChainState.DeadChunks"/> here; the
-    /// next <c>assertz</c> / <c>asserta</c> scans for a fit
-    /// (first-fit) and reuses the bytes instead of extending the
-    /// program buffer via <c>engine.AppendCode</c>.</summary>
-    public readonly List<(int Addr, int Length)> FreeChunks = new();
+    /// <summary>The holes of dead code in this table's buffer.
+    /// <c>garbage_collect_clauses</c> moves a predicate's
+    /// <see cref="DynChainState.DeadChunks"/> here; the next <c>assertz</c> /
+    /// <c>asserta</c> takes a hole that fits instead of extending the program
+    /// buffer via <c>engine.AppendCode</c>.</summary>
+    public readonly FreeCodeList FreeChunks = new();
 
     /// <summary>live-linked static
     /// predicates' unresolved call sites (absolute operand position in
