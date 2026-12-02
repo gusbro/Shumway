@@ -211,6 +211,8 @@ false.
 - `?- [file1, file2, …].` consults each file of the list, in order (the
   Edinburgh syntax). An extensionless name is retried as `name.pl`;
   `consult/1` accepts the same list.
+- In a file, `:- include(File).` gives the program you would get by pasting
+  the file where the directive is.
 - `?- [user].` enters clauses **interactively**: each input line is read
   behind a `|: ` prompt and collected until Ctrl-D / Ctrl-Z+Enter or a
   line reading `end_of_file.`, and the collected text is then consulted
@@ -333,6 +335,37 @@ if (sol["X"]!.TryAsText(out string text)) Console.WriteLine(text);
 
 `Get<string>(name)` uses it, so a `string` binding works whichever way the
 Prolog side produced the text.
+
+### Constraints in an answer
+
+`engine.Query("X in 3..5.")` returns `X` unbound. A `Solution` has the values
+of the variables, not their constraints.
+
+To get the answer the top level prints, use `TopLevelSession` from
+`Shumway.TopLevel`:
+
+```csharp
+using Shumway.TopLevel;
+
+var engine = new PrologEngine();
+engine.UseClpfd();
+using var run = new TopLevelSession(engine).StartQuery("X in 3..5.");
+while (run.MoveNext())
+    Console.WriteLine(run.Format(80));   // X in 3..5
+```
+
+To work with the constraints in C#, get them as a list of terms with
+`copy_term/3`:
+
+```csharp
+Solution s = engine.Query("X #> 3, X #< 10, Y #= X + 1, copy_term([X, Y], [X, Y], Gs).");
+List<Term> constraints = s.Get<List<Term>>("Gs");
+foreach (Term c in constraints)
+    Console.WriteLine(AstTermRenderer.Render(c, 1200, engine.Operators));
+```
+
+Each constraint is a `Term`. Its variables have the same names as `s["X"]`
+and `s["Y"]`.
 
 ### Loading constraint and coroutining libraries
 

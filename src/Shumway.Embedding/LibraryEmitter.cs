@@ -247,7 +247,7 @@ public static class LibraryEmitter
 
     private static string GenerateProjectFile(string assemblyName, string ns)
     {
-        string linkerDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? "";
+        string linkerDir = ExecutableEmitter.EngineDirectory();
         var references = new StringBuilder();
         foreach (string dll in ExecutableEmitter.EnumerateRequiredAssemblies(linkerDir))
         {

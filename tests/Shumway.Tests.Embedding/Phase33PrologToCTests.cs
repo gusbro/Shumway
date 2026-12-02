@@ -57,9 +57,7 @@ public class Phase33PrologToCTests : IDisposable
     public void Include_OpsFromEarlierIncludeApplyToLaterSibling()
     {
         // The SWI loader-file pattern: first include defines ops, later
-        // sibling includes use them. (Documented approximation: the
-        // including file itself is parsed before expansion, so only later
-        // included files — not the loader's own text — see the new ops.)
+        // sibling includes use them.
         Write("ops.pl", ":- op(700, xfx, ===>).\n");
         Write("uses.pl",
             "rule(a ===> b).\n:- public q/2.\nq(X, Y) :- rule(X ===> Y).\n");
@@ -71,12 +69,17 @@ public class Phase33PrologToCTests : IDisposable
     }
 
     [Fact]
-    public void Include_Cycle_Throws()
+    public void Include_Cycle_IsReportedAndTheLoadGoesOn()
     {
-        string a = Write("a.pl", ":- include('b.pl').\n");
-        Write("b.pl", ":- include('a.pl').\n");
-        var e = new PrologEngine();
-        Assert.ThrowsAny<Exception>(() => e.ConsultFile(a));
+        // The include that closes the cycle is refused as a directive that
+        // raises is; the text read up to it stays.
+        string a = Write("a.pl", "in_a(1).\n:- include('b.pl').\n");
+        Write("b.pl", "in_b(1).\n:- include('a.pl').\n");
+        var warnings = new StringWriter();
+        var e = new PrologEngine { Warnings = warnings };
+        e.ConsultFile(a);
+        Assert.Contains("permission_error(input, source_sink, 'a.pl')", warnings.ToString());
+        Assert.True(e.Query("in_a(1), in_b(1).").Success);
     }
 
     // ---------- initialization/1 ----------

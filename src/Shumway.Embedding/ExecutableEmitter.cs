@@ -506,8 +506,7 @@ internal static class Program
         // references them via absolute HintPath. On net48 that directory
         // holds the net48 flavors, so the stub inherits the toolchain's TFM
         // by construction.
-        string linkerDir = Path.GetDirectoryName(
-            Assembly.GetExecutingAssembly().Location) ?? "";
+        string linkerDir = EngineDirectory();
         var references = new StringBuilder();
         var dlls = new List<string>(EnumerateRequiredAssemblies(linkerDir, extraReferences));
         dlls.AddRange(extraReferences);
@@ -574,6 +573,17 @@ internal static class Program
 </Project>
 ";
 #endif
+    }
+
+    /// <summary>Where the engine's assemblies are: the directory this one was
+    /// loaded from, or the application's own in a single-file app, where an
+    /// assembly has no file of its own.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile", "IL3000",
+        Justification = "An empty location (a single-file app) falls back to the application's directory.")]
+    internal static string EngineDirectory()
+    {
+        string location = typeof(ExecutableEmitter).Assembly.Location;
+        return location.Length > 0 ? Path.GetDirectoryName(location) ?? "" : AppContext.BaseDirectory;
     }
 
     /// <summary>The assemblies in <paramref name="dir"/>, the linker's own

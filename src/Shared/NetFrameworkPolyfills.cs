@@ -605,6 +605,7 @@ namespace System.Diagnostics.CodeAnalysis
         PublicEvents = 0x0800,
         NonPublicEvents = 0x1000,
         Interfaces = 0x2000,
+        NonPublicMethodsWithInherited = NonPublicMethods | 0x8000,
         All = ~None,
     }
 
@@ -626,6 +627,16 @@ namespace System.Diagnostics.CodeAnalysis
     internal sealed class RequiresUnreferencedCodeAttribute : Attribute
     {
         public RequiresUnreferencedCodeAttribute(string message) => Message = message;
+
+        public string Message { get; }
+        public string? Url { get; set; }
+    }
+
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor
+                    | AttributeTargets.Class, Inherited = false)]
+    internal sealed class RequiresDynamicCodeAttribute : Attribute
+    {
+        public RequiresDynamicCodeAttribute(string message) => Message = message;
 
         public string Message { get; }
         public string? Url { get; set; }

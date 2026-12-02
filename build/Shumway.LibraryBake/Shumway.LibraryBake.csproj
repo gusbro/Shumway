@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="PublishAot;PublishTrimmed">
 
   <!-- Build-time tool: compiles and links one of the engine's Prolog
        libraries into the bundle Shumway.Libraries embeds. In-process over
@@ -17,6 +17,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <!-- Built inside a Native AOT publish too (Shumway.Libraries bakes with it),
+         where these arrive as global properties. The tool itself must keep
+         generating code, or the bundles it bakes would lose their IL. -->
+    <PublishAot>false</PublishAot>
+    <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
 
   <ItemGroup>

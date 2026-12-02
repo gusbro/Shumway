@@ -102,10 +102,14 @@
              Properties="ShumwayLibraryBakeInstance=true" RemoveProperties="TargetFramework" />
   </Target>
 
+  <!-- The tool runs with dotnet from bin/<cfg>/net10.0, also under a publish for a
+       runtime: it is built for none. Only what the SDK removes from a reference to a
+       library is removed, so the engine the tool references is the instance the
+       publish builds, and not a second one compiling into the same obj. -->
   <Target Name="BuildLibraryBakeTool">
     <MSBuild Projects="..\..\build\Shumway.LibraryBake\Shumway.LibraryBake.csproj"
              Targets="Build"
-             RemoveProperties="ShumwayLibraryBakeInstance;TargetFramework" />
+             RemoveProperties="ShumwayLibraryBakeInstance;TargetFramework;RuntimeIdentifier;SelfContained" />
   </Target>
 
   <!-- Before the libraries, whose bakes then run on the prelude engines have.

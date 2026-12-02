@@ -285,21 +285,68 @@ public sealed class CompoundTerm : Term
         return id;
     }
 
+    // Not recursive: a list is as deep as it is long. The walk goes on with the
+    // last compound argument (a list's tail) and stacks the others, so a list
+    // needs no stack at all.
     public override bool Equals(object? obj)
     {
         if (obj is not CompoundTerm o) return false;
-        if (Functor != o.Functor) return false;
-        if (Args.Length != o.Args.Length) return false;
-        for (int i = 0; i < Args.Length; i++)
-            if (!Args[i].Equals(o.Args[i])) return false;
-        return true;
+        CompoundTerm a = this, b = o;
+        Stack<(CompoundTerm, CompoundTerm)>? pending = null;
+        while (true)
+        {
+            if (a.Functor != b.Functor || a.Args.Length != b.Args.Length) return false;
+            CompoundTerm? nextA = null, nextB = null;
+            for (int i = 0; i < a.Args.Length; i++)
+            {
+                Term x = a.Args[i], y = b.Args[i];
+                if (x is CompoundTerm cx)
+                {
+                    if (y is not CompoundTerm cy) return false;
+                    if (nextA is not null) (pending ??= new()).Push((nextA, nextB!));
+                    nextA = cx;
+                    nextB = cy;
+                }
+                else if (!x.Equals(y)) return false;
+            }
+            if (nextA is null)
+            {
+                if (pending is not { Count: > 0 }) return true;
+                (nextA, nextB) = pending.Pop();
+            }
+            a = nextA;
+            b = nextB!;
+        }
     }
 
     public override int GetHashCode() => HashCode.Combine(typeof(CompoundTerm), Functor, Args.Length);
 
+    // Not recursive, for the same reason: what is left to write is on a stack,
+    // a term or the text that follows it.
     public override string ToString()
     {
         if (Args.Length == 0) return Functor;
-        return $"{Functor}({string.Join(", ", Args.Select(a => a.ToString()))})";
+        var sb = new System.Text.StringBuilder();
+        var work = new Stack<object>();
+        work.Push(this);
+        while (work.Count > 0)
+        {
+            object item = work.Pop();
+            if (item is CompoundTerm { Args.Length: > 0 } c)
+            {
+                sb.Append(c.Functor).Append('(');
+                work.Push(")");
+                for (int i = c.Args.Length - 1; i >= 0; i--)
+                {
+                    work.Push(c.Args[i]);
+                    if (i > 0) work.Push(", ");
+                }
+            }
+            else
+            {
+                sb.Append(item is string text ? text : item.ToString());
+            }
+        }
+        return sb.ToString();
     }
 }

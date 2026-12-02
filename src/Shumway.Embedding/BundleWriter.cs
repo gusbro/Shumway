@@ -44,6 +44,9 @@ public static class BundleWriter
         // IL-promoted predicates, which only exist when IL is built.
         if (stripWam && !includeCompiledIl)
             throw new ArgumentException("stripWam requires includeCompiledIl.", nameof(stripWam));
+        if (includeCompiledIl && !Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
+            throw new NotSupportedException(
+                "Compiled IL is built with Reflection.Emit, which this runtime (Native AOT, or a browser) does not have.");
 
         // If the caller asked for compiled blobs and an entry doesn't already
         // carry one, synthesise it now from the source — keeping the writer
@@ -108,7 +111,7 @@ public static class BundleWriter
                 // Tier-0 trampolines, so --strip-wam keeps exactly their WAM. The
                 // prelude's IL codegen is validated WAM-vs-IL by
                 // PreludeIlDifferentialTests + the full suite under promotion.
-                if (includeCompiledIl && compiledIl is null)
+                if (includeCompiledIl && compiledIl is null && Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
                 {
                     _lastPatchTableBytes = null;
                     _lastEntriesTableBytes = null;

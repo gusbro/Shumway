@@ -49,12 +49,16 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
     private UnmanagedMemory _memory => _space.Memory;
 
     /// <summary>A world of its own engine, in a space of its own.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("The desktop WebAssembly world compiles modules to IL and binds them by reflection.")]
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("The desktop WebAssembly world compiles modules to IL and binds them by reflection.")]
     public DesktopWasmWorld() : this(new DesktopWasmSpace(), ownsSpace: true) { }
 
     /// <summary>A world sharing an engine's space with its siblings: one
     /// memory, one function table, one module set. Two worlds over one space
     /// are two installers of the same modules; the tests use that to stand
     /// in for two promoters. The caller owns the space's lifetime.</summary>
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("The desktop WebAssembly world compiles modules to IL and binds them by reflection.")]
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode("The desktop WebAssembly world compiles modules to IL and binds them by reflection.")]
     public DesktopWasmWorld(DesktopWasmSpace space) : this(space, ownsSpace: false) { }
 
     private DesktopWasmWorld(DesktopWasmSpace space, bool ownsSpace)
@@ -135,6 +139,10 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
     /// parameter; run is function 0 (no imported functions). A library that
     /// no longer names it that way gets the wrapper, and the deep
     /// backtracking test says whether that still holds up.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Reached only from a DesktopWasmWorld, whose constructors require dynamic and unreferenced code.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Reached only from a DesktopWasmWorld, whose constructors require dynamic and unreferenced code.")]
     private static Func<int, int, int> TailEntry(WasmRunExports exports)
     {
         var type = exports.GetType();
@@ -157,6 +165,10 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
     /// <summary>The table entry for a continuation function: the same
     /// explicit tail call as <see cref="TailEntry"/>, with the machine in its
     /// fourteen arguments.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
+        Justification = "Reached only from a DesktopWasmWorld, whose constructors require dynamic and unreferenced code.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Reached only from a DesktopWasmWorld, whose constructors require dynamic and unreferenced code.")]
     private static Delegate CpsTailEntry(WasmRunExports exports, int function)
     {
         var type = exports.GetType();

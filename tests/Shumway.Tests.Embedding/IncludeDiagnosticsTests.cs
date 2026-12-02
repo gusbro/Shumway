@@ -71,12 +71,14 @@ public sealed class IncludeDiagnosticsTests : IDisposable
         string root = Write("root.pl", ":- include(bad).\n");
         Write("bad.pl", "p(1).\np(2) :- .\n");
 
-        var e = new PrologEngine { Out = new StringWriter() };
-        var ex = Assert.ThrowsAny<Exception>(() => e.ConsultFile(root));
+        var warnings = new StringWriter();
+        var e = new PrologEngine { Out = new StringWriter(), Warnings = warnings };
+        e.ConsultFile(root);
 
         string bad = Path.Combine(_dir, "bad.pl");
-        Assert.Contains($"2:9: in included file '{bad}': Unexpected", ex.Message,
-            StringComparison.OrdinalIgnoreCase);
-        Assert.Single(System.Text.RegularExpressions.Regex.Matches(ex.Message, "2:9"));
+        string said = warnings.ToString();
+        Assert.Contains($"syntax error: {bad}:2:9: Unexpected", said, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(said, "2:9"));
+        Assert.DoesNotContain("included file", said);
     }
 }

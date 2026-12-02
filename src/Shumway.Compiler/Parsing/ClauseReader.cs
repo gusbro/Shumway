@@ -55,7 +55,6 @@ public sealed class ClauseReader
         ArgumentNullException.ThrowIfNull(flags);
         _operators = operators;
         _flags = flags;
-        _lexer = lexer;
         // The flag affects lexing ($...$ atoms, #line markers),
         // so the lexer adopts the caller's setting up front; the
         // set_prolog_flag directive (below) can also flip it mid-file.
@@ -81,7 +80,60 @@ public sealed class ClauseReader
         operators.Define("not", 900, OperatorType.Fy);
     }
 
-    private readonly global::Shumway.Compiler.Lexer.Lexer _lexer;
+    // ------------------------------------------------------------------
+    // ISO 7.4.2.7 `:- include(File)`: the text of File stands where the
+    // directive stood. The consumer decides which directives include (one in
+    // a skipped conditional branch does not) and calls Include between two
+    // clauses; this reader then reads the file with all its state: the
+    // operators, the flags, the defines and the module layer in force, and
+    // what the file's own directives change stays in force after it.
+    // ------------------------------------------------------------------
+    private List<string>? _includedFiles;
+
+    /// <summary>Whether the text being read is in a branch conditional
+    /// compilation keeps. Asked before a directive this reader applies as it
+    /// reads (<c>op/3</c>, <c>set_prolog_flag/2</c>, <c>char_conversion/2</c>,
+    /// <c>module/2</c>, <c>define/1</c>): one in a skipped branch changes
+    /// nothing. The consumer answers it from the clauses it has taken, which
+    /// are all the clauses before this one. Null: every branch is kept.</summary>
+    public Func<bool>? Including;
+
+    /// <summary>The file of the text being read now, when it is an included
+    /// file; null while reading the source itself.</summary>
+    public string? IncludedFile => _includedFiles is { Count: > 0 } f ? f[^1] : null;
+
+    /// <summary>The included files being read, outermost first.</summary>
+    public IReadOnlyList<string> IncludedFiles
+        => (IReadOnlyList<string>?)_includedFiles ?? System.Array.Empty<string>();
+
+    /// <summary>Reads <paramref name="lexer"/>, the text of
+    /// <paramref name="file"/>, before the rest of the text being read.</summary>
+    public void Include(global::Shumway.Compiler.Lexer.Lexer lexer, string file)
+    {
+        ArgumentNullException.ThrowIfNull(lexer);
+        ArgumentNullException.ThrowIfNull(file);
+        _parser.EnterText(lexer);
+        (_includedFiles ??= new()).Add(file);
+    }
+
+    // At the end of the text being read: resumes the text that included it.
+    private bool LeaveIncludedText()
+    {
+        if (!_parser.LeaveText()) return false;
+        _includedFiles!.RemoveAt(_includedFiles.Count - 1);
+        return true;
+    }
+
+    // A syntax error of an included file names it.
+    private Term ReadClauseTermNamingTheFile()
+    {
+        try { return _parser.ReadClauseTerm(); }
+        catch (ParseException pe) when (IncludedFile is { } file && pe.IncludedFile is null)
+        {
+            throw new ParseException(pe.Detail, pe.Position)
+                { RepresentationFlaw = pe.RepresentationFlaw, IncludedFile = file };
+        }
+    }
 
     // ------------------------------------------------------------------
     // `:- define(TermA = TermB).` (always active, not gated
@@ -212,15 +264,21 @@ public sealed class ClauseReader
     /// order. Returns once the underlying token stream reports EOF.</summary>
     public IEnumerable<Clause> ReadAll()
     {
-        while (!_parser.IsAtEnd())
+        while (true)
         {
-            Term term = _parser.ReadClauseTerm();
+            if (_parser.IsAtEnd())
+            {
+                if (LeaveIncludedText()) continue;
+                yield break;
+            }
+            Term term = ReadClauseTermNamingTheFile();
             Clause clause = Clause.From(term);
+            bool kept = Including?.Invoke() ?? true;
 
             // A `:- define(A = B).` directive is consumed
             // here, before substitution — active defines are not applied
             // inside another define directive's own arguments.
-            if (clause.Kind == ClauseKind.Directive
+            if (kept && clause.Kind == ClauseKind.Directive
                 && TryHandleDefineDirective(clause))
                 continue;
 
@@ -228,7 +286,9 @@ public sealed class ClauseReader
 
             if (clause.Kind == ClauseKind.Directive)
             {
-                ProcessDirective(clause);
+                if (kept) ProcessDirective(clause);
+                // An Arity code section is skipped in either branch: its text
+                // is not Prolog.
                 if (TryHandleAritySectionDirective(clause, out var sectionRepl))
                 {
                     // `:- c.` → captured `$native_decls` directive; `:- prolog.` → drop.
@@ -261,7 +321,7 @@ public sealed class ClauseReader
             // The lexer takes over the raw character stream; a stale
             // peeked token would replay ahead of the resumed input.
             _parser.DiscardLookahead();
-            string declsText = _lexer.SkipNativeCodeSection();
+            string declsText = _parser.CurrentLexer.SkipNativeCodeSection();
             // ADR-022 — capture the raw `:- c` declaration
             // text in a synthetic `:- '$native_decls'(RawText)` directive (raw
             // text as a non-interned StringTerm) so a later stage can hand it to
@@ -305,6 +365,7 @@ public sealed class ClauseReader
                 // escapes as a crash.
                 if (_parser.IsAtEnd())
                 {
+                    if (LeaveIncludedText()) continue;
                     atEnd = true;
                 }
                 else
@@ -320,7 +381,11 @@ public sealed class ClauseReader
                             // `:- define(x).` without `=` — throws and is
                             // captured as a diagnostic like any other
                             // directive error).
-                            if (TryHandleDefineDirective(parsed))
+                            if (!(Including?.Invoke() ?? true))
+                            {
+                                parsed = ApplyDefines(parsed);   // in a skipped branch: no effect
+                            }
+                            else if (TryHandleDefineDirective(parsed))
                             {
                                 parsed = null;   // consumed
                             }
@@ -336,7 +401,7 @@ public sealed class ClauseReader
                             // failed in ApplyOpDirective / etc. counts as
                             // an error but the directive clause itself
                             // is discarded.
-                            errorEntry = ClauseOrError.Error(dirEx.Message, dirEx.Position);
+                            errorEntry = ClauseOrError.Error(dirEx.Message, dirEx.Position, IncludedFile);
                             parsed = null;
                         }
                         if (parsed is not null
@@ -353,7 +418,7 @@ public sealed class ClauseReader
             }
             catch (ParseException ex)
             {
-                errorEntry = ClauseOrError.Error(ex.Message, ex.Position);
+                errorEntry = ClauseOrError.Error(ex.Message, ex.Position, IncludedFile);
                 _parser.SkipToClauseTerminator();
             }
             catch (LexerException ex)
@@ -363,7 +428,7 @@ public sealed class ClauseReader
                 // for) is a diagnostic like any parse error, not a
                 // crash. SkipToClauseTerminator steps over unlexable
                 // characters raw, so the resync always progresses.
-                errorEntry = ClauseOrError.Error(ex.Message, ex.Position);
+                errorEntry = ClauseOrError.Error(ex.Message, ex.Position, IncludedFile);
                 _parser.SkipToClauseTerminator();
             }
             catch (Shumway.Core.PrologRuntimeException ex)
@@ -373,7 +438,7 @@ public sealed class ClauseReader
                 // (RecursionGuard). Nothing is wrong with the text, so this
                 // is not a syntax error — but it is still one clause the
                 // reader steps over to get on with the file.
-                errorEntry = ClauseOrError.ResourceLimit(ex.Detail, default);
+                errorEntry = ClauseOrError.ResourceLimit(ex.Detail, default, IncludedFile);
                 _parser.SkipToClauseTerminator();
             }
             if (atEnd) yield break;
@@ -494,7 +559,7 @@ public sealed class ClauseReader
                 return;                     // bogus value: runtime domain_error
             bool on = valueName.Name == "true";
             _flags.ArityCompat = on;
-            _lexer.ArityCompat = on;
+            _parser.CurrentLexer.ArityCompat = on;
             if (on) DefineArityCompatOperators(_operators);
         }
         // Unknown flags are silently ignored at parse time — the

@@ -1063,6 +1063,8 @@ internal sealed class BundleLoader
     /// to bind. The context here resolves them where <c>Shumway.Embedding</c>
     /// lives, and is the default probe when that is the default context. Not
     /// collectible, like the delegates cached from it.</summary>
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Persisted IL is bound only where RuntimeCaps.SupportsRuntimeCodegen holds (BindPersistedIlForEntry), never under Native AOT; the types it reflects on are that IL's.")]
     private static System.Reflection.Assembly LoadWhereTheEngineResolves(byte[] ilBytes)
     {
         var engine = System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(typeof(BundleLoader).Assembly)
@@ -1090,6 +1092,10 @@ internal sealed class BundleLoader
     }
 #endif
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
+        Justification = "Persisted IL is bound only where RuntimeCaps.SupportsRuntimeCodegen holds (BindPersistedIlForEntry), never under Native AOT; the types it reflects on are that IL's.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Persisted IL is bound only where RuntimeCaps.SupportsRuntimeCodegen holds (BindPersistedIlForEntry), never under Native AOT; the types it reflects on are that IL's.")]
     private static PersistedIlModule? LoadPersistedIl(BundleEntry entry)
     {
         // overwrite each baked build-time atom/functor/builtin id sentinel

@@ -82,12 +82,14 @@ $parts = @(
 # process-wide state (Console.Error, env vars, cwd, ==-asserts on global
 # counters) are tagged Concurrency=exclusive and run in a single serial pass
 # AFTER the buckets, apart from everyone.
+# Category=Aot is Native AOT's, which only its own check runs
+# (tests/gate.ps1 -Level aot): out of every run here, -Full included.
 $buckets = foreach ($p in $parts) {
-    $f = if ($Full) { $p.Expr } else { "(Category!=Slow)&($($p.Expr))" }
+    $f = if ($Full) { "(Category!=Aot)&($($p.Expr))" } else { "(Category!=Slow)&(Category!=Aot)&($($p.Expr))" }
     @{ Name = $p.Name; Filter = "($f)&(Concurrency!=exclusive)" }
 }
-$exclusiveFilter = if ($Full) { 'Concurrency=exclusive' }
-                   else { '(Category!=Slow)&(Concurrency=exclusive)' }
+$exclusiveFilter = if ($Full) { '(Category!=Aot)&(Concurrency=exclusive)' }
+                   else { '(Category!=Slow)&(Category!=Aot)&(Concurrency=exclusive)' }
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
