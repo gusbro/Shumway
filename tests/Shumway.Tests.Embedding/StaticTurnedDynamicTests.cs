@@ -25,6 +25,7 @@ hot :- forall(between(1, 3000, _), q(_)).
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(Path.Combine(_dir, "dyn.pl"), ":- dynamic(p/1).\np(5).\n");
+        File.WriteAllText(Path.Combine(_dir, "decl.pl"), ":- dynamic(p/1).\n");
         File.WriteAllText(Path.Combine(_dir, "m.pl"), ":- module(m, [r/1]).\nr(1).\n");
         File.WriteAllText(Path.Combine(_dir, "rdyn.pl"), ":- dynamic(r/1).\nr(5).\n");
     }
@@ -60,6 +61,9 @@ hot :- forall(between(1, 3000, _), q(_)).
 
     private const string Both = "findall(X, p(X), A), q(B), A == {0}, B == {0}";
 
+    // The same check with its own variables, for a second one in a query.
+    private const string Both2 = "findall(X, p(X), A2), q(B2), A2 == {0}, B2 == {0}";
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -74,18 +78,23 @@ hot :- forall(between(1, 3000, _), q(_)).
         Assert.True(e.Query("predicate_property(p(_), dynamic).").Success);
     }
 
+    /// <summary>The static clause is a dynamic one: the goal retracts it, and
+    /// what it asserts goes after the source's clauses.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void AConsultInAGoal_KeepsTheStaticClausesAsTheFirstDynamicOnes(bool tier1)
+    [InlineData(false, "dyn.pl", "[1,5]", "[5,6]")]
+    [InlineData(true, "dyn.pl", "[1,5]", "[5,6]")]
+    [InlineData(false, "decl.pl", "[1]", "[6]")]
+    [InlineData(true, "decl.pl", "[1]", "[6]")]
+    public void AConsultInAGoal_KeepsTheStaticClausesAsTheFirstDynamicOnes(
+        bool tier1, string file, string loaded, string final)
     {
         var e = Engine(tier1);
         Assert.True(e.Query(
-            $"consult('{PathOf("dyn.pl")}'), {string.Format(Both, "[1,5]")}, assertz(p(6)), findall(X, p(X), A6), q(B6), A6 == [1,5,6], B6 == [1,5,6].").Success,
+            $"consult('{PathOf(file)}'), {string.Format(Both, loaded)}, "
+            + $"retract(p(1)), assertz(p(6)), {string.Format(Both2, final)}.").Success,
             "inside the goal");
-        Assert.True(e.Query(string.Format(Both, "[1,5,6]") + ".").Success, "the next query");
-        Assert.True(e.Query("retract(p(1)).").Success, "the static clause is a dynamic one now");
-        Assert.True(e.Query(string.Format(Both, "[5,6]") + ".").Success);
+        Assert.True(e.Query(string.Format(Both, final) + ".").Success, "the next query");
+        Assert.False(e.Query("retract(p(1)).").Success, "the static clause came back");
     }
 
     /// <summary>Each step its own query: the compiled q/1 had the static p/1
