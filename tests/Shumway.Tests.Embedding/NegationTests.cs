@@ -112,8 +112,8 @@ public class NegationTests
         // X should remain unbound.
         var sol = engine.Query("\\+ \\+ p(X).");
         Assert.True(sol.Success);
-        // X is still a fresh variable (rendered with _G prefix).
-        Assert.True(sol["X"] is VarTerm v && v.Name.StartsWith("_G"));
+        // X is still a fresh variable: the variable X of the query.
+        Assert.True(sol["X"] is VarTerm { Name: "X" });
     }
 
     // ---------- In rule bodies ----------

@@ -2437,15 +2437,14 @@ public static partial class MetaBuiltins
     /// <summary><c>'$live_attvars'(-Vars)</c> — every attributed variable
     /// the engine holds right now, in creation order.
     ///
-    /// <para>The top level projects residual constraints from the query's own
+    /// <para>An answer's residual goals come from the query's own
     /// variables, so a constraint left on a variable the query does not reach
     /// was invisible: <c>?- freeze(_, false).</c> answered <c>true</c>, which
     /// says there is nothing pending. It is a mistake to leave one there and
     /// this is how the mistake becomes visible. No snapshot and no tracking
     /// during the goal, unlike call_residue_vars/2, which asks a different
-    /// question: this one is asked once, at the answer, and only when
-    /// <c>'$any_attvars'</c> has already said there is something to
-    /// find.</para></summary>
+    /// question: this one is asked once, at the answer, and only when the
+    /// activation holds an attributed variable.</para></summary>
     public static bool LiveAttvars(Activation engine)
     {
         var live = new System.Collections.Generic.List<int>();

@@ -18,17 +18,22 @@ public sealed class NonDetForeignCursor<T>
 {
     private readonly IEnumerator<T> _iter;
     private readonly int _returnPc;
+    private readonly int _arity;
     private readonly PrologEngine _host;
     private readonly Func<PrologEngine, Activation, T, bool> _unifyCurrent;
     public readonly Func<Activation, int, bool> Resume;
     public readonly Action OnPrune;
 
+    /// <param name="arity">The registers of the call: the choice point keeps
+    /// them, and a retry unifies into the restored ones. The goals after the
+    /// call load their own arguments into the live registers.</param>
     public NonDetForeignCursor(
-        IEnumerator<T> iter, int returnPc, PrologEngine host,
+        IEnumerator<T> iter, int returnPc, int arity, PrologEngine host,
         Func<PrologEngine, Activation, T, bool> unifyCurrent)
     {
         _iter = iter;
         _returnPc = returnPc;
+        _arity = arity;
         _host = host;
         _unifyCurrent = unifyCurrent;
         Resume = (e, _) => Advance(e, isResume: true);
@@ -48,7 +53,7 @@ public sealed class NonDetForeignCursor<T>
         }
         // Push a CP optimistically — if there is no further solution the
         // resume's first MoveNext returns false and the CP collapses cleanly.
-        engine.PushBuiltinChoicePoint(Resume, arity: 0, OnPrune);
+        engine.PushBuiltinChoicePoint(Resume, _arity, OnPrune);
         bool ok = _unifyCurrent(_host, engine, _iter.Current);
         if (ok && isResume) engine.ResumeAtReturnPc(_returnPc);
         return ok;   // false → the engine backtracks into the CP just pushed
