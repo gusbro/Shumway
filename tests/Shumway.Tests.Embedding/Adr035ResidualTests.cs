@@ -141,7 +141,9 @@ public class Adr035ResidualTests
             .ToList();
         engine.AddBreakpoint("<string>", 3);
 
-        var stop = Walk(engine, "p(A).")[0];
+        // The answer drops the attribute: its own residues would raise the
+        // hook's error, which is the query's, not the stop's.
+        var stop = Walk(engine, "p(A), del_attr(A, boommod).")[0];
 
         Assert.Equal(StopReason.Breakpoint, stop.Reason);
         // No usable projection — the row is simply absent.

@@ -1,3 +1,4 @@
+using Shumway.Compiler.Ast;
 using Shumway.Embedding;
 
 namespace Shumway.TopLevel;
@@ -5,8 +6,8 @@ namespace Shumway.TopLevel;
 /// <summary>
 /// The engine-facing half of a Prolog top level, with no opinion about how the
 /// user is talking to it. Everything a REPL does that is not console I/O lives
-/// here: wrapping a query so residual constraints survive, handing back its
-/// solutions one at a time, formatting them, and completing predicate names.
+/// here: running a query, handing back its solutions one at a time, formatting
+/// them with their residual constraints, and completing predicate names.
 ///
 /// <para>The console REPL and the browser front-end are two skins over this.
 /// Whatever they share belongs here; anything that reads a key or writes to a
@@ -47,24 +48,69 @@ public sealed class TopLevelSession
     /// renders any other engine error. (<see cref="QueryRun.Parsed"/> is false
     /// for the narrower case of text this session could not wrap but the engine
     /// still accepts.)</para></summary>
-    public QueryRun StartQuery(string queryText)
+    public QueryRun StartQuery(string queryText) => StartQuery(queryText, Residues.Empty);
+
+    /// <summary>As <see cref="StartQuery(string)"/>, with
+    /// <paramref name="residues"/>, the <see cref="QueryRun.Residues"/> of an
+    /// earlier answer, called ahead of the query: the constraints they put
+    /// back hold for it, and the variables they name are the query's too.</summary>
+    public QueryRun StartQuery(string queryText, Residues residues)
     {
         ArgumentNullException.ThrowIfNull(queryText);
+        ArgumentNullException.ThrowIfNull(residues);
 
         var cts = new CancellationTokenSource();
-        if (!QueryWrapper.TryWrap(Engine, queryText, out var wrapped, out var userVars))
+        Term goal;
+        IReadOnlyList<string> userVars;
+        try { (goal, userVars) = Engine.ParseGoal(queryText); }
+        catch
+        {
             return new QueryRun(
-                Engine, Engine.QueryAll(queryText).GetEnumerator(),
+                Engine, Engine.QueryAll(queryText, residues).GetEnumerator(),
                 Array.Empty<string>(), parsed: false, cts);
+        }
 
-        // The goal about to run is not the goal the user typed — it is theirs
-        // conjoined with copy_term/3. Tell the debugger what was actually typed,
-        // or a query frame reads back with the top level's plumbing stapled on.
+        // Rendering the parsed goal back would lose how the user wrote it: the
+        // debugger's query frame shows the text.
         Engine.QueryLabel = queryText.TrimEnd().TrimEnd('.');
 
+        if (!residues.IsEmpty)
+        {
+            // Variables the residual goals name are the query's as well, and
+            // the answer shows them.
+            var all = new List<string>(userVars);
+            foreach (string name in ResidueQueryVariables(residues))
+                if (!all.Contains(name)) all.Add(name);
+            userVars = all;
+        }
         return new QueryRun(
-            Engine, Engine.QueryAll(wrapped, cts.Token).GetEnumerator(),
+            Engine, Engine.QueryAll(goal, residues, cts.Token).GetEnumerator(),
             userVars, parsed: true, cts);
+    }
+
+    // The variables of the bindings and the goals that the answer they come
+    // from named, in order.
+    private static List<string> ResidueQueryVariables(Residues residues)
+    {
+        var names = new List<string>();
+        var pending = new Stack<Term>();
+        foreach (Term g in residues.ToCall())
+        {
+            pending.Push(g);
+            while (pending.Count > 0)
+            {
+                switch (pending.Pop())
+                {
+                    case VarTerm v when residues.IsQueryVariable(v.Name) && !names.Contains(v.Name):
+                        names.Add(v.Name);
+                        break;
+                    case CompoundTerm c:
+                        for (int i = c.Args.Length - 1; i >= 0; i--) pending.Push(c.Args[i]);
+                        break;
+                }
+            }
+        }
+        return names;
     }
 
     /// <summary>Predicate names starting with <paramref name="prefix"/>, sorted and

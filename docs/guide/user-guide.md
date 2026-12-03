@@ -338,10 +338,53 @@ Prolog side produced the text.
 
 ### Constraints in an answer
 
-`engine.Query("X in 3..5.")` returns `X` unbound. A `Solution` has the values
-of the variables, not their constraints.
+A variable an answer leaves unbound reads as the variable of the query:
+`engine.Query("X = f(Y).")["X"]` is `f(Y)`. What the answer leaves pending on
+its variables, such as the domain of a CLP(FD) variable, is in `Residues`,
+with the variables named the same way:
 
-To get the answer the top level prints, use `TopLevelSession` from
+```csharp
+var engine = new PrologEngine();
+engine.UseClpfd();
+Solution s = engine.Query("X #> 3, X #< 10, Y #= X + 1.");
+Console.WriteLine(s);   // X in 4..9, X+1#=Y, Y in 5..10
+foreach (Term goal in s.Residues.Goals)
+    Console.WriteLine(AstTermRenderer.Render(goal, 1200, engine.Operators));
+```
+
+`s.Residues.Goals` is a list of terms, and `s.Residues.IsEmpty` is true when
+nothing is pending.
+
+#### Going on from an answer
+
+Pass the residues of an answer to the next query, and it goes on from there:
+
+```csharp
+Solution s2 = engine.Query("X #> 6.", s.Residues);
+Console.WriteLine(s2);   // X in 7..9, X+1#=Y, Y in 8..10
+Solution s3 = engine.Query("X #\\= 8.", s2.Residues);
+foreach (Solution a in engine.QueryAll("label([X, Y]).", s3.Residues))
+    Console.WriteLine(a);   // X = 7, Y = 8   and then   X = 9, Y = 10
+```
+
+The residual goals run ahead of the query, so the constraints hold again. A
+variable the earlier answer named is a variable of the new query too, and its
+answers report it: Y above, which the text of the new query does not mention.
+
+With the goals go the bindings that hold their variables, in
+`Residues.Bindings`. After `length(L, 2), L ins 0..1`, the binding
+`L = [_G7, _G9]` goes with `_G7 in 0..1` and `_G9 in 0..1`, so the next query
+knows L. A binding whose value shares a variable with one that goes, goes as
+well. The other bindings do not: a variable the earlier answer bound to `3`
+is a new variable in the next query. A variable the earlier answer did not
+name, such as `_G7`, stays apart from the variables of the next query,
+whatever they are called.
+
+`QueryAll` and `QueryAsync` take residues the same way.
+
+#### The answer the top level prints
+
+To get the answer as the top level prints it, use `TopLevelSession` from
 `Shumway.TopLevel`:
 
 ```csharp
@@ -349,23 +392,14 @@ using Shumway.TopLevel;
 
 var engine = new PrologEngine();
 engine.UseClpfd();
-using var run = new TopLevelSession(engine).StartQuery("X in 3..5.");
+var session = new TopLevelSession(engine);
+using var run = session.StartQuery("X in 3..5.");
 while (run.MoveNext())
     Console.WriteLine(run.Format(80));   // X in 3..5
 ```
 
-To work with the constraints in C#, get them as a list of terms with
-`copy_term/3`:
-
-```csharp
-Solution s = engine.Query("X #> 3, X #< 10, Y #= X + 1, copy_term([X, Y], [X, Y], Gs).");
-List<Term> constraints = s.Get<List<Term>>("Gs");
-foreach (Term c in constraints)
-    Console.WriteLine(AstTermRenderer.Render(c, 1200, engine.Operators));
-```
-
-Each constraint is a `Term`. Its variables have the same names as `s["X"]`
-and `s["Y"]`.
+`run.Residues` holds the residues of the current answer, and
+`session.StartQuery(text, residues)` goes on from them.
 
 ### Loading constraint and coroutining libraries
 

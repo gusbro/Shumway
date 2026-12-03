@@ -471,7 +471,9 @@ public sealed class PrologPredicateGenerator : IIncrementalGenerator
                 sb.Append(indent)
                   .Append("    return new global::Shumway.Embedding.NonDetForeignCursor<")
                   .Append(b.ElementTypeName).AppendLine(">(");
-                sb.Append(indent).Append("        __iter, engine.BuiltinReturnPc, host, ")
+                // The value goes to the register after the typed arguments.
+                sb.Append(indent).Append("        __iter, engine.BuiltinReturnPc, ")
+                  .Append(b.TypedParameters.Count + 1).Append(", host, ")
                   .Append(nonDetUnifyName(b)).AppendLine(").Start(engine);");
                 sb.Append(indent).AppendLine("}");
                 sb.AppendLine();

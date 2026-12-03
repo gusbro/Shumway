@@ -378,6 +378,26 @@ public sealed partial class BytecodeInterpreter
         }
     }
 
+    /// <summary>Runs <paramref name="goal"/> once while the activation's query
+    /// stands between two answers, as a re-entrant solve inside a run would,
+    /// with this run's view in place: its choice points are cut, its bindings
+    /// stay on the trail for the next answer's backtracking to undo, and a
+    /// catch/3 of the query does not see its balls.</summary>
+    public bool SolveOnceBetweenAnswers(ProgramView code, Cell goal)
+    {
+        ProgramView savedReentrantCode = _reentrantCode;
+        _reentrantCode = code;
+        _engine.ReentrantSolve = _reentrantSolve ??= ReentrantSolveTransparent;
+        int savedHeld = _engine.CatchFramesHeld;
+        _engine.CatchFramesHeld = _engine.CatchFrameCount;
+        try { return ReentrantSolveTransparent(goal); }
+        finally
+        {
+            _reentrantCode = savedReentrantCode;
+            _engine.CatchFramesHeld = savedHeld;
+        }
+    }
+
     /// <summary>Backs <see cref="Activation.ReentrantSolve"/> (the host→Prolog
     /// SolveOnce API). Must be transparent to the caller's argument registers: a
     /// foreign predicate's generated bridge reads its output register after the user

@@ -123,7 +123,14 @@ public static class TermReader
     public static Term Materialize(Activation engine, int heapIdx, int limit)
         => Materialize(engine, heapIdx, limit, packedText: false);
 
-    private static Term Materialize(Activation engine, int heapIdx, int limit, bool packedText)
+    /// <summary>As <see cref="Materialize(Activation, int, int)"/>, with the
+    /// unbound variables named by <paramref name="names"/>: an answer's.</summary>
+    internal static Term Materialize(Activation engine, int heapIdx, int limit,
+        AnswerVarNames? names)
+        => Materialize(engine, heapIdx, limit, packedText: false, names);
+
+    private static Term Materialize(Activation engine, int heapIdx, int limit, bool packedText,
+        AnswerVarNames? names = null)
     {
         int budget = limit > 0 ? limit : int.MaxValue;
         bool pooled = !_tlBusy;
@@ -161,7 +168,7 @@ public static class TermReader
                 {
                     case 0:   // Expand
                         Expand(engine, f.A, work, results, active, ref consFid,
-                            ref budget, ref knots);
+                            ref budget, ref knots, names);
                         break;
 
                     case 1:   // Assemble compound from Arity results
@@ -265,7 +272,7 @@ public static class TermReader
     /// of the explicit <paramref name="work"/> stack.</summary>
     private static void Expand(Activation engine, int heapIdx,
         List<Frame> work, List<Term> results, HashSet<int> active, ref int consFid,
-        ref int budget, ref HashSet<int>? knots)
+        ref int budget, ref HashSet<int>? knots, AnswerVarNames? names)
     {
         if (budget <= 0)
         {
@@ -283,7 +290,7 @@ public static class TermReader
             // shape.
             case Tag.Ref:
             case Tag.AttVar:
-                results.Add(new VarTerm($"_G{derefAddr}"));
+                results.Add(new VarTerm(names?.NameOf(derefAddr) ?? $"_G{derefAddr}"));
                 break;
 
             // seed the node's lazily-cached atom id — we have it in

@@ -133,6 +133,17 @@ public class Chunk244Tests
             "iterator should be disposed after MoveNext returns false");
     }
 
+    /// <summary>The choice point keeps the call's registers: a later goal
+    /// loads its own arguments into them, and the next answer is still X's.</summary>
+    [Fact]
+    public void NonDet_ALaterGoalThatLoadsTheRegistersLeavesTheNextAnswerAlone()
+    {
+        var engine = new PrologEngine();
+        engine.RegisterPredicates(typeof(C244Tracked));
+        var all = engine.Query<int>(@"c244_tracked(X), atom_length(abc, _).", "X").ToList();
+        Assert.Equal(new[] { 1, 2, 3, 4, 5 }, all);
+    }
+
     [Fact]
     public void NonDet_FailureMidStream_StillAdvances()
     {

@@ -41,6 +41,13 @@ public sealed class QueryRun : IDisposable
     /// <summary>The solution <see cref="MoveNext"/> last produced.</summary>
     public Solution Current => _solutions.Current;
 
+    /// <summary>The residual goals of <see cref="Current"/>, named as its
+    /// bindings are: what <see cref="Format"/> shows for a variable that is
+    /// constrained and not bound. Hand them to
+    /// <see cref="TopLevelSession.StartQuery(string, Residues)"/> to go on from
+    /// this answer.</summary>
+    public Residues Residues => _solutions.Current.Residues;
+
     /// <summary>True when the engine knows the current solution is the last one,
     /// so a top level can print <c>.</c> instead of offering <c>;</c>.</summary>
     public bool IsLast => _solutions.Current.IsLast;
