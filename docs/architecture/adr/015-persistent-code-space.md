@@ -3,8 +3,9 @@
 ## Status
 
 Shipped ([Phase 8](../../history/phase-8-closure.md)). Amended 2026-10-31,
-2026-11-24 and 2026-11-25: the code a query links lives in the one buffer
-(see the end). Amended 2026-12-02: a static predicate a load turns dynamic.
+2026-11-24, 2026-11-25 and 2026-12-02: the code a query links lives in the
+one buffer (see the end). Amended 2026-12-02: a static predicate a load
+turns dynamic.
 
 Implemented in chunks 114–128 (the closure doc maps them):
 
@@ -719,6 +720,34 @@ attach takes 0.016 s on the desktop, against 0.32 to 0.45 s. In a page it
 takes 0.15 s, against 1.2 to 1.4 s; the first message to an object of a
 library takes what it took, and the attach 0.4 s more. The steps measured
 add up to about 1 s less.
+
+## Amendment (2026-12-02): code linked while a query runs never calls the query's code
+
+The query's code goes when the query ends (amendment of 2026-10-31), and a
+setup links more into it than the `__query__` clause and its helpers. A
+static predicate the linked static region does not hold, such as a helper of
+a dynamic predicate's new derivation, is linked there for that one query.
+The activation's address map names that copy as it names any predicate. A
+rule asserted again by a running goal took the helper its earlier variant
+took (`TransformClauses`), found it in the map, and its clause called that
+copy. The next query laid its own code over those bytes, and the clause ran
+another rule's helper, or an invalid opcode.
+
+Code linked while a query runs outlives the query: an asserted clause, a
+helper linked for it, a trampoline, a live link, a shadow (ADR-054). None of
+it calls an address in the query's code (`LinkedProgram.QueryStart` and
+`QueryEnd`).
+
+- A helper of an asserted rule that the map finds in the query's code is
+  linked again past it. The buffer's chain table records the copy with the
+  compile it came from, and a later query on the buffer that asserts the
+  rule again calls that copy: a rule asserted and retracted query after
+  query links its helper once per buffer.
+- A call site of a clause, a trampoline or a helper whose callee lies in the
+  query's code takes such a copy, or the undefined sentinel when there is
+  none, which resolves at run time through the map of the query that runs it.
+- A live link and a shadow resolve against the map without the query's code:
+  a call there links as undefined.
 
 ## Amendment (2026-12-02): a static predicate a load turns dynamic
 

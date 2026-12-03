@@ -111,8 +111,7 @@ public static class SolutionFormatter
             // Nothing named to report, which is not the same as nothing to
             // report: a constraint can be left on a variable the query never
             // named, and answering `true` there says there is none.
-            Term? onlyResiduals = solution[QueryWrapper.ResidualVarName];
-            var loose = ResidualProjection.ListElements(onlyResiduals).ToList();
+            var loose = solution.Residues.Goals;
             if (loose.Count > 0)
             {
                 var alpha = AlphabetizeEngineVars(
@@ -121,66 +120,26 @@ public static class SolutionFormatter
                     Elide(ResidualProjection.SubstituteVarNames(g, alpha), elide),
                     1200, ops, quoted: true, portrayText: true)));
             }
-            return onlyResiduals is not null || solution.Bindings.Count == 0
-                ? "true" : solution.ToString(width);
+            return solution.Bindings.Count == 0 ? "true" : solution.ToString(width);
         }
 
-        // An unbound user variable's value is an engine variable `_Gn`; wherever
-        // that same `_Gn` turns up inside another variable's value, it is the
-        // variable the user named. Rendering it as its name is what makes
-        // `Y = f(X)` read as f of X rather than f of something anonymous.
-        // Several user variables can be that one variable (X = Y). It takes
-        // the first name in the query that the answer shows: a `_` name's
-        // binding is not shown, and the residual goals and the other
-        // variables' values would then name a variable the answer never
-        // relates to anything.
-        var namesInOrder = new List<int>(userVars.Count);
-        for (int i = 0; i < userVars.Count; i++) if (!IsHidden(userVars[i])) namesInOrder.Add(i);
-        for (int i = 0; i < userVars.Count; i++) if (IsHidden(userVars[i])) namesInOrder.Add(i);
+        // An unbound user variable's value is the variable itself, under the
+        // first name in the query that the answer shows (Solution names it so,
+        // `_` names last): a `_` name's binding is not shown, and the residual
+        // goals and the other variables' values would then name a variable
+        // the answer never relates to anything. Several user variables can be
+        // that one variable (X = Y).
         var displayName = new Dictionary<string, string>();
-        foreach (int i in namesInOrder)
-            if (solution[userVars[i]] is VarTerm ov) displayName.TryAdd(ov.Name, userVars[i]);
+        foreach (string name in userVars)
+            if (solution[name] is VarTerm ov) displayName.TryAdd(ov.Name, ov.Name);
 
         // A query variable can be spelled like an engine one: `_G11` typed by
-        // the user, and the engine's name for heap cell 11, are two different
-        // variables that would print alike. The engine's gives way to a fresh
-        // alphabetical name in the pass below (it renames every engine
-        // variable regardless of spelling), so the two never collide in the
-        // answer and no name-mangling is needed here.
+        // the user, and the engine's name for heap cell 11. Solution gives the
+        // engine's another spelling, and it gives way to a fresh alphabetical
+        // name in the pass below, so the two never collide in the answer.
 
-        // Copy-name -> the name the answer shows, from the copies binding (a list
-        // `[Copy1, Copy2, …]` aligned with userVars), walking each copy against the
-        // value it was copied from. Roots go first so a user variable's own name
-        // always wins over an occurrence of it nested in some other value.
-        var copyToOriginal = new Dictionary<string, string>();
-        var copies = ResidualProjection.ListElements(
-            solution[QueryWrapper.CopiesVarName]).ToList();
-        foreach (int i in namesInOrder)
-            if (i < copies.Count && copies[i] is VarTerm cv) copyToOriginal.TryAdd(cv.Name, userVars[i]);
-        foreach (int i in namesInOrder)
-            if (i < copies.Count)
-                ResidualProjection.MapCopyNames(
-                    copies[i], solution[userVars[i]], userVars[i], copyToOriginal);
-        // A copy that landed on an engine variable the user did name shows the name.
-        foreach (string key in copyToOriginal.Keys.ToList())
-            if (displayName.TryGetValue(copyToOriginal[key], out string? shown))
-                copyToOriginal[key] = shown;
-
-        // Collect residual goals and substitute copy-vars back to originals.
-        // Both forms are kept: a substitution rebuilds compounds and a rebuild
-        // drops the cycle stamp, which is the only handle on which subterm is
-        // a rational tree.
-        var residuals = new List<Term>();
-        var residualSource = new Dictionary<Term, Term>(ReferenceEqualityComparer.Instance);
-        Term? resTerm = solution[QueryWrapper.ResidualVarName];
-        Term resCursor = resTerm ?? new AtomTerm("[]");
-        while (resCursor is CompoundTerm { Functor: ".", Args.Length: 2 } rc)
-        {
-            Term named = ResidualProjection.SubstituteVarNames(rc.Args[0], copyToOriginal);
-            residuals.Add(named);
-            residualSource[named] = rc.Args[0];
-            resCursor = rc.Args[1];
-        }
+        // The residual goals name the variables the way the bindings do.
+        var residuals = solution.Residues.Goals;
 
         // For each user var: if it has residuals mentioning it, those
         // replace the binding line; otherwise show the binding (unless
@@ -386,8 +345,7 @@ public static class SolutionFormatter
                 // a `_`-named variable is still constrained to is an answer,
                 // even though what it was bound to is not.
                 foreach (Term g in rs)
-                    lines.Add(RenderResidual(g, residualSource, copyToOriginal, cycleNames,
-                                             displayName, nameByValue, elide, ops));
+                    lines.Add(RenderResidual(g, cycleNames, displayName, nameByValue, elide, ops));
             }
         }
         if (interiorCycles is not null)
@@ -402,8 +360,7 @@ public static class SolutionFormatter
                     quoted: true, portrayText: true));
             }
         foreach (Term g in unattachedResiduals)
-            lines.Add(RenderResidual(g, residualSource, copyToOriginal, cycleNames,
-                                     displayName, nameByValue, elide, ops));
+            lines.Add(RenderResidual(g, cycleNames, displayName, nameByValue, elide, ops));
 
         if (lines.Count == 0) return "true";
         return string.Join(",\n", lines);
@@ -506,21 +463,14 @@ public static class SolutionFormatter
     /// for the very term the line above calls X. One answer, two names for
     /// one thing.</summary>
     private static string RenderResidual(
-        Term g, Dictionary<Term, Term> residualSource,
-        Dictionary<string, string> copyToOriginal,
-        Dictionary<string, string>? cycleNames,
+        Term g, Dictionary<string, string>? cycleNames,
         Dictionary<string, string> displayName, Dictionary<string, string>? nameByValue,
         int elide, Shumway.Compiler.Parsing.OperatorTable ops)
     {
         // The cycle stamps only survive on the goal as it was read, so the
-        // naming runs there and the substitutions run on its result.
-        if (nameByValue is not null && residualSource.TryGetValue(g, out Term? raw))
-        {
-            Term named = NameShownCycles(raw, nameByValue, copyToOriginal, cycleNames,
-                                         displayName, elide, ops, 8);
-            if (!ReferenceEquals(named, raw))
-                g = ResidualProjection.SubstituteVarNames(named, copyToOriginal);
-        }
+        // naming runs first and the substitutions run on its result.
+        if (nameByValue is not null)
+            g = NameShownCycles(g, nameByValue, cycleNames, displayName, elide, ops, 8);
         if (cycleNames is not null)
         {
             // Owners first: SubstituteVarNames' rebuilds drop the stamp.
@@ -542,38 +492,58 @@ public static class SolutionFormatter
     /// form.</summary>
     private static Term NameShownCycles(
         Term t, Dictionary<string, string> nameByValue,
-        Dictionary<string, string> copyToOriginal,
         Dictionary<string, string>? cycleNames, Dictionary<string, string> displayName,
         int elide, Shumway.Compiler.Parsing.OperatorTable ops, int depth)
     {
         if (depth <= 0 || t is not CompoundTerm c) return t;
-        if (c.CycleId is not null)
+        if (c.CycleId is { } own)
         {
             // Named the way the binding lines are, or the comparison is
             // between `- X` and `- _G7` and never matches.
-            Term probe = ResidualProjection.SubstituteVarNames(c, copyToOriginal);
-            if (cycleNames is not null)
-            {
-                probe = ResidualProjection.SubstituteCycleOwnersBelowRoot(probe, cycleNames);
-                probe = ResidualProjection.SubstituteVarNames(probe, cycleNames);
-            }
-            if (displayName.Count > 0)
-                probe = ResidualProjection.SubstituteVarNames(probe, displayName);
-            string shown = AstTermRenderer.Render(
-                Elide(probe, elide), BindingValuePriority, ops,
-                quoted: true, portrayText: true);
-            if (nameByValue.TryGetValue(shown, out string? name))
+            if (nameByValue.TryGetValue(RenderProbe(c, cycleNames, displayName, elide, ops),
+                    out string? name))
                 return new VarTerm(name);
+            // The residues hold a copy of the term, a cycle of its own: it is
+            // the variable's value when, its cycle named after the variable, it
+            // reads as that value does.
+            foreach (var kv in nameByValue)
+            {
+                var named = cycleNames is null
+                    ? new Dictionary<string, string>()
+                    : new Dictionary<string, string>(cycleNames);
+                named[own] = kv.Value;
+                if (RenderProbe(c, named, displayName, elide, ops) == kv.Key)
+                    return new VarTerm(kv.Value);
+            }
         }
         Term[]? args = null;
         for (int i = 0; i < c.Args.Length; i++)
         {
-            Term ex = NameShownCycles(c.Args[i], nameByValue, copyToOriginal, cycleNames,
+            Term ex = NameShownCycles(c.Args[i], nameByValue, cycleNames,
                                       displayName, elide, ops, depth - 1);
             if (!ReferenceEquals(ex, c.Args[i]))
                 (args ??= (Term[])c.Args.Clone())[i] = ex;
         }
         return args is null ? t : new CompoundTerm(c.Functor, args);
+    }
+
+    // A cyclic subterm as a binding line would show it.
+    private static string RenderProbe(
+        CompoundTerm c, Dictionary<string, string>? cycleNames,
+        Dictionary<string, string> displayName, int elide,
+        Shumway.Compiler.Parsing.OperatorTable ops)
+    {
+        Term probe = c;
+        if (cycleNames is not null)
+        {
+            probe = ResidualProjection.SubstituteCycleOwnersBelowRoot(probe, cycleNames);
+            probe = ResidualProjection.SubstituteVarNames(probe, cycleNames);
+        }
+        if (displayName.Count > 0)
+            probe = ResidualProjection.SubstituteVarNames(probe, displayName);
+        return AstTermRenderer.Render(
+            Elide(probe, elide), BindingValuePriority, ops,
+            quoted: true, portrayText: true);
     }
 
     /// <summary>The priority a binding's value renders at: an argument of

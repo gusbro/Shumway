@@ -246,7 +246,7 @@ public sealed partial class PrologEngine
         int loadOffset = engine.ProgramLength;
         var link = new Shumway.Compiler.Wam.Linker().Link(
             new[] { clone }, loadOffset,
-            externalSymbols: addrMap,
+            externalSymbols: new OutlivingSymbols(engine, addrMap),
             switchTableIdBase: switchTables.Count);
         int at = engine.AppendCode(link.Bytecode);
         ChainPatcher.NoteCodeUnit(GetOrCreateChainTable(engine), link.Bytecode, LinkAtomIds(link));
@@ -1724,21 +1724,17 @@ public sealed partial class PrologEngine
         // Patch any call-site operands the predicate emitted (the fail
         // body has none, but the path mirrors the append for
         // symmetry / future-proofing against richer auto-promote stubs).
-        var addrMap = engine.CurrentFunctorAddresses;
         foreach (var site in predicate.CallSites)
         {
             int operandPos = trampolineAddr + site.OpcodeOffset + 1;
-            int target = addrMap is not null
-                         && addrMap.TryGetValue(site.CalleeFunctorId, out int siteAddr)
-                ? siteAddr
-                : Shumway.Core.CallTarget.ForUndefined(site.CalleeFunctorId);
+            int target = OutlivingCallTarget(engine, site.CalleeFunctorId);
             Shumway.Core.BytecodeIO.WriteInt32(engine.CurrentProgram!, operandPos, target);
         }
 
         // Register the trampoline in the address map. SetupQueryFromTerm
         // always assigns a LayeredIntMap (per-query overlay over the shared
         // persistent base); the write lands in this activation's overlay.
-        if (addrMap is not Shumway.Core.LayeredIntMap<int> mutableMap)
+        if (engine.CurrentFunctorAddresses is not Shumway.Core.LayeredIntMap<int> mutableMap)
             throw new InvalidOperationException(
                 "implicit_dynamic mid-query trampoline materialise: "
                 + "CurrentFunctorAddresses is not a mutable Dictionary — "
@@ -2045,7 +2041,7 @@ public sealed partial class PrologEngine
             (loadOffset, tableBase, reserved) = PlaceLiveLink(engine, module.Predicates, switchTables);
             link = new Shumway.Compiler.Wam.Linker().Link(
                 module.Predicates, loadOffset,
-                externalSymbols: addrMap,
+                externalSymbols: new OutlivingSymbols(engine, addrMap),
                 switchTableIdBase: tableBase);
             RegisterLateHelpers(module.Predicates);   // cross-activation visibility
         }
@@ -2107,7 +2103,7 @@ public sealed partial class PrologEngine
         try
         {
             link = new Shumway.Compiler.Wam.Linker().Link(
-                preds, loadOffset, externalSymbols: addrMap,
+                preds, loadOffset, externalSymbols: new OutlivingSymbols(engine, addrMap),
                 switchTableIdBase: tableBase);
         }
         catch (InvalidOperationException)
@@ -2314,7 +2310,7 @@ public sealed partial class PrologEngine
         for (int i = unresolved.Count - 1; i >= 0; i--)
         {
             var (absPos, fid) = unresolved[i];
-            if (addrMap.TryGetValue(fid, out int resolvedAddr))
+            if (addrMap.TryGetValue(fid, out int resolvedAddr) && !InQueryCode(engine, resolvedAddr))
             {
                 Shumway.Core.BytecodeIO.WriteInt32(prog, absPos, resolvedAddr);
                 unresolved.RemoveAt(i);
@@ -2858,6 +2854,85 @@ public sealed partial class PrologEngine
             _literalPools.Strings, _literalPools.Floats, _literalPools.BigInts);
     }
 
+    /// <summary>Whether <paramref name="addr"/> lies in the code of the query
+    /// <paramref name="engine"/> runs: that code is given back when the query
+    /// ends (<see cref="ReleaseQueryCode"/>), and the next query lays other
+    /// code over it. Code linked while the query runs (an asserted clause, a
+    /// helper, a live link, a shadow) outlives the query, so it never calls
+    /// an address there (ADR-015, amendment 2026-12-02).</summary>
+    internal static bool InQueryCode(Activation engine, int addr)
+        => engine.HostProgram is LinkedProgram { QueryEnd: > 0 } query
+           && addr >= query.QueryStart && addr < query.QueryEnd;
+
+    /// <summary>What a call site of code that outlives the running query
+    /// calls for <paramref name="fid"/>: the activation's address for it, or,
+    /// when that lies in the query's code (a setup links the helpers of a
+    /// dynamic predicate's new derivation there), a copy that stays
+    /// (<see cref="TryMaterializeAssertHelper"/>); the undefined sentinel when
+    /// there is neither.</summary>
+    internal int OutlivingCallTarget(Activation engine, int fid)
+    {
+        var addrMap = engine.CurrentFunctorAddresses;
+        if (addrMap is null || !addrMap.TryGetValue(fid, out int at))
+            return Shumway.Core.CallTarget.ForUndefined(fid);
+        if (!InQueryCode(engine, at)) return at;
+        int copy = TryMaterializeAssertHelper(engine, fid);
+        return copy >= 0 ? copy : Shumway.Core.CallTarget.ForUndefined(fid);
+    }
+
+    /// <summary>The activation's address map as a link of code that outlives
+    /// the query sees it: without the query's own code, so a call there links
+    /// as undefined and resolves at run time through the map of the query
+    /// that runs it.</summary>
+    private sealed class OutlivingSymbols : IReadOnlyDictionary<int, int>
+    {
+        private readonly Activation _engine;
+        private readonly IReadOnlyDictionary<int, int> _map;
+
+        public OutlivingSymbols(Activation engine, IReadOnlyDictionary<int, int> map)
+        {
+            _engine = engine;
+            _map = map;
+        }
+
+        public bool TryGetValue(int key, out int value)
+            => _map.TryGetValue(key, out value) && !InQueryCode(_engine, value);
+
+        public bool ContainsKey(int key) => TryGetValue(key, out _);
+
+        public int this[int key]
+            => TryGetValue(key, out int value) ? value : throw new KeyNotFoundException();
+
+        public IEnumerable<int> Keys
+        {
+            get { foreach (var kv in this) yield return kv.Key; }
+        }
+
+        public IEnumerable<int> Values
+        {
+            get { foreach (var kv in this) yield return kv.Value; }
+        }
+
+        public int Count
+        {
+            get
+            {
+                int n = 0;
+                foreach (var _ in this) n++;
+                return n;
+            }
+        }
+
+        public IEnumerator<KeyValuePair<int, int>> GetEnumerator()
+        {
+            foreach (var kv in _map)
+                if (!InQueryCode(_engine, kv.Value)) yield return kv;
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()
+            => GetEnumerator();
+    }
+
     /// <summary>compiles and live-links the MetaTransform helper
     /// clauses generated while incrementally compiling a runtime-asserted
     /// clause (<paramref name="transformed"/>[1..]). Helpers are grouped by
@@ -2901,8 +2976,10 @@ public sealed partial class PrologEngine
             // A helper the transform memo handed back again (TransformClauses)
             // was linked by an earlier assert of a variant of this rule: into
             // this activation, or into the registry, from which it is linked
-            // here as a late helper is.
-            if (addrMap.TryGetValue(fid, out int known) && !Shumway.Core.CallTarget.IsUnresolved(known))
+            // here as a late helper is. Not the copy a setup linked into the
+            // query's code: the clause outlives the query.
+            if (addrMap.TryGetValue(fid, out int known) && !Shumway.Core.CallTarget.IsUnresolved(known)
+                && !InQueryCode(engine, known))
                 continue;
             if (_runtimeAssertHelperPreds.ContainsKey(fid) && TryMaterializeAssertHelper(engine, fid) >= 0)
                 continue;
@@ -2931,6 +3008,7 @@ public sealed partial class PrologEngine
                     engine.CurrentProgram!, operandAbsPos, addr + predLocalTarget);
             }
             addrMap[fid] = addr;
+            NoteHelperCopy(engine, fid, pred, addr);
             linked.Add((pred, addr));
             // The compiled helper is kept host-side so another live activation
             // can materialize it on demand (see TryMaterializeAssertHelper):
@@ -2941,15 +3019,12 @@ public sealed partial class PrologEngine
             // RegisterLateHelpers so the bare alias is covered too.)
             RegisterLateHelpers(new[] { pred });
         }
-        var program = engine.CurrentProgram!;
         foreach (var (pred, addr) in linked)
             foreach (var site in pred.CallSites)
             {
                 int operandPos = addr + site.OpcodeOffset + 1;
-                int target = addrMap.TryGetValue(site.CalleeFunctorId, out int a)
-                    ? a
-                    : Shumway.Core.CallTarget.ForUndefined(site.CalleeFunctorId);
-                Shumway.Core.BytecodeIO.WriteInt32(program, operandPos, target);
+                int target = OutlivingCallTarget(engine, site.CalleeFunctorId);
+                Shumway.Core.BytecodeIO.WriteInt32(engine.CurrentProgram!, operandPos, target);
             }
     }
 
@@ -3120,8 +3195,17 @@ public sealed partial class PrologEngine
             return -1;
         if (addrMap.TryGetValue(fid, out int existing)
             && !Shumway.Core.CallTarget.IsUnresolved(existing)
-            && !Activation.IsResumeMarker(existing))
+            && !Activation.IsResumeMarker(existing)
+            && !InQueryCode(engine, existing))
             return existing;
+        // A copy an earlier query left in this buffer, of this compile.
+        if (GetChainTable(engine)?.HelperCopies is { } copies
+            && copies.TryGetValue(fid, out var copy)
+            && ReferenceEquals(copy.Pred, pred))
+        {
+            addrMap[fid] = copy.Addr;
+            return copy.Addr;
+        }
 
         int addr = engine.AppendCode(pred.Bytecode);
         ChainPatcher.NoteCodeUnit(GetOrCreateChainTable(engine), pred.Bytecode, Shumway.Compiler.Wam.CodeAtoms.Of(pred).Ids);
@@ -3134,10 +3218,12 @@ public sealed partial class PrologEngine
                 engine.CurrentProgram!, operandAbsPos, addr + predLocalTarget);
         }
         addrMap[fid] = addr;   // before call-site patching: self-recursion lands here
+        NoteHelperCopy(engine, fid, pred, addr);
         foreach (var site in pred.CallSites)
         {
             if (!addrMap.TryGetValue(site.CalleeFunctorId, out int target)
-                || Shumway.Core.CallTarget.IsUnresolved(target))
+                || Shumway.Core.CallTarget.IsUnresolved(target)
+                || InQueryCode(engine, target))
             {
                 int mat = TryMaterializeAssertHelper(engine, site.CalleeFunctorId);
                 target = mat >= 0
@@ -3150,6 +3236,15 @@ public sealed partial class PrologEngine
         RefreshLiteralPoolsIfChanged(engine);
         return addr;
     }
+
+    /// <summary>Records that <paramref name="engine"/>'s buffer holds a copy of
+    /// the helper <paramref name="fid"/> at <paramref name="addr"/>, linked from
+    /// <paramref name="pred"/>: a later query on the buffer whose setup linked
+    /// the helper into its own code calls this copy from what it asserts,
+    /// instead of linking one more (<see cref="TryMaterializeAssertHelper"/>).</summary>
+    private void NoteHelperCopy(Activation engine, int fid,
+        Shumway.Compiler.Wam.CompiledPredicate pred, int addr)
+        => (GetOrCreateChainTable(engine).HelperCopies ??= new())[fid] = (pred, addr);
 
     /// <summary>Refreshes the activation's copies of the literal pools when
     /// a pool's version moved since they were taken (query setup or the last
@@ -3501,16 +3596,13 @@ public sealed partial class PrologEngine
         var program = engine.CurrentProgram!;
 
         // Patch call sites inside the body to absolute targets.
-        var addrMap = engine.CurrentFunctorAddresses;
         foreach (var site in compiledClause.CallSites)
         {
             int operandPos = chunkAddr + bodyStartLocal + site.OpcodeOffset + 1;
-            int target = (addrMap is not null
-                          && addrMap.TryGetValue(site.CalleeFunctorId, out int addr))
-                ? addr
-                : Shumway.Core.CallTarget.ForUndefined(site.CalleeFunctorId);
-            Shumway.Core.BytecodeIO.WriteInt32(program, operandPos, target);
+            int target = OutlivingCallTarget(engine, site.CalleeFunctorId);
+            Shumway.Core.BytecodeIO.WriteInt32(engine.CurrentProgram!, operandPos, target);
         }
+        program = engine.CurrentProgram!;   // a copy of a helper may have grown it
         DynamicCodePatcher.RelocateDispatchSites(program, compiledClause, chunkAddr + bodyStartLocal);
 
         // Link the new clause into the chain: previous tail's <next> now
@@ -3701,16 +3793,13 @@ public sealed partial class PrologEngine
         var program = engine.CurrentProgram!;
 
         // Patch the body's call sites.
-        var addrMap = engine.CurrentFunctorAddresses;
         foreach (var site in compiledClause.CallSites)
         {
             int operandPos = chunkAddr + bodyStartLocal + site.OpcodeOffset + 1;
-            int target = (addrMap is not null
-                          && addrMap.TryGetValue(site.CalleeFunctorId, out int addr))
-                ? addr
-                : Shumway.Core.CallTarget.ForUndefined(site.CalleeFunctorId);
-            Shumway.Core.BytecodeIO.WriteInt32(program, operandPos, target);
+            int target = OutlivingCallTarget(engine, site.CalleeFunctorId);
+            Shumway.Core.BytecodeIO.WriteInt32(engine.CurrentProgram!, operandPos, target);
         }
+        program = engine.CurrentProgram!;   // a copy of a helper may have grown it
         DynamicCodePatcher.RelocateDispatchSites(program, compiledClause, chunkAddr + bodyStartLocal);
 
         // Demote the previous head's try_me_else (9 bytes) to

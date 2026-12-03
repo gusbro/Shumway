@@ -37,6 +37,26 @@ public sealed partial class PrologEngine
         return RunIterationCancellable(setup, cancellationToken);
     }
 
+    /// <summary>As <see cref="QueryAll(Term)"/>, with <paramref name="residues"/>,
+    /// the <see cref="Solution.Residues"/> of an earlier answer, called ahead of
+    /// <paramref name="goal"/>: the constraints they put back hold for it. The
+    /// variables the earlier answer named are variables of this query too, and
+    /// its answers report them.</summary>
+    public IEnumerable<Solution> QueryAll(Term goal, Residues residues)
+        => QueryAll(goal, residues, CancellationToken.None);
+
+    /// <summary>As <see cref="QueryAll(Term, Residues)"/>, cancellable as
+    /// <see cref="QueryAll(Term, CancellationToken)"/> is.</summary>
+    public IEnumerable<Solution> QueryAll(Term goal, Residues residues,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(goal);
+        ArgumentNullException.ThrowIfNull(residues);
+        LastHaltExitCode = null;
+        var setup = SetupQueryFromTerm(goal, residues);
+        return RunIterationCancellable(setup, cancellationToken);
+    }
+
     /// <summary>Drives the interpreter's run / backtrack loop and yields a
     /// <see cref="Solution"/> at each <see cref="InterpreterResult.Halted"/>
     /// outcome. A <see cref="PrologHaltException"/> ends the iteration
@@ -78,6 +98,9 @@ public sealed partial class PrologEngine
             while (!halted && result == InterpreterResult.Halted)
             {
                 bool isLast = engine.B <= baseB;
+                int residuesCell;
+                try { residuesCell = host.ProjectResidues(interp, program, engine, varHeapIndices); }
+                catch (ShumwayPrologException pex) { pex.CloseContext(engine); var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; }
                 // ADR-035 — the machine is about to hand the answer back and stand still.
                 // A step still in flight can never be satisfied from here (no port is
                 // coming until somebody asks for another solution), and a debugger left
@@ -89,7 +112,8 @@ public sealed partial class PrologEngine
                 bool built = false;
                 try
                 {
-                    solution = BuildSolution(varNames, varHeapIndices, engine, isLast, host);
+                    solution = BuildSolution(varNames, varHeapIndices, engine, isLast, host,
+                        residuesCell);
                     built = true;
                 }
                 finally { engine.LeaveAtomRun(built); }
@@ -449,6 +473,18 @@ public sealed partial class PrologEngine
             engine: this);
     }
 
+    /// <summary>As <see cref="Query(string)"/>, with <paramref name="residues"/>
+    /// called ahead of the query (see <see cref="QueryAll(Term, Residues)"/>).
+    /// <c>engine.Query("X #&gt; 6.", earlier.Residues)</c> goes on constraining
+    /// the X an earlier answer left in 4..9.</summary>
+    public Solution Query(string queryText, Residues residues)
+    {
+        foreach (var sol in QueryAll(queryText, residues))
+            return sol;
+        return new Solution(success: false, bindings: ImmutableDictionary<string, Term>.Empty,
+            engine: this);
+    }
+
     /// <summary>typed-result query: runs the query and
     /// projects the binding of <paramref name="variableName"/>
     /// through <see cref="FromTerm{T}"/> for every solution. The
@@ -560,6 +596,23 @@ public sealed partial class PrologEngine
         return RunIterationCancellable(setup, cancellationToken);
     }
 
+    /// <summary>As <see cref="QueryAll(string)"/>, with <paramref name="residues"/>
+    /// called ahead of the query (see <see cref="QueryAll(Term, Residues)"/>).</summary>
+    public IEnumerable<Solution> QueryAll(string queryText, Residues residues)
+        => QueryAll(queryText, residues, CancellationToken.None);
+
+    /// <summary>As <see cref="QueryAll(string, Residues)"/>, cancellable as
+    /// <see cref="QueryAll(string, CancellationToken)"/> is.</summary>
+    public IEnumerable<Solution> QueryAll(string queryText, Residues residues,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(queryText);
+        ArgumentNullException.ThrowIfNull(residues);
+        LastHaltExitCode = null;
+        var setup = SetupQuery(queryText, residues);
+        return RunIterationCancellable(setup, cancellationToken);
+    }
+
     private IEnumerable<Solution> RunIterationCancellable(
         (Shumway.Core.ProgramView Program, List<string> VarNames, int[] VarHeapIndices,
          Activation Activation, BytecodeInterpreter Interp) setup,
@@ -580,13 +633,30 @@ public sealed partial class PrologEngine
     /// <see cref="QueryAll(string, CancellationToken)"/> — the engine aborts at
     /// the next heap GC watermark crossing. One query at a time per engine; pair
     /// with <see cref="EnginePool"/> for concurrency.</summary>
-    public async IAsyncEnumerable<Solution> QueryAsync(
-        string queryText,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<Solution> QueryAsync(
+        string queryText, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(queryText);
+        return QueryAsyncCore(queryText, null, cancellationToken);
+    }
+
+    /// <summary>As <see cref="QueryAsync(string, CancellationToken)"/>, with
+    /// <paramref name="residues"/> called ahead of the query (see
+    /// <see cref="QueryAll(Term, Residues)"/>).</summary>
+    public IAsyncEnumerable<Solution> QueryAsync(
+        string queryText, Residues residues, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(queryText);
+        ArgumentNullException.ThrowIfNull(residues);
+        return QueryAsyncCore(queryText, residues, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<Solution> QueryAsyncCore(
+        string queryText, Residues? residues,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         LastHaltExitCode = null;
-        var setup = SetupQuery(queryText);
+        var setup = SetupQuery(queryText, residues);
         using var reg = cancellationToken.CanBeCanceled
             ? cancellationToken.Register(static e => ((Activation)e!).RequestCancellation(), setup.Activation)
             : default;
@@ -607,13 +677,13 @@ public sealed partial class PrologEngine
              List<string> VarNames,
              int[] VarHeapIndices,
              Activation Activation,
-             BytecodeInterpreter Interp) SetupQuery(string queryText)
+             BytecodeInterpreter Interp) SetupQuery(string queryText, Residues? posted = null)
     {
         var queryParser = new Parser(
             new Lexer(queryText, _flags.CharConversionEnabled ? _flags.CharConversion : null),
             _operators, _flags);
         Term queryTerm = queryParser.ReadClauseTerm();
-        return SetupQueryFromTerm(queryTerm);
+        return SetupQueryFromTerm(queryTerm, posted);
     }
 
     /// <summary>Parses <paramref name="queryText"/> as a goal and returns
@@ -645,7 +715,7 @@ public sealed partial class PrologEngine
              List<string> VarNames,
              int[] VarHeapIndices,
              Activation Activation,
-             BytecodeInterpreter Interp) SetupQueryFromTerm(Term queryTerm)
+             BytecodeInterpreter Interp) SetupQueryFromTerm(Term queryTerm, Residues? posted = null)
     {
         // ADR-035 — serialized against the debug session's own thread. A breakpoint can
         // arrive while the engine is idle (F9 at the prompt), and the session's idle
@@ -655,19 +725,20 @@ public sealed partial class PrologEngine
         // followed immediately by a query). Uncontended cost is a fenced check; the
         // watcher takes the same gate in AddBreakpoint/RemoveBreakpoint/ClearBreakpoints.
         lock (_debugArmGate)
-            return HostChange(() => SetupQueryFromTermUnderGate(queryTerm));
+            return HostChange(() => SetupQueryFromTermUnderGate(queryTerm, posted));
     }
 
     private (Shumway.Core.ProgramView Program,
              List<string> VarNames,
              int[] VarHeapIndices,
              Activation Activation,
-             BytecodeInterpreter Interp) SetupQueryFromTermUnderGate(Term queryTerm)
+             BytecodeInterpreter Interp) SetupQueryFromTermUnderGate(Term queryTerm,
+                 Residues? posted)
     {
         long profT0 = LoadProfEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         try
         {
-            return SetupQueryFromTermUnderGateCore(queryTerm);
+            return SetupQueryFromTermUnderGateCore(queryTerm, posted);
         }
         finally
         {
@@ -814,7 +885,8 @@ public sealed partial class PrologEngine
 
     private (Shumway.Core.ProgramView Program, List<string> VarNames, int[] VarHeapIndices,
              Shumway.Core.Activation Engine,
-             BytecodeInterpreter Interp) SetupQueryFromTermUnderGateCore(Term queryTerm)
+             BytecodeInterpreter Interp) SetupQueryFromTermUnderGateCore(Term queryTerm,
+                 Residues? posted)
     {
         long profPl0 = LoadProfEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         // auto-compaction, at query setup (the safe point: no in-flight
@@ -874,14 +946,24 @@ public sealed partial class PrologEngine
         var varNames = new List<string>();
         var seen = new HashSet<string>();
         CollectVariables(queryTerm, varNames, seen);
+        Term goalTerm = posted is { IsEmpty: false }
+            ? PrependResidues(posted, queryTerm, varNames, seen)
+            : queryTerm;
 
+        // The goal is the clause's last call. The answer's residual goals are
+        // not a goal of the clause (ProjectResidues): one after the user's
+        // keeps the query's frame from last-call optimisation.
         const string queryFunctor = "__query__";
-        Term head = varNames.Count == 0
-            ? new AtomTerm(queryFunctor)
-            : new CompoundTerm(
-                queryFunctor,
-                varNames.Select(n => (Term)new VarTerm(n)).ToArray());
-        Term clauseTerm = new CompoundTerm(":-", new[] { head, queryTerm });
+        Term head;
+        if (varNames.Count == 0)
+            head = new AtomTerm(queryFunctor);
+        else
+        {
+            var headArgs = new Term[varNames.Count];
+            for (int i = 0; i < varNames.Count; i++) headArgs[i] = new VarTerm(varNames[i]);
+            head = new CompoundTerm(queryFunctor, headArgs);
+        }
+        Term clauseTerm = new CompoundTerm(":-", new[] { head, goalTerm });
         var syntheticClause = new Clause(ClauseKind.Rule, clauseTerm, queryTerm.Position);
 
         // What the user typed, kept for the call stack's query frame (see AddFrame). Only
@@ -2833,17 +2915,26 @@ public sealed partial class PrologEngine
         => m.MultifileFunctors.Contains(fid)
            || (m.OwnsDynamics && m.MultifileFunctors.Contains(MangleFunctor(module, fid)));
 
+    /// <summary>The answer the activation holds: the values of the query's
+    /// variables <paramref name="varNames"/>, read from
+    /// <paramref name="varHeapIndices"/>, and its residual goals, from
+    /// <paramref name="residuesCell"/> when <see cref="ProjectResidues"/> gave
+    /// one. A variable left unbound reads as the variable of the query it
+    /// is.</summary>
     private static Solution BuildSolution(
         List<string> varNames, int[] varHeapIndices, Activation engine,
         bool isLast = false,
-        PrologEngine? host = null)
+        PrologEngine? host = null,
+        int residuesCell = -1)
     {
+        int limit = host?.AnswerMaterializeLimit ?? 0;
+        var names = AnswerVarNames.Of(engine, varNames, varHeapIndices);
         var bindings = new Dictionary<string, Term>(varNames.Count);
         var rootAddrs = new Dictionary<string, int>(varNames.Count);
         for (int i = 0; i < varNames.Count; i++)
         {
             bindings[varNames[i]] = TermReader.Materialize(
-                engine, varHeapIndices[i], host?.AnswerMaterializeLimit ?? 0);
+                engine, varHeapIndices[i], limit, names);
             // Record the value's root-node address — the address a cyclic
             // term's _C{addr} marker carries when it cycles back to the root,
             // so the REPL can display the cycle as the variable itself.
@@ -2857,21 +2948,248 @@ public sealed partial class PrologEngine
             };
             if (root >= 0) rootAddrs[varNames[i]] = root;
         }
+        Residues residues = residuesCell >= 0
+            ? ReadResidues(engine, varNames, varHeapIndices, residuesCell, names, host)
+            : Residues.Empty;
         return new Solution(success: true, bindings: bindings, isLast: isLast, engine: host,
-            valueRootAddresses: rootAddrs);
+            valueRootAddresses: rootAddrs, residues: residues);
     }
 
+    private static readonly int AnswerResiduesFunctorId =
+        FunctorTable.Intern(AtomTable.Intern("$answer_residues", permanent: true).Id, 2);
+
+    /// <summary>An answer's residual goals (<see cref="Solution.Residues"/>):
+    /// '$answer_residues'/2 run once over the query's variables, between the
+    /// answer and the host reading it. Returns the cell they are in, or -1:
+    /// with no attributed variable in the activation there are none, in O(1).
+    /// Not a goal of the query's clause, where it would keep the query's
+    /// frame from the last call of the user's goal. Its choice points go; its
+    /// bindings stay on the trail, and the next answer's backtracking undoes
+    /// them. A ball from a projection hook is the query's, past any catch/3
+    /// of the goal.</summary>
+    private int ProjectResidues(BytecodeInterpreter interp,
+        Shumway.Core.ProgramView program, Activation engine, int[] varHeapIndices)
+    {
+        if (engine.AttrRecordCount == 0) return -1;
+        int n = varHeapIndices.Length;
+        int r = engine.AllocateHeapUnbound();
+        Cell vars = Cell.Atom(AtomTable.EmptyListId);
+        if (n > 0)
+        {
+            int start = engine.AllocateHeap(2 * n);
+            for (int i = 0; i < n; i++)
+            {
+                engine.SetHeap(start + 2 * i, Cell.Ref(varHeapIndices[i]));
+                engine.SetHeap(start + 2 * i + 1, i + 1 < n
+                    ? Cell.Lis(start + 2 * i + 2)
+                    : Cell.Atom(AtomTable.EmptyListId));
+            }
+            vars = Cell.Lis(start);
+        }
+        int goal = engine.AllocateHeap(3);
+        engine.SetHeap(goal, Cell.Functor(AnswerResiduesFunctorId));
+        engine.SetHeap(goal + 1, vars);
+        engine.SetHeap(goal + 2, Cell.Ref(r));
+
+        EnterRun(engine);
+        Shumway.Core.StreamRegistry? streams = engine.Streams;
+        Activation? outer = streams?.Running;
+        if (streams is not null) streams.Running = engine;
+        // r is held here across the run: the collector stands down for it, as
+        // for the wakeup drain's goal.
+        engine.EnterGcInhibit();
+        bool completed = false;
+        try
+        {
+            interp.SolveOnceBetweenAnswers(program, Cell.Str(goal));
+            completed = true;
+            return r;
+        }
+        catch (PrologRuntimeException ex)
+        {
+            MetaBuiltins.StampContext(ex, engine);
+            throw new ShumwayPrologException(MetaBuiltins.TranslateRuntimeError(ex), ex);
+        }
+        finally
+        {
+            engine.ExitGcInhibit();
+            if (streams is not null) streams.Running = outer;
+            LeaveRun(completed);
+        }
+    }
+
+    /// <summary>The residual goals '$answer_residues'/2 left in
+    /// <paramref name="residuesCell"/>: <c>[]</c> when there are none, else
+    /// <c>r(Os, Cs, Gs)</c>, the goals Gs over the copies Cs of the answer's
+    /// variables Os. A copy reads as the variable it was copied from. With
+    /// them go the bindings that hold their variables
+    /// (<see cref="Residues.Bindings"/>). Read whole, past the display's
+    /// limit: a later query calls them.</summary>
+    private static Residues ReadResidues(Activation engine, List<string> varNames,
+        int[] varHeapIndices, int residuesCell, AnswerVarNames? names, PrologEngine? host)
+    {
+        int addr = engine.Deref(residuesCell);
+        Cell c = engine.GetHeap(addr);
+        if (c.Tag is not (Tag.Str or Tag.Functor)) return Residues.Empty;
+        int f = c.Tag == Tag.Str ? c.AsHeapIndex : addr;
+        names ??= new AnswerVarNames();
+        var original = new Dictionary<int, int>();
+        int os = engine.Deref(f + 1), cs = engine.Deref(f + 2);
+        while (engine.GetHeap(os) is { Tag: Tag.Lis } oc && engine.GetHeap(cs) is { Tag: Tag.Lis } cc)
+        {
+            int o = engine.Deref(oc.AsHeapIndex), k = engine.Deref(cc.AsHeapIndex);
+            if (engine.GetHeap(k).Tag is Tag.Ref or Tag.AttVar)
+            {
+                names.Alias(k, names.NameOf(o));
+                original[k] = o;
+            }
+            os = engine.Deref(oc.AsHeapIndex + 1);
+            cs = engine.Deref(cc.AsHeapIndex + 1);
+        }
+        var goals = new List<Term>();
+        for (int gs = engine.Deref(f + 3); engine.GetHeap(gs) is { Tag: Tag.Lis } gc;
+             gs = engine.Deref(gc.AsHeapIndex + 1))
+            goals.Add(TermReader.Materialize(engine, gc.AsHeapIndex, 0, names));
+        if (goals.Count == 0) return Residues.Empty;
+
+        // The answer's variables the goals hold. A binding whose value holds
+        // one goes along, and then the variables of its value count as well,
+        // until no other binding joins: K = g(W) goes with L = [A, W] when A
+        // is constrained, or in the next query K would no longer be g of the
+        // W in L.
+        var held = new HashSet<int>();
+        var inGoals = new HashSet<int>();
+        UnboundCellsOf(engine, f + 3, inGoals);
+        foreach (int v in inGoals) held.Add(original.TryGetValue(v, out int o) ? o : v);
+        var cellsOf = new HashSet<int>?[varNames.Count];
+        for (int i = 0; i < varNames.Count; i++)
+        {
+            int at = engine.Deref(varHeapIndices[i]);
+            // A variable left as it was goes by name, in the goals.
+            if (engine.GetHeap(at).Tag is Tag.Ref or Tag.AttVar && names.NameOf(at) == varNames[i])
+                continue;
+            var cells = new HashSet<int>();
+            UnboundCellsOf(engine, varHeapIndices[i], cells);
+            if (cells.Count > 0) cellsOf[i] = cells;
+        }
+        var carried = new bool[varNames.Count];
+        for (bool grew = true; grew;)
+        {
+            grew = false;
+            for (int i = 0; i < varNames.Count; i++)
+            {
+                if (carried[i] || cellsOf[i] is not { } cells || !cells.Overlaps(held)) continue;
+                carried[i] = true;
+                held.UnionWith(cells);
+                grew = true;
+            }
+        }
+        var bindings = new Dictionary<string, Term>();
+        for (int i = 0; i < varNames.Count; i++)
+            if (carried[i])
+                bindings[varNames[i]] = TermReader.Materialize(engine, varHeapIndices[i], 0, names);
+        return new Residues(goals, bindings, new HashSet<string>(varNames), host?.Operators);
+    }
+
+    /// <summary>Adds the unbound cells of the term at <paramref name="heapIdx"/>
+    /// to <paramref name="into"/>. Explicit stack, and each compound once, so
+    /// a deep or a cyclic term ends.</summary>
+    private static void UnboundCellsOf(Activation engine, int heapIdx, HashSet<int> into)
+    {
+        var seen = new HashSet<int>();
+        var work = new List<int> { heapIdx };
+        while (work.Count > 0)
+        {
+            int addr = engine.Deref(work[^1]);
+            work.RemoveAt(work.Count - 1);
+            Cell cell = engine.GetHeap(addr);
+            switch (cell.Tag)
+            {
+                case Tag.Ref:
+                case Tag.AttVar:
+                    into.Add(addr);
+                    break;
+                case Tag.Str:
+                case Tag.Functor:
+                {
+                    int f = cell.Tag == Tag.Str ? cell.AsHeapIndex : addr;
+                    if (!seen.Add(f)) break;
+                    var (_, arity) = FunctorTable.Lookup(engine.GetHeap(f).AsFunctorId);
+                    for (int i = 0; i < arity; i++) work.Add(f + 1 + i);
+                    break;
+                }
+                case Tag.Lis:
+                    if (!seen.Add(cell.AsHeapIndex)) break;
+                    work.Add(cell.AsHeapIndex);
+                    work.Add(cell.AsHeapIndex + 1);
+                    break;
+                case Tag.Pstr:
+                    if (seen.Add(addr)) work.Add(engine.GetPstrTailIndex(addr));
+                    break;
+            }
+        }
+    }
+
+    /// <summary><paramref name="goal"/> with the bindings and the goals of
+    /// <paramref name="posted"/> ahead of it. A variable of theirs that the
+    /// answer they come from named joins <paramref name="varNames"/>; one it
+    /// did not name is the engine's, local to this query, and takes another
+    /// name if the goal uses its own.</summary>
+    private static Term PrependResidues(Residues posted, Term goal, List<string> varNames,
+        HashSet<string> seen)
+    {
+        List<Term> calls = posted.ToCall();
+        var inGoals = new List<string>();
+        var inGoalsSeen = new HashSet<string>();
+        foreach (Term g in calls) CollectVariables(g, inGoals, inGoalsSeen);
+        Dictionary<string, string>? rename = null;
+        foreach (string name in inGoals)
+        {
+            if (posted.IsQueryVariable(name))
+            {
+                if (seen.Add(name)) varNames.Add(name);
+                continue;
+            }
+            if (!seen.Contains(name)) continue;
+            string fresh = name;
+            do fresh += "_"; while (seen.Contains(fresh) || inGoalsSeen.Contains(fresh));
+            (rename ??= new())[name] = fresh;
+        }
+        // Taken, so the residual goals' own cell is named apart from them.
+        foreach (string name in inGoals)
+            seen.Add(rename is not null && rename.TryGetValue(name, out string? to) ? to : name);
+        Term conj = goal;
+        for (int i = calls.Count - 1; i >= 0; i--)
+        {
+            Term g = calls[i];
+            if (rename is not null) g = ResidualProjection.SubstituteVarNames(g, rename);
+            conj = new CompoundTerm(",", new[] { g, conj });
+        }
+        return conj;
+    }
+
+    // Explicit stack: a query, or a residual goal, nests as deep as its data.
     private static void CollectVariables(Term term, List<string> order, HashSet<string> seen)
     {
-        switch (term)
+        if (term is VarTerm only)
         {
-            case VarTerm v when v.Name != "_":
-                if (seen.Add(v.Name)) order.Add(v.Name);
-                break;
-            case CompoundTerm c:
-                foreach (Term arg in c.Args)
-                    CollectVariables(arg, order, seen);
-                break;
+            if (only.Name != "_" && seen.Add(only.Name)) order.Add(only.Name);
+            return;
+        }
+        if (term is not CompoundTerm) return;
+        var pending = new Stack<Term>();
+        pending.Push(term);
+        while (pending.Count > 0)
+        {
+            switch (pending.Pop())
+            {
+                case VarTerm v when v.Name != "_":
+                    if (seen.Add(v.Name)) order.Add(v.Name);
+                    break;
+                case CompoundTerm c:
+                    for (int i = c.Args.Length - 1; i >= 0; i--) pending.Push(c.Args[i]);
+                    break;
+            }
         }
     }
 }

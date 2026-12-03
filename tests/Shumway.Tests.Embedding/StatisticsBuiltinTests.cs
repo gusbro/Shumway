@@ -244,10 +244,10 @@ public class StatisticsBuiltinTests
     [Fact]
     public void TheResidualCopyIsSkippedWhenNothingCarriesAttributes()
     {
-        // The top level wraps every query in copy_term/3 to project residual
-        // constraints, which copies the whole answer for every solution.
-        // '$any_attvars' is how it learns in O(1) that there is nothing to
-        // project -- and it has to be right in both directions.
+        // Every query ends projecting its residual goals, which copies the
+        // answer's variables. The activation's attribute count is how it
+        // learns in O(1) that there is nothing to project, and it has to be
+        // right in both directions.
         var e = new PrologEngine();
         Assert.False(e.Query("'$any_attvars'.").Success);
         e.UseCoroutining();

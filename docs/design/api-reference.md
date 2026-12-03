@@ -16,7 +16,8 @@ surface. Everything lives in the **`Shumway.Embedding`** namespace (terms are in
 - **Querying**: `Query(string)` → a single `Solution` (first answer);
   `QueryAll(string)` → `IEnumerable<Solution>`; `QueryAsync(string)` →
   `IAsyncEnumerable<Solution>` (cancellable); typed `Query<T>(text[, var])` and
-  `QueryFirst<T>(...)`. There is no separate `Query` type.
+  `QueryFirst<T>(...)`. There is no separate `Query` type. `Query`,
+  `QueryAll` and `QueryAsync` also take a `Residues`, run ahead of the query.
 - **Opt-in libraries**: `UseClpfd()`, `UseClpr()`, `UseCoroutining()`;
   `UseNativeLibrary(path)`; `AddLibraryDirectory(dir[, dialect])`.
 - **Flags / modules**: `Flags` (`PrologFlags`), `Modules`
@@ -44,8 +45,11 @@ pattern-matching (`if (t is IntTerm i) …`).
 ## Solution
 
 `Success` (bool), `Bindings` (`IReadOnlyDictionary<string, Term>`), the indexer
-`this[name]` → `Term?`, `IsLast` (bool), and the typed accessors `Get<T>(name)`
-/ `TryGet<T>(name, out T)`.
+`this[name]` → `Term?`, `IsLast` (bool), `Residues`, and the typed accessors
+`Get<T>(name)` / `TryGet<T>(name, out T)`.
+
+`Residues`: `Goals` (`IReadOnlyList<Term>`, the residual goals), `Bindings`
+(the answer's bindings that hold their variables), `IsEmpty`, `Empty`.
 
 ## Typed conversion
 

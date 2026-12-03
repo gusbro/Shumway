@@ -151,6 +151,71 @@ public sealed class AssertHelperReuseTests
         Assert.True(e.Query("findall(X, q(X), L), L == [1, 2].").Success);
     }
 
+    // A helper the setup links into the query's own code: a predicate of the
+    // derivation that the persistent program does not hold, so each query
+    // links it again into code it gives back when it ends.
+    private static bool AHelperIsLinkedPerQuery(PrologEngine e)
+    {
+        foreach (var (fid, _) in e._staticPredicateCache)
+        {
+            var (atomId, _) = Shumway.Core.FunctorTable.Lookup(fid);
+            string name = Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "";
+            if (name.StartsWith("$disj_", System.StringComparison.Ordinal)
+                && e._persistentAddressesCache is { } persistent
+                && !persistent.ContainsKey(fid))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>The variant asserted in a later query calls the helper the
+    /// first assert left in the buffer, not the copy that query's setup linked
+    /// into its own code: the next query lays other code there, and the
+    /// clause ran another rule's helper (on main, the construct in the third
+    /// query moved the 10/20 helper to that address).</summary>
+    [Theory]
+    [InlineData(@"")]
+    [InlineData(@", ( true -> true ; true )")]
+    public void AVariantAssertedInALaterQueryCallsAHelperThatStays(string tail)
+    {
+        var e = Engine();
+        Assert.True(e.Query("assertz((q(X) :- (X = 1 ; X = 2))).").Success);
+        Assert.True(e.Query("assertz((q(Y) :- (Y = 1 ; Y = 2))).").Success);
+        Assert.True(AHelperIsLinkedPerQuery(e),
+            "the setup of the second query did not link the helper into its own code: nothing here is at risk");
+        Assert.True(e.Query($"assertz((q(Y) :- (Y = 10 ; Y = 20))){tail}.").Success);
+        Assert.True(e.Query("retract((q(_) :- (_ = 1 ; _ = 2))).").Success);
+
+        Assert.True(e.Query("findall(X, q(X), L), L == [1, 2, 10, 20].").Success);
+    }
+
+    /// <summary>A variant asserted query after query takes the copy of the
+    /// helper the buffer holds: the code does not grow by a helper a round.</summary>
+    [Fact]
+    public void AVariantAssertedQueryAfterQueryLinksOneCopyOfItsHelper()
+    {
+        var e = Engine();
+        Assert.True(e.Query("assertz((q(X) :- (X = 1 ; X = 2))).").Success);
+        void Round()
+        {
+            Assert.True(e.Query("assertz((q(Y) :- (Y = 1 ; Y = 2))).").Success);
+            Assert.True(e.Query("findall(X, q(X), L), L == [1, 2, 1, 2].").Success);
+            Assert.True(e.Query("retract((q(_) :- (_ = 1 ; _ = 2))).").Success);
+        }
+        for (int round = 0; round < 4; round++) Round();
+        Assert.True(AHelperIsLinkedPerQuery(e),
+            "the setup does not link the helper into the query's code: nothing here is at risk");
+        int length = e._persistentLength;
+        long layouts = e.PersistentInvalidations;
+
+        for (int round = 0; round < 6; round++) Round();
+
+        Assert.True(layouts == e.PersistentInvalidations,
+            "the program was laid out again meanwhile: the lengths say nothing");
+        Assert.Equal(length, e._persistentLength);
+        Assert.True(e.Query("findall(X, q(X), L), L == [1, 2].").Success);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

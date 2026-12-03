@@ -15,6 +15,12 @@ namespace Shumway.Embedding;
 /// only meaningful when the query succeeded. The query's anonymous variables
 /// (<c>_</c>) never appear in the bindings since each occurrence is a fresh
 /// distinct variable with no name to address it by.</para>
+///
+/// <para>A variable the answer leaves unbound reads as the variable of the
+/// query it is: <c>X</c> for X, wherever it occurs in a value, and the first
+/// name of the query when several are one variable (<c>X = Y</c> binds Y to
+/// <c>X</c>). Any other unbound variable is <c>_G</c> and a number. What is
+/// still pending on the variables is in <see cref="Residues"/>.</para>
 /// </summary>
 public sealed class Solution
 {
@@ -46,16 +52,30 @@ public sealed class Solution
     /// marker. Null when not collected (failed-query sentinel).</summary>
     internal IReadOnlyDictionary<string, int>? ValueRootAddresses { get; }
 
+    /// <summary>The goals still pending on the answer's variables, such as
+    /// <c>X in 4..9</c>, named as <see cref="Bindings"/> names them. Empty when
+    /// nothing is pending. Hand them to an overload such as
+    /// <see cref="PrologEngine.Query(string, Residues)"/> to go on from this
+    /// answer. Empty from <see cref="PrologEngine.SolveOnce(Shumway.Core.Activation, Term, out Solution)"/>:
+    /// its constraints stay live in the query it runs inside.</summary>
+    public Residues Residues { get; }
+
     internal Solution(bool success, IReadOnlyDictionary<string, Term> bindings,
         bool isLast = false, PrologEngine? engine = null,
-        IReadOnlyDictionary<string, int>? valueRootAddresses = null)
+        IReadOnlyDictionary<string, int>? valueRootAddresses = null,
+        Residues? residues = null)
     {
         Success = success;
         Bindings = bindings;
         IsLast = isLast;
         Activation = engine;
         ValueRootAddresses = valueRootAddresses;
+        Residues = residues ?? Residues.Empty;
     }
+
+    /// <summary>A variable bound to itself: one the answer leaves as it was.</summary>
+    private static bool IsItself(KeyValuePair<string, Term> binding)
+        => binding.Value is VarTerm v && v.Name == binding.Key;
 
     /// <summary>Returns the binding for the named variable, or <c>null</c> if the
     /// query failed or the variable wasn't in the query.</summary>
@@ -101,16 +121,27 @@ public sealed class Solution
 
     /// <summary>Renders the solution in a familiar interactive-Prolog form:
     /// <c>"true"</c> / <c>"false"</c> for variableless queries, or
-    /// <c>"X = a, Y = foo(1)"</c> for queries with bindings. Compound
-    /// terms whose functor is a known operator print in operator form —
-    /// <c>X = hola/2</c>, not <c>X = /(hola, 2)</c> — matching what the
+    /// <c>"X = a, Y = foo(1)"</c> for queries with bindings, followed by the
+    /// <see cref="Residues"/>. A variable left unbound has no line of its own.
+    /// Compound terms whose functor is a known operator print in operator
+    /// form — <c>X = hola/2</c>, not <c>X = /(hola, 2)</c> — matching what the
     /// other Prologs' top-levels show and what <c>write/1</c> produces.</summary>
     public override string ToString()
     {
         if (!Success) return "false";
-        if (Bindings.Count == 0) return "true";
-        return string.Join(", ", Bindings.Select(kv =>
-            $"{kv.Key} = {Render(kv.Value, 1200)}"));
+        var sb = new System.Text.StringBuilder();
+        foreach (var kv in Bindings)
+        {
+            if (IsItself(kv)) continue;
+            if (sb.Length > 0) sb.Append(", ");
+            sb.Append(kv.Key).Append(" = ").Append(Render(kv.Value, 1200));
+        }
+        foreach (Term goal in Residues.Goals)
+        {
+            if (sb.Length > 0) sb.Append(", ");
+            sb.Append(Residues.Render(goal, 999));
+        }
+        return sb.Length == 0 ? "true" : sb.ToString();
     }
 
     /// <summary>pretty-print variant. Each binding fits
@@ -126,20 +157,23 @@ public sealed class Solution
     public string ToString(int width)
     {
         if (!Success) return "false";
-        if (Bindings.Count == 0) return "true";
         // Width budget for each binding: subtract the "X = " prefix
         // from the available columns.
         var sb = new System.Text.StringBuilder();
-        bool first = true;
         foreach (var kv in Bindings)
         {
-            if (!first) sb.Append(",\n");
-            first = false;
+            if (IsItself(kv)) continue;
+            if (sb.Length > 0) sb.Append(",\n");
             sb.Append(kv.Key).Append(" = ");
             int prefix = kv.Key.Length + 3;
             PrettyInto(sb, kv.Value, indent: prefix, maxPrec: 1200, width: width);
         }
-        return sb.ToString();
+        foreach (Term goal in Residues.Goals)
+        {
+            if (sb.Length > 0) sb.Append(",\n");
+            sb.Append(Residues.Render(goal, 999));
+        }
+        return sb.Length == 0 ? "true" : sb.ToString();
     }
 
     /// <summary>pretty-printer. Tries the compact

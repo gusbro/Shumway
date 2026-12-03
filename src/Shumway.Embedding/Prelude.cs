@@ -1048,6 +1048,19 @@ internal static class Prelude
             '$attr_goals_of'(AttrInfo, Goals),
             '$attr_strip'(AttrInfo).
 
+        % The residual goals of an answer, the last step of every query
+        % (Solution.Residues): [] or r(Os, Cs, Gs), the goals Gs over the
+        % copies Cs of the answer's variables Os, and of every attributed
+        % variable left where the answer does not reach (freeze(_, false)).
+        % The variables are copied and not the answer, so the cost follows
+        % the constraints and not the size of the answer.
+        :- public '$answer_residues'/2.
+        '$answer_residues'(Vs, R) :-
+            '$live_attvars'(Extra),
+            term_variables(Vs-Extra, Os),
+            copy_term(Os, Cs, Gs),
+            (   Gs == [] -> R = [] ; R = r(Os, Cs, Gs) ).
+
         '$attr_reattach'([]).
         '$attr_reattach'([ag(M, A, V)|R]) :- put_attr(V, M, A), '$attr_reattach'(R).
 

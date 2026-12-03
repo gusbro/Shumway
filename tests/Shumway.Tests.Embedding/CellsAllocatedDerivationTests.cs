@@ -17,7 +17,8 @@ namespace Shumway.Tests.Embedding;
 /// that forgets to account shows as a lower count. A change that means to add
 /// or remove heap allocations updates them, as it would a <c>--alloc</c>
 /// baseline (the wakeups row moved by eight with the module-owned dynamics,
-/// PR #215, which the per-allocation counter on that main confirmed).</summary>
+/// PR #215, which the per-allocation counter on that main confirmed; and by
+/// 156 with the projection of the constraints its answer leaves, #306).</summary>
 public sealed class CellsAllocatedDerivationTests
 {
     static CellsAllocatedDerivationTests()
@@ -110,7 +111,7 @@ public sealed class CellsAllocatedDerivationTests
         gc 120005 120005
         autogc 2400061 2400061
         asserts 20619 20619
-        wakeups 573 579
+        wakeups 729 735
         trials 104 104
         bigs 13 13
         midquery 8620 8620

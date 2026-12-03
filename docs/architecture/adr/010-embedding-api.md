@@ -10,7 +10,8 @@ carry proposed a different surface, most of which was never built (see *What
 the Phase-1 sketch proposed*). Amended by [ADR-047](047-pstr-is-a-list.md)
 (2026-08-20): there is no string type at the boundary. Amended 2026-11-14: an
 error the program does not catch reaches the host as one exception type,
-whatever raised it.
+whatever raised it. Amended 2026-12-02: an answer carries its residual goals,
+and a later query goes on from them (#306).
 
 The authoritative member-by-member reference is the
 [user guide](../../guide/user-guide.md), the [interop guide](../../guide/interop.md)
@@ -77,13 +78,66 @@ Text crosses as ADR-047 decides: text as a value is an atom and crosses as
   `IAsyncEnumerable<Solution>`.
 - Typed: `Query<T>(text[, var])` and `QueryFirst<T>(text[, var])` project a
   binding through the typed conversion below.
-- A `Solution` holds `Success`, `IsLast`, `Bindings`, the indexer
-  `this[name]` and `Get<T>` / `TryGet<T>`.
+- A `Solution` holds `Success`, `IsLast`, `Bindings`, `Residues`, the
+  indexer `this[name]` and `Get<T>` / `TryGet<T>`. A variable the answer
+  leaves unbound reads as the variable of the query it is (see *Residual
+  goals*).
 - A query ends when its enumerator does: answers exhausted, failure, or the
   caller stopping. The `setup_call_cleanup/3` cleanups still pending run then.
 - From inside a foreign predicate, `SolveOnce(activation, goal, …)` runs a
   goal on the live query, re-entrantly, instead of opening a new top-level
   query.
+
+### Residual goals
+
+Amended 2026-12-02 (#306). A constrained variable has no value, so an answer
+made of bindings alone said nothing about it: `X in 3..5` answered `X`
+unbound, and a host got the constraint only by conjoining `copy_term/3` to its
+query. A host that constrains a variable a little at a time, a query at a
+time, had no way to go on from an answer at all.
+
+- A variable the answer leaves unbound reads as the variable of the query it
+  is: `X`, wherever it occurs in a value. Several names for one variable give
+  it the first name of the query, with the names that start with `_` last. Any
+  other unbound variable is `_G` and a number; when the query spells one of
+  its own variables that way, the engine's name changes so the two differ.
+- `Solution.Residues` holds the goals still pending on the answer's variables,
+  named as the bindings are, and `Residues.Bindings`, the bindings whose
+  values hold variables of those goals: `L = [_G7, _G9]` goes with
+  `_G7 in 0..1`. A binding whose value shares a variable with one that goes
+  goes too, until no other joins. A binding that shares none does not.
+- `Query`, `QueryAll` and `QueryAsync` take a `Residues`, and so does
+  `TopLevelSession.StartQuery`: the bindings and the goals run ahead of the
+  query. A variable the earlier answer named is a variable of the new query,
+  and its answers report it. One it did not name stays apart from the new
+  query's variables, whatever they are called.
+- Every answer has its residual goals computed before the host reads it.
+  With no attributed variable in the activation there are none, in O(1).
+  With one, the engine runs the prelude's `'$answer_residues'/2` once over
+  the query's variables: it copies them with `copy_term/3`, not the answer,
+  so the cost follows the constraints. The step is not a goal of the
+  query's clause: a goal after the user's takes the user's goal out of the
+  last call, and the query's frame stays (a debugger shows it, and an
+  if-then-else there gave every query a helper of its own). It runs between
+  the answer and the host, as a re-entrant solve: its choice points are cut,
+  its bindings are trailed and the next answer undoes them, and a ball from
+  a projection hook is the query's, past any `catch/3` of the goal. The heap
+  collector stands down while it runs, as for the wakeup drain: the host
+  holds the cell of the result across the run. The top level reads the same
+  `Residues` and no longer wraps its queries.
+
+Only the bindings connected to the goals go, because a later query that
+carries every binding of the earlier answer mixes two queries: a variable the
+earlier one bound to `3` would be `3` in a query that names it for another
+purpose. A binding connected to the goals has to go, or the later query loses
+the variables it constrains: `S #= 2` after `length(L, 2), L ins 0..1,
+sum(L, #=, S)` answered `S = 2` with no L. The connection is closed through
+shared variables because `K = g(W)` beside `L = [A, W]` is K's relation to L,
+and going with L alone would drop it.
+
+The goals stay the answer's residual goals, and a later query reruns them.
+Keeping the constraint store alive between queries, with no rerun, would need
+an activation that outlives its query; it is not built.
 
 ### Foreign predicates
 
@@ -268,6 +322,8 @@ pool at `maxSize`; a factory that throws gives its permit back.
 ## Test Strategy
 
 - **Query iteration** and **solutions**: answers, `IsLast`, typed accessors.
+- **Residual goals**: named as the bindings, the bindings that go with them,
+  and queries that go on from them (`TopLevelAnswersFromCSharpTests`).
 - **Async query with cancellation**: a long-running query, cancelled, raises `OperationCanceledException` at the next safe point (`QueryAsyncTests`).
 - **Foreign predicates**, deterministic and non-deterministic, raw and typed, modes (`Chunk235Tests` to `Chunk245Tests`).
 - **Typed conversion**: every tier, `[PrologTerm]` round trips, custom converters (`Chunk238Tests` to `Chunk243Tests`).
