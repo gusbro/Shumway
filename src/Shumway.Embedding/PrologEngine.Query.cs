@@ -858,8 +858,8 @@ public sealed partial class PrologEngine
             return false;
         }
         var ctx = OwnedDynamicContextFor(fid) ?? new ModuleRewrite.Context(
-            DefaultModuleName, _staticRewriteUserLocals ?? EmptyLocalsSentinel,
-            _dynStore.Functors, ImportsOf(DefaultModuleName));
+            DefaultModuleName, CurrentLocalsOf(DefaultModuleName),
+            _dynStore.Functors, ImportsOf(DefaultModuleName)) { BareCalls = _userBareCalls };
         var entry = RewriteDynamicPredicate(fid, clauses, ctx, Modes);
         // The helpers its rewrite made are linked by a full build, and the
         // snapshot would call them.
@@ -1190,11 +1190,13 @@ public sealed partial class PrologEngine
                     && mte.BundleLocalsCount == bundleLocalsCount
                     && QualifiedResolutionsStillValid(mte.QualifiedResolutions)
                     && MetaArgLookupsStillValid(mte.MetaArgLookups)
-                    && GlobalLookupsStillValid(mte.GlobalLookups))
+                    && GlobalLookupsStillValid(mte.GlobalLookups)
+                    && UserImportLookupsStillValid(mte.UserImportLookups))
                 {
                     allRewritten.AddRange(mte.Rewritten);
                     if (name == DefaultModuleName) userLocalsCache = mte.Locals;
                     moduleLocalsCache[name] = mte.Locals;
+                    NoteSetupLocals(name, manifest, mte.Locals);
                     continue;
                 }
                 // This module regenerates: its previous compiled predicates
@@ -1228,6 +1230,7 @@ public sealed partial class PrologEngine
                     locals.UnionWith(bundleLocals);
                 if (name == DefaultModuleName) userLocalsCache = locals;
                 moduleLocalsCache[name] = locals;
+                NoteSetupLocals(name, manifest, locals);
 
                 var ctx = NewRewriteContext(name, locals, manifest.Imports,
                     manifest.OwnsDynamics, qualifiedResolver: true,
@@ -1271,6 +1274,7 @@ public sealed partial class PrologEngine
                     QualifiedResolutions = ctx.QualifiedResolutions,
                     MetaArgLookups = ctx.MetaArgLookups,
                     GlobalLookups = ctx.GlobalLookups,
+                    UserImportLookups = ctx.UserImportLookups,
                     Rewritten = moduleRewritten,
                     Locals = locals,
                     HeadFids = moduleHeadFids,
@@ -1345,7 +1349,8 @@ public sealed partial class PrologEngine
             // LocalsRef check below covers the imports too.
             var userLocals = userLocalsCache ?? EmptyLocalsSentinel;
             var dynCtx = new ModuleRewrite.Context(
-                DefaultModuleName, userLocals, _dynStore.Functors, ImportsOf(DefaultModuleName));
+                DefaultModuleName, userLocals, _dynStore.Functors, ImportsOf(DefaultModuleName))
+                { BareCalls = _userBareCalls };
             // per-module contexts for dynamic predicates whose
             // clauses came from a named module (bundle seeds / source-
             // carrying entries). Built lazily; everything unattributed
@@ -1373,6 +1378,7 @@ public sealed partial class PrologEngine
                             _dynStore.Functors,
                             ImportsOf(seedModule))
                         {
+                            UserImports = SeesUserImports(seedModule) ? UserImportTable() : null,
                             MetaArgSpec = MetaArgSpec,
                             ScopesOperators = IsExportQualifiedModule(seedModule),
                         };
@@ -1740,6 +1746,7 @@ public sealed partial class PrologEngine
         // (the helper-name-collision latent bug). `$q` names are reused
         // query-to-query, keeping the atom space bounded.
         List<Clause> queryClauses;
+        List<Clause> queryTransformedKept;
         {
             var prevPrefix = Shumway.Compiler.Parsing.MetaTransform.HelperPrefix;
             Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = "$q";
@@ -1754,6 +1761,7 @@ public sealed partial class PrologEngine
             {
                 Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = prevPrefix;
             }
+            queryTransformedKept = queryTransformed;
             // ADR-038 — resolve the query goal through the user module's import
             // table too, so a REPL `?- use_module(library(X))` then a bare call
             // to an imported predicate resolves to Source$name.
@@ -1762,11 +1770,17 @@ public sealed partial class PrologEngine
                 ? new ModuleRewrite.Context(
                     DefaultModuleName, userLocals,
                     _dynStore.Functors, userManifest.Imports)
-                { QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec }
+                {
+                    QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec,
+                    BareCalls = _userBareCalls,
+                }
                 : new ModuleRewrite.Context(
                     DefaultModuleName, userLocals,
                     _dynStore.Functors)
-                { QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec };
+                {
+                    QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec,
+                    BareCalls = _userBareCalls,
+                };
             queryClauses = new List<Clause>(queryTransformed.Count);
             foreach (var clause in queryTransformed)
                 queryClauses.Add(ModuleRewrite.Rewrite(clause, ctx));
@@ -2199,6 +2213,10 @@ public sealed partial class PrologEngine
         // copying it a second time.
         var mutableSwitchTables = mergedSwitchTables;
         engine.SwitchTables = mutableSwitchTables;
+        engine.ArtifactCodeResolver = (codeId, fid) => ArtifactCodeStart(engine, codeId, fid);
+        engine.RetiredCallResolver = _retiredCallResolver ??= RetiredCallResume;
+        engine.RetiredCodeLeft = _retiredCodeLeft ??= a => RetargetRetiredChoicePoints(a);
+        engine.RetiredBuildResolver = _retiredBuildResolver ??= RetiredBuildAddress;
         engine.ResolveLateHelper = fid =>
         {
             int address = TryMaterializeAssertHelper(engine, fid);
@@ -2375,7 +2393,7 @@ public sealed partial class PrologEngine
             // theirs version by version, its literals being pinned.
             ChainPatcher.NoteCodeUnit(DynChains, _dynamicLink!.Bytecode, System.Array.Empty<int>());
             NoteDynamicRegionAtoms(program, _dynamicLink!);
-            ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!);
+            ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!, sourceOf: StaticRegionSources());
         }
         // associate this engine with the table describing the
         // buffer it runs on: every in-place dynamic mutation this engine
@@ -2461,6 +2479,7 @@ public sealed partial class PrologEngine
             QueryText = queryText,
             QueryStart = queryStart,
             QueryEnd = queryStart + queryBytes.Length,
+            QueryClauses = queryTransformedKept,
         };
         engine.HostProgram = _cur;
         engine.ProgramMoved = _onProgramMoved ??= OnProgramMoved;
@@ -2780,23 +2799,31 @@ public sealed partial class PrologEngine
     {
         if (_runtimeImportMapGen == _derivationGen) return _runtimeImportMapCache;
         Dictionary<long, int>? map = null;
+        var userImports = UserImportTable();
         foreach (var (name, manifest) in _modules)
         {
-            if (manifest.Imports.Count == 0) continue;
+            // ADR-038 (fifth amendment): text without module/2 given a module
+            // calls what user imports after its own imports.
+            bool seesUser = userImports.Count > 0 && SeesUserImports(name);
+            if (manifest.Imports.Count == 0 && !seesUser) continue;
             int moduleAtomId = AtomTable.Intern(name, permanent: true).Id;
             foreach (var (bareFid, srcModule) in manifest.Imports)
-            {
-                var (nameAtomId, arity) = FunctorTable.Lookup(bareFid);
-                string predName = AtomTable.GetById(nameAtomId)?.Name ?? "";
-                int mangledAtom = AtomTable.Intern(
-                    srcModule + "$" + predName, permanent: true).Id;
-                int mangledSourceFid = FunctorTable.Intern(mangledAtom, arity);
-                (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = mangledSourceFid;
-            }
+                (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = ImportedFid(srcModule, bareFid);
+            if (seesUser)
+                foreach (var (bareFid, srcModule) in userImports)
+                    if (!manifest.Imports.ContainsKey(bareFid))
+                        (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = ImportedFid(srcModule, bareFid);
         }
         _runtimeImportMapCache = map;
         _runtimeImportMapGen = _derivationGen;
         return map;
+    }
+
+    private static int ImportedFid(string srcModule, int bareFid)
+    {
+        var (nameAtomId, arity) = FunctorTable.Lookup(bareFid);
+        string predName = AtomTable.GetById(nameAtomId)?.Name ?? "";
+        return FunctorTable.Intern(AtomTable.Intern(srcModule + "$" + predName, permanent: true).Id, arity);
     }
 
     private static HashSet<int> ComputeLocalFunctors(

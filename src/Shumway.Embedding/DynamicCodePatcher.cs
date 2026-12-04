@@ -158,6 +158,15 @@ internal sealed class DynamicCodePatcher
                 engine.MarkReachedCode(starts, ends, reached);
                 program ??= engine.CurrentProgram;
             }
+        // And the bytecode compiled code the activations may resume into was
+        // compiled from: a resume of code a load retired continues there
+        // (ADR-049, point 13). Only a load drops a version; a retract's chunks
+        // pay nothing for this.
+        bool versions = false;
+        for (int i = 0; i < n && !versions; i++) versions = dropped[i].Version is not null;
+        if (versions && E.IlPromotion.ReachedSources() is { } sources)
+            for (int i = 0; i < n; i++)
+                if (dropped[i].Version is { } v && sources.Contains(v.Pred)) reached[i] = true;
         if (program is not null) ReachThroughCode(program, starts, ends, reached);
         int kept = 0;
         for (int i = 0; i < n; i++)
@@ -300,7 +309,7 @@ internal sealed class DynamicCodePatcher
     /// replaces is dropped, but for the trampoline its entry became.</summary>
     internal void NoteLinkedVersions(DynChainTable table, Shumway.Compiler.Wam.Linker.LinkResult link,
         bool literals = false, List<Shumway.Core.SwitchTable>? tables = null, int tableBase = 0,
-        PrologEngine.LinkedProgram? host = null)
+        PrologEngine.LinkedProgram? host = null, Func<int, VersionSource?>? sourceOf = null)
     {
         var versions = table.Versions ??= new();
         var preds = new List<KeyValuePair<int, Shumway.Compiler.Wam.CompiledPredicate>>(link.PredicatesByAddress);
@@ -321,10 +330,10 @@ internal sealed class DynamicCodePatcher
                 if (table.LiveConsultUnresolved is { Count: > 0 } pending)
                     pending.RemoveAll(site => site.AbsPos >= old.Start && site.AbsPos < old.End);
                 Drop(table, new DroppedCode(trampoline ? old.Start + TrampolineSize : old.Start,
-                    old.End, old.Literals, old.Atoms, recycle: true, Forget(old, trampoline)));
+                    old.End, old.Literals, old.Atoms, recycle: true, Forget(old, trampoline), old));
             }
             versions[pred.FunctorId] = new LinkedVersion(addr, addr + pred.Bytecode.Length, atoms, code,
-                tables, tableAt, pred.SwitchTables.Count, host);
+                tables, tableAt, pred.SwitchTables.Count, host, pred, sourceOf?.Invoke(pred.FunctorId));
             tableAt += pred.SwitchTables.Count;
         }
         ReleaseUnreached(table);
@@ -2644,6 +2653,11 @@ internal sealed class DynChainTable
 {
     public readonly Dictionary<int, DynChainState> Chains = new();
 
+    /// <summary>ADR-049 (point 17): the copies of dynamic predicates' snapshots
+    /// in this table's buffer, a wasm tier's shadow region or one a load laid
+    /// for compiled code running in a snapshot, with the snapshot each holds.</summary>
+    public List<SnapshotCopy>? SnapshotCopies;
+
     /// <summary>Chunk-150 free-list of dead-clause bytecode regions
     /// in this table's buffer. <c>garbage_collect_clauses</c> moves a
     /// predicate's <see cref="DynChainState.DeadChunks"/> here; the
@@ -2661,6 +2675,11 @@ internal sealed class DynChainTable
     /// with the consult broadcast, batches land in several engines'
     /// buffers, each with its own positions.</summary>
     public List<(int AbsPos, int FunctorId)>? LiveConsultUnresolved;
+
+    /// <summary>ADR-015 (amendment of 2026-12-03): the calls a load in a goal
+    /// rewrote in running code: where the instruction that makes the call is,
+    /// whether it is a last call, and the functor it called before.</summary>
+    public List<(int At, bool Last, int OldFid)>? PatchedCalls;
 
     /// <summary>The copies of rule helpers linked into this buffer while a
     /// query ran, with the compile each came from: a query whose setup linked
@@ -2692,6 +2711,13 @@ internal sealed class DynChainTable
     /// enters through: its first entry, retargeted at every reload.</summary>
     public Dictionary<int, int>? StableEntries;
 
+    /// <summary>The entries of static predicates a load removed while a goal
+    /// ran on this buffer, each an <c>execute</c> of the undefined predicate,
+    /// and their functors: no resolution of an undefined call takes them
+    /// (PrologEngine.UnlinkStaticLive).</summary>
+    public HashSet<int>? UnlinkedEntries;
+    public HashSet<int>? UnlinkedFids;
+
     /// <summary>Code dropped from this buffer that an activation on it may still
     /// run (DynamicCodePatcher.ReleaseUnreached).</summary>
     public List<DroppedCode>? Dropped;
@@ -2721,8 +2747,11 @@ internal readonly struct DroppedCode
     public readonly int[] Atoms;
     public readonly bool Recycle;
     public readonly Action? Forget;
+    /// <summary>The version a later link replaced, when the code is one.</summary>
+    public readonly LinkedVersion? Version;
 
-    public DroppedCode(int start, int end, byte[]? literals, int[] atoms, bool recycle, Action? forget = null)
+    public DroppedCode(int start, int end, byte[]? literals, int[] atoms, bool recycle, Action? forget = null,
+        LinkedVersion? version = null)
     {
         Start = start;
         End = end;
@@ -2730,6 +2759,7 @@ internal readonly struct DroppedCode
         Atoms = atoms;
         Recycle = recycle;
         Forget = forget;
+        Version = version;
     }
 }
 
@@ -2745,10 +2775,17 @@ internal sealed class LinkedVersion
     public readonly List<Shumway.Core.SwitchTable>? Tables;
     public readonly int TableStart, TableCount;
     public readonly PrologEngine.LinkedProgram? Host;
+    /// <summary>The compile laid there, and the clauses it came from when known
+    /// (ADR-015, amendment of 2026-12-03).</summary>
+    public readonly Shumway.Compiler.Wam.CompiledPredicate Pred;
+    public readonly VersionSource? Source;
 
     public LinkedVersion(int start, int end, int[] atoms, byte[]? literals,
-        List<Shumway.Core.SwitchTable>? tables, int tableStart, int tableCount, PrologEngine.LinkedProgram? host)
+        List<Shumway.Core.SwitchTable>? tables, int tableStart, int tableCount, PrologEngine.LinkedProgram? host,
+        Shumway.Compiler.Wam.CompiledPredicate pred, VersionSource? source)
     {
+        Pred = pred;
+        Source = source;
         Start = start;
         End = end;
         Atoms = atoms;
@@ -2758,6 +2795,17 @@ internal sealed class LinkedVersion
         TableCount = tableCount;
         Host = host;
     }
+}
+
+/// <summary>A snapshot of <see cref="Fid"/> laid at [<see cref="Start"/>,
+/// <see cref="End"/>) of a buffer (<see cref="DynChainTable.SnapshotCopies"/>).
+/// The snapshot is held by the code compiled from it: the copy outlives it, and
+/// a buffer may hold one per promotion until it is built again.</summary>
+internal readonly record struct SnapshotCopy(int Start, int End, int Fid,
+    WeakReference<Shumway.Compiler.Wam.CompiledPredicate> Snapshot)
+{
+    public bool Holds(Shumway.Compiler.Wam.CompiledPredicate pred)
+        => Snapshot.TryGetTarget(out var held) && ReferenceEquals(held, pred);
 }
 
 internal sealed class DynChainEntry

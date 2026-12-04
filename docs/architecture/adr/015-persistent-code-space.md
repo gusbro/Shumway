@@ -748,6 +748,141 @@ it calls an address in the query's code (`LinkedProgram.QueryStart` and
 - A live link and a shadow resolve against the map without the query's code:
   a call there links as undefined.
 
+## Amendment (2026-12-03): a goal that loads code runs the program the next query runs
+
+A goal that loads a file links what the file defines into the buffer it runs
+on, and the next setup lays the program out again. The goal saw part of what
+the load did, and the query after it saw all of it, so the two answered
+differently:
+
+- a clause a file gives another module (`M:Head`, ADR-055) never reached the
+  goal, whether it added a predicate, redefined one or withdrew one;
+- a predicate a module's new load no longer defines stayed callable in the
+  goal;
+- a name whose meaning in a module the load changed kept its old meaning in
+  the code the module had before the load: a name the load made local where
+  the module had resolved it elsewhere (an import, a library predicate, a
+  builtin a program may redefine), a name it imported, a definition it
+  withdrew of a name the module resolves elsewhere now. That code includes
+  the rules of the module's dynamic predicates;
+- the code running when the load happened, the goal's own body and the
+  frames of its callers, went on with the meaning its names had when it was
+  linked;
+- a predicate the load defined in `user` was reached by the compiled code of
+  another module that called the name with nothing linked behind it, which
+  the next setup does not link to it.
+
+Code compiled to Tier-1 before the load kept the old meaning in later queries
+too. Its record of the predicates it copied named a predicate by the
+module's name (`user$p`), and the load named it by the bare name of the
+clause head. A lookup that found nothing was not recorded, so a caller
+compiled while a name was undefined kept raising the existence error after a
+load defined it.
+
+A rule the program asserts compiled with no locals in user's context, so its
+calls took the builtin or the library predicate of a name user defines; the
+next setup compiled the same clause with user's locals. This held with no
+load at all.
+
+The next setup's layout is not a correction of the goal: a goal that loads
+code and the query after it answer as the program is.
+
+- What a load gives another module, or takes from it, is linked into the
+  goal as the module's own code. A predicate that still has clauses is
+  linked from them, and its old entry becomes `execute <new>`, as for a
+  reload (amendment of 2026-12-02).
+- A static predicate a load removes, from another module or from a module it
+  loads again, has its entry turned into `execute` of the undefined
+  predicate. The names that lead to the entry stay in the goal's address map
+  (a name of the map's base cannot be removed), and the buffer's chain table
+  marks the entry and the functor. No resolution of an undefined call takes
+  them: not the module's fallback to its imports and the global names, and
+  not the compile of a helper from the rewrite caches, which hold the
+  predicate until the next setup. A later load of the predicate retargets the
+  entry.
+- The goal's link of a batch rewrites it with the locals of the whole module,
+  as the setup does, and not only the batch's own heads.
+- When a load changes the meaning of a name in a module, as above, the
+  module's static clauses from earlier loads that name it, as a goal or a
+  closure, are linked again with the module's locals and imports, and so is
+  the code of each of its dynamic predicates with a rule that names it. A
+  name `user` imports changes its meaning in each module without
+  `:- module/2` that neither defines nor imports it (ADR-038, fifth
+  amendment).
+- A name a load defines in `user`, where a link of the program left a call
+  to it with nothing behind it, changes its meaning in `user`: `user`'s code
+  that names it is linked again as above. Another module's compiled code
+  does not reach it, in the goal as in the next query: such a module sees
+  what `user` imports, not what `user` defines. The bare name stays in the
+  goal's address map for a meta-call, which reaches a predicate of `user`
+  from anywhere (ADR-056). The load looks for `user`'s callers only of the
+  names `user`'s compiled code calls by the bare name, which its compiles
+  record.
+- A clause asserted into a dynamic predicate compiles in the context the
+  setup rewrites the predicate's clauses in: the module that owns it, the one
+  that seeded it, or user, with the module's locals as they are. Those are
+  the setup's while the module's clauses are the ones it saw, and are taken
+  from the clauses again after a load.
+- Compiled code goes under the bare name and under the module's name, for
+  each predicate a load defines, removes, gives to another module or takes
+  from it, for each name a module imports, and for the code linked again
+  above. A compile records the names it looked up and found nothing for, and
+  its code goes when such a name gets clauses.
+- Tier-1 compiles a predicate from the program as the query that runs it saw
+  it, and drops a compile when a predicate it copied changed after that. A
+  goal that loads code relinks into its own view what the load changed, so
+  the view is the program as the next setup lays it out: the view's caches
+  of predicates and addresses go, and once every predicate changed since the
+  view was built has been linked again in it, its compiles count as current.
+  An entry a load removed never promotes, and no compile takes it as a
+  callee.
+
+### The code running at the load
+
+A frame keeps the clause it runs and the alternatives it had when its call
+began, as the logical update view gives a call of a dynamic predicate. Every
+call it makes after the load resolves as the program is then.
+
+The code a frame of the goal can still run after the load is the goal's own
+body and the old code of the predicates the load linked again: their entry
+now executes the new code, so only a frame or a choice point reaches the old
+one. With that code go the helpers it calls and the old clauses of the
+dynamic predicates the load linked again. A dynamic predicate's snapshot that
+a frame runs gets a copy of its bytecode in the buffer for the patch
+(ADR-049, point 17).
+
+The load patches the call instructions of that code in place, to what the
+same clause calls when compiled for the program as it is: the code it linked
+again, or, for the goal's body, a compile of the goal in the module's present
+context. The two compiles come from the same text and differ only in their
+calls, and the instructions they differ in have the same width (`call` and
+`call_builtin`, 9 bytes; `execute` and `execute_builtin`, 5;
+`deallocate_execute`, and `deallocate` followed by `execute_builtin`, 6). The
+patch compares the two compiles and never asks how a call was written: a
+call written with its module (`m:foo`) compiles to the same instruction in
+both and is left as it is. Where the two compiles differ in anything else,
+the load raises an error naming the predicate, so the patch never guesses.
+
+Compiled code that a frame runs at the load continues on this bytecode
+(ADR-049, point 13).
+
+Tests: `LoadInAGoalTests`. `TheGoalAndTheNextQueryAnswerAsTheProgramIs` runs
+each case in the goal and in the next query, with the callers on Tier-0 and
+compiled to Tier-1, and on Tier-1 compiled again in the goal after the load.
+`LoadInAGoalRunningTests` runs code while the load happens
+(the goal's body, a caller that loads, a caller waiting in a call that loads,
+imports, adds clauses or adds the facts the caller collects, a module's
+caller, a dynamic predicate's rule) on Tier-0 and on Tier-1, and checks each
+answer against a cold engine; `LoadInAGoalWasmTests` runs the same cases on
+the wasm tier. Its cases that assert
+or retract in place of the load, a term built at run time and a predicate
+the assert creates included, pass with no change to the engine: ADR-034
+keeps compiled code from holding a copy of a predicate an assert can change.
+The cases of a predicate the load defines in `user`, called by another
+module, run on Tier-0 only (ADR-038, fifth amendment, pending);
+`BundleCodeAfterALoadTests` runs them from a bundle entry's text, bytecode
+and persisted IL, and `user`'s own callers on Tier-0 and on Tier-1.
+
 ## Quick reference
 
 | Decision | See |

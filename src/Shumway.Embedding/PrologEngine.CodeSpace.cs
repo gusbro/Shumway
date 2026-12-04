@@ -22,15 +22,9 @@ public sealed partial class PrologEngine
     internal readonly List<WeakReference<Shumway.Interpreter.BytecodeInterpreter>>
         _liveInterps = new();
 
-    /// <summary>runtime-assert compile cache. The per-assert
-    /// pipeline used to build a fresh <see cref="ModuleRewrite.Context"/>
-    /// (+ HashSet) and ClauseCompiler per call; both are safe to reuse
-    /// (ClauseCompiler re-binds its pool refs at the top of every Compile;
-    /// the Context only holds set references, so <c>_dynStore.Functors</c>
-    /// mutations stay visible through it), so one of each per engine
-    /// suffices.</summary>
+    /// <summary>runtime-assert compile cache: the ClauseCompiler re-binds its
+    /// pool refs at the top of every Compile, so one per engine suffices.</summary>
     private Shumway.Compiler.Wam.ClauseCompiler? _assertClauseCompiler;
-    private ModuleRewrite.Context? _assertDynCtx;
 
     /// <summary>The static program, linked once and reused across queries
     /// (ADR-015 chunk B). Null until the first query builds it; nulled
@@ -537,7 +531,7 @@ public sealed partial class PrologEngine
     /// <see cref="RemoveDynamic"/>, <see cref="RemoveDynamicByReference"/>,
     /// <see cref="AbolishDynamic"/>) so the next query sees a fresh
     /// compile that picks up the modification.</summary>
-    internal void InvalidateDynamicCache(int functorId)
+    internal void InvalidateDynamicCache(int functorId, bool load = false)
     {
         // Every dynamic-store mutation funnels through here (assertz,
         // asserta, retract, abolish), so this is the one place the
@@ -558,8 +552,9 @@ public sealed partial class PrologEngine
         // All live interps, not just the current one: a suspended outer
         // activation resumes with its own table, and a stale slot there
         // dispatched an evicted dynamic snapshot (the Logtalk-under-promotion
-        // silent failure).
-        InvalidateIlForFunctor(functorId);
+        // silent failure). Under a load, a resume into the snapshot continues
+        // on Tier-0 (ADR-049, point 17).
+        InvalidateIlForFunctor(functorId, load);
         // ADR-034 — and any caller whose IL embeds this predicate's inlined
         // snapshot must stop using it: the emitted clause-entry staleness test
         // reads this host-lifetime set (shared into every per-query engine),
@@ -583,12 +578,32 @@ public sealed partial class PrologEngine
     /// clause (atts' `:- attribute` never fired). Dynamic mutations get this
     /// via <see cref="InvalidateDynamicCache"/>; consult-time static commits
     /// call it directly.</summary>
-    internal void InvalidateIlForFunctor(int functorId)
+    internal void InvalidateIlForFunctor(int functorId, bool load = false)
     {
-        IlPromotion.EvictDelegate(functorId);
+        // A load: a resume into the code continues on Tier-0 (ADR-049, point 13).
+        if (load) IlPromotion.EvictForLoad(functorId);
+        else IlPromotion.EvictDelegate(functorId);
         // ADR-054: a wasm snapshot of it leaves new calls too.
         IlPromotion.Wasm?.OnMutated(functorId);
         ClearLiveIlSlots(functorId);
+    }
+
+    /// <summary>A load in the query <paramref name="engine"/> runs linked
+    /// what it did to <paramref name="functorIds"/> into that query's code
+    /// (ADR-015, amendment 2026-12-03): the query's view of the program, which
+    /// promotions compile from, is taken again.</summary>
+    internal void NoteViewRelinked(Activation engine, HashSet<int> functorIds)
+    {
+        for (int i = _liveInterps.Count - 1; i >= 0; i--)
+        {
+            if (!_liveInterps[i].TryGetTarget(out var li))
+            {
+                _liveInterps.RemoveAt(i);
+                continue;
+            }
+            if (ReferenceEquals(li.Activation, engine) && li.Tier1Dispatcher is Tier1DispatcherAdapter adapter)
+                adapter.Relinked(functorIds);
+        }
     }
 
     /// <summary>Clears every live interpreter's direct-dispatch slot for a
@@ -905,6 +920,9 @@ public sealed partial class PrologEngine
         /// made for a module that owns its dynamics, revalidated like the
         /// qualified resolutions.</summary>
         public required Dictionary<int, bool>? GlobalLookups;
+        /// <summary>ADR-038 (fifth amendment): what the transform of text
+        /// without <c>:- module/2</c> looked up in <c>user</c>'s imports.</summary>
+        public required Dictionary<int, string?>? UserImportLookups;
         public required List<Clause> Rewritten;
         public required HashSet<int> Locals;
         public required HashSet<int> HeadFids;

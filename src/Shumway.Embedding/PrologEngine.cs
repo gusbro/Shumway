@@ -1280,6 +1280,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         IlPromotion.RetainAtoms = RetainCode;
         IlPromotion.DropAtoms = DropCode;
         IlPromotion.LiveActivations = () => ChainPatcher.LiveActivations();
+        IlPromotion.DeoptRetired = DeoptRetired;
 
         if (consultPrelude) InstallPrelude();
     }

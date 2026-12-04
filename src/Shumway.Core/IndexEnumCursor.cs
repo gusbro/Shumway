@@ -12,8 +12,10 @@ namespace Shumway.Core;
 /// engine backtrack into the cursor, which then tries <c>i+1</c>. It runs after
 /// the choice point is armed, so what it binds a retry undoes. <c>arity</c>
 /// is how many argument registers the choice point must save / restore.</para></summary>
-public sealed class IndexEnumCursor : IAtomHolder
+public sealed class IndexEnumCursor : IAtomHolder, IReturnHolder
 {
+    int IReturnHolder.ReturnPc => _returnPc;
+
     private int _index;
     private readonly int _count;
     private readonly int _arity;

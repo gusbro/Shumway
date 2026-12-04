@@ -65,6 +65,10 @@ public sealed partial class IlPredicateCompiler
             resumeLabels[j] = emit.DefineLabel($"call_resume_{j + 1}");
 
         _emitOwnerFid = predicate.FunctorId;
+        // ADR-049 (point 14): clause i's choice point resumes at cursor i, and
+        // Tier-0's names the clause's dispatch instruction.
+        for (int i = 1; i < clauses.Count; i++)
+            NoteResumePoint(_emitOwnerFid, i, clauses[i - 1].End, alt: true);
 
         // CSE (mirrors the region Stage-11 hoist): every clause's
         // PushIlChoicePoint reloads the same self-delegate — a per-push holder

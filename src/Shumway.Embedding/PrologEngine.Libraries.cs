@@ -1793,10 +1793,30 @@ public sealed partial class PrologEngine
     internal string? ViewImportSource(string module, int fid)
     {
         if (ModuleImportSource(module, fid) is { } src) return src;
-        return module != DefaultModuleName
-               && _modules.TryGetValue(module, out ModuleManifest? m) && !m.IsExportQualified
-            ? ModuleImportSource(DefaultModuleName, fid)
-            : null;
+        return SeesUserImports(module) ? ModuleImportSource(DefaultModuleName, fid) : null;
+    }
+
+    /// <summary>ADR-038 (fifth amendment): whether <paramref name="module"/> is
+    /// text without <c>:- module/2</c> given a module, which calls and asks
+    /// through what <c>user</c> imports after its own imports. Not the
+    /// engine's own modules (<c>$prelude</c>).</summary>
+    internal bool SeesUserImports(string module)
+        => module != DefaultModuleName && module.Length > 0 && module[0] != '$'
+           && _modules.TryGetValue(module, out ModuleManifest? m) && !m.IsExportQualified;
+
+    /// <summary><c>user</c>'s import table, read live.</summary>
+    internal IReadOnlyDictionary<int, string> UserImportTable()
+        => _modules.TryGetValue(DefaultModuleName, out ModuleManifest? user) ? user.Imports : NoImports;
+
+    /// <summary>True when every lookup a cached transform made in <c>user</c>'s
+    /// imports still finds what it found.</summary>
+    internal bool UserImportLookupsStillValid(Dictionary<int, string?>? lookups)
+    {
+        if (lookups is null) return true;
+        var imports = UserImportTable();
+        foreach (var (fid, seen) in lookups)
+            if ((imports.TryGetValue(fid, out string? now) ? now : null) != seen) return false;
+        return true;
     }
 
     /// <summary>Static clauses with head functor <paramref name="fid"/> in
@@ -1848,14 +1868,14 @@ public sealed partial class PrologEngine
             string own = module + "$" + name;
             if (_dynStore.IsDynamic(MangleFunctor(module, fid))) return own;
             if (GetModuleMangledSet(module, m).Contains(fid)) return own;
-            if (m.Imports.TryGetValue(fid, out string? isrc))
+            if (ViewImportSource(module, fid) is { } isrc)
                 return ModuleOwnsDynamics(isrc) || !_dynStore.IsDynamic(fid) ? isrc + "$" + name : name;
             if (ModuleRewrite.IsMangledName(name) || IsVisibleGlobalFunctor(fid)) return name;
             return own;
         }
         if (_dynStore.IsDynamic(fid)) return name;   // a legacy module's dynamics are global
         if (GetModuleMangledSet(module, m).Contains(fid)) return module + "$" + name;
-        if (m.Imports.TryGetValue(fid, out string? src)) return src + "$" + name;
+        if (ViewImportSource(module, fid) is { } src) return src + "$" + name;
         return name;
     }
 

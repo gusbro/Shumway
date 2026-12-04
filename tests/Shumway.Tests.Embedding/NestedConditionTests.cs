@@ -26,12 +26,6 @@ public sealed partial class NestedConditionTests(ITestOutputHelper o)
             Cells is C1 - C0.
         """;
 
-    public sealed partial class Probe
-    {
-        [PrologPredicate("cells_allocated/1")]
-        public static long CellsAllocated(Activation engine) => engine.CellsAllocated;
-    }
-
     private long Cells(PrologEngine e, int depth)
     {
         var r = e.Query($"cells_for({depth}, Cells).");
@@ -53,7 +47,7 @@ public sealed partial class NestedConditionTests(ITestOutputHelper o)
     {
         var e = new PrologEngine();
         e.IlPromotion.Threshold = 0;
-        e.RegisterPredicates<Probe>();
+        e.RegisterPredicates<CellsAllocatedProbe>();
         e.ConsultString(Corpus);
         Linear(e);
     }
@@ -63,7 +57,7 @@ public sealed partial class NestedConditionTests(ITestOutputHelper o)
     {
         var e = new PrologEngine();
         e.IlPromotion.Threshold = 1;
-        e.RegisterPredicates<Probe>();
+        e.RegisterPredicates<CellsAllocatedProbe>();
         e.ConsultString(Corpus);
         Assert.True(e.Query("run(true).").Success);
         Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");

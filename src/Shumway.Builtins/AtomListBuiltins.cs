@@ -183,8 +183,10 @@ public static class AtomListBuiltins
     /// stale at the first collection. Restoring them clobbers X3 and X4,
     /// which are dead after the call: a variable used past a body goal lives
     /// in a Y slot.</para></summary>
-    private sealed class AppendStepCursor
+    private sealed class AppendStepCursor : IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private readonly int _returnPc;
         public readonly Func<Activation, int, bool> Resume;
 
@@ -273,8 +275,10 @@ public static class AtomListBuiltins
     /// engine's builtin-CP trail unwind resets the bindings between attempts.
     /// The enumeration is unbounded (pure-append semantics — SWI behaves the
     /// same on <c>append(X, Y, Z)</c>); callers commit with a cut.</summary>
-    private sealed class AppendOpenCursor
+    private sealed class AppendOpenCursor : IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private readonly int _returnPc;
         private int _k;
         public readonly Func<Activation, int, bool> Resume;
@@ -543,8 +547,10 @@ public static class AtomListBuiltins
     /// split: the atom being split and the running split index, plus a cached
     /// resume delegate — allocated once per call, re-pushed unchanged on each
     /// backtrack (no per-split closure).</summary>
-    private sealed class AtomConcatSplitCursor
+    private sealed class AtomConcatSplitCursor : IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private readonly string _cName;
         private readonly int _returnPc;
         private int _splitIdx;

@@ -17,9 +17,14 @@ public sealed class IlArtifact
 
     private Delegate[] _delegates = System.Array.Empty<Delegate>();
     private TermImage[] _images = System.Array.Empty<TermImage>();
+    private List<IlResumePoint>? _points;
 
     /// <summary>Process-wide, never 0: what a method stores as running.</summary>
     public int Id { get; } = Interlocked.Increment(ref _nextId);
+
+    /// <summary>Whether its code tests the wake queue after a builtin (ADR-049,
+    /// point 9); code compiled for the debugger has no wake points.</summary>
+    public bool WakePoints { get; } = IlPredicateCompiler.WakePoints;
 
     /// <summary>The delegates the compile created, the continuation methods'
     /// among them.</summary>
@@ -50,7 +55,44 @@ public sealed class IlArtifact
             Volatile.Write(ref _images, images);
         }
     }
+
+    // ADR-049 (point 13): a cursor the compile's methods resume at, and the
+    // point of the bytecode it stands for. A later emission of the same
+    // cursor (a region planned again) replaces an earlier one.
+    internal void AddPoint(IlResumePoint point)
+    {
+        lock (this) (_points ??= new()).Add(point);
+    }
+
+    /// <summary>The point of the bytecode that a resume of
+    /// <paramref name="markerFid"/> at <paramref name="cursor"/> stands for.</summary>
+    public bool TryGetPoint(int markerFid, int cursor, out IlResumePoint point)
+    {
+        lock (this)
+        {
+            if (_points is { } points)
+                for (int i = points.Count - 1; i >= 0; i--)
+                    if (points[i].MarkerFid == markerFid && points[i].Cursor == cursor)
+                    {
+                        point = points[i];
+                        return true;
+                    }
+        }
+        point = default;
+        return false;
+    }
 }
+
+/// <summary>What a resume cursor stands for in the bytecode a compile read
+/// (ADR-049, point 13): the continuation of a call at <see cref="Pc"/> of
+/// <see cref="CodeFid"/>'s bytecode, where Tier-0 holds what the method holds
+/// (<see cref="Plain"/>), or a point inside a construct whose state the method
+/// keeps apart. For a choice point's alternative (<see cref="Alt"/>), Pc is the
+/// instruction a choice point of Tier-0 names there (point 14), and for the
+/// alternative of a callee compiled inline, <see cref="RetPc"/> of
+/// <see cref="RetFid"/>'s bytecode is the continuation of its call.</summary>
+public readonly record struct IlResumePoint(int MarkerFid, int Cursor, int CodeFid, int Pc, bool Plain,
+    bool Alt = false, int RetFid = 0, int RetPc = -1);
 
 public sealed partial class IlPredicateCompiler
 {
@@ -100,14 +142,36 @@ public sealed partial class IlPredicateCompiler
         return del;
     }
 
+    // ADR-049 (point 13): the resume at cursor of markerFid continues at
+    // pcAfter of the bytecode being emitted; plain when no inlined callee or
+    // guard keeps state of its own there.
+    private static void NoteResumePoint(int markerFid, int cursor, int pcAfter, int codeFid = 0,
+        bool alt = false, int retFid = 0, int retPc = -1)
+    {
+        if (_artifact is not { } artifact) return;
+        artifact.AddPoint(new IlResumePoint(markerFid, cursor, codeFid != 0 ? codeFid : CodeFid, pcAfter,
+            Plain: _scope is null, Alt: alt, RetFid: retFid, RetPc: retPc));
+    }
+
     /// <summary>Before a call to a builtin that may change code: the method
     /// names its artifact as running, so the code stays claimed while the
     /// builtin runs and after it returns, until the dispatch loop regains
     /// control. Every other builtin call stores nothing.</summary>
     private static void EmitArtifactStore(IlEmit emit, int builtinId)
     {
-        if (_persistPatches is not null || _artifact is not { } artifact) return;
         if (!Shumway.Builtins.BuiltinsRegistry.GetById(builtinId).MayChangeCode) return;
+        if (_persistPatches is not null)
+        {
+            // A bundle's code has no artifact when it is baked: it names its
+            // predicate, negated (ADR-049, point 17).
+            if (CodeFid == 0) return;
+            emit.LoadArgument(0);
+            EmitFunctorId(emit, CodeFid);
+            emit.Negate();
+            emit.StoreField(IlArtifactField);
+            return;
+        }
+        if (_artifact is not { } artifact) return;
         emit.LoadArgument(0);
         emit.LoadConstant(artifact.Id);
         emit.StoreField(IlArtifactField);

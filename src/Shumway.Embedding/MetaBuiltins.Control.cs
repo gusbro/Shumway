@@ -223,8 +223,10 @@ public static partial class MetaBuiltins
         engine.ArmBuiltinChoicePoint(cursor.Resume, arity: 0, more: true, isResume: false);
     }
 
-    private sealed class RepeatCursor
+    private sealed class RepeatCursor : IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private readonly int _returnPc;
         public readonly Func<Activation, int, bool> Resume;
 
@@ -1598,8 +1600,10 @@ public static partial class MetaBuiltins
     /// <para>Once copied out, <c>_snapCount</c> bounds the used range of
     /// <c>_snap</c>, which may be a pooled buffer longer than the snapshot it
     /// holds.</para></summary>
-    private sealed class RetractCursor : DynamicClauseStore.IClauseWindow, IAtomHolder
+    private sealed class RetractCursor : DynamicClauseStore.IClauseWindow, IAtomHolder, IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private readonly PrologEngine _host;
         private readonly int _patternFid;
         private readonly int _returnPc;

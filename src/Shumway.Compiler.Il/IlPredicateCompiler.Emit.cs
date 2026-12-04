@@ -908,6 +908,8 @@ public sealed partial class IlPredicateCompiler
                     elseResumeLabel = resumeLabels[iteSiteIdx - 1];
                 }
                 (iteElseLabels ??= new())[elseAddr] = elseResumeLabel;
+                // ADR-049 (point 14): Tier-0's else choice point names the trust_me.
+                NoteResumePoint(_emitOwnerFid, elseCursor, elseAddr, alt: true);
                 if (emitSelfDelegate is not null && WamCps)
                 {
                     // ADR-061: the else choice point is a WAM one, as the
@@ -1354,6 +1356,7 @@ public sealed partial class IlPredicateCompiler
                     EmitResumeMarker(emit, markerOwnerFid, resumeCursor);
                     EmitHelperCall(emit, EngineBuiltinReturnPcSetter);
                     CpsRecordContinuation(resumeCursor);   // ADR-061
+                    NoteResumePoint(markerOwnerFid, resumeCursor, pc + OpcodeTable.Get(op).Size);   // ADR-049
                 }
                 if (!builtinEntry.IsFail) EmitCurrentBuiltin(emit, builtinId);
                 EmitBuiltinImplCall(emit, builtinId);
@@ -2103,6 +2106,7 @@ public sealed partial class IlPredicateCompiler
                 // emitter reserved.
                 emit.MarkLabel(resumeLabels[siteIdx - 1]);
                 OpenResumeWindow(_emitOwnerFid, resumeCursor);   // ADR-049
+                NoteResumePoint(_emitOwnerFid, resumeCursor, pc + OpcodeTable.Get(op).Size);
                 CpsRecordResumePoint(resumeCursor, code, pc + OpcodeTable.Get(op).Size, end, siteIdx,
                     regionCtx is null, callSites, selfFunctorId, selfTailLabel is not null);
 
@@ -2820,6 +2824,9 @@ public sealed partial class IlPredicateCompiler
             resumeLabels[j] = emit.DefineLabel($"idx_call_resume_{j + 1}");
 
         _emitOwnerFid = predicate.FunctorId;
+        // ADR-049 (point 14): node n's choice point resumes at cursor n + 1.
+        for (int n = 0; n < info.Nodes.Count; n++)
+            if (info.Nodes[n].Pc >= 0) NoteResumePoint(_emitOwnerFid, n + 1, info.Nodes[n].Pc, alt: true);
 
         // CSE (mirrors the region Stage-11 hoist): every chain node's
         // PushIlChoicePoint reloads the same self-delegate — a per-push holder

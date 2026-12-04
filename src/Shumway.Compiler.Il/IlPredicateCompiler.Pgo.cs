@@ -324,9 +324,10 @@ public sealed partial class IlPredicateCompiler
                 {
                     var entry = Shumway.Builtins.BuiltinsRegistry.GetById(
                         BytecodeIO.ReadInt32(code, pc + 1));
-                    // precomputed flags instead of name compares.
+                    // precomputed flags instead of name compares; ADR-049
+                    // (point 14) for a builtin that may load code.
                     if (entry.IsCall || entry.IsDollarCall || entry.IsBacktrackable
-                        || entry.OpensCatchScope)
+                        || entry.OpensCatchScope || MayLoadCode(entry))
                         return false;
                     endsTerminal = false;
                     pc += OpcodeTable.Get((byte)op).Size;
@@ -369,6 +370,28 @@ public sealed partial class IlPredicateCompiler
     /// Callers only read the returned map.</summary>
     private static readonly Dictionary<int, CompiledPredicate> NoRuleInlineSites = new();
 
+    // ADR-049 (point 14): whether a callee of the rule calls a builtin that may
+    // load code; the call would wait inside the inlined body, at a point the
+    // interpreter cannot enter.
+    private static bool CallsCodeLoaderCallee(CompiledPredicate rule,
+        IReadOnlyDictionary<int, CompiledPredicate> calleeMap)
+    {
+        byte[] code = rule.BytecodeUnfused;
+        for (int pc = 0; pc < code.Length;)
+        {
+            var op = (Opcode)code[pc];
+            if (op == Opcode.Meta) { pc += 6; continue; }
+            if ((op == Opcode.Call || op == Opcode.Execute)
+                && FindCallSiteFunctorId(rule.CallSites, pc) is int fid and >= 0
+                && calleeMap.TryGetValue(fid, out var callee) && CallsCodeLoader(callee))
+                return true;
+            int size = OpcodeTable.Get(op).Size;
+            if (size <= 0) return true;
+            pc += size;
+        }
+        return false;
+    }
+
     private static Dictionary<int, CompiledPredicate> ComputeRuleInlineSites(
         CompiledPredicate predicate, IReadOnlyDictionary<int, CompiledPredicate>? calleeMap)
     {
@@ -388,7 +411,8 @@ public sealed partial class IlPredicateCompiler
                 if (fid >= 0 && calleeMap.TryGetValue(fid, out var callee)
                     && !callee.IsDynamicSnapshot       // ADR-034 — no unchecked inline
                     && IsInlinableRule(callee, allowCut: true)
-                    && !IsInlinableLeafRule(callee))   // pure leaf rules → case 1
+                    && !IsInlinableLeafRule(callee)    // pure leaf rules → case 1
+                    && !CallsCodeLoaderCallee(callee, calleeMap))
                 {
                     sites[pc] = callee;
                     DiagShape("1", true, () =>

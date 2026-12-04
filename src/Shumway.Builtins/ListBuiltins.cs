@@ -226,8 +226,10 @@ public static class ListBuiltins
     /// (allocated once per call, re-pushed unchanged on every backtrack —
     /// no per-position closure). The rest of the list is not kept here: a
     /// heap GC between backtracks moves the list cells (see NthStep).</summary>
-    private sealed class NthCursor
+    private sealed class NthCursor : IReturnHolder
     {
+        int IReturnHolder.ReturnPc => ReturnPc;
+
         public long Pos;
         public readonly bool OneBased;
         public readonly int ReturnPc;

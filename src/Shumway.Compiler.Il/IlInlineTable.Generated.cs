@@ -130,8 +130,8 @@ internal static partial class IlInlineTable
         ["Shumway.Core.Activation::SoftCutToLevel(System.Int32)"] = 2,   // inlined
         ["Shumway.Core.Activation::TagIlChoicePointCps(System.IntPtr[])"] = 1,   // inlined
         ["Shumway.Core.Activation::Tier1WakeBoundaryAt(System.Int32,System.Int32)"] = 1,   // inlined
-        ["Shumway.Core.Activation::Tier1WakeBoundaryCall(System.Int32)"] = 3,   // inlined
-        ["Shumway.Core.Activation::Tier1WakeBoundaryProceed()"] = 6,   // inlined
+        ["Shumway.Core.Activation::Tier1WakeBoundaryCall(System.Int32)"] = 1,   // inlined
+        ["Shumway.Core.Activation::Tier1WakeBoundaryProceed()"] = 2,   // inlined
         ["Shumway.Core.Activation::TrailBind(System.Int32)"] = 4,   // inlined
         ["Shumway.Core.Activation::TrustMe()"] = 0,   // unprofitable inline
         ["Shumway.Core.Activation::TryFailIlGuardQuick()"] = 2,   // inlined

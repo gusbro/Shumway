@@ -26,19 +26,46 @@ internal sealed class Tier1Artifact
     /// <summary>A bundle's code: its atoms are permanent and it names no
     /// artifact, so a method of it on the stack is unseen; retired, it is kept.</summary>
     public readonly bool Permanent;
+    /// <summary>The bytecode the compile read, by functor: the predicate's own
+    /// and every callee it looked up. Null for a bundle's code.</summary>
+    public readonly Dictionary<int, CompiledPredicate>? Sources;
+    /// <summary>ADR-049 (point 13): a load retired the code, which may call
+    /// what the program no longer calls: a resume continues on Tier-0.</summary>
+    public bool RetiredByLoad;
+    /// <summary>ADR-049 (point 16): for code that names its bytecode by
+    /// address, a wasm build, the address of the predicate it was built
+    /// against: a marker's payload less it is a pc of the source. -1 for code
+    /// that names its points by cursor.</summary>
+    public int BuildBase = -1;
     private Func<Activation, int, bool>? _resume;
 
-    public Tier1Artifact(int functorId, PredicateDelegate del, IlArtifact[] codes, int[] atoms, bool permanent)
+    public Tier1Artifact(int functorId, PredicateDelegate del, IlArtifact[] codes, int[] atoms, bool permanent,
+        Dictionary<int, CompiledPredicate>? sources = null)
     {
         FunctorId = functorId;
         Delegate = del;
         Codes = codes;
         Atoms = atoms;
         Permanent = permanent;
+        Sources = sources;
     }
 
-    /// <summary>What a resume into the retired code calls (ADR-054).</summary>
-    public Func<Activation, int, bool> Resume => _resume ??= (engine, cursor) => Delegate(engine, cursor);
+    /// <summary>What a resume into the retired code calls (ADR-054): the code,
+    /// or, when a load retired it, the interpreter at the point of the bytecode
+    /// the cursor stands for (<paramref name="deopt"/>).</summary>
+    public Func<Activation, int, bool> ResumeVia(Func<Activation, Tier1Artifact, int, bool>? deopt)
+        => _resume ??= (engine, cursor) =>
+            RetiredByLoad && deopt is not null && deopt(engine, this, cursor) || Delegate(engine, cursor);
+
+    /// <summary>The point of the bytecode a resume of the code at
+    /// <paramref name="cursor"/> stands for.</summary>
+    public bool TryGetPoint(int cursor, out IlResumePoint point)
+    {
+        foreach (var code in Codes)
+            if (code.TryGetPoint(FunctorId, cursor, out point)) return true;
+        point = default;
+        return false;
+    }
 
     /// <summary>Whether an activation that stored one of <paramref name="running"/>
     /// as running, or holds one of <paramref name="held"/> in a compiled choice
@@ -115,7 +142,38 @@ public sealed partial class IlPromotionStore
         return null;
     }
 
-    private Func<Activation, int, bool>? RetiredResume(int functorId) => RetiredOf(functorId)?.Resume;
+    private Func<Activation, int, bool>? RetiredResume(int functorId) => RetiredOf(functorId)?.ResumeVia(DeoptRetired);
+
+    /// <summary>ADR-049 (point 14): the code a load retired that a choice
+    /// point's marker names, when no installed code answers the marker.</summary>
+    internal Tier1Artifact? LoadRetiredOf(int functorId)
+        => !_artifacts.ContainsKey(functorId) && RetiredOf(functorId) is { RetiredByLoad: true } a ? a : null;
+
+    /// <summary>ADR-049 (point 16): the wasm build installed for the functor
+    /// was compiled against <paramref name="address"/>.</summary>
+    internal void NoteBuildBase(int functorId, int address)
+    {
+        if (_artifacts.TryGetValue(functorId, out var a) && a.Codes.Length == 0) a.BuildBase = address;
+    }
+
+    /// <summary>ADR-049 (point 14): the code a load retired that a compiled
+    /// choice point's delegate, or the delegate it wraps, belongs to.</summary>
+    internal Tier1Artifact? LoadRetiredOwning(System.Delegate del)
+    {
+        foreach (var a in _retired)
+        {
+            if (!a.RetiredByLoad) continue;
+            foreach (var code in a.Codes)
+                foreach (var d in code.Delegates)
+                    if (ReferenceEquals(d, del) || ReferenceEquals(d, del.Target)) return a;
+        }
+        return null;
+    }
+
+    /// <summary>ADR-049 (point 13): hands an activation resuming code a load
+    /// retired to the interpreter at the point of the bytecode the cursor
+    /// stands for; false when the cursor stands for none it can enter.</summary>
+    internal Func<Activation, Tier1Artifact, int, bool>? DeoptRetired;
 
     // The artifact of code compiled at run time: the atoms of every predicate
     // the compile read and of the images it loads. IL code names its images
@@ -129,7 +187,18 @@ public sealed partial class IlPromotionStore
         int[] atoms = AtomsOf(target, callees, codes);
         if (codes.Length == 0 && target is not null)
             atoms = Union(new List<int[]> { atoms, BytecodeImageAtoms(functorId, target) });
-        return new Tier1Artifact(functorId, raw, codes, atoms, permanent: false);
+        return new Tier1Artifact(functorId, raw, codes, atoms, permanent: false, SourcesOf(functorId, target, callees));
+    }
+
+    private static Dictionary<int, CompiledPredicate>? SourcesOf(int functorId, CompiledPredicate? target,
+        CalleeRecorder? callees)
+    {
+        if (target is null) return null;
+        var sources = new Dictionary<int, CompiledPredicate> { [functorId] = target };
+        if (callees is not null)
+            foreach (int fid in callees.LookedUp)
+                if (callees.Inner.TryGetValue(fid, out var pred)) sources.TryAdd(pred.FunctorId, pred);
+        return sources;
     }
 
     // The atoms of the images a predicate's bytecode names, from the pool its
@@ -216,10 +285,118 @@ public sealed partial class IlPromotionStore
     }
 
     // The installed code of a functor is replaced or evicted: it may still be
-    // resumed into, so it stays claimed until nothing reaches it.
-    private void RetireInstalled(int functorId)
+    // resumed into, so it stays claimed until nothing reaches it. Retired by a
+    // load, a resume into it continues on Tier-0, as does one into the code it
+    // replaced earlier.
+    private void RetireInstalled(int functorId, bool load = false)
     {
         if (_artifacts.Remove(functorId, out var artifact)) _retired.Add(artifact);
+        if (!load) return;
+        foreach (var retired in _retired)
+            if (retired.FunctorId == functorId && !retired.RetiredByLoad)
+            {
+                retired.RetiredByLoad = true;
+                MarkRunning(retired);
+            }
+    }
+
+    // A method of the code may be on the stack, running the load: the next
+    // test of the wake queue in it hands the activation to Tier-0.
+    private void MarkRunning(Tier1Artifact artifact)
+    {
+        if (LiveActivations is not { } live) return;
+        foreach (var activation in live())
+        {
+            // ADR-049 (point 16): a wasm build names no code the activation
+            // stores; a chain of any activation may be running it.
+            if (artifact.BuildBase >= 0)
+            {
+                activation.MarkCodeRetired();
+                continue;
+            }
+            // A bundle's code names its predicate, negated (ADR-049, point 17).
+            if (activation.RunningArtifact is int bundled and < 0)
+            {
+                if (-bundled == artifact.FunctorId) activation.MarkCodeRetired();
+                continue;
+            }
+            if (activation.RunningArtifact is int id and not 0)
+                foreach (var code in artifact.Codes)
+                    if (code.Id == id)
+                    {
+                        activation.MarkCodeRetired();
+                        break;
+                    }
+        }
+    }
+
+    /// <summary>ADR-049 (point 17): the functor of code with no wake points
+    /// that <paramref name="activation"/> runs and a load retired, or 0. After
+    /// the builtin that ran the load it goes on in its old code: no test there
+    /// finds the mark.</summary>
+    internal int RetiredRunningWithoutWakePoints(Activation activation)
+    {
+        int id = activation.RunningArtifact;
+        if (id < 0)
+            return LoadRetiredOf(-id) is { BuildBase: < 0, Codes.Length: 0 } && _bound.Contains(-id) ? -id : 0;
+        if (id > 0 && ArtifactOfCode(id) is { RetiredByLoad: true } artifact)
+            foreach (var code in artifact.Codes)
+                if (code.Id == id && !code.WakePoints) return artifact.FunctorId;
+        return 0;
+    }
+
+    /// <summary>The artifact, installed or retired, one of whose codes has
+    /// <paramref name="codeId"/>.</summary>
+    internal Tier1Artifact? ArtifactOfCode(int codeId)
+    {
+        foreach (var a in _artifacts.Values)
+            foreach (var code in a.Codes)
+                if (code.Id == codeId) return a;
+        foreach (var a in _retired)
+            foreach (var code in a.Codes)
+                if (code.Id == codeId) return a;
+        return null;
+    }
+
+    /// <summary>The bytecode that code an activation of the engine may resume
+    /// into was compiled from: the sources of every artifact, installed or
+    /// retired, that a resume marker of its predicate, a compiled choice point
+    /// of its code, or a method of its code on the stack reaches.</summary>
+    internal HashSet<CompiledPredicate>? ReachedSources()
+    {
+        if (LiveActivations is not { } live || (_artifacts.Count == 0 && _retired.Count == 0)) return null;
+        var all = new List<Tier1Artifact>(_artifacts.Count + _retired.Count);
+        foreach (var a in _artifacts.Values)
+            if (a.Sources is not null) all.Add(a);
+        foreach (var a in _retired)
+            if (a.Sources is not null) all.Add(a);
+        if (all.Count == 0) return null;
+        var fids = new List<int>(all.Count);
+        foreach (var a in all) fids.Add(a.FunctorId);
+        fids.Sort();
+        int n = 0;
+        for (int i = 0; i < fids.Count; i++)
+            if (n == 0 || fids[i] != fids[n - 1]) fids[n++] = fids[i];
+        fids.RemoveRange(n, fids.Count - n);
+        var fidArray = fids.ToArray();
+        var reachedFid = new bool[fidArray.Length];
+        var running = new HashSet<int>();
+        var held = new List<object>();
+        foreach (var activation in live())
+        {
+            activation.MarkReachedMarkers(fidArray, reachedFid);
+            if (activation.RunningArtifact is int id and not 0) running.Add(id);
+            activation.CollectIlChoicePointDelegates(held);
+        }
+        HashSet<CompiledPredicate>? sources = null;
+        foreach (var a in all)
+        {
+            if (!reachedFid[System.Array.BinarySearch(fidArray, a.FunctorId)] && !a.ReachedBy(running, held))
+                continue;
+            sources ??= new HashSet<CompiledPredicate>(ReferenceEqualityComparer.Instance);
+            foreach (var pred in a.Sources!.Values) sources.Add(pred);
+        }
+        return sources;
     }
 
     /// <summary>Releases every retired artifact no activation of the engine

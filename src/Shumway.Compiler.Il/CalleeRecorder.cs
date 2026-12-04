@@ -25,9 +25,10 @@ public sealed class CalleeRecorder : IReadOnlyDictionary<int, CompiledPredicate>
     /// callee map is keyed by.</summary>
     public IReadOnlyDictionary<int, CompiledPredicate> Inner => _inner;
 
-    /// <summary>The functor ids found by a lookup. A lookup by the bare name of
-    /// a library predicate (ADR-056, amendment) records the predicate's own
-    /// functor too: the code is stale when either name gets new clauses.</summary>
+    /// <summary>The functor ids looked up, found or not. A lookup by the bare
+    /// name of a library predicate (ADR-056, amendment) records the predicate's
+    /// own functor too: the code is stale when either name gets new clauses.
+    /// One that found nothing is stale when the name gets clauses.</summary>
     public IReadOnlyCollection<int> LookedUp => _lookedUp;
 
     /// <summary>When the compile emitted a region: each non-root member and the
@@ -36,7 +37,11 @@ public sealed class CalleeRecorder : IReadOnlyDictionary<int, CompiledPredicate>
 
     public bool TryGetValue(int key, out CompiledPredicate value)
     {
-        if (!_inner.TryGetValue(key, out value!)) return false;
+        if (!_inner.TryGetValue(key, out value!))
+        {
+            _lookedUp.Add(key);
+            return false;
+        }
         Record(key, value);
         return true;
     }
@@ -53,7 +58,11 @@ public sealed class CalleeRecorder : IReadOnlyDictionary<int, CompiledPredicate>
 
     public bool ContainsKey(int key)
     {
-        if (!_inner.TryGetValue(key, out var value)) return false;
+        if (!_inner.TryGetValue(key, out var value))
+        {
+            _lookedUp.Add(key);
+            return false;
+        }
         Record(key, value);
         return true;
     }

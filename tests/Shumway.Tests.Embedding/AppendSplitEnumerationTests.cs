@@ -31,17 +31,11 @@ public sealed partial class AppendSplitEnumerationTests(ITestOutputHelper o)
             F =:= 1501, !.
         """;
 
-    public sealed partial class Probe
-    {
-        [PrologPredicate("cells_allocated/1")]
-        public static long CellsAllocated(Activation engine) => engine.CellsAllocated;
-    }
-
     private static PrologEngine Engine(int threshold)
     {
         var e = new PrologEngine();
         e.IlPromotion.Threshold = threshold;
-        e.RegisterPredicates<Probe>();
+        e.RegisterPredicates<CellsAllocatedProbe>();
         e.ConsultString(Corpus);
         return e;
     }

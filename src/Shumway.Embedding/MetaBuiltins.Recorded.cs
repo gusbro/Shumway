@@ -59,8 +59,10 @@ public static partial class MetaBuiltins
 
     // The snapshot keeps records the consumer may have erased: their atoms are
     // claimed through the cursor (ADR-003).
-    private sealed class RecordedCursor : IAtomHolder
+    private sealed class RecordedCursor : IAtomHolder, IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private readonly PrologEngine _host;
         private readonly int _atomId;   // >= 0 => atom key (integer store); -1 => compound
         private readonly Term? _key;    // set only for compound keys
