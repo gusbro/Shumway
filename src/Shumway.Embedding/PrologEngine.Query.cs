@@ -858,7 +858,7 @@ public sealed partial class PrologEngine
             return false;
         }
         var ctx = OwnedDynamicContextFor(fid) ?? new ModuleRewrite.Context(
-            DefaultModuleName, _staticRewriteUserLocals ?? EmptyLocalsSentinel,
+            DefaultModuleName, CurrentLocalsOf(DefaultModuleName),
             _dynStore.Functors, ImportsOf(DefaultModuleName));
         var entry = RewriteDynamicPredicate(fid, clauses, ctx, Modes);
         // The helpers its rewrite made are linked by a full build, and the
@@ -1195,6 +1195,7 @@ public sealed partial class PrologEngine
                     allRewritten.AddRange(mte.Rewritten);
                     if (name == DefaultModuleName) userLocalsCache = mte.Locals;
                     moduleLocalsCache[name] = mte.Locals;
+                    NoteSetupLocals(name, manifest, mte.Locals);
                     continue;
                 }
                 // This module regenerates: its previous compiled predicates
@@ -1228,6 +1229,7 @@ public sealed partial class PrologEngine
                     locals.UnionWith(bundleLocals);
                 if (name == DefaultModuleName) userLocalsCache = locals;
                 moduleLocalsCache[name] = locals;
+                NoteSetupLocals(name, manifest, locals);
 
                 var ctx = NewRewriteContext(name, locals, manifest.Imports,
                     manifest.OwnsDynamics, qualifiedResolver: true,
@@ -1740,6 +1742,7 @@ public sealed partial class PrologEngine
         // (the helper-name-collision latent bug). `$q` names are reused
         // query-to-query, keeping the atom space bounded.
         List<Clause> queryClauses;
+        List<Clause> queryTransformedKept;
         {
             var prevPrefix = Shumway.Compiler.Parsing.MetaTransform.HelperPrefix;
             Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = "$q";
@@ -1754,6 +1757,7 @@ public sealed partial class PrologEngine
             {
                 Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = prevPrefix;
             }
+            queryTransformedKept = queryTransformed;
             // ADR-038 — resolve the query goal through the user module's import
             // table too, so a REPL `?- use_module(library(X))` then a bare call
             // to an imported predicate resolves to Source$name.
@@ -2199,6 +2203,10 @@ public sealed partial class PrologEngine
         // copying it a second time.
         var mutableSwitchTables = mergedSwitchTables;
         engine.SwitchTables = mutableSwitchTables;
+        engine.ArtifactCodeResolver = (codeId, fid) => ArtifactCodeStart(engine, codeId, fid);
+        engine.RetiredCallResolver = _retiredCallResolver ??= RetiredCallResume;
+        engine.RetiredCodeLeft = _retiredCodeLeft ??= a => RetargetRetiredChoicePoints(a);
+        engine.RetiredBuildResolver = _retiredBuildResolver ??= RetiredBuildAddress;
         engine.ResolveLateHelper = fid =>
         {
             int address = TryMaterializeAssertHelper(engine, fid);
@@ -2375,7 +2383,7 @@ public sealed partial class PrologEngine
             // theirs version by version, its literals being pinned.
             ChainPatcher.NoteCodeUnit(DynChains, _dynamicLink!.Bytecode, System.Array.Empty<int>());
             NoteDynamicRegionAtoms(program, _dynamicLink!);
-            ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!);
+            ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!, sourceOf: StaticRegionSources());
         }
         // associate this engine with the table describing the
         // buffer it runs on: every in-place dynamic mutation this engine
@@ -2461,6 +2469,7 @@ public sealed partial class PrologEngine
             QueryText = queryText,
             QueryStart = queryStart,
             QueryEnd = queryStart + queryBytes.Length,
+            QueryClauses = queryTransformedKept,
         };
         engine.HostProgram = _cur;
         engine.ProgramMoved = _onProgramMoved ??= OnProgramMoved;

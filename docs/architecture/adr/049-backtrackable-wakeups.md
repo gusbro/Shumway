@@ -15,6 +15,9 @@ calls, and inside CP-free guards (points 9 and 10), with continuation methods
 documents (point 11). Amended 2026-11-10: the wasm tier binds an attributed
 variable itself, parks the wakeup, and asks the host for the interrupt at its
 boundaries (point 12).
+Amended 2026-12-03: a frame running code that a load in the goal retired
+continues on Tier-0, at the point of the bytecode the code was compiled from
+(points 13 to 17).
 
 ## Context
 
@@ -259,6 +262,133 @@ loop over engine state (P/CP/E/B), so the mapping is direct.
     nothing to settle, and the unwind of extra-trail entries that only put a
     cell back. A /3 hook's proxy, a proxy to settle, and an entry that
     restores managed state are the host's.
+
+13. **A frame running code a load retired continues on Tier-0.** ADR-034
+    keeps compiled code from holding a copy of a dynamic predicate an assert
+    can change, unless a check at run time guards the copy and nothing that
+    could change the database runs between the check and the copy. Compiled
+    code holds copies of static predicates freely (an inlined fact, a callee
+    inlined in a guard, a `call/N` turned into a direct call), and calls the
+    builtins and the callees its names resolved to when it compiled. A load
+    evicts that code (ADR-015, amendment of 2026-12-03), and an eviction
+    reaches the next call only: a continuation marker resumed the code it
+    began with (`ResolveRetiredResume`, ADR-054), a choice point held the
+    delegate of its code, and the method that called the load went on after
+    it. So `run(R) :- load, last([a, b], R)` answered `b` where the load
+    defines `last/2`, and `run(X) :- load, p(X)` answered `1` alone where the
+    load adds `p(2)`; the next query answered `mine`, and `1` and `2`.
+
+    Such a frame continues at the point of the bytecode the code was
+    compiled from, which the load patched (ADR-015). The hand-over makes the
+    machine Tier-0's as point 10 does: compiled code meets Tier-0's state at
+    a call's continuation and at a wake point, and where it holds state of
+    its own (an inlined callee's frame, the choice points a CP-free guard
+    skipped) the hand-over pushes and returns what Tier-0 would hold.
+
+    - Each compiled artifact keeps, for each cursor, the predicate, the
+      bytecode offset and the kind of the point: the continuation of a call,
+      a chain's clause, the else branch of an inline if-then-else, an
+      inlined fact's clause, a wake re-entry. The compiler computes these
+      and drops them today.
+    - `CodeAddressOf` resolves the code the artifact was compiled from, not
+      the functor's present entry, which after a reload in the goal runs
+      other code. Before this point, a wake hand-over in retired code after
+      such a reload jumped into the new code.
+
+14. **Where a frame meets the code again.**
+
+    - A continuation marker of retired code resumes through
+      `ResolveRetiredResume`, which code that is not retired never reaches.
+      For code a load retired it hands the activation to Tier-0 at the
+      continuation.
+    - The load walks the choice points of the running activations, as
+      `ReleaseRetiredUnreached` does. A choice point whose alternative is
+      code the load retired becomes the choice point Tier-0 holds there: its
+      BP the instruction of the bytecode a choice point of Tier-0 names (a
+      chain's next clause, an indexed chain's next node, the `trust_me` of
+      an else branch), and a compiled one leaves the side stack. For an
+      inlined fact's next clause it is the fact's own instruction, and the
+      continuation it returns to the call's in the caller. The artifact
+      records these points with its continuations. The code's own resume of
+      a choice point no longer finds it, and the interpreter runs it. A
+      builtin's redo continues at a continuation marker, as above; the
+      return of a builtin's choice point lives in its cursor, which the
+      walks read (`IReturnHolder`).
+    - The walk runs again where the activation leaves the method a load
+      retired (the cold path of the test below), for the choice points the
+      method pushed after the load. A marker choice point no walk reached
+      resumes through `ResolveRetiredResume` at its alternative.
+    - Where a frame or a choice point of the goal stands in retired code at
+      a point the interpreter cannot enter, the load raises a system error
+      naming the predicate, and a resume that reaches such a point later
+      raises one too: the old code never runs on. Rule inlining (off by
+      default) leaves out a rule that calls a builtin that may load code,
+      as a CP-free guard keeps its choice point below.
+    - A method on the .NET stack: a builtin that may change code runs with
+      the method's artifact named as running (`EmitArtifactStore`). When the
+      load retires that artifact, it puts a mark in the activation's wake
+      queue. Compiled code tests the queue in front of the goal after a
+      builtin (points 9 and 11; a builtin may bind, so the test is never
+      left out after one), and the test takes its cold path and hands the
+      activation to Tier-0 there, dropping the mark. A CP-free guard
+      (ADR-031) fails to the next clause past every test, so a guard that
+      calls a builtin that may load code, or a callee compiled into it that
+      does, keeps its choice point. When the builtin is the
+      clause's last goal, no code of the method runs after it, and the first
+      test that finds the mark in code the load did not retire drops it and
+      goes on.
+
+15. **No cost without a load.** No instruction is added to compiled code or
+    to the dispatch loop. The work happens at the load, in the resume of
+    retired code, and in one cold path after the load. Each artifact holds
+    its cursor table.
+
+16. **The wasm tier does the same.** Its markers name a build address, and a
+    reload drops the build: the artifact keeps the address the build was
+    compiled against, so an address of a dropped build maps to the bytecode
+    it was built from while a frame runs it, and that frame continues on
+    Tier-0 there. A chain names no code an activation stores, so a load that
+    drops a build marks every activation; after a builtin that ran such a
+    load, the chain hands the activation to Tier-0 at the builtin's
+    continuation in that bytecode.
+
+17. **Code with no bytecode of its own, or no point after the builtin.**
+
+    - A dynamic predicate's snapshot (ADR-023) has no bytecode of its own in
+      the buffer (points 9 and 10). A load that changes a name a snapshot
+      running in the goal calls lays a copy of the snapshot's bytecode in the
+      buffer, as the wasm tier's shadow region already is (ADR-054), and
+      patches it as it patches the old version of a static predicate
+      (ADR-015): compiled again from the clauses the snapshot was taken from,
+      in the context they compile in now. The snapshot's frames and choice
+      points continue in the copy on Tier-0, and its clauses are still the
+      ones the call saw. Only such a load lays a copy.
+    - Code compiled for the debugger (`IlPredicateCompiler.DebugMode`) has
+      no wake points (point 11), so no test after the builtin finds the
+      mark. When such code runs the load and the load retires it, the load
+      raises a system error naming the predicate, even where the builtin is
+      the clause's last goal.
+    - A bundle's persisted IL has no artifact when it is baked, and the
+      bundle carries no source to compile its code again. Before a builtin
+      that may change code, the code names its predicate (its functor id,
+      negated, patched by name at load). When the load retires that
+      predicate, the test after the builtin finds the mark and the hand-over
+      raises a system error; where the builtin is the clause's last goal, no
+      code of the method runs after it and nothing is raised. A frame waiting
+      in such code makes the load raise the error, and so does a bundle
+      compiled without wake points, as above. Under `--strip-wam` it is the
+      same error: a bundle's code never continues on Tier-0 after a load
+      that retired it.
+
+Tests: `CodeRunningAtTheLoadAnswersAsTheProgramIs` on Tier-0, in regions and
+as one method per predicate (`LoadInAGoalTests`), and on the wasm tier
+(`LoadInAGoalWasmTests`), over the same cases: a frame waiting in a load
+inside a guard, a region, a disjunction and a dynamic predicate's snapshot,
+an inlined fact's alternative, an else branch, a builtin's redo.
+`LoadInAGoalNoHandOverTests` covers a bundle's code and code compiled for
+the debugger. The deterministic
+metric (`--alloc`) and an A/B against main show no change in a run without a
+load.
 
 ### Staging
 

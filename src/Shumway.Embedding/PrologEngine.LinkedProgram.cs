@@ -27,6 +27,10 @@ public sealed partial class PrologEngine
         /// End is 0 once the code was given back (ReleaseQueryCode).</summary>
         public int QueryStart, QueryEnd;
 
+        /// <summary>The goal's clauses as its setup transformed them, before
+        /// the module rewrite (ADR-015, amendment of 2026-12-03).</summary>
+        public IReadOnlyList<Shumway.Compiler.Ast.Clause>? QueryClauses;
+
         /// <summary>The predicates' entry addresses, sorted; built on first use.</summary>
         public int[]? SortedEntries;
 

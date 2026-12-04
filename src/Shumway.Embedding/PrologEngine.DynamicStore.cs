@@ -163,12 +163,12 @@ public sealed partial class PrologEngine
             && _staticRewriteHeadFids is { } sourceHeads && sourceHeads.Contains(fid))
             foreach (var c in sources)
                 if (HeadFunctorIdOf(c) == fid) own.Add(c);
+        bool fromModule = own.Count > 0;
         if (_dynamicRewriteCache.TryGetValue(fid, out var entry))
             for (int i = 0; i < entry.Clauses.Count; i++)
                 if (entry.HeadFids[i] == fid) own.Add(entry.Clauses[i]);
         if (own.Count == 0) return null;
-        var raw = new List<Clause>(ClausesInStore(fid));
-        raw.AddRange(StaticClausesFor(fid));
+        var store = new List<Clause>(ClausesInStore(fid));
         var snap = new Shumway.Compiler.Wam.PredicateCompiler { EmitDebugInfo = _flags.EmitDebugInfo }
             .Compile(own, _literalPools.Strings, _literalPools.Floats, _literalPools.BigInts,
                 enableIndexing: true, isDynamic: false, failStubAddr: 0,
@@ -178,17 +178,20 @@ public sealed partial class PrologEngine
         // change; having rules (per the raw source clauses — the transformed
         // ones may have been rewritten) gates checked caller-inlining.
         snap.IsDynamicSnapshot = true;
-        foreach (var c in raw)
-            if (c.Kind == Shumway.Compiler.Ast.ClauseKind.Rule)
-            {
-                snap.SnapshotHasRules = true;
-                break;
-            }
+        snap.SnapshotHasRules = HasRule(store) || HasRule(StaticClausesFor(fid));
         // The snapshot's bytecode is only a compile's input, so nothing
         // keeps its literals referenced while it compiles on the worker:
         // it carries their values, taken here on the engine's thread.
         snap.LiteralView = _literalPools.ViewsFor(snap.Bytecode);
+        NoteSnapshotSource(snap, fid, fromModule, store);
         return snap;
+    }
+
+    private static bool HasRule(IReadOnlyList<Clause> clauses)
+    {
+        for (int i = 0; i < clauses.Count; i++)
+            if (clauses[i].Kind == Shumway.Compiler.Ast.ClauseKind.Rule) return true;
+        return false;
     }
 
     /// <summary>ADR-054: the snapshot of a dynamic predicate linked into
@@ -249,7 +252,11 @@ public sealed partial class PrologEngine
             externalSymbols: new OutlivingSymbols(engine, addrMap),
             switchTableIdBase: switchTables.Count);
         int at = engine.AppendCode(link.Bytecode);
-        ChainPatcher.NoteCodeUnit(GetOrCreateChainTable(engine), link.Bytecode, LinkAtomIds(link));
+        var table = GetOrCreateChainTable(engine);
+        ChainPatcher.NoteCodeUnit(table, link.Bytecode, LinkAtomIds(link));
+        // ADR-049 (point 17): a load patches it for the calls running in it.
+        (table.SnapshotCopies ??= new()).Add(new SnapshotCopy(at, at + snap.Bytecode.Length, fid,
+            new WeakReference<Shumway.Compiler.Wam.CompiledPredicate>(snap)));
         switchTables.AddRange(link.SwitchTables);
         SyncOrInvalidateAfterMutation(engine, ownsHost);
         RefreshLiteralPoolsIfChanged(engine);
@@ -1959,13 +1966,20 @@ public sealed partial class PrologEngine
             ? newStaticClauses
             : MetaWrapperUnfold.Apply(newStaticClauses);
         var transformed = TransformClauses(unfolded, moduleName, EnableInlineIte);
-        // Body-call mangling locals: the batch's own head functors. For a
-        // self-contained consulted file (a Logtalk entity's scratch code)
-        // these are exactly the predicates it defines; cross-batch calls
-        // resolve through the bare-name aliases merged below.
+        // Body-call mangling locals: the batch's own head functors, and below
+        // the module's other predicates.
         var locals = ComputeLocalFunctors(transformed, manifest.PublicFunctors);
         if (_precompiledModuleLocals.TryGetValue(moduleName, out var bundleLocals))
             locals.UnionWith(bundleLocals);
+        // And the module's other predicates, as the setup's rewrite has them:
+        // a call to a name the module defines calls the module's own, not an
+        // import or a library predicate of that name.
+        foreach (var c in manifest.Clauses)
+        {
+            if (c.Kind == ClauseKind.Directive) continue;
+            int head = HeadFunctorIdOf(c);
+            if (!manifest.PublicFunctors.Contains(head) && !IsGlobalHookFunctor(head)) locals.Add(head);
+        }
         var ctx = NewRewriteContext(moduleName, locals, manifest.Imports, manifest.OwnsDynamics,
             qualifiedResolver: true, scopesOperators: manifest.IsExportQualified);
         var rewritten = new List<Clause>(transformed.Count);
@@ -2008,8 +2022,81 @@ public sealed partial class PrologEngine
             return;
         }
 
-        PublishLiveLink(engine, link, loadOffset, tableBase, addrMap, switchTables, ownsHost);
+        var source = new VersionSource(moduleName, newStaticClauses);
+        PublishLiveLink(engine, link, loadOffset, tableBase, addrMap, switchTables, ownsHost, source);
     }
+
+    /// <summary>Gives a running goal what a load did to predicates outside the
+    /// clauses it linked, as the next setup lays them out: a predicate
+    /// <paramref name="removed"/> from <paramref name="module"/>, or one of
+    /// another module the load gave clauses or took them from
+    /// (<paramref name="touched"/>, ADR-055), is linked again from the clauses
+    /// its module has now; with none left, its entry calls the undefined
+    /// predicate.</summary>
+    internal void RelinkChangedDefinitionsLive(Activation engine, string module,
+        HashSet<int>? removed, Dictionary<string, HashSet<int>>? touched)
+    {
+        if (removed is not null) RelinkChangedDefinitionsLive(engine, module, removed);
+        if (touched is not null)
+            foreach (var (target, fids) in touched) RelinkChangedDefinitionsLive(engine, target, fids);
+    }
+
+    private void RelinkChangedDefinitionsLive(Activation engine, string module, HashSet<int> fids)
+    {
+        if (engine.CurrentProgram is null || engine.CurrentFunctorAddresses is null) return;
+        var defined = new HashSet<int>();
+        List<Clause>? clauses = null;
+        if (_modules.TryGetValue(module, out var manifest))
+            foreach (var c in manifest.Clauses)
+            {
+                if (c.Kind == ClauseKind.Directive) continue;
+                int fid = HeadFunctorIdOf(c);
+                if (!fids.Contains(fid)) continue;
+                defined.Add(fid);
+                (clauses ??= new List<Clause>()).Add(c);
+            }
+        if (clauses is not null) LinkConsultedStaticPredicatesLive(engine, clauses, module);
+        foreach (int fid in fids)
+        {
+            if (defined.Contains(fid)) continue;
+            int own = MangleFunctor(module, fid);
+            // A dynamic predicate keeps its entry: the store answers for it.
+            if (_dynStore.IsDynamic(own) || _dynStore.IsDynamic(fid)) continue;
+            UnlinkStaticLive(engine, own);
+        }
+    }
+
+    /// <summary>A static predicate a load removed, in a goal that runs code
+    /// linked before: its entry becomes <c>execute</c> of the undefined
+    /// predicate, so a caller reaches what the next query reaches. The
+    /// address map keeps naming the entry (a name of the map's base cannot
+    /// go), and the chain table marks it, so no resolution of an undefined
+    /// call takes it. A later load of the predicate retargets the entry
+    /// (<see cref="PublishLiveLink"/>).</summary>
+    private void UnlinkStaticLive(Activation engine, int fid)
+    {
+        byte[]? prog = engine.CurrentProgram;
+        if (prog is null || engine.CurrentFunctorAddresses is not { } addrMap
+            || !addrMap.TryGetValue(fid, out int entry)
+            || entry < 0 || Activation.IsResumeMarker(entry) || entry + 5 > prog.Length)
+            return;
+        var table = GetOrCreateChainTable(engine);
+        prog[entry] = (byte)Opcode.Execute;
+        Shumway.Core.BytecodeIO.WriteInt32(prog, entry + 1, Shumway.Core.CallTarget.ForUndefined(fid));
+        (table.StableEntries ??= new Dictionary<int, int>())[fid] = entry;
+        (table.UnlinkedEntries ??= new HashSet<int>()).Add(entry);
+        (table.UnlinkedFids ??= new HashSet<int>()).Add(fid);
+        engine.LiveConsultVisibleFids?.Remove(fid);
+        InvalidateIlForFunctor(fid, load: true);
+        engine.BumpProgramGeneration();
+    }
+
+    /// <summary>True when <paramref name="address"/> is the entry of a static
+    /// predicate a load removed from the buffer <paramref name="engine"/>
+    /// runs on.</summary>
+    internal static bool IsUnlinkedEntry(Activation engine, int address)
+        => engine.HostChainTable is DynChainTable { UnlinkedEntries: { } entries }
+           && entries.Contains(address);
 
     /// <summary>Links the predicates an engine library's bundle brought in
     /// while a query runs (use_module/1 called by a goal, or a consult/1 of a
@@ -2171,7 +2258,7 @@ public sealed partial class PrologEngine
 
     private void PublishLiveLink(Activation engine, Shumway.Compiler.Wam.Linker.LinkResult link,
         int loadOffset, int tableBase, Shumway.Core.LayeredIntMap<int> addrMap,
-        List<Shumway.Core.SwitchTable> switchTables, bool ownsHost)
+        List<Shumway.Core.SwitchTable> switchTables, bool ownsHost, VersionSource? source = null)
     {
         if (loadOffset < engine.ProgramLength)
             Array.Copy(link.Bytecode, 0, engine.CurrentProgram!, loadOffset, link.Bytecode.Length);
@@ -2202,6 +2289,8 @@ public sealed partial class PrologEngine
             {
                 Shumway.Core.BytecodeIO.WriteInt32(prog, stub + 1, a);
                 entry = stub;
+                table.UnlinkedEntries?.Remove(stub);
+                table.UnlinkedFids?.Remove(fid);
             }
             else if (addrMap.TryGetValue(fid, out int oldAddr)
                 && oldAddr != a
@@ -2222,7 +2311,7 @@ public sealed partial class PrologEngine
                 // too, and with it the wasm builds that jump into it: dropping
                 // its delegate alone left a compiled caller on the old clauses.
                 IlPromotion.Wasm?.OnStaticChanged(fid);
-                InvalidateIlForFunctor(fid);
+                InvalidateIlForFunctor(fid, load: true);
             }
             addrMap[fid] = entry;
             entries[fid] = entry;
@@ -2238,7 +2327,7 @@ public sealed partial class PrologEngine
         if (retargeted is not null && engine.HostProgram is LinkedProgram host)
             host.AddLinked(retargeted);
         ChainPatcher.NoteLinkedVersions(table, link, literals: true, switchTables, tableBase,
-            engine.HostProgram as LinkedProgram);
+            engine.HostProgram as LinkedProgram, source is null ? null : _ => source);
         // Bare-name aliases feed both the address map (so a bare call
         // resolves) and the visibility set (so a setup-time-baked sentinel
         // for the bare fid resolves to this static address).
@@ -2757,8 +2846,8 @@ public sealed partial class PrologEngine
     /// bypasses the ClausePipeline and ModuleRewrite entirely — each pass is
     /// a verified structural no-op for a fact: DcgTransform rewrites only
     /// <c>DcgRule</c> clauses, MetaTransform and PhraseTransform rewrite
-    /// only <c>Rule</c> bodies, and ModuleRewrite's dynamic context carries
-    /// an empty local-functor set so a fact head never mangles. The one
+    /// only <c>Rule</c> bodies, and ModuleRewrite leaves the head of a
+    /// legacy dynamic predicate bare. The one
     /// pass that can touch a fact is mode specialization (<c>H.</c> →
     /// <c>H :- !.</c> when every declared mode is deterministic), so the
     /// fast path is gated on <c>!Modes.AllModesDeterministic</c>. Returns
@@ -2779,13 +2868,10 @@ public sealed partial class PrologEngine
         }
         else
         {
-            var userImports = ImportsOf(DefaultModuleName);
-            if (_assertDynCtx is null || !ReferenceEquals(_assertDynCtx.Imports, userImports))
-                _assertDynCtx = new ModuleRewrite.Context(
-                    DefaultModuleName, new HashSet<int>(), _dynStore.Functors, userImports);
-            // A modern module's predicate compiles in the module's context,
-            // where its clauses reach the module's private predicates.
-            var ctx = OwnedDynamicContextFor(functorId) ?? _assertDynCtx;
+            // The context the setup rewrites the predicate's clauses in: a
+            // modern module's own, where its clauses reach the module's
+            // private predicates, else its seed's or user's, with their locals.
+            var ctx = AssertContextFor(functorId);
             // Apply the same transforms the setup path runs. The first
             // transformed clause is the asserted one; any MetaTransform
             // helper clauses (a body catch/3 → '$catchgoal_N'/'$catchrec_N',
@@ -3116,6 +3202,10 @@ public sealed partial class PrologEngine
     /// the linked address, or -1 when the fid is not a known assert helper.</summary>
     internal int TryMaterializeAssertHelper(Activation engine, int fid)
     {
+        // A predicate a load removed: the rewrite caches still hold it until
+        // the next setup.
+        if (engine.HostChainTable is DynChainTable { UnlinkedFids: { } unlinked } && unlinked.Contains(fid))
+            return -1;
         if (!_runtimeAssertHelperPreds.TryGetValue(fid, out var pred))
         {
             // Not an assert-time helper: a SETUP-minted one (the derivation of a

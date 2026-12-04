@@ -14,8 +14,10 @@ namespace Shumway.Embedding;
 /// as the pre-cursor generated bridge did. <paramref name="unifyCurrent"/> is a
 /// static method group, so its delegate is cached by the compiler — the whole
 /// enumeration costs O(1) managed allocation regardless of solution count.</para></summary>
-public sealed class NonDetForeignCursor<T>
+public sealed class NonDetForeignCursor<T> : IReturnHolder
 {
+    int IReturnHolder.ReturnPc => _returnPc;
+
     private readonly IEnumerator<T> _iter;
     private readonly int _returnPc;
     private readonly int _arity;

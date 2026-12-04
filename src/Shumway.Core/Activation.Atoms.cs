@@ -192,6 +192,9 @@ public sealed partial class Activation
         for (int i = 0; i < _stackTop; i++)
             if (_stack[i].Tag == Tag.RawInt) Reach((int)_stack[i].Data, starts, ends, reached);
         for (int i = 0; i < _catchFrames.Count; i++) Reach(_catchFrames[i].RecoveryCp, starts, ends, reached);
+        // And where a builtin's choice point returns its next solution.
+        for (int i = 0; i < _ilCpTop; i++)
+            if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) Reach(holder.ReturnPc, starts, ends, reached);
     }
 
     /// <summary>Sets <c>reached[i]</c> for each of <paramref name="functorIds"/>
@@ -206,6 +209,41 @@ public sealed partial class Activation
         for (int i = 0; i < _stackTop; i++)
             if (_stack[i].Tag == Tag.RawInt) ReachMarker((int)_stack[i].Data, functorIds, reached);
         for (int i = 0; i < _catchFrames.Count; i++) ReachMarker(_catchFrames[i].RecoveryCp, functorIds, reached);
+        // A compiled choice point's cursor can be a marker (an else branch's),
+        // and a builtin's choice point returns to one.
+        for (int i = 0; i < _ilCpTop; i++)
+        {
+            ReachMarker(_ilCpStack[i].Cursor, functorIds, reached);
+            if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) ReachMarker(holder.ReturnPc, functorIds, reached);
+        }
+    }
+
+    /// <summary>ADR-049 (point 14): calls <paramref name="visit"/> with the
+    /// functor and cursor of each resume marker the words
+    /// <see cref="MarkReachedMarkers"/> scans hold.</summary>
+    public void ForEachResumeMarker(Action<int, int> visit)
+    {
+        VisitMarker(_cp, visit);
+        VisitMarker(_p, visit);
+        VisitMarker(BuiltinReturnPc, visit);
+        for (int i = 0; i < _stackTop; i++)
+            if (_stack[i].Tag == Tag.RawInt) VisitMarker((int)_stack[i].Data, visit);
+        for (int i = 0; i < _catchFrames.Count; i++) VisitMarker(_catchFrames[i].RecoveryCp, visit);
+        for (int i = 0; i < _ilCpTop; i++)
+        {
+            VisitMarker(_ilCpStack[i].Cursor, visit);
+            if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) VisitMarker(holder.ReturnPc, visit);
+        }
+    }
+
+    private static void VisitMarker(int word, Action<int, int> visit)
+    {
+        if (!IsResumeMarker(word)) return;
+        var pairs = System.Threading.Volatile.Read(ref _resumeMarkerPairs);
+        int id = word - ResumeMarkerBase;
+        if ((uint)id >= (uint)pairs.Length) return;
+        var (fid, cursor) = pairs[id];
+        if (fid != 0) visit(fid, cursor);
     }
 
     private static void ReachMarker(int word, ReadOnlySpan<int> functorIds, Span<bool> reached)

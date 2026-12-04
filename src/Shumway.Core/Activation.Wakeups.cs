@@ -159,9 +159,30 @@ public sealed partial class Activation
     public int Tier1WakeBoundaryCall(int calleeFunctorId)
     {
         if (_pendingWakeups.Count == 0) return 0;
-        (_, int arity) = FunctorTable.Lookup(calleeFunctorId);
-        return WakeInterruptOrDrain(arity, EncodeResumeMarker(calleeFunctorId, 0));
+        return WakeBoundaryCallInterrupt(calleeFunctorId);
     }
+
+    private int WakeBoundaryCallInterrupt(int calleeFunctorId)
+    {
+        (_, int arity) = FunctorTable.Lookup(calleeFunctorId);
+        int resume = EncodeResumeMarker(calleeFunctorId, 0);
+        // ADR-049 (point 14): in code a load retired, the bytecode makes the
+        // call as the program makes it now.
+        if (_codeRetired && _ilArtifact != 0
+            && RetiredCallResolver?.Invoke(this, calleeFunctorId) is int at and >= 0)
+            resume = at;
+        return WakeInterruptOrDrain(arity, resume);
+    }
+
+    /// <summary>Where the bytecode makes a call of the functor in front of
+    /// whose wake test compiled code a load retired stands, or -1. Set by the
+    /// engine.</summary>
+    public Func<Activation, int, int>? RetiredCallResolver { get; set; }
+
+    /// <summary>ADR-049 (point 16): where the interpreter continues for an
+    /// address of a wasm build of the functor a load dropped, in the bytecode
+    /// the build was compiled from, or -1. Set by the engine.</summary>
+    public Func<Activation, int, int, int>? RetiredBuildResolver { get; set; }
 
     /// <summary>The wake boundary at a region proceed (after any deallocate):
     /// no argument registers are live, and the resume simply jumps to the
@@ -188,6 +209,11 @@ public sealed partial class Activation
     private int WakeInterruptOrDrain(int arity, int resumePc)
     {
         Profiler.Note("wakeup_flush");
+        if (_codeRetired)
+        {
+            _codeRetired = false;
+            RetiredCodeLeft?.Invoke(this);
+        }
         if (TryWakeInterrupt(arity, resumePc))
         {
             IlTailCallPending = true;   // "P is set; dispatch from it"

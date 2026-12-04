@@ -261,7 +261,10 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
     /// reconciliation below.</summary>
     public void NoteInstalled(int functorId, int linkedAddress,
         CompiledPredicate predicate)
-        => _installed[functorId] = (linkedAddress, CodeHash(predicate));
+    {
+        _installed[functorId] = (linkedAddress, CodeHash(predicate));
+        ilStore.NoteBuildBase(functorId, linkedAddress);
+    }
 
     /// <summary>Whether the predicate's delegate is a wasm one, baked or
     /// compiled.</summary>
@@ -721,6 +724,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
         }
         settled = false;
         ilStore.RegisterBoundDelegate(functorId, del, compiledFrom: shadow.Snapshot);
+        ilStore.NoteBuildBase(functorId, shadow.Address);
         _shadows[functorId] = shadow.Address;
         ShadowPromotions++;
         return del;
@@ -906,6 +910,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
             return null;
         }
         ilStore.RegisterBoundDelegate(functorId, del, compiledFrom: shadow.Snapshot);
+        ilStore.NoteBuildBase(functorId, shadow.Address);
         _shadows[functorId] = shadow.Address;
         _bakedShadows.Add(functorId);
         ShadowPromotions++;

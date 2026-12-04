@@ -1133,6 +1133,10 @@ public sealed partial class IlPredicateCompiler
                 $"Region member fid={member.FunctorId} is multi-clause but not a try_me_else chain.");
         var clauses = chain.Clauses;
         int n = clauses.Count;
+        // ADR-049 (point 14): Tier-0's choice point names the clause's dispatch instruction.
+        for (int i = 1; i < n; i++)
+            NoteResumePoint(ctx.RegionFid, ctx.ResumeCursor[ctx.ClauseAltCursor[(mi, i)]],
+                clauses[i - 1].End, member.FunctorId, alt: true);
         for (int i = 0; i < n; i++)
         {
             if (i > 0)
@@ -1296,6 +1300,10 @@ public sealed partial class IlPredicateCompiler
         int K = info.Nodes.Count;
         int N = info.Clauses.Count;
         string salt = $"_rm{mi}";
+        for (int n = 0; n < K; n++)   // ADR-049 (point 14)
+            if (info.Nodes[n].Pc >= 0)
+                NoteResumePoint(ctx.RegionFid, ctx.ResumeCursor[ctx.IndexNodeCursor[(mi, n)]],
+                    info.Nodes[n].Pc, member.FunctorId, alt: true);
 
         // Node entry = the region cursor label (shared forward-resolve + backtrack
         // re-entry). Body labels are local to this member's block.
@@ -1685,6 +1693,8 @@ public sealed partial class IlPredicateCompiler
                     }
                     emit.MarkLabel(ctx.CursorLabels[cursor]);   // the continuation
                     OpenResumeWindow(ctx.RegionFid, cursor);    // ADR-049
+                    NoteResumePoint(ctx.RegionFid, cursor, pc + OpcodeTable.Get((byte)op).Size,
+                        member.FunctorId);
                 }
                 else if (intra)
                 {
@@ -1863,8 +1873,10 @@ public sealed partial class IlPredicateCompiler
                     // meta-call + backtrackable builtins need resume cursors /
                     // the enclosing-call machinery — not a flat body.
                     // precomputed flags instead of name compares.
+                    // ADR-049 (point 14): no point inside an inlined body is one
+                    // the interpreter can enter after a load.
                     if (entry.IsCall || entry.IsDollarCall || entry.IsBacktrackable
-                        || entry.OpensCatchScope)
+                        || entry.OpensCatchScope || MayLoadCode(entry))
                         return false;
                     pc += OpcodeTable.Get((byte)op).Size;
                     continue;

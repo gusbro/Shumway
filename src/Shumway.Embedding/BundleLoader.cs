@@ -1934,7 +1934,7 @@ internal sealed class BundleLoader
         {
             E._hookIndexValid = false;
             foreach (int hookFid in PrologEngine.GlobalHookFunctors)
-                E.InvalidateIlForFunctor(hookFid);
+                E.InvalidateIlForFunctor(hookFid, load: true);
         }
 
         // seed _dynamicClauses with the source-declared
