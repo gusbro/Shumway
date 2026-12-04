@@ -1873,7 +1873,11 @@ public sealed partial class PrologEngine
             if (ModuleRewrite.IsMangledName(name) || IsVisibleGlobalFunctor(fid)) return name;
             return own;
         }
-        if (_dynStore.IsDynamic(fid)) return name;   // a legacy module's dynamics are global
+        // A legacy module's dynamics are global; a scan's mark is not a
+        // definition and leaves the name to an import (ADR-038, sixth amendment).
+        if (_dynStore.IsDynamic(fid)
+            && !(_dynStore.IsImplicitOnly(fid) && ViewImportSource(module, fid) is not null))
+            return name;
         if (GetModuleMangledSet(module, m).Contains(fid)) return module + "$" + name;
         if (ViewImportSource(module, fid) is { } src) return src + "$" + name;
         return name;

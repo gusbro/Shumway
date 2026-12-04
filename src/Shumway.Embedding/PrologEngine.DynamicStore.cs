@@ -2477,7 +2477,7 @@ public sealed partial class PrologEngine
     /// at runtime then has somewhere to put the new clause and
     /// subsequent calls dispatch to it.</summary>
     internal void CollectImplicitDynamics(IEnumerable<Clause> clauses, HashSet<int> publicsInSameConsult,
-        string? ownerModule)
+        string? ownerModule, IReadOnlyDictionary<int, string>? textImports, bool seesUserImports)
     {
         var seen = new HashSet<(string? Module, int Fid)>();
         foreach (var c in clauses)
@@ -2496,7 +2496,12 @@ public sealed partial class PrologEngine
             int fid = bare;
             if (module is null)
             {
-                if (ownerModule is not null) fid = MangleFunctor(ownerModule, bare);
+                // ADR-038 (sixth amendment): through what the text imports, as
+                // the assert keys it when it runs.
+                string? src = textImports is not null && textImports.TryGetValue(bare, out string? own) ? own
+                    : seesUserImports ? ModuleImportSource(DefaultModuleName, bare) : null;
+                if (src is not null) fid = ModuleOwnsDynamics(src) ? MangleFunctor(src, bare) : bare;
+                else if (ownerModule is not null) fid = MangleFunctor(ownerModule, bare);
             }
             else if (!_modules.TryGetValue(module, out var named)) continue;
             else if (ViewImportSource(module, bare) is { } src)

@@ -859,7 +859,8 @@ public sealed partial class PrologEngine
         }
         var ctx = OwnedDynamicContextFor(fid) ?? new ModuleRewrite.Context(
             DefaultModuleName, CurrentLocalsOf(DefaultModuleName),
-            _dynStore.Functors, ImportsOf(DefaultModuleName)) { BareCalls = _userBareCalls };
+            _dynStore.Functors, ImportsOf(DefaultModuleName))
+            { BareCalls = _userBareCalls, ImplicitDynamics = _dynStore.ImplicitOnly };
         var entry = RewriteDynamicPredicate(fid, clauses, ctx, Modes);
         // The helpers its rewrite made are linked by a full build, and the
         // snapshot would call them.
@@ -1350,7 +1351,7 @@ public sealed partial class PrologEngine
             var userLocals = userLocalsCache ?? EmptyLocalsSentinel;
             var dynCtx = new ModuleRewrite.Context(
                 DefaultModuleName, userLocals, _dynStore.Functors, ImportsOf(DefaultModuleName))
-                { BareCalls = _userBareCalls };
+                { BareCalls = _userBareCalls, ImplicitDynamics = _dynStore.ImplicitOnly };
             // per-module contexts for dynamic predicates whose
             // clauses came from a named module (bundle seeds / source-
             // carrying entries). Built lazily; everything unattributed
@@ -1379,6 +1380,7 @@ public sealed partial class PrologEngine
                             ImportsOf(seedModule))
                         {
                             UserImports = SeesUserImports(seedModule) ? UserImportTable() : null,
+                            ImplicitDynamics = _dynStore.ImplicitOnly,
                             MetaArgSpec = MetaArgSpec,
                             ScopesOperators = IsExportQualifiedModule(seedModule),
                         };
@@ -1772,7 +1774,7 @@ public sealed partial class PrologEngine
                     _dynStore.Functors, userManifest.Imports)
                 {
                     QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec,
-                    BareCalls = _userBareCalls,
+                    BareCalls = _userBareCalls, ImplicitDynamics = _dynStore.ImplicitOnly,
                 }
                 : new ModuleRewrite.Context(
                     DefaultModuleName, userLocals,

@@ -16,6 +16,9 @@ it is current (the fourth amendment at the end).
 Amended 2026-12-04: text without `:- module/2` calls what `user` imports, as
 it already asked about it (the fifth amendment at the end).
 
+Amended 2026-12-04: an `assertz` the consult sees is keyed as it runs, and
+the consult's mark is not a definition (the sixth amendment at the end).
+
 ## Implementation status
 
 All four components are implemented and tested:
@@ -760,3 +763,61 @@ mechanism has a red counter-proof among these: the compile's lookup, the
 fallback at run time, the import map of `M:Goal`, the static `M:Goal`, the
 revalidation of a cached compile, the relink in a goal, and the database
 key.
+
+## Sixth amendment (2026-12-04): what a literal `assertz` names is keyed as it runs
+
+### Context
+
+With `implicit_dynamic` on, the consult marks the head of each literal
+`assertz/1`, `asserta/1` or `assert/1` in a clause body as a dynamic, so the
+link gives its calls a trampoline before anything is asserted. The mark keys
+the head as the clause's module would without imports: the bare name in the
+legacy world, `M$p` in a module that owns its dynamics. The assert keys it
+through the module's imports when it runs (first amendment, fifth amendment
+point 1). In the legacy world a global dynamic takes a name over an import,
+and the mark counts as one, so it took the name from the import too:
+
+- `user` imports the dynamic `dp/1` of `dep`, and a file of `user` or a
+  `:- module/1` module asserts `dp(X)`. The assert adds to `dep`'s `dp/1`,
+  and `user`'s call of `dp/1` raised the existence error, before any
+  assert and after it.
+- The same with a static import: the assert raises the permission error
+  on `dep`'s predicate, as it should, and the call of the import raised
+  the existence error.
+- The file read before the `use_module/1`: the same, since the mark was
+  there when the import came. A call qualified with the module, `M:dp(X)`,
+  also reached the mark.
+- A `:- module/2` module that imports `dp/1` and asserts it: the mark took
+  the module's own name, `M$dp`, and a call `M:dp(X)` reaches the module's
+  own dynamics before its imports, so it raised the existence error.
+
+### Decision
+
+1. **The mark keys an unqualified head as the assert will**: through the
+   imports the clause's module sees (its own, then `user`'s for text
+   without `:- module/2`), and failing those the module's own name or the
+   global one. A head the imports lead to a static predicate, or to a
+   dynamic one, gets no mark.
+2. **A mark is not a definition.** Until something declares the predicate
+   or asserts a clause into it, a mark does not take a name over an import
+   in the legacy world, in the text's calls and in calls qualified with its
+   module. A global dynamic that was declared or asserted into still does.
+
+### Consequences
+
+- A call and an assert of the same name in the same text reach the same
+  predicate.
+- The order of the loads no longer matters for a mark: an import that comes
+  after the file that asserts the name wins over the mark.
+- Nothing changes for a name no import provides.
+
+### Tests
+
+`ImplicitDynamicImportTests`: a file of `user`, a `:- module/1` module and
+a `:- module/2` one that assert an imported dynamic, read after the import
+and before it, with the call before the assert and after it, on Tier-0 and
+on Tier-1. The calls are the text's own, the top level's, and calls
+qualified with the text's module, written and built at run time. A static
+import keeps its calls and refuses the assert; a name nothing imports is
+still marked. Each point has a red counter-proof: without point 1 the
+`:- module/2` cases fail, without point 2 the cases read before the import.
