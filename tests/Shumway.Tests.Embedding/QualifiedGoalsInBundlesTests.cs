@@ -1,4 +1,3 @@
-using Shumway.Core;
 using Shumway.Embedding;
 using Xunit;
 
@@ -22,12 +21,6 @@ public sealed partial class QualifiedGoalsInBundlesTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
-    }
-
-    public sealed partial class Probe
-    {
-        [PrologPredicate("cells_allocated/1")]
-        public static long CellsAllocated(Activation engine) => engine.CellsAllocated;
     }
 
     private const string Qa = """
@@ -70,7 +63,7 @@ public sealed partial class QualifiedGoalsInBundlesTests : IDisposable
         File.Delete(Path.Combine(_dir, "qb.pl"));
         var e = new PrologEngine();
         e.IlPromotion.Threshold = 0;
-        e.RegisterPredicates<Probe>();
+        e.RegisterPredicates<CellsAllocatedProbe>();
         e.AddLibraryDirectory(_dir);
         e.ConsultString(":- use_module(library(qa)).");
         return e;

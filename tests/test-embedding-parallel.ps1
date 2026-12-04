@@ -62,8 +62,6 @@ Remove-Item (Join-Path $logDir '*.log') -Force -ErrorAction SilentlyContinue
 # finished in under two). A letter matches the class right after the
 # namespace, never a method. Two families ride with the named buckets, which
 # are light in test time: Quads* with ch23-ph and Clp* with dbg36+.
-# AppendSplitEnumeration, NestedCondition and QualifiedGoalsInBundles each
-# register cells_allocated/1, a process-wide name: keep them in three buckets.
 $rest = "(FullyQualifiedName!~.Adr0)&(FullyQualifiedName!~.Chunk1)&(FullyQualifiedName!~.Chunk2)&(FullyQualifiedName!~.Chunk3)&(FullyQualifiedName!~.Phase)&(FullyQualifiedName!~Embedding.Quads)&(FullyQualifiedName!~Embedding.Clp)"
 function Letters([string] $l) {
     ($l.ToCharArray() | ForEach-Object { "(FullyQualifiedName~Embedding.$_)" }) -join '|'
