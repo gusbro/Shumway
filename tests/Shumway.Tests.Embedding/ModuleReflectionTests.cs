@@ -12,7 +12,7 @@ namespace Shumway.Tests.Embedding;
 /// private. Asked with no module from inside such a file, the file is asked.
 /// The answers are the ones measured on the reference system for modules.
 /// Text without <c>:- module/2</c> sees what <c>user</c> imports, however it
-/// is loaded.</summary>
+/// is loaded, and calls it (ADR-038, fifth amendment).</summary>
 public sealed class ModuleReflectionTests : IDisposable
 {
     private readonly string _dir = Path.Combine(
@@ -46,6 +46,7 @@ mine(1).
     private const string Bare = @"
 bare_property(H, P) :- predicate_property(H, P).
 bare_clause(H, B) :- clause(H, B).
+bare_call(X) :- dpub(X).
 ";
 
     // The same questions under :- module/2, which does not import mr_dep.
@@ -154,7 +155,7 @@ scoped_clause(H, B) :- clause(H, B).
                 e.ConsultString(Bare);
                 break;
             case "module1":
-                e.ConsultString(":- module(mr_bare).\n:- public bare_property/2, bare_clause/2.\n" + Bare);
+                e.ConsultString(":- module(mr_bare).\n:- public bare_property/2, bare_clause/2, bare_call/1.\n" + Bare);
                 break;
             case "compiled":
             {
@@ -205,6 +206,59 @@ scoped_clause(H, B) :- clause(H, B).
         Fails(e, @"bare_property(dpriv(_), _).");
     }
 
+    [Theory]
+    [InlineData("consulted")]
+    [InlineData("module1")]
+    [InlineData("compiled")]
+    [InlineData("consult-linked")]
+    public void TextWithoutModule2_CallsWhatUserImports_HoweverItIsLoaded(string how)
+    {
+        var e = LoadedBare(how);
+
+        Holds(e, @"bare_call(X), X == a.");
+    }
+
+    [Fact]
+    public void TextWithoutModule2_IsCalledIntoWithWhatUserImports()
+    {
+        var e = LoadedBare("module1");
+
+        Holds(e, @"mr_bare:dpub(X), X == a.");
+        Holds(e, @"M = mr_bare, M:dpub(X), X == a.");
+        Holds(e, @"M = mr_bare, G = dpub(X), M:G, X == a.");
+    }
+
+    [Fact]
+    public void TextWithoutModule2_CallsWhatUserImportsOverAGlobal_OnceUserImportsIt()
+    {
+        var e = new PrologEngine();
+        e.ConsultString(":- module(mr_glob).\n:- public dpub/1.\ndpub(global).");
+        e.ConsultString(":- module(mr_bare).\n:- public bare_call/1, bare_property/2.\n" + Bare);
+        Holds(e, @"bare_call(X), X == global.");
+        Holds(e, @"mr_bare:dpub(X), X == global.");
+
+        e.ConsultFile(Path.Combine(_dir, "mr_user.pl"));
+        Holds(e, @"bare_call(X), X == a.");
+        Holds(e, @"bare_property(dpub(_), imported_from(mr_dep)).");
+        Holds(e, @"mr_bare:dpub(X), X == a.");
+        Holds(e, @"M = mr_bare, M:dpub(X), X == a.");
+    }
+
+    [Fact]
+    public void TextWithoutModule2_UpdatesWhatUserImports()
+    {
+        File.WriteAllText(Path.Combine(_dir, "mr_ddep.pl"), ":- module(mr_ddep, [dp/1]).\n:- dynamic(dp/1).\ndp(a).\n");
+        File.WriteAllText(Path.Combine(_dir, "mr_duser.pl"), ":- use_module('mr_ddep.pl').\n");
+        var e = new PrologEngine();
+        e.ConsultFile(Path.Combine(_dir, "mr_duser.pl"));
+        e.ConsultString(":- module(mr_bare).\nmine.");
+
+        Holds(e, @"assertz(mr_bare:dp(b)).");
+        Holds(e, @"retract(mr_bare:dp(a)).");
+        Holds(e, @"findall(X, dp(X), L), L == [b].");
+        Holds(e, @"clause(mr_bare:dp(b), true).");
+    }
+
     [Fact]
     public void TextUnderModule2_DoesNotSeeWhatUserImports()
     {
@@ -214,6 +268,8 @@ scoped_clause(H, B) :- clause(H, B).
         Holds(e, @"predicate_property(dpub(_), imported_from(mr_dep)).");
         Fails(e, @"mr_scoped:scoped_property(dpub(_), _).");
         Fails(e, @"mr_scoped:scoped_clause(dpub(_), _).");
+        // Nor calls it.
+        Holds(e, @"catch(mr_scoped:dpub(_), error(existence_error(procedure, _), _), true).");
     }
 
     [Fact]

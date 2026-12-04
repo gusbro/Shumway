@@ -767,7 +767,10 @@ differently:
   the rules of the module's dynamic predicates;
 - the code running when the load happened, the goal's own body and the
   frames of its callers, went on with the meaning its names had when it was
-  linked.
+  linked;
+- a predicate the load defined in `user` was reached by the compiled code of
+  another module that called the name with nothing linked behind it, which
+  the next setup does not link to it.
 
 Code compiled to Tier-1 before the load kept the old meaning in later queries
 too. Its record of the predicates it copied named a predicate by the
@@ -802,7 +805,19 @@ code and the query after it answer as the program is.
 - When a load changes the meaning of a name in a module, as above, the
   module's static clauses from earlier loads that name it, as a goal or a
   closure, are linked again with the module's locals and imports, and so is
-  the code of each of its dynamic predicates with a rule that names it.
+  the code of each of its dynamic predicates with a rule that names it. A
+  name `user` imports changes its meaning in each module without
+  `:- module/2` that neither defines nor imports it (ADR-038, fifth
+  amendment).
+- A name a load defines in `user`, where a link of the program left a call
+  to it with nothing behind it, changes its meaning in `user`: `user`'s code
+  that names it is linked again as above. Another module's compiled code
+  does not reach it, in the goal as in the next query: such a module sees
+  what `user` imports, not what `user` defines. The bare name stays in the
+  goal's address map for a meta-call, which reaches a predicate of `user`
+  from anywhere (ADR-056). The load looks for `user`'s callers only of the
+  names `user`'s compiled code calls by the bare name, which its compiles
+  record.
 - A clause asserted into a dynamic predicate compiles in the context the
   setup rewrites the predicate's clauses in: the module that owns it, the one
   that seeded it, or user, with the module's locals as they are. Those are
@@ -863,6 +878,10 @@ the wasm tier. Its cases that assert
 or retract in place of the load, a term built at run time and a predicate
 the assert creates included, pass with no change to the engine: ADR-034
 keeps compiled code from holding a copy of a predicate an assert can change.
+The cases of a predicate the load defines in `user`, called by another
+module, run on Tier-0 only (ADR-038, fifth amendment, pending);
+`BundleCodeAfterALoadTests` runs them from a bundle entry's text, bytecode
+and persisted IL, and `user`'s own callers on Tier-0 and on Tier-1.
 
 ## Quick reference
 

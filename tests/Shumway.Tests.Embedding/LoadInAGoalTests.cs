@@ -29,10 +29,10 @@ public sealed class LoadInAGoalTests : IDisposable
     /// the warm-up, before the goal loads it. Each probe answers the list of
     /// its solutions, or <c>err(E)</c> for the error it raises. The compiled
     /// caller, <c>module:name/arity</c>, must be on Tier-1 before the load in
-    /// the Tier-1 run.</summary>
+    /// the Tier-1 run; a case with none runs on Tier-0 only.</summary>
     private sealed record Case(
         string[] Files, string[] Start, string[] Rewrite, string Load,
-        string Probes, string Expected, string Compiled);
+        string Probes, string Expected, string? Compiled);
 
     private static readonly Dictionary<string, Case> Cases = new()
     {
@@ -287,6 +287,30 @@ last(_, m).",
 t(L) :- last([a, b], L)." }, @"reconsult('$/m.pl')",
             @"[t(_)]", @"[[t(b)]]", "m:t/1"),
 
+        // A predicate the load gives user, called with nothing behind it by
+        // a module without module/2: the module does not reach it. Tier-0
+        // only: a Tier-1 compile of m:t/1 calls foo/1 by the bare name, which
+        // the address map leads to user's predicate, with or without a load.
+        ["a_predicate_of_user_is_not_another_modules"] = new(
+            new[] { "m.pl", @"
+:- module(m).
+t(X) :- foo(X).",
+                "extra.pl", @"foo(new)." },
+            new[] { "m.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[m:t(_), foo(_)]", @"[err(existence_error(procedure, foo/1)), [foo(new)]]", null),
+
+        // The same module loaded by the goal before the load that gives user
+        // the predicate.
+        ["a_predicate_of_user_is_not_a_module_the_goal_loads"] = new(
+            new[] { "base.pl", @"u(1).",
+                "m.pl", @"
+:- module(m).
+t(X) :- foo(X).",
+                "extra.pl", @"foo(new)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/m.pl'), consult('$/extra.pl')",
+            @"[u(_), m:t(_), foo(_)]", @"[[u(1)], err(existence_error(procedure, foo/1)), [foo(new)]]",
+            null),
+
         // A cut after a predicate the load makes nondeterministic.
         ["cut_after_a_predicate_the_load_makes_nondeterministic"] = new(
             new[] { "base.pl", @"
@@ -299,10 +323,10 @@ c(X) :- p(X), !.",
 
     public static IEnumerable<object[]> All()
     {
-        foreach (string name in Cases.Keys)
+        foreach (var kv in Cases)
         {
-            yield return new object[] { name, false };
-            yield return new object[] { name, true };
+            yield return new object[] { kv.Key, false };
+            if (kv.Value.Compiled is not null) yield return new object[] { kv.Key, true };
         }
     }
 
@@ -358,7 +382,7 @@ warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ;
         {
             Assert.True(e.Query($"warm({c.Probes}).").Success);
             Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
-            Assert.True(e.IlPromotion.IsPromoted(Fid(c.Compiled)), $"{c.Compiled} did not promote");
+            Assert.True(e.IlPromotion.IsPromoted(Fid(c.Compiled!)), $"{c.Compiled} did not promote");
         }
         WriteFiles(c.Rewrite);
 

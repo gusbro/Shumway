@@ -95,7 +95,9 @@ warm :- forall(between(1, 3000, _), run(_, no)).") + "\n");
         byte[] bytes;
         try
         {
-            bytes = BundleWriter.ToBytes(new Bundle(new[] { new BundleEntry("base", Expand(program)) }),
+            // An entry named user is the program a top level consults: the
+            // load the clause runs redefines that program's predicates.
+            bytes = BundleWriter.ToBytes(new Bundle(new[] { new BundleEntry("user", Expand(program)) }),
                 includeCompiledBytecode: true, includeCompiledIl: true);
         }
         finally

@@ -920,6 +920,9 @@ public sealed partial class PrologEngine
         /// made for a module that owns its dynamics, revalidated like the
         /// qualified resolutions.</summary>
         public required Dictionary<int, bool>? GlobalLookups;
+        /// <summary>ADR-038 (fifth amendment): what the transform of text
+        /// without <c>:- module/2</c> looked up in <c>user</c>'s imports.</summary>
+        public required Dictionary<int, string?>? UserImportLookups;
         public required List<Clause> Rewritten;
         public required HashSet<int> Locals;
         public required HashSet<int> HeadFids;

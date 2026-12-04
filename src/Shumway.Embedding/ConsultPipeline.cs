@@ -580,7 +580,11 @@ internal sealed class ConsultPipeline
             if (c.Kind == ClauseKind.Directive) continue;
             int fid = HeadFunctorIdOf(c);
             if (!seen.Add(fid) || before.Contains(fid) || manifest.PublicFunctors.Contains(fid)
-                || PrologEngine.IsGlobalHookFunctor(fid) || !E.ResolvesOutsideModule(module, fid))
+                || PrologEngine.IsGlobalHookFunctor(fid))
+                continue;
+            // A name user's code called with nothing behind it is user's own now.
+            if (!E.ResolvesOutsideModule(module, fid)
+                && !(E.BareCallsOf(module) is { } bare && bare.Contains(fid)))
                 continue;
             var (atomId, _) = FunctorTable.Lookup(fid);
             if (AtomTable.GetById(atomId)?.Name is { } name) (names ??= new HashSet<string>()).Add(name);
@@ -2609,6 +2613,7 @@ internal sealed class ConsultPipeline
         // In a goal: what the load imports into a module it adds to, where
         // the module imported the name from nowhere or elsewhere before.
         List<int>? newImports = null;
+        HashSet<int>? reimports = null;
 
         if (moduleDirectiveSeen || (moduleName != PrologEngine.DefaultModuleName && !intoModule))
         {
@@ -2725,7 +2730,10 @@ internal sealed class ConsultPipeline
                 if (importedBefore is not null)
                     foreach (var (fid, src) in importedBefore)
                         if (existing.Imports.TryGetValue(fid, out var now) && now != src)
+                        {
                             (newImports ??= new List<int>()).Add(fid);
+                            if (src is not null) (reimports ??= new HashSet<int>()).Add(fid);
+                        }
             }
             if (pendingImportedModules is not null)
                 foreach (string m in pendingImportedModules)
@@ -2788,6 +2796,21 @@ internal sealed class ConsultPipeline
                     if (!(shadowDynamics ??= new List<int>()).Contains(fid)) shadowDynamics.Add(fid);
         }
         Shadowed(moduleName, consultBaseOffset, reloadedHeads, newImports, removedHeads);
+        // ADR-038 (fifth amendment): text without module/2 calls what user
+        // imports, where it neither defines nor imports the name itself. A
+        // call that had nothing behind it reaches the import by its bare name;
+        // one that reached another predicate is linked again.
+        if (newImports is not null && moduleName == PrologEngine.DefaultModuleName)
+            foreach (var (name, m) in E._modules)
+            {
+                if (!E.SeesUserImports(name)) continue;
+                List<int>? changed = null;
+                foreach (int fid in newImports)
+                    if (!m.Imports.ContainsKey(fid)
+                        && (reimports is not null && reimports.Contains(fid) || E.ResolvesGlobally(name, fid)))
+                        (changed ??= new List<int>()).Add(fid);
+                if (changed is not null) Shadowed(name, m.Clauses.Count, null, changed, null);
+            }
         if (foreignAddedFrom is not null)
             foreach (var (target, first) in foreignAddedFrom)
                 Shadowed(target, first, null, null, touched is not null && touched.TryGetValue(target, out var t) ? t : null);

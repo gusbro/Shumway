@@ -103,6 +103,30 @@ public static class ModuleRewrite
         /// public.</summary>
         public Dictionary<int, bool>? GlobalLookups { get; private set; }
 
+        /// <summary>ADR-038 (fifth amendment): <c>user</c>'s import table, for
+        /// text without <c>:- module/2</c> given a module. A call that misses
+        /// <see cref="Imports"/> resolves through it. Null elsewhere.</summary>
+        public IReadOnlyDictionary<int, string>? UserImports { get; init; }
+
+        /// <summary>ADR-015 (amendment of 2026-12-03): receives each name a
+        /// call of this context leaves bare, for <c>user</c>. A load in a goal
+        /// that defines such a name in <c>user</c> links <c>user</c>'s callers
+        /// again; it looks for them only when the name is here.</summary>
+        public HashSet<int>? BareCalls { get; init; }
+
+        /// <summary>The lookups this rewrite made in <see cref="UserImports"/>,
+        /// with what each found, so a cached transform can be revalidated when
+        /// <c>user</c> imports differently.</summary>
+        public Dictionary<int, string?>? UserImportLookups { get; private set; }
+
+        internal bool LookupUserImport(int fid, out string source)
+        {
+            string? found = UserImports!.TryGetValue(fid, out string? s) ? s : null;
+            (UserImportLookups ??= new Dictionary<int, string?>())[fid] = found;
+            source = found ?? "";
+            return found is not null;
+        }
+
         internal bool LookupVisibleGlobal(int fid)
         {
             if (IsVisibleGlobal is null) return false;
@@ -241,6 +265,7 @@ public static class ModuleRewrite
             if (IsBuiltin(a.Name, 0)) return goal;
             if (IsOwnUnknown(a.Name, 0, ctx))
                 return new AtomTerm(MangledName(a.Name, ctx)) { Position = a.Position };
+            ctx.BareCalls?.Add(FunctorTable.Intern(AtomTable.Intern(a.Name, permanent: true).Id, 0));
             return goal;
         }
 
@@ -401,6 +426,7 @@ public static class ModuleRewrite
             if (IsOwnUnknown(c.Functor, c.Args.Length, ctx))
                 return new CompoundTerm(MangledName(c.Functor, ctx), c.Args)
                     { Position = c.Position };
+            ctx.BareCalls?.Add(FunctorTable.Intern(AtomTable.Intern(c.Functor, permanent: true).Id, c.Args.Length));
             return c;
         }
 
@@ -800,14 +826,21 @@ public static class ModuleRewrite
     // ADR-038 — resolve name/arity through the module's import table.
     private static bool TryResolveImport(string name, int arity, Context ctx, out string sourceModule)
     {
-        if (ctx.Imports.Count == 0)
+        if (ctx.Imports.Count == 0 && ctx.UserImports is null)
         {
             sourceModule = "";
             return false;
         }
         int functorId = FunctorTable.Intern(
             AtomTable.Intern(name, permanent: true).Id, arity);
-        return ctx.Imports.TryGetValue(functorId, out sourceModule!);
+        if (ctx.Imports.TryGetValue(functorId, out string? own))
+        {
+            sourceModule = own;
+            return true;
+        }
+        if (ctx.UserImports is not null) return ctx.LookupUserImport(functorId, out sourceModule);
+        sourceModule = "";
+        return false;
     }
 
     // What an own-module qualification must keep: a control construct or

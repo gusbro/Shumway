@@ -53,7 +53,7 @@ public sealed partial class PrologEngine
             if (!create) return -1;
             m = CreateModuleByName(module);
         }
-        if (m.Imports.TryGetValue(bareFid, out string? src))
+        if (ViewImportSource(module, bareFid) is { } src)
             return ModuleOwnsDynamics(src) ? MangleFunctor(src, bareFid) : bareFid;
         if (!m.OwnsDynamics) return bareFid;
         int own = MangleFunctor(module, bareFid);
@@ -108,8 +108,11 @@ public sealed partial class PrologEngine
     /// included), a builtin a program may redefine, another module's public
     /// one.</summary>
     internal bool ResolvesOutsideModule(string module, int fid)
+        => ViewImportSource(module, fid) is not null || ResolvesGlobally(module, fid);
+
+    /// <summary>The same, leaving out what the module imports.</summary>
+    internal bool ResolvesGlobally(string module, int fid)
     {
-        if (_modules.TryGetValue(module, out var m) && m.Imports.ContainsKey(fid)) return true;
         if (_preludeFunctors.Contains(fid) || _libraryFunctors.Contains(fid)) return true;
         if (BareLibraryAliases() is { } aliases && aliases.ContainsKey(fid)) return true;
         if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)) return true;
@@ -117,6 +120,13 @@ public sealed partial class PrologEngine
             if (name != module && other.PublicFunctors.Contains(fid)) return true;
         return false;
     }
+
+    /// <summary>ADR-015 (amendment of 2026-12-03): the names <c>user</c>'s
+    /// code calls bare, as its compiles found them. Only grows: a name left
+    /// here costs a load that defines it one look for callers.</summary>
+    internal readonly HashSet<int> _userBareCalls = new();
+
+    internal HashSet<int>? BareCallsOf(string module) => module == DefaultModuleName ? _userBareCalls : null;
 
     /// <summary>A rewrite context for the clauses of <paramref name="module"/>:
     /// the global dynamic set, the meta-argument specs and, for a module that
@@ -129,6 +139,8 @@ public sealed partial class PrologEngine
         bool qualifiedResolver = false, bool? scopesOperators = null)
         => new ModuleRewrite.Context(module, locals, _dynStore.Functors, imports)
         {
+            UserImports = SeesUserImports(module) ? UserImportTable() : null,
+            BareCalls = BareCallsOf(module),
             ScopesOperators = scopesOperators ?? IsExportQualifiedModule(module),
             OwnsDynamics = ownsDynamics,
             IsVisibleGlobal = ownsDynamics ? IsVisibleGlobalFunctor : null,
@@ -224,8 +236,10 @@ public sealed partial class PrologEngine
             return ctx;
         ctx = module == DefaultModuleName
             ? new ModuleRewrite.Context(DefaultModuleName, locals, _dynStore.Functors, imports)
+                { BareCalls = _userBareCalls }
             : new ModuleRewrite.Context(module, locals, _dynStore.Functors, imports)
             {
+                UserImports = SeesUserImports(module) ? UserImportTable() : null,
                 MetaArgSpec = MetaArgSpec,
                 ScopesOperators = IsExportQualifiedModule(module),
             };
@@ -287,10 +301,11 @@ public sealed partial class PrologEngine
     internal int ResolveModuleFallback(Activation engine, int fid)
     {
         if (engine.CurrentFunctorAddresses is not { } map) return -1;
-        if (!TryDemangleModule(fid, out string module, out int bare)) return -1;
+        if (!TryDemangleModule(fid, out string module, out int bare))
+            return ResolveThroughUserImports(engine, map, fid);
         var m = _modules[module];
         if (!m.OwnsDynamics) return -1;
-        if (m.Imports.TryGetValue(bare, out string? src))
+        if (ViewImportSource(module, bare) is { } src)
         {
             int target = ModuleOwnsDynamics(src) || !_dynStore.IsDynamic(bare)
                 ? MangleFunctor(src, bare) : bare;
@@ -309,5 +324,20 @@ public sealed partial class PrologEngine
             return global;
         }
         return -1;
+    }
+
+    /// <summary>ADR-038 (fifth amendment) point 2: a bare call with nothing
+    /// linked behind it, from code compiled without <c>user</c>'s imports (a
+    /// <c>.shmo</c>, a bundle's code, code compiled before the import),
+    /// resolved through them. The linked address, or -1.</summary>
+    private int ResolveThroughUserImports(Activation engine, IReadOnlyDictionary<int, int> map, int fid)
+    {
+        if (!UserImportTable().TryGetValue(fid, out string? src)) return -1;
+        int target = ModuleOwnsDynamics(src) || !_dynStore.IsDynamic(fid) ? MangleFunctor(src, fid) : fid;
+        if (target == fid || !map.TryGetValue(target, out int addr) || CallTarget.IsUnresolved(addr)
+            || IsUnlinkedEntry(engine, addr))
+            return -1;
+        Activation.CountModuleFallbackResolution();
+        return addr;
     }
 }

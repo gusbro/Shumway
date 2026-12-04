@@ -84,7 +84,7 @@ public sealed partial class PrologEngine
         int failStubAddr = OpcodeTable.Get(Opcode.Call).Size + OpcodeTable.Get(Opcode.Halt).Size;
         var ctx = new ModuleRewrite.Context(
             DefaultModuleName, _staticRewriteUserLocals ?? EmptyLocalsSentinel,
-            _dynStore.Functors, ImportsOf(DefaultModuleName));
+            _dynStore.Functors, ImportsOf(DefaultModuleName)) { BareCalls = _userBareCalls };
         var laid = new List<(int Fid, int OldAddr, int Index, int At, CompiledPredicate Pred, Linker.LinkResult Link)>(pending.Count);
         foreach (var (fid, oldAddr, index, clauses) in pending)
         {

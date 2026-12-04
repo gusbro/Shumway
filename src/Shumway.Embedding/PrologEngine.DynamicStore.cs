@@ -2250,6 +2250,18 @@ public sealed partial class PrologEngine
         }
     }
 
+    /// <summary>Whether <paramref name="fid"/> is the bare name of a predicate
+    /// of user's at <paramref name="addr"/>, not of a helper.</summary>
+    private static bool IsUserLocalAlias(Shumway.Core.LayeredIntMap<int> addrMap, int fid, int addr)
+    {
+        var (nameId, arity) = Shumway.Core.FunctorTable.Lookup(fid);
+        if (Shumway.Core.AtomTable.GetById(nameId)?.Name is not { Length: > 0 } name || name[0] == '$')
+            return false;
+        int userId = Shumway.Core.AtomTable.Intern(DefaultModuleName, permanent: true).Id;
+        return addrMap.TryGetValue(Shumway.Core.ModuleQualify.Mangle(userId, nameId, arity), out int own)
+            && own == addr;
+    }
+
     private void ReturnPlace(Activation engine, int offset, int reserved)
     {
         if (reserved > 0)
@@ -2328,10 +2340,15 @@ public sealed partial class PrologEngine
             host.AddLinked(retargeted);
         ChainPatcher.NoteLinkedVersions(table, link, literals: true, switchTables, tableBase,
             engine.HostProgram as LinkedProgram, source is null ? null : _ => source);
-        // Bare-name aliases feed both the address map (so a bare call
-        // resolves) and the visibility set (so a setup-time-baked sentinel
-        // for the bare fid resolves to this static address).
-        AddBareLocalAliases(addrMap, entries, recordAdded: visible);
+        // Bare-name aliases feed the address map (a meta-call resolves them)
+        // and the visibility set (a sentinel baked at the setup resolves to
+        // them). Not a predicate of user's: only user's code calls it, and
+        // the load links that code again (ADR-015, amendment of 2026-12-03).
+        var aliases = new HashSet<int>();
+        AddBareLocalAliases(addrMap, entries, recordAdded: aliases);
+        foreach (int fid in aliases)
+            if (!addrMap.TryGetValue(fid, out int at) || !IsUserLocalAlias(addrMap, fid, at))
+                visible.Add(fid);
         for (int i = 0; i < link.SwitchTables.Count; i++)
         {
             if (tableBase + i < switchTables.Count) switchTables[tableBase + i] = link.SwitchTables[i];
@@ -2351,7 +2368,8 @@ public sealed partial class PrologEngine
         for (int i = unresolved.Count - 1; i >= 0; i--)
         {
             var (absPos, fid) = unresolved[i];
-            if (addrMap.TryGetValue(fid, out int resolvedAddr) && !InQueryCode(engine, resolvedAddr))
+            if (addrMap.TryGetValue(fid, out int resolvedAddr) && !InQueryCode(engine, resolvedAddr)
+                && !IsUserLocalAlias(addrMap, fid, resolvedAddr))
             {
                 Shumway.Core.BytecodeIO.WriteInt32(prog, absPos, resolvedAddr);
                 unresolved.RemoveAt(i);
@@ -2481,7 +2499,7 @@ public sealed partial class PrologEngine
                 if (ownerModule is not null) fid = MangleFunctor(ownerModule, bare);
             }
             else if (!_modules.TryGetValue(module, out var named)) continue;
-            else if (named.Imports.TryGetValue(bare, out string? src))
+            else if (ViewImportSource(module, bare) is { } src)
                 fid = ModuleOwnsDynamics(src) ? MangleFunctor(src, bare) : bare;
             else if (named.OwnsDynamics) fid = MangleFunctor(module, bare);
             if (_dynStore.IsDynamic(fid)) continue;
