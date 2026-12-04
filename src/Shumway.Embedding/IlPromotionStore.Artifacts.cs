@@ -346,16 +346,32 @@ public sealed partial class IlPromotionStore
     }
 
     /// <summary>The artifact, installed or retired, one of whose codes has
-    /// <paramref name="codeId"/>.</summary>
+    /// <paramref name="codeId"/>: the compile's own, which names the bytecode
+    /// the code was compiled from, before a region member's alias, which shares
+    /// the code and names none.</summary>
     internal Tier1Artifact? ArtifactOfCode(int codeId)
     {
+        Tier1Artifact? alias = null;
         foreach (var a in _artifacts.Values)
-            foreach (var code in a.Codes)
-                if (code.Id == codeId) return a;
+            if (HasCode(a, codeId))
+            {
+                if (a.Sources is not null) return a;
+                alias ??= a;
+            }
         foreach (var a in _retired)
-            foreach (var code in a.Codes)
-                if (code.Id == codeId) return a;
-        return null;
+            if (HasCode(a, codeId))
+            {
+                if (a.Sources is not null) return a;
+                alias ??= a;
+            }
+        return alias;
+    }
+
+    private static bool HasCode(Tier1Artifact artifact, int codeId)
+    {
+        foreach (var code in artifact.Codes)
+            if (code.Id == codeId) return true;
+        return false;
     }
 
     /// <summary>The bytecode that code an activation of the engine may resume

@@ -809,6 +809,12 @@ code and the query after it answer as the program is.
   name `user` imports changes its meaning in each module without
   `:- module/2` that neither defines nor imports it (ADR-038, fifth
   amendment).
+- A goal's `use_module/1,2` loads the module and imports into `user` as a
+  file of `user` with the directive does: the code of `user` and of the
+  modules without `:- module/2` that names an imported name is linked again,
+  and so is the code running at the load. The running query's import map,
+  which resolves a goal built at run time, is built again, and the
+  meta-call routes it cached go.
 - A name a load defines in `user`, where a link of the program left a call
   to it with nothing behind it, changes its meaning in `user`: `user`'s code
   that names it is linked again as above. Another module's compiled code

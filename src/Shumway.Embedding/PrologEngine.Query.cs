@@ -2821,6 +2821,16 @@ public sealed partial class PrologEngine
         return map;
     }
 
+    /// <summary>ADR-015: a load in a goal changed what the program imports.
+    /// The running query's import map, which resolves a goal built at run
+    /// time, is built again, and the meta-call routes it cached go.</summary>
+    internal void RefreshImportMapLive(Activation engine)
+    {
+        _runtimeImportMapGen = -1;
+        engine.CurrentImportMap = BuildRuntimeImportMap();
+        engine.MetaRouteCache = null;
+    }
+
     private static int ImportedFid(string srcModule, int bareFid)
     {
         var (nameAtomId, arity) = FunctorTable.Lookup(bareFid);

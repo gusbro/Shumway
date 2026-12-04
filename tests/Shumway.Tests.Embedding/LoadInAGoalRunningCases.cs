@@ -57,6 +57,53 @@ load(no).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
+        // The goal's own body imports a name that named another module's
+        // public predicate, then calls it.
+        ["the_goal_itself_imports_over_a_global"] = new(
+            new[] { "g.pl", @"
+:- module(g).
+:- public(lp/1).
+lp(global).",
+                "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"x." },
+            new[] { "g.pl", "base.pl" }, @"use_module('$/lib.pl')", @"use_module('$/lib.pl'), lp(R)",
+            @"lp(R)", @"true", null),
+
+        // A caller's frame waits in a use_module of that name.
+        ["a_caller_waiting_in_a_use_module_over_a_global"] = new(
+            new[] { "g.pl", @"
+:- module(g).
+:- public(lp/1).
+lp(global).",
+                "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"
+run(R, Load) :- load(Load), lp(R).
+load(yes) :- use_module('$/lib.pl').
+load(no)." },
+            new[] { "g.pl", "base.pl" }, @"use_module('$/lib.pl')", @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same through a load that imports it.
+        ["a_caller_waiting_in_a_consult_over_a_global"] = new(
+            new[] { "g.pl", @"
+:- module(g).
+:- public(lp/1).
+lp(global).",
+                "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"
+run(R, Load) :- load(Load), lp(R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @":- use_module('$/lib.pl')." },
+            new[] { "g.pl", "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
         // A caller's frame waits in a load that gives clauses to the
         // predicate it calls next.
         ["a_caller_waiting_in_a_load_that_adds_clauses"] = new(

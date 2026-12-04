@@ -18,7 +18,9 @@ namespace Shumway.Core;
 /// a new map). Within one query the map is add-only — mid-query auto
 /// promotion adds entries, and in-place assertz/asserta/retract
 /// patch bytecode without moving a predicate's trampoline
-/// address — so a cached resolution never goes stale. Failed resolutions
+/// address — so a cached resolution never goes stale. A load in a goal is
+/// the exception (ADR-015): it links names again and builds the query's
+/// import map again, and drops the cache with it. Failed resolutions
 /// (existence_error) are deliberately not cached: the same functor can
 /// become resolvable later in the query via auto-promotion.</para>
 ///
