@@ -60,15 +60,18 @@ Remove-Item (Join-Path $logDir '*.log') -Force -ErrorAction SilentlyContinue
 # Everything the named buckets leave, split by the first letter of the class
 # (2026-09-30 timing: one bucket of it ran 9-10 minutes while the others
 # finished in under two). A letter matches the class right after the
-# namespace, never a method.
-$rest = "(FullyQualifiedName!~.Adr0)&(FullyQualifiedName!~.Chunk1)&(FullyQualifiedName!~.Chunk2)&(FullyQualifiedName!~.Chunk3)&(FullyQualifiedName!~.Phase)"
+# namespace, never a method. Two families ride with the named buckets, which
+# are light in test time: Quads* with ch23-ph and Clp* with dbg36+.
+# AppendSplitEnumeration, NestedCondition and QualifiedGoalsInBundles each
+# register cells_allocated/1, a process-wide name: keep them in three buckets.
+$rest = "(FullyQualifiedName!~.Adr0)&(FullyQualifiedName!~.Chunk1)&(FullyQualifiedName!~.Chunk2)&(FullyQualifiedName!~.Chunk3)&(FullyQualifiedName!~.Phase)&(FullyQualifiedName!~Embedding.Quads)&(FullyQualifiedName!~Embedding.Clp)"
 function Letters([string] $l) {
     ($l.ToCharArray() | ForEach-Object { "(FullyQualifiedName~Embedding.$_)" }) -join '|'
 }
 $parts = @(
     @{ Name = 'dbg35';   Expr = "(FullyQualifiedName~.Adr035)" },
-    @{ Name = 'dbg36+';  Expr = "(FullyQualifiedName~.Adr036)|((FullyQualifiedName~.Adr0)&(FullyQualifiedName!~.Adr035))|(FullyQualifiedName~.Chunk1)" },
-    @{ Name = 'ch23-ph'; Expr = "(FullyQualifiedName~.Chunk2)|(FullyQualifiedName~.Chunk3)|(FullyQualifiedName~.Phase)" },
+    @{ Name = 'dbg36+';  Expr = "(FullyQualifiedName~.Adr036)|((FullyQualifiedName~.Adr0)&(FullyQualifiedName!~.Adr035))|(FullyQualifiedName~.Chunk1)|(FullyQualifiedName~Embedding.Clp)" },
+    @{ Name = 'ch23-ph'; Expr = "(FullyQualifiedName~.Chunk2)|(FullyQualifiedName~.Chunk3)|(FullyQualifiedName~.Phase)|(FullyQualifiedName~Embedding.Quads)" },
     @{ Name = 'rest-ac'; Expr = "$rest&($(Letters 'ABC'))" },
     @{ Name = 'rest-di'; Expr = "$rest&($(Letters 'DEFGHI'))" },
     @{ Name = 'rest-jp'; Expr = "$rest&($(Letters 'JKLMNOP'))" },
