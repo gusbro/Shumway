@@ -1,12 +1,59 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Shumway.Compiler.Il;
 using Shumway.Core;
 using Shumway.Embedding;
 using Xunit;
 
 namespace Shumway.Tests.Embedding;
+
+/// <summary>The case directory and the helpers of the load-in-a-goal
+/// batteries.</summary>
+public abstract class LoadInAGoalBase : IDisposable
+{
+    protected string CaseDir { get; } = Path.Combine(Path.GetTempPath(), $"shumway-lig-{Guid.NewGuid():N}");
+
+    public void Dispose()
+    {
+        try { Directory.Delete(CaseDir, recursive: true); } catch (IOException) { }
+    }
+
+    protected const string Probe = @"
+outcome(G, R) :- catch(findall(G, G, R), error(E, _), R = err(E)).
+outcomes([], []).
+outcomes([G|Gs], [R|Rs]) :- outcome(G, R), outcomes(Gs, Rs).
+warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ; true), _, true))).
+";
+
+    protected string Dir => CaseDir.Replace(Path.DirectorySeparatorChar, '/');
+
+    protected string Expand(string text) => text.Replace("$/", Dir + "/");
+
+    protected void WriteFiles(string[] pairs)
+    {
+        for (int i = 0; i < pairs.Length; i += 2)
+            File.WriteAllText(Path.Combine(CaseDir, pairs[i]), Expand(pairs[i + 1]) + "\n");
+    }
+
+    // module:name/arity, or name/arity for a predicate under its bare name
+    // (a dynamic predicate of user).
+    protected static int Fid(string spec)
+    {
+        int colon = spec.IndexOf(':'), slash = spec.LastIndexOf('/');
+        int name = AtomTable.Intern(spec.Substring(colon + 1, slash - colon - 1), permanent: true).Id;
+        int arity = int.Parse(spec.Substring(slash + 1));
+        if (colon < 0) return FunctorTable.Intern(name, arity);
+        int module = AtomTable.Intern(spec.Substring(0, colon), permanent: true).Id;
+        return ModuleQualify.Mangle(module, name, arity);
+    }
+
+    protected static string Answer(PrologEngine e, string query)
+    {
+        var r = e.Query(query + ", term_to_atom(R, S).");
+        Assert.True(r.Success, query);
+        return r.Bindings["S"].ToString()!;
+    }
+}
 
 /// <summary>A goal that loads code answers as the next query does. What the
 /// load adds, redefines or removes, in the file's own module or in another
@@ -14,15 +61,8 @@ namespace Shumway.Tests.Embedding;
 /// linked before the load, and the query after the goal finds the same
 /// program. Each case runs with its callers on Tier-0, and again with a caller
 /// compiled to Tier-1 before the load.</summary>
-public sealed class LoadInAGoalTests : IDisposable
+public sealed class LoadInAGoalTests : LoadInAGoalBase
 {
-    private readonly string _dir = Path.Combine(Path.GetTempPath(), $"shumway-lig-{Guid.NewGuid():N}");
-
-    public void Dispose()
-    {
-        try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
-    }
-
     /// <summary>A case. Files and rewrites are name, text pairs; <c>$/</c> in a
     /// text or in the load names the case's directory. The start files are
     /// consulted before any query; the rewrites replace a file's text after
@@ -330,54 +370,18 @@ c(X) :- p(X), !.",
         }
     }
 
-    private const string Probe = @"
-outcome(G, R) :- catch(findall(G, G, R), error(E, _), R = err(E)).
-outcomes([], []).
-outcomes([G|Gs], [R|Rs]) :- outcome(G, R), outcomes(Gs, Rs).
-warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ; true), _, true))).
-";
-
-    private string Dir => _dir.Replace(Path.DirectorySeparatorChar, '/');
-
-    private string Expand(string text) => text.Replace("$/", Dir + "/");
-
-    private void WriteFiles(string[] pairs)
-    {
-        for (int i = 0; i < pairs.Length; i += 2)
-            File.WriteAllText(Path.Combine(_dir, pairs[i]), Expand(pairs[i + 1]) + "\n");
-    }
-
-    // module:name/arity, or name/arity for a predicate under its bare name
-    // (a dynamic predicate of user).
-    private static int Fid(string spec)
-    {
-        int colon = spec.IndexOf(':'), slash = spec.LastIndexOf('/');
-        int name = AtomTable.Intern(spec.Substring(colon + 1, slash - colon - 1), permanent: true).Id;
-        int arity = int.Parse(spec.Substring(slash + 1));
-        if (colon < 0) return FunctorTable.Intern(name, arity);
-        int module = AtomTable.Intern(spec.Substring(0, colon), permanent: true).Id;
-        return ModuleQualify.Mangle(module, name, arity);
-    }
-
-    private static string Answer(PrologEngine e, string query)
-    {
-        var r = e.Query(query + ", term_to_atom(R, S).");
-        Assert.True(r.Success, query);
-        return r.Bindings["S"].ToString()!;
-    }
-
     [Theory]
     [MemberData(nameof(All))]
     public void TheGoalAndTheNextQueryAnswerAsTheProgramIs(string name, bool tier1)
     {
         var c = Cases[name];
-        Directory.CreateDirectory(_dir);
+        Directory.CreateDirectory(CaseDir);
         WriteFiles(c.Files);
         var e = new PrologEngine();
         if (!tier1) e.IlPromotion.Threshold = 0;
         e.ConsultString(Probe);
         foreach (string f in c.Start)
-            e.ConsultFile(Path.Combine(_dir, f));
+            e.ConsultFile(Path.Combine(CaseDir, f));
         if (tier1)
         {
             Assert.True(e.Query($"warm({c.Probes}).").Success);
@@ -393,82 +397,6 @@ warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ;
         string warmAgain = tier1 ? $", warm({c.Probes})" : "";
         string goal = Answer(e, $"{Expand(c.Load)}{warmAgain}, outcomes({c.Probes}, R)");
         string next = Answer(e, $"outcomes({c.Probes}, R)");
-        Assert.True(goal == expected && next == expected,
-            $"\nexpected {expected}\ngoal     {goal}\nnext     {next}");
-    }
-
-    private static Dictionary<string, LoadInAGoalRunningCases.Running> RunningCases
-        => LoadInAGoalRunningCases.Cases;
-
-    public static IEnumerable<object[]> AllRunning()
-    {
-        foreach (string name in RunningCases.Keys)
-        {
-            yield return new object[] { name, "tier0" };
-            yield return new object[] { name, "regions" };
-            yield return new object[] { name, "methods" };
-        }
-    }
-
-    private PrologEngine Started(LoadInAGoalRunningCases.Running c, bool tier1)
-    {
-        var e = new PrologEngine();
-        if (!tier1) e.IlPromotion.Threshold = 0;
-        e.ConsultString(Probe);
-        foreach (string f in c.Start)
-            e.ConsultFile(Path.Combine(_dir, f));
-        return e;
-    }
-
-    [Theory]
-    [MemberData(nameof(AllRunning))]
-    public void CodeRunningAtTheLoadAnswersAsTheProgramIs(string name, string tier)
-    {
-        // "methods": each predicate a method of its own, whose choice points
-        // are the compiled ones of the side stack.
-        bool rc = IlPredicateCompiler.RegionCompile, one = IlPredicateCompiler.OneMemberRegions;
-        if (tier == "methods")
-        {
-            IlPredicateCompiler.RegionCompile = false;
-            IlPredicateCompiler.OneMemberRegions = false;
-        }
-        try
-        {
-            RunningAnswersAsTheProgramIs(RunningCases[name], tier != "tier0");
-        }
-        finally
-        {
-            foreach (var started in _engines) started.IlPromotion.WaitForPendingPromotions(60_000);
-            _engines.Clear();
-            IlPredicateCompiler.RegionCompile = rc;
-            IlPredicateCompiler.OneMemberRegions = one;
-        }
-    }
-
-    // The engines a case started: they finish their promotions before the
-    // compiler's switches are put back.
-    private readonly List<PrologEngine> _engines = new();
-
-    private void RunningAnswersAsTheProgramIs(LoadInAGoalRunningCases.Running c, bool tier1)
-    {
-        Directory.CreateDirectory(_dir);
-        WriteFiles(c.Files);
-
-        var cold = Started(c, tier1);
-        _engines.Add(cold);
-        Assert.True(cold.Query(Expand(c.Load) + ".").Success);
-        string expected = Answer(cold, c.Next);
-
-        var e = Started(c, tier1);
-        _engines.Add(e);
-        if (tier1 && c.Compiled is not null)
-        {
-            Assert.True(e.Query($"warm([{c.Warm}]).").Success);
-            Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
-            Assert.True(e.IlPromotion.IsPromoted(Fid(c.Compiled)), $"{c.Compiled} did not promote");
-        }
-        string goal = Answer(e, Expand(c.Goal));
-        string next = Answer(e, c.Next);
         Assert.True(goal == expected && next == expected,
             $"\nexpected {expected}\ngoal     {goal}\nnext     {next}");
     }

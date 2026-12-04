@@ -869,7 +869,7 @@ Compiled code that a frame runs at the load continues on this bytecode
 Tests: `LoadInAGoalTests`. `TheGoalAndTheNextQueryAnswerAsTheProgramIs` runs
 each case in the goal and in the next query, with the callers on Tier-0 and
 compiled to Tier-1, and on Tier-1 compiled again in the goal after the load.
-`CodeRunningAtTheLoadAnswersAsTheProgramIs` runs code while the load happens
+`LoadInAGoalRunningTests` runs code while the load happens
 (the goal's body, a caller that loads, a caller waiting in a call that loads,
 imports, adds clauses or adds the facts the caller collects, a module's
 caller, a dynamic predicate's rule) on Tier-0 and on Tier-1, and checks each

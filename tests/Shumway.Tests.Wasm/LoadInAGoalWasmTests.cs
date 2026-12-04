@@ -6,7 +6,7 @@ namespace Shumway.Tests.Wasm;
 
 /// <summary>ADR-049 (point 16): code running on the wasm tier when a goal
 /// loads answers as the program is, as Tier-1 code does
-/// (<c>LoadInAGoalTests</c>, whose cases these are). A cold engine on Tier-0
+/// (<c>LoadInAGoalRunningTests</c>, whose cases these are). A cold engine on Tier-0
 /// consults the start files, runs the load as a query of its own and answers
 /// <c>Next</c>; the tiered one runs <c>Warm</c> until <c>Compiled</c> is on the
 /// tier, then the goal, then <c>Next</c>.</summary>

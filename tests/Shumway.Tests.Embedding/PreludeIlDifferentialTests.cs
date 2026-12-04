@@ -26,7 +26,7 @@ namespace Shumway.Tests.Embedding;
 /// supply a benign warm-up so the measured run starts from clean state. Each
 /// engine takes only the code its case calls: installing all of the baked
 /// prelude costs about a second an engine, and
-/// <see cref="EveryBakedPredicateInstalls"/> does it once.</para>
+/// <see cref="PreludeIlInstallTests"/> does it once.</para>
 /// </summary>
 public sealed class PreludeIlDifferentialTests
 {
@@ -141,17 +141,6 @@ public sealed class PreludeIlDifferentialTests
     {
         foreach (var c in AllCases)
             yield return new object[] { c };
-    }
-
-    [Fact]
-    public void EveryBakedPredicateInstalls()
-    {
-        var e = new PrologEngine();
-        e.IlPromotion.Threshold = 1;
-        Assert.True(e.IlPromotion.HasOffers);
-        e.IlPromotion.PromoteOffers();
-        Assert.False(e.IlPromotion.HasOffers);
-        Assert.True(IsPromoted(e, "member/2"));
     }
 
     [Theory]

@@ -381,7 +381,7 @@ loop over engine state (P/CP/E/B), so the mapping is direct.
       that retired it.
 
 Tests: `CodeRunningAtTheLoadAnswersAsTheProgramIs` on Tier-0, in regions and
-as one method per predicate (`LoadInAGoalTests`), and on the wasm tier
+as one method per predicate (`LoadInAGoalRunningTests`), and on the wasm tier
 (`LoadInAGoalWasmTests`), over the same cases: a frame waiting in a load
 inside a guard, a region, a disjunction and a dynamic predicate's snapshot,
 an inlined fact's alternative, an else branch, a builtin's redo.
