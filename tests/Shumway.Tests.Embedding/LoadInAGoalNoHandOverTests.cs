@@ -7,7 +7,11 @@ namespace Shumway.Tests.Embedding;
 /// <summary>ADR-049 (point 17): compiled code a load retires while the goal
 /// runs it, where no bytecode or point lets the interpreter take it over (a
 /// bundle's persisted IL, code compiled for the debugger), raises a system
-/// error; it never goes on as the program no longer is.</summary>
+/// error; it never goes on as the program no longer is. Exclusive: a case
+/// switches the IL compiler's debug mode, which every engine in the process
+/// reads.</summary>
+[Collection("exclusive")]
+[Trait("Concurrency", "exclusive")]
 public sealed class LoadInAGoalNoHandOverTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"shumway-lign-{Guid.NewGuid():N}");

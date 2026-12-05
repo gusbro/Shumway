@@ -1859,12 +1859,16 @@ public sealed partial class PrologEngine
     /// dynamics). Returns <c>null</c> when the module isn't loaded (keep the
     /// runtime ':'/2 dispatch; a later load makes
     /// <see cref="QualifiedResolutionsStillValid"/> re-transform the
-    /// caller).</summary>
+    /// caller), except for a name no module can define (ADR-059), which is
+    /// the same in a module loaded later: the compile of the goal does not
+    /// depend on the load (ADR-015, the code running at the load).</summary>
     internal string? ResolveQualifiedStatic(string module, string name, int arity)
     {
-        if (!_modules.TryGetValue(module, out ModuleManifest? m)) return null;
         int fid = Shumway.Core.FunctorTable.Intern(
             Shumway.Core.AtomTable.Intern(name, permanent: true).Id, arity);
+        if (!_modules.TryGetValue(module, out ModuleManifest? m))
+            return SystemKindOf(fid) is Shumway.Builtins.PredicateKind.Iso
+                or Shumway.Builtins.PredicateKind.Control ? name : null;
         if (m.OwnsDynamics)
         {
             // ADR-038 (amendment): the module's own, static or dynamic, then

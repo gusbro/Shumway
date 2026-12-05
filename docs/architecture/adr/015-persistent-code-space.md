@@ -909,6 +909,25 @@ call written with its module (`m:foo`) compiles to the same instruction in
 both and is left as it is. Where the two compiles differ in anything else,
 the load raises an error naming the predicate, so the patch never guesses.
 
+One pair of calls is the same call in two forms. A goal written `m:foo`
+compiles to a call of what `foo` names in `m` when `m` is loaded, and to a
+call of `':'/2`, which resolves the goal in `m` as it runs, when it is not. A
+goal that loads `m` and then calls it by name has the second form in its old
+code and the first in the new. The old call is left as it is: it reaches
+what the new one names, a predicate or a builtin.
+
+The alignment pairs call with call, so the two compiles must hold the same
+calls. A goal the compiler lowers in line, `m:(X = Y)` or `m:true`, is a
+call of `':'/2` in one form and no call in the other. Such a goal names a
+control construct or an ISO builtin, which no module can define (ADR-059):
+what it names does not depend on `m`, and it compiles to the builtin with
+`m` loaded or not. The forms that differ are left with the names a module
+can define, each of which is a call in both.
+
+Amended 2026-12-05: the load raised the error for these, so
+`use_module(m), r(1), m:r(X)` in one goal was refused, and so was the goal
+with `m:call(r(X))` or `m:(X = 1)` in it.
+
 Compiled code that a frame runs at the load continues on this bytecode
 (ADR-049, point 13).
 
