@@ -767,7 +767,7 @@ public sealed partial class PrologEngine
                             neu.Origin, link, linked.FunctorId);
                     else if (!TryCodeAt(n.Address, out newHelper))
                         return Fail(old.Fid, "a helper of its new code is not at hand");
-                    if (_done.Add(o.Address)) _work.Push((oldHelper, newHelper));
+                    if (_done.Add(oldHelper.At)) _work.Push((oldHelper, newHelper));
                     continue;
                 }
                 // Under the trampoline: no frame returns into it, and a call
@@ -1026,21 +1026,35 @@ public sealed partial class PrologEngine
             code = default;
             if (addr < 0) return false;
             CompiledPredicate? pred = null;
+            // Whether the code of a version is at addr itself: the one linked
+            // there, or one a load replaced that an activation may still run.
+            bool here = false;
             if (Host is { Map: { } map } && map.TryGetValue(addr, out var p) && p.Bytecode.Length > 0)
                 pred = p;
             if (Table is { } table)
             {
                 if (table.Versions is { } versions)
                     foreach (var v in versions.Values)
-                        if (v.Start == addr) { pred = v.Pred; break; }
+                        if (v.Start == addr) { pred = v.Pred; here = true; break; }
                 if (table.Dropped is { } dropped)
                     foreach (var d in dropped)
-                        if (d.Version is { } v && v.Start == addr) { pred = v.Pred; break; }
+                        if (d.Version is { } v && v.Start == addr) { pred = v.Pred; here = true; break; }
                 if (pred is null && table.HelperCopies is { } copies)
                     foreach (var (_, copy) in copies)
-                        if (copy.Addr == addr) { pred = copy.Pred; break; }
+                        if (copy.Addr == addr) { pred = copy.Pred; here = true; break; }
             }
             if (pred is null) return false;
+            if (!here && IsTrampoline(addr))
+            {
+                // The map names the version a trampoline leads to. The one that
+                // was linked behind it is released, and its bytes may hold other
+                // code by now: a call into it runs the version linked now.
+                if (Table?.Versions is not { } live || !live.TryGetValue(pred.FunctorId, out var now)
+                    || now.Start == addr)
+                    return false;
+                code = OldCode(now.Start, now.Pred);
+                return true;
+            }
             code = OldCode(addr, pred);
             return true;
         }
