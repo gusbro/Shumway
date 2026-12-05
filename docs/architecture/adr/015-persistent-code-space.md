@@ -857,6 +857,14 @@ dynamic predicates the load linked again. A dynamic predicate's snapshot that
 a frame runs gets a copy of its bytecode in the buffer for the patch
 (ADR-049, point 17).
 
+A helper is a predicate the compiler made for a clause, named `$kind_N`
+(`$disj_12`), and is compiled again from the clauses of the predicate it was
+made for. A predicate with clauses of its own is the program's, whatever its
+name: one named with a leading `$` (`'$lgt_load_files'/2`), or as a helper
+is, is compiled again from its own clauses (amended 2026-12-04, as reported
+in #316: the load took every name with a leading `$` for a helper and raised
+the error below for a program that names its predicates so).
+
 The load patches the call instructions of that code in place, to what the
 same clause calls when compiled for the program as it is: the code it linked
 again, or, for the goal's body, a compile of the goal in the module's present

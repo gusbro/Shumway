@@ -44,6 +44,30 @@ load(no).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
+        // The same, the program's predicates named with a leading '$', as the
+        // compiler names the helpers it generates: they are compiled from
+        // their own clauses.
+        ["a_caller_named_with_a_dollar_waiting_in_the_load"] = new(
+            new[] { "base.pl", @"
+run(R, Load) :- '$run'(R, Load).
+'$run'(R, Load) :- '$load_it'(Load), last([a, b], R).
+'$load_it'(yes) :- " + LoadExtra + @".
+'$load_it'(no).",
+                "extra.pl", @"last(_, mine)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:$run/2"),
+
+        // And one named as a helper is, to the digits.
+        ["a_caller_named_as_a_helper_waiting_in_the_load"] = new(
+            new[] { "base.pl", @"
+run(R, Load) :- '$cutb_900000'(R, Load).
+'$cutb_900000'(R, Load) :- '$load_it'(Load), last([a, b], R).
+'$load_it'(yes) :- " + LoadExtra + @".
+'$load_it'(no).",
+                "extra.pl", @"last(_, mine)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:$cutb_900000/2"),
+
         // The same, the name imported by the load.
         ["a_caller_waiting_in_a_load_that_imports"] = new(
             new[] { "lib.pl", @"
