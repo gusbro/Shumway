@@ -131,8 +131,8 @@ public class WasmRelinkEvictionTests
     }
 
     /// <summary>The case the boundary translation exists for. Loading a
-    /// library runs its directives, which leave anonymous helpers ($disj_N,
-    /// $neg_N) behind; the next consult drops them, the hole closes, and
+    /// library runs its directives, which leave anonymous helpers ($shum_disj_N,
+    /// $shum_neg_N) behind; the next consult drops them, the hole closes, and
     /// every predicate above it slides down by the same amount (measured:
     /// 286 of clpfd's own by -785). Nothing was redefined, so nothing is
     /// evicted: the builds keep running, translated at the boundary. Delete
@@ -158,7 +158,7 @@ public class WasmRelinkEvictionTests
         // The hole is provoked deliberately now. It used to be a gift of
         // clpfd's own load: its verify_attributes hook was multifile, hence
         // dynamic, and the load's directives running it minted anonymous
-        // $disj_N helpers mid-consult, with the library's block landing on
+        // $shum_disj_N helpers mid-consult, with the library's block landing on
         // top of them. The hook went module-local and static (ADR-040) and
         // stopped leaving anything behind, and a rule derived again keeps
         // the helpers its earlier variant took, so a consult of more code

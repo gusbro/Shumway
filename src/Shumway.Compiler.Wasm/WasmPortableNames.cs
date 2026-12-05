@@ -5,7 +5,7 @@ using Shumway.Embedding;
 namespace Shumway.Compiler.Wasm;
 
 /// <summary>The two directions between the name an engine gave a rule's helper
-/// (<c>'$disj_41'</c>, with a number of that engine's counter) and the name
+/// (<c>'$shum_disj_41'</c>, with a number of that engine's counter) and the name
 /// every process gives it (<see cref="PrologEngine.PortableHelperNames"/>). A
 /// relocatable module names such a helper by the second: the engine that
 /// loads the module numbered the same rule's helper differently.

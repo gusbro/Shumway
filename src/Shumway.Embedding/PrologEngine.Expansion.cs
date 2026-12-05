@@ -512,7 +512,7 @@ public sealed partial class PrologEngine
             {
                 var (atomId, arity) = FunctorTable.Lookup(top[i].Key);
                 string nm = AtomTable.GetById(atomId)?.Name ?? "?";
-                if (nm.StartsWith("__query__") || nm.StartsWith("$q")) continue;
+                if (nm.StartsWith("__query__") || GeneratedNames.IsOfQuery(nm)) continue;
                 sb.Append($"{nm}/{arity}×{top[i].Value} ");
                 shown++;
             }

@@ -630,7 +630,7 @@ public sealed partial class DebugService
         RecordPortMark(engine);   // ADR-035 D5+ — every goal is a rewind target
         // A dictionary probe, and no port for an address that names no predicate.
         if (_engine.LookupPredicateByAddress(address) is null) return;
-        // A ,/;/-> control construct (or its $disj_N / $call_* plumbing) is flow, not a
+        // A ,/;/-> control construct (or its $shum_disj_N / $call_* plumbing) is flow, not a
         // goal — never a stop, wherever it is called from.
         if (_engine.IsTransparentCalleeAddress(address)) return;
         // Where the CALL is written is what decides the stop — the same rule builtins have
@@ -844,8 +844,8 @@ public sealed partial class DebugService
         _lastStopReason = StopReason.Redo;   // ADR-035 D5+ — SNS refused here
         _snsApplied = default;
         var site = SiteOf(pc);
-        // Name a surviving meta-construct helper for what the user wrote ($findall_N → findall/3,
-        // $catchgoal_N → catch/3), as the frame walk does — never the raw lowered helper.
+        // Name a surviving meta-construct helper for what the user wrote ($shum_findall_N → findall/3,
+        // $shum_catchgoal_N → catch/3), as the frame walk does — never the raw lowered helper.
         string redoGoal = CurrentGoal();
         if (pred is { } p)
         {

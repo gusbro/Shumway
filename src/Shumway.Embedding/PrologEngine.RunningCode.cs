@@ -605,15 +605,14 @@ public sealed partial class PrologEngine
             var old = OldCode(v.Start, v.Pred);
             if (!Stale(old, names)) return;
             var source = v.Source;
-            int sourceFid = fid;
-            if (IsGenerated(fid) && Owner(fid) is { } owner)
+            var own = Clauses(source, fid);
+            if (own.Count == 0 && IsGenerated(fid) && Owner(fid) is { } owner)
             {
                 // A helper: its owner's clauses compile it again, under its name.
+                // One with clauses of its own is the program's, whatever its name.
                 source = owner.Source;
-                sourceFid = owner.Pred.FunctorId;
+                own = Clauses(source, owner.Pred.FunctorId);
             }
-            var own = source is not null && E._modules.ContainsKey(source.Module)
-                ? E.SourceOfPredicate(source, sourceFid) : new List<Clause>();
             if (own.Count == 0)
             {
                 Fail(fid, "its source is not at hand");
@@ -622,6 +621,10 @@ public sealed partial class PrologEngine
             AlignCompile(old, E.CompileInPresentContext(own, source!.Module),
                 new OutlivingSymbols(_engine, _addrMap));
         }
+
+        private List<Clause> Clauses(VersionSource? source, int fid)
+            => source is not null && E._modules.ContainsKey(source.Module)
+                ? E.SourceOfPredicate(source, fid) : new List<Clause>();
 
         // The version of the predicate whose clauses a helper came from: a
         // version that calls it, or calls a helper that does.
@@ -1130,24 +1133,19 @@ public sealed partial class PrologEngine
             return AtomTable.GetById(atomId)?.Name == "__query__";
         }
 
-        // Whether fid names a predicate a transform made: its name starts with '$'.
-        private static bool IsGenerated(int fid)
-        {
-            var (atomId, _) = FunctorTable.Lookup(BareOf(fid));
-            return AtomTable.GetById(atomId)?.Name is { Length: > 1 } name && name[0] == '$';
-        }
+        // Whether fid names a predicate the engine generated (ADR-059's
+        // amendment). Not any name that starts with '$': a program names its own
+        // predicates so ('$lgt_load_files').
+        private static bool IsGenerated(int fid) => GeneratedNames.Is(fid);
 
-        // The kind of a generated helper ('$disj_12' is a '$disj'), or null
-        // when fid names no helper.
+        // The kind of a generated helper ('$shum_disj_12' is a 'disj', a query's
+        // 'q_disj'), or null when fid names no helper.
         private static string? HelperKind(int fid)
         {
-            var (atomId, arity) = FunctorTable.Lookup(BareOf(fid));
+            var (atomId, arity) = FunctorTable.Lookup(fid);
             string? name = AtomTable.GetById(atomId)?.Name;
-            if (name is null || name.Length < 2 || name[0] != '$') return null;
-            int end = name.Length;
-            while (end > 0 && char.IsDigit(name[end - 1])) end--;
-            if (end == name.Length || end == 0 || name[end - 1] != '_') return null;
-            return name.Substring(0, end - 1) + "/" + arity;
+            return GeneratedNames.HelperKind(name) is { } kind
+                ? (GeneratedNames.IsOfQuery(name) ? "q_" : "") + kind + "/" + arity : null;
         }
     }
 }

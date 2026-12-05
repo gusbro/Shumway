@@ -52,7 +52,7 @@ public sealed class DebugTracer : IDebugSession
     /// <summary>Goals whose name starts with <c>$</c> are engine-internal
     /// (the lowered control constructs, tabling plumbing, the query wrapper); a
     /// trace that showed them would bury the user's program. The test is on the
-    /// demangled name — a module-local helper reaches us as <c>user$$disj_1</c>,
+    /// demangled name — a module-local helper reaches us as <c>user$$shum_disj_1</c>,
     /// and it is the part after the module prefix that says what it is.</summary>
     private static bool IsInternal(string demangled) =>
         demangled.Length > 0 && (demangled[0] == '$' || demangled == "__query__");

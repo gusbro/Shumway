@@ -23,8 +23,8 @@ public class LiveConsultLinkingTests
     }
 
     // A static predicate with a body disjunction is the canonical case that
-    // broke under the old two-schemes divergence ($disj_N helper existence
-    // error): MetaTransform lifts the (X=a;X=b) into a $disj auxiliary that
+    // broke under the old two-schemes divergence ($shum_disj_N helper existence
+    // error): MetaTransform lifts the (X=a;X=b) into a $shum_disj auxiliary that
     // the live-link must compile and resolve just like setup does.
     [Fact]
     public void MidQueryConsult_StaticPredicateWithDisjunction_MetaCallReachesIt()

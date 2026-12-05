@@ -969,7 +969,7 @@ public sealed partial class PrologEngine
     /// partitioned into the ADR-015 static / dynamic regions, the rerouted
     /// leftovers for the query overlay, and the cacheable-head set. A query
     /// only ever adds the synthetic <c>__query__</c> clause (plus its
-    /// <c>$q</c> helpers) on top, so between program changes every query
+    /// <c>$shum_q_</c> helpers) on top, so between program changes every query
     /// reuses this instead of re-compiling / re-partitioning / re-probing
     /// the whole program (the per-query cost scaled linearly with program
     /// size — ~32 ms per trivial query at 5000 clauses). Validity:

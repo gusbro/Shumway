@@ -649,7 +649,7 @@ public static class ShmoCompiler
         // (raw), the rest go through the same DcgTransform +
         // MetaTransform + PhraseTransform pipeline ConsultString uses.
         // Helper clauses MetaTransform adds (catch's first arg becomes
-        // a separate `$catchgoal_N/M` clause, etc.) end up in the
+        // a separate `$shum_catchgoal_N/M` clause, etc.) end up in the
         // static set — they're synthetic, never dynamic.
         // ADR-024 — drop the Arity term-interface predicates' source clauses (the
         // builtins provide them) and any redefinition of a Shumway builtin (e.g.
@@ -731,12 +731,12 @@ public static class ShmoCompiler
 
         // Tabling (the consult-time transform, moved to compile time). A
         // `:- table p/N` predicate's static clauses are re-headed to the
-        // semi-naive '$tbase$p'/'$trec$p' split and a driver clause
-        // 'p(..) :- $tbl_dispatch(p(..), $tbase$p(..), $trec$p(..))' is added,
+        // semi-naive '$shum_tbase$p'/'$shum_trec$p' split and a driver clause
+        // 'p(..) :- $tbl_dispatch(p(..), $shum_tbase$p(..), $shum_trec$p(..))' is added,
         // exactly as PrologEngine.ConsultString does at consult time — but
         // here, so the .shmo bytecode (and the persisted ClauseTerms, which the
         // linker's LTO unfold re-runs) already carry the transformed clauses.
-        // p/N, '$tbase$p'/N and '$trec$p'/N become public to keep module
+        // p/N, '$shum_tbase$p'/N and '$shum_trec$p'/N become public to keep module
         // mangling from desyncing the driver's data-position references from
         // their definitions (the engine transform makes the same predicates
         // public for the same reason). All three compile to IL normally — the
@@ -753,8 +753,8 @@ public static class ShmoCompiler
                     Shumway.Core.AtomTable.Intern(t.Name, permanent: true).Id, t.Arity);
                 tabledFids.Add(fid);
                 publicSet.Add(t);
-                publicSet.Add(new PredicateRef("$tbase$" + t.Name, t.Arity));
-                publicSet.Add(new PredicateRef("$trec$" + t.Name, t.Arity));
+                publicSet.Add(new PredicateRef(Shumway.Core.GeneratedNames.TableBase + t.Name, t.Arity));
+                publicSet.Add(new PredicateRef(Shumway.Core.GeneratedNames.TableRec + t.Name, t.Arity));
             }
             // The engine transform mutates a functor-id `publics` set purely as
             // an output (the public indicators are derived above directly), so a
@@ -1267,7 +1267,7 @@ public static class ShmoCompiler
         }
         // :- table p/N — tabling. Recorded here so CompileFromParts can apply
         // the semi-naive transform (PrologEngine.TransformTabledPredicates) at
-        // compile time, baking the '$tbase$p'/'$trec$p'/driver clauses into the
+        // compile time, baking the '$shum_tbase$p'/'$shum_trec$p'/driver clauses into the
         // .shmo bytecode. Without this the transform only ran at consult/load
         // time off the entry's source — so a source-stripped (release) bundle
         // could not table at all, and an IL bundle's raw-predicate IL shadowed

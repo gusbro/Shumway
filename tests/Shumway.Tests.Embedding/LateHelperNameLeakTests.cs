@@ -6,8 +6,8 @@ using Xunit;
 namespace Shumway.Tests.Embedding;
 
 /// <summary>The late-helper registry's name filter must not swallow user
-/// predicates. MetaTransform helpers are '$kind_id' — bare '$disj_12',
-/// module-mangled 'mod$$disj_12', always a '$' right before the last
+/// predicates. MetaTransform helpers are '$kind_id' — bare '$shum_disj_12',
+/// module-mangled 'mod$$shum_disj_12', always a '$' right before the last
 /// segment. A user local like 'test_326' fits the letters_digits shape by
 /// accident; registering it (bare, first-compile-wins) leaked it through
 /// the module wall, resolving cross-module ahead of the existence_error.</summary>
@@ -61,7 +61,7 @@ public sealed class LateHelperNameLeakTests
     public void RealRuntimeAssertHelpers_StillMaterialize()
     {
         // The registry's actual job: a clause asserted with a control
-        // construct in its body compiles '$disj_N'-style helpers that other
+        // construct in its body compiles '$shum_disj_N'-style helpers that other
         // activations materialize on demand. Assert + call across queries.
         var e = new PrologEngine();
         Assert.True(e.Query(

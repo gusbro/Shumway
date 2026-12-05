@@ -52,7 +52,7 @@ public readonly record struct QualifiedPredicateRef(string Module, string Name, 
 /// target (not per call site): the MetaTransform pipeline erases the
 /// meta wrappers before the call-graph walk (rewrites
 /// <c>call(g(X))</c> to a direct <c>g(X)</c>; findall goals are inlined
-/// into <c>$disj</c> helper bodies), so a per-site bit measured on the
+/// into <c>$shum_disj</c> helper bodies), so a per-site bit measured on the
 /// transformed bodies would mis-mark exactly the sites that matter. A
 /// module-wide bit is also the conservative direction — one direct
 /// reference anywhere in the module marks every edge to that target

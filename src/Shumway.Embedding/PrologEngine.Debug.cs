@@ -1039,7 +1039,7 @@ public sealed partial class PrologEngine
         int entry = SortedPredicateEntries()[i];
         var pred = _cur.Map![entry];
         // ADR-035 fully-transparent control: a ,/;/-> construct (or its lowered
-        // $disj_N / $call_* plumbing) is flow, not a goal — it takes no frame in
+        // $shum_disj_N / $call_* plumbing) is flow, not a goal — it takes no frame in
         // the call stack. Skip it but keep walking; the caller advances envIndex
         // regardless, so the next real frame still pairs with its own environment.
         // A dynamic clause past it is not its code.
@@ -1144,7 +1144,7 @@ public sealed partial class PrologEngine
             if (firstClause >= 0) pc = firstClause;
         }
 
-        // ADR-035 — a synthesised control-construct helper ('$catchgoal_N', '$neg_N', …) shows
+        // ADR-035 — a synthesised control-construct helper ('$shum_catchgoal_N', '$shum_neg_N', …) shows
         // as the construct the user wrote (catch/3, \+/1, …), not the lowered helper. Its head
         // args are the helper's free variables, which do not correspond to the construct's
         // surface arguments, so they are not rendered.
@@ -1486,7 +1486,7 @@ public sealed partial class PrologEngine
     /// <item>the frame's own mangled module prefix, when it is running a module-local predicate
     /// (<see cref="ModulePrefixAt"/>);</item>
     /// <item>otherwise the base name of the frame's source file — a public predicate is compiled
-    /// global (no prefix) and a control-construct helper (<c>$catchgoal_N</c>) is global too, but
+    /// global (no prefix) and a control-construct helper (<c>$shum_catchgoal_N</c>) is global too, but
     /// the call-stack line still shows the module of the <c>.pl</c> they came from, and so do we.
     /// This is returned as-is (not filtered against the known modules): whether it truly defines
     /// the goal is decided at resolution, which falls back to the unique defining module when the
@@ -2044,16 +2044,16 @@ public sealed partial class PrologEngine
 
     /// <summary>ADR-035 — should a CALL landing at <paramref name="address"/> stop? Unlike
     /// <see cref="IsDebuggableAddress"/> (the container question) this also refuses a
-    /// transparent control construct: calling a <c>$disj_N</c> / <c>$call_*</c> helper is
+    /// transparent control construct: calling a <c>$shum_disj_N</c> / <c>$call_*</c> helper is
     /// flow, not a goal, so the step passes straight through it to the real callee. The
-    /// distinction matters because a <c>$disj_N</c> region contains user goals — it is a valid
+    /// distinction matters because a <c>$shum_disj_N</c> region contains user goals — it is a valid
     /// place to be standing (a user goal in a disjunction branch), just not a valid thing to
     /// stop on when it is the callee.</summary>
     internal bool IsDebuggableCallee(int address)
         => FunctorAtAddress(address) is int fid && IsDebuggableFunctor(fid);
 
     /// <summary>ADR-035 — is the code at <paramref name="address"/> a transparent control
-    /// construct's (a <c>$disj_N</c> / <c>$call_*</c> helper)? The one part of the callee
+    /// construct's (a <c>$shum_disj_N</c> / <c>$call_*</c> helper)? The one part of the callee
     /// question that holds regardless of where the CALL site is: flow is never a goal.</summary>
     internal bool IsTransparentCalleeAddress(int address)
         => FunctorAtAddress(address) is int fid && IsTransparentControlFunctor(fid);
@@ -2073,7 +2073,7 @@ public sealed partial class PrologEngine
     ///
     /// <para>What is transparent: the bare operators (never normally reached as a
     /// predicate, but harmless to list); the synthesised disjunction / if-then-else
-    /// helper (<c>$disj_N</c>, covering both <c>(A;B)</c> and <c>(C-&gt;T;E)</c>);
+    /// helper (<c>$shum_disj_N</c>, covering both <c>(A;B)</c> and <c>(C-&gt;T;E)</c>);
     /// and the prelude runtime meta-dispatch helpers that re-enter call dispatch
     /// for a variable goal (<c>$call</c>, <c>$call_conj</c>, <c>$call_disj</c>,
     /// <c>$call_arrow</c>). <c>$call_neg</c> is deliberately left visible — it is
@@ -2108,7 +2108,7 @@ public sealed partial class PrologEngine
             case "$call" or "$call_conj" or "$call_disj" or "$call_arrow":
                 return true;
         }
-        return demangled.StartsWith("$disj_", StringComparison.Ordinal);
+        return GeneratedNames.IsHelperOfKind(demangled, "disj");
     }
 
     /// <summary>ADR-035 — is <paramref name="pc"/> inside the synthetic <c>__query__</c>

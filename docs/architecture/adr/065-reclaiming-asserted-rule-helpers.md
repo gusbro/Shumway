@@ -15,9 +15,9 @@ item 5) and its residual in `findings-during-fixes.md`.
 A rule asserted at run time whose body has a control construct is not
 compiled as written. `MetaTransform` lifts each construct into a helper
 predicate and the clause calls it: `( C -> T ; E )` and `( A ; B )` become
-a two-clause `'$disj_N'`, `\+ G` a `'$neg_N'`, `once/1` and `ignore/1` a
-`'$once_N'` / `'$ign_N'`, a cut-barrier `call/1` a `'$cutb_N'`, `catch/3` a
-`'$catchgoal_N'` and `'$catchrec_N'`, and the collect loops of
+a two-clause `'$shum_disj_N'`, `\+ G` a `'$shum_neg_N'`, `once/1` and `ignore/1` a
+`'$shum_once_N'` / `'$shum_ign_N'`, a cut-barrier `call/1` a `'$shum_cutb_N'`, `catch/3` a
+`'$shum_catchgoal_N'` and `'$shum_catchrec_N'`, and the collect loops of
 `findall/3`, `bagof/3`, `setof/3` and `forall/2` a disjunction or negation
 stamped with the goal's name (`'$findall_N'`, …, ADR-035). `N` comes from
 the engine's monotonic `NextMetaHelperId`, so two helpers of one engine
@@ -56,7 +56,7 @@ four to five):
 
 1. **A permanent atom** for the name, and a second one for the bare alias
    when the rule's module mangles (`RegisterLateHelpers` interns
-   `name[cut..]` permanent so a `'$catchrec_N'(RecVars)` recovery term, a
+   `name[cut..]` permanent so a `'$shum_catchrec_N'(RecVars)` recovery term, a
    goal as data, resolves). A permanent atom is never collected (ADR-003).
 2. **A functor entry** per such atom. The functor table has no removal:
    an entry stays when its name atom dies and serves the atom that takes
@@ -191,7 +191,7 @@ off. That is the attraction. What needs a predicate identity today, and
 would need a substitute: error context and the existence check, the
 debugger's frames (`DebugConstructName` maps the name back to the
 construct), the promotion unit of both tiers and the ADR-023 snapshot's
-eviction key, the resume-marker pair, the `'$catchrec_N'` recovery
+eviction key, the resume-marker pair, the `'$shum_catchrec_N'` recovery
 resolved by fid, and the cross-activation materializer (an older
 activation could no longer link a helper it never saw: the chunk would
 have to carry the helper, which it does). A reserved per-engine id space

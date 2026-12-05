@@ -96,7 +96,7 @@ public sealed class PreludeIlDifferentialTests
         // ---- control ----
         // Variable goal so the Phase-33 W1 MetaTransform rewrite does not apply —
         // exercises the prelude once/1 / ignore/1 (the runtime fallback path).
-        // (A literal once(G)/ignore(G) is compiled inline via the '$once_N'
+        // (A literal once(G)/ignore(G) is compiled inline via the '$shum_once_N'
         // helper and never reaches the prelude predicate.)
         new("once/1", "G = member(X, [a, b, c]), once(G)"),
         new("ignore/1", "G = fail, ignore(G)"),

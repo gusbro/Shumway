@@ -256,10 +256,10 @@ choice point the cut would otherwise tear down. Targets hot Tier-1 recursion
   repeated-var heads). Size is real.
 - **The fold-through-existing-machinery is a structural no-op — proven by
   disassembly.** With `EnableInlineIte = false` (the default), MetaTransform
-  lowers `(Guard -> Body ; Rest)` to a helper `$disj :- Guard, !, Body. $disj :-
+  lowers `(Guard -> Body ; Rest)` to a helper `$shum_disj :- Guard, !, Body. $shum_disj :-
   Rest.` The disassembly of the folded form is:
-  - `p/1` → `execute $disj_1` (a 5-byte trampoline), plus
-  - `$disj_1/1` → **byte-for-byte identical** to the original multi-clause `p/1`:
+  - `p/1` → `execute $shum_disj_1` (a 5-byte trampoline), plus
+  - `$shum_disj_1/1` → **byte-for-byte identical** to the original multi-clause `p/1`:
     `try_me_else ELSE; allocate_get_level; …; call; cut; …; ELSE: trust_me; …`.
 
   So routing the fold through the existing helper path just **moves the same

@@ -160,7 +160,7 @@ public sealed class AssertHelperReuseTests
         {
             var (atomId, _) = Shumway.Core.FunctorTable.Lookup(fid);
             string name = Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "";
-            if (name.StartsWith("$disj_", System.StringComparison.Ordinal)
+            if (name.StartsWith("$shum_disj_", System.StringComparison.Ordinal)
                 && e._persistentAddressesCache is { } persistent
                 && !persistent.ContainsKey(fid))
                 return true;
@@ -279,8 +279,8 @@ public sealed class AssertHelperReuseTests
         string listing = sw.ToString();
         Assert.Contains("->", listing);
         Assert.Contains("findall", listing);
-        Assert.DoesNotContain("$disj", listing);
-        Assert.DoesNotContain("$neg", listing);
+        Assert.DoesNotContain("$shum_disj", listing);
+        Assert.DoesNotContain("$shum_neg", listing);
     }
 
     [Fact]

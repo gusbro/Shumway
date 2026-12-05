@@ -2190,7 +2190,7 @@ internal static partial class WebShumwayApp
                 // library modules (a use_module(library(clpfd)) promotes
                 // hundreds of clpfd$... internals under `all`). A name's
                 // module is its prefix up to the scope '$' — one more '$'
-                // along when it starts with '$' ($q$..., $prelude$$...).
+                // along when it starts with '$' ($shum_q_..., $prelude$$...).
                 static string PrefixModuleOf(string name)
                 {
                     int at = name.IndexOf('$', name.StartsWith('$') ? 1 : 0);
@@ -2216,7 +2216,7 @@ internal static partial class WebShumwayApp
                     string name = Name(f);
                     string mod = PrefixModuleOf(name);
                     if (mod is "" && exporter.TryGetValue(f, out string? owner)) mod = owner;
-                    // Compiler-generated helpers ($disj_N, $neg_N, the $q$
+                    // Compiler-generated helpers ($shum_disj_N, $shum_neg_N, the $q$
                     // query wrappers) are nobody's source predicate: they
                     // belong to whatever clause spawned them.
                     if (mod is "" or "user" && name.StartsWith('$')) mod = "generated";

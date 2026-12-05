@@ -4,7 +4,7 @@ namespace Shumway.Compiler;
 
 /// <summary>ADR-025 — shared eligibility test for the inline if-then-else /
 /// disjunction lowering. When enabled, <c>MetaTransform</c> leaves an eligible
-/// <c>(C -&gt; T ; E)</c> / <c>(A ; B)</c> intact (no <c>$disj_N</c> helper) and
+/// <c>(C -&gt; T ; E)</c> / <c>(A ; B)</c> intact (no <c>$shum_disj_N</c> helper) and
 /// <c>ClauseCompiler</c> emits it in the host clause as
 /// <c>get_level; try_me_else ELSE; C; cut; T; jump END; ELSE: trust_me; E</c>.
 /// The two sides must agree, so the predicate lives here, in one place.

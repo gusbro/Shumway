@@ -13,7 +13,7 @@ namespace Shumway.Tests.Wasm;
 /// hook, declared dynamic by the prelude) whose body has a disjunction:
 /// the helper minted for it at query setup carries a per-process number,
 /// and a bake that took it as a member was refused whole by every other
-/// process ("member $disj_N/5 is not linked").</summary>
+/// process ("member $shum_disj_N/5 is not linked").</summary>
 public class LibraryBundleWasmTests
 {
     private static string LibrarySource(string name)
