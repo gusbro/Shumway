@@ -775,6 +775,10 @@ public sealed partial class PrologEngine
                 if (olds[i].At < 0) continue;
                 if (n.Internal && n.Fid == neu.Fid) continue;
                 if (o.Builtin == n.Builtin && o.Fid == n.Fid) continue;
+                // A goal written M:G and compiled before M was loaded calls
+                // ':'/2, which resolves G in M as it runs: to what the new
+                // code names, a predicate or a builtin. The call stays as it is.
+                if (!o.Builtin && o.Fid >= 0 && BareOf(o.Fid) == QualifiedCallFid) continue;
                 if (NameOf(o) != NameOf(n))
                     return Fail(old.Fid, "the load changes which predicate one of its calls names");
                 if (!Rewrite(Prog, olds[i], n, news[i].Shape, out bool last))
@@ -982,6 +986,9 @@ public sealed partial class PrologEngine
         /// address its code is at (-1 when unknown, or undefined), and whether
         /// that code is the compile's own.</summary>
         private readonly record struct Target(bool Builtin, int Fid, int Address, bool Internal, int Operand);
+
+        private static readonly int QualifiedCallFid =
+            FunctorTable.Intern(AtomTable.Intern(":", permanent: true).Id, 2);
 
         private Target Callee(Code c, Goal g)
         {
