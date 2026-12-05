@@ -61,14 +61,14 @@ public class PredicateDisassemblerTests
         // The disassembler runs the same transform pipeline as the engine
         // (ClausePipeline: DCG + MetaTransform + phrase + modes), so a control
         // construct shows the lowered helper it actually compiles to — not the
-        // raw `;`/`->`. `p :- (C -> T ; E)` becomes `p :- $disj_N` plus a
-        // two-clause `$disj_N` helper.
+        // raw `;`/`->`. `p :- (C -> T ; E)` becomes `p :- $shum_disj_N` plus a
+        // two-clause `$shum_disj_N` helper.
         var entries = PredicateDisassembler.Disassemble("p(R) :- ( 1 > 2 -> R = yes ; R = no ).");
 
-        // p/1 tail-calls the helper; a $disj helper predicate is emitted.
+        // p/1 tail-calls the helper; a $shum_disj helper predicate is emitted.
         var p = entries.Single(e => e.Name == "p");
         Assert.Contains("execute", p.Text);
-        Assert.Contains(entries, e => e.Name.StartsWith("$disj_") && e.Arity == 1);
+        Assert.Contains(entries, e => e.Name.StartsWith("$shum_disj_") && e.Arity == 1);
     }
 
     [Fact]

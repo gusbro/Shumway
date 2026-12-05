@@ -2014,7 +2014,7 @@ internal sealed class ConsultPipeline
                 earlyHooksActive = true;
                 int seq = E._earlyHookSeq++;
                 earlyHookModuleName = "$early_hooks$" + seq;
-                earlyHookPredName = "$early_te$" + seq;
+                earlyHookPredName = GeneratedNames.Prefix + "early_te$" + seq;
                 var earlyManifest = new ModuleManifest(earlyHookModuleName);
                 foreach (var pc in clauses)
                 {
@@ -3578,19 +3578,19 @@ internal sealed class ConsultPipeline
     /// <summary>Rewrites the clauses of every <c>:- table</c>d predicate
     /// for semi-naive evaluation. Each clause is classified:
     /// <list type="bullet">
-    /// <item>a <em>base</em> clause (no tabled body call) → <c>'$tbase$p'</c>;</item>
+    /// <item>a <em>base</em> clause (no tabled body call) → <c>'$shum_tbase$p'</c>;</item>
     /// <item>a <em>simple recursive</em> clause (exactly one tabled body
-    /// literal, as a direct conjunct) → <c>'$trec$p'</c> with that literal
+    /// literal, as a direct conjunct) → <c>'$shum_trec$p'</c> with that literal
     /// rewritten to a <c>'$tbl_consume'</c> call that reads the producer's
     /// delta;</item>
     /// <item>a <em>complex</em> clause (two-plus tabled literals, or a
     /// tabled call nested in a control construct) → kept verbatim in both
-    /// <c>'$tbase$p'</c> and <c>'$trec$p'</c>, so it is re-run every round
+    /// <c>'$shum_tbase$p'</c> and <c>'$shum_trec$p'</c>, so it is re-run every round
     /// (correct, just not differentiated).</item>
     /// </list>
-    /// A driver clause <c>p(..) :- '$table_call'(p(..), '$tbase$p'(..),
-    /// '$trec$p'(..))</c> is added. <c>p/N</c>, <c>'$tbase$p'/N</c> and
-    /// <c>'$trec$p'/N</c> are made public so module mangling — which does
+    /// A driver clause <c>p(..) :- '$table_call'(p(..), '$shum_tbase$p'(..),
+    /// '$shum_trec$p'(..))</c> is added. <c>p/N</c>, <c>'$shum_tbase$p'/N</c> and
+    /// <c>'$shum_trec$p'/N</c> are made public so module mangling — which does
     /// not reach the driver's data-position references — cannot desync
     /// them.</summary>
     internal static List<Clause> TransformTabledPredicates(
@@ -3629,16 +3629,16 @@ internal sealed class ConsultPipeline
             string name = AtomTable.GetById(atomId)!.Name;
             var bs = baseClauses[fid];
             var rs = recClauses[fid];
-            if (bs.Count == 0) bs.Add(MakeFailStub("$tbase$" + name, arity));
-            if (rs.Count == 0) rs.Add(MakeFailStub("$trec$" + name, arity));
+            if (bs.Count == 0) bs.Add(MakeFailStub(GeneratedNames.TableBase + name, arity));
+            if (rs.Count == 0) rs.Add(MakeFailStub(GeneratedNames.TableRec + name, arity));
             result.AddRange(bs);
             result.AddRange(rs);
             result.Add(MakeTableDriverClause(name, arity));
             publics.Add(fid);
             publics.Add(FunctorTable.Intern(
-                AtomTable.Intern("$tbase$" + name, permanent: true).Id, arity));
+                AtomTable.Intern(GeneratedNames.TableBase + name, permanent: true).Id, arity));
             publics.Add(FunctorTable.Intern(
-                AtomTable.Intern("$trec$" + name, permanent: true).Id, arity));
+                AtomTable.Intern(GeneratedNames.TableRec + name, permanent: true).Id, arity));
         }
 
         // If any clause body negates a tabled goal, mark the program for
@@ -3707,8 +3707,8 @@ internal sealed class ConsultPipeline
             }
         }
 
-        Term baseHead = Rehead(head, "$tbase$" + name);
-        Term recHead = Rehead(head, "$trec$" + name);
+        Term baseHead = Rehead(head, GeneratedNames.TableBase + name);
+        Term recHead = Rehead(head, GeneratedNames.TableRec + name);
 
         if (conjuncts.Count == 0)
         {
@@ -3803,20 +3803,20 @@ internal sealed class ConsultPipeline
     }
 
     /// <summary>Rewrites a tabled body literal <c>q(A..)</c> into
-    /// <c>'$tbl_consume'(q(A..), '$tbase$q'(A..), '$trec$q'(A..))</c>.</summary>
+    /// <c>'$tbl_consume'(q(A..), '$shum_tbase$q'(A..), '$shum_trec$q'(A..))</c>.</summary>
     private static Term MakeConsume(Term lit)
     {
         if (lit is CompoundTerm c)
             return new CompoundTerm("$tbl_consume", new[]
             {
                 lit,
-                new CompoundTerm("$tbase$" + c.Functor, c.Args),
-                new CompoundTerm("$trec$" + c.Functor, c.Args),
+                new CompoundTerm(GeneratedNames.TableBase + c.Functor, c.Args),
+                new CompoundTerm(GeneratedNames.TableRec + c.Functor, c.Args),
             });
         var at = (AtomTerm)lit;
         return new CompoundTerm("$tbl_consume", new Term[]
         {
-            lit, new AtomTerm("$tbase$" + at.Name), new AtomTerm("$trec$" + at.Name),
+            lit, new AtomTerm(GeneratedNames.TableBase + at.Name), new AtomTerm(GeneratedNames.TableRec + at.Name),
         });
     }
 
@@ -3827,7 +3827,7 @@ internal sealed class ConsultPipeline
     };
 
     /// <summary>A failing stub <c>name(_..) :- fail</c> — gives an empty
-    /// <c>'$tbase$p'</c> / <c>'$trec$p'</c> a defined bytecode home.</summary>
+    /// <c>'$shum_tbase$p'</c> / <c>'$shum_trec$p'</c> a defined bytecode home.</summary>
     private static Clause MakeFailStub(string name, int arity)
     {
         Term head;
@@ -3841,24 +3841,24 @@ internal sealed class ConsultPipeline
         return MakeRule(head, new AtomTerm("fail"));
     }
 
-    /// <summary>Builds <c>p(V..) :- '$table_call'(p(V..), '$tbase$p'(V..),
-    /// '$trec$p'(V..))</c> for a tabled predicate.</summary>
+    /// <summary>Builds <c>p(V..) :- '$table_call'(p(V..), '$shum_tbase$p'(V..),
+    /// '$shum_trec$p'(V..))</c> for a tabled predicate.</summary>
     private static Clause MakeTableDriverClause(string name, int arity)
     {
         Term head, baseRun, recRun;
         if (arity == 0)
         {
             head = new AtomTerm(name);
-            baseRun = new AtomTerm("$tbase$" + name);
-            recRun = new AtomTerm("$trec$" + name);
+            baseRun = new AtomTerm(GeneratedNames.TableBase + name);
+            recRun = new AtomTerm(GeneratedNames.TableRec + name);
         }
         else
         {
             var vars = new Term[arity];
             for (int i = 0; i < arity; i++) vars[i] = new VarTerm("_Tbl" + i);
             head = new CompoundTerm(name, vars);
-            baseRun = new CompoundTerm("$tbase$" + name, vars);
-            recRun = new CompoundTerm("$trec$" + name, vars);
+            baseRun = new CompoundTerm(GeneratedNames.TableBase + name, vars);
+            recRun = new CompoundTerm(GeneratedNames.TableRec + name, vars);
         }
         Term body = new CompoundTerm("$tbl_dispatch", new[] { head, baseRun, recRun });
         return MakeRule(head, body);

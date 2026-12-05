@@ -1755,9 +1755,9 @@ public sealed partial class IlPromotionStore
     // of that arity.
     //
     // The same is true of the helpers a query stub synthesises for its `;`,
-    // `->` and `\+`. MetaTransform names those with the reserved "$q" prefix
+    // `->` and `\+`. MetaTransform names those with the query's prefix
     // precisely so they are "REUSED query-to-query" and stay bounded
-    // (MetaTransform.HelperPrefix) — which means '$q$disj_1'/5 is one functor
+    // (GeneratedNames.QueryPrefix) — which means '$shum_q_disj_1'/5 is one functor
     // id carrying a different body every time. Promoting it is the same
     // replay bug, and on the wasm tier it also rebuilds the whole group
     // module on every query that contains a disjunction (measured: 13
@@ -1770,7 +1770,7 @@ public sealed partial class IlPromotionStore
     }
 
     /// <summary>A helper synthesised for the current query's stub: named
-    /// <c>$q$kind_N</c>, module-mangled to <c>mod$$q$kind_N</c>.</summary>
+    /// <c>$shum_q_kind_N</c>, module-mangled to <c>mod$$shum_q_kind_N</c>.</summary>
     public static bool IsQueryStubHelper(string name)
         => IlPredicateCompiler.IsQueryStubHelper(name);
 

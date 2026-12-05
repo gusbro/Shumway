@@ -227,7 +227,7 @@ public sealed class BundleModulePromotionTests
     [Fact]
     public void BundlesLinkedApart_MintTheSameHelperNames_AndBothArePromoted()
     {
-        // Each file has a disjunction, so each bundle carries a $disj_N helper,
+        // Each file has a disjunction, so each bundle carries a $shum_disj_N helper,
         // and two links number their helpers alike. The top level never calls a
         // helper: one in both bundles is no clash. The REPL promotes after each.
         using var t = new TempDir();
@@ -319,7 +319,7 @@ public sealed class BundleModulePromotionTests
         Assert.False(Succeeds(e, "once(dup(_))."));
     }
 
-    // The $disj_N helpers a bundle defines, without the module's prefix.
+    // The $shum_disj_N helpers a bundle defines, without the module's prefix.
     private static System.Collections.Generic.HashSet<string> DisjunctionHelpers(Bundle bundle)
     {
         var names = new System.Collections.Generic.HashSet<string>();
@@ -329,7 +329,7 @@ public sealed class BundleModulePromotionTests
                 string n = d.Indicator.Name;
                 int mangle = n.IndexOf("$$", System.StringComparison.Ordinal);
                 if (mangle >= 0) n = n[(mangle + 1)..];
-                if (n.StartsWith("$disj_", System.StringComparison.Ordinal))
+                if (n.StartsWith("$shum_disj_", System.StringComparison.Ordinal))
                     names.Add($"{n}/{d.Indicator.Arity}");
             }
         return names;

@@ -5,7 +5,7 @@ using Xunit;
 namespace Shumway.Tests.Wasm;
 
 /// <summary>The rules of a bundle's dynamic predicates take helper predicates
-/// when an engine first links them (<c>'$disj_N'</c>, <c>'$neg_N'</c>), numbered
+/// when an engine first links them (<c>'$shum_disj_N'</c>, <c>'$shum_neg_N'</c>), numbered
 /// by that engine's counter. The bake compiles them into a module of their
 /// own, as the IL tier's bake of a dynamic predicate takes the helpers it
 /// reaches, under names every process gives them; an engine that numbered
@@ -93,7 +93,7 @@ public class BakedDynamicHelpersTests
         // Two for the if-then-else chain's branches and one for the negation, at least.
         Assert.True(helpers.Members.Count >= 3, $"{helpers.Members.Count} members");
         Assert.All(helpers.Members, m => Assert.True(WasmPortableNames.IsPortable(m.Name), m.Name));
-        Assert.Contains(helpers.Members, m => m.Name.Contains("$neg_@"));
+        Assert.Contains(helpers.Members, m => m.Name.Contains("$shum_neg_@"));
         // No name of the module holds a number of the baking engine's counter.
         Assert.All(helpers.Relocations, r => Assert.DoesNotMatch(@"\$[a-z]+_\d+$", r.Name));
         Assert.All(helpers.CallSites, s => Assert.DoesNotMatch(@"\$[a-z]+_\d+$", s.CalleeName));

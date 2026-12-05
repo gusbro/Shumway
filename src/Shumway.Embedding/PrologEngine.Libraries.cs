@@ -1310,7 +1310,7 @@ public sealed partial class PrologEngine
     /// over all candidates at once, so a name shared by two modules skips both.
     /// Public/dynamic predicates are already bare-global and need no alias.</para>
     ///
-    /// <para>The compiler's control helpers (<c>$disj_N</c> and the rest) are
+    /// <para>The compiler's control helpers (<c>$shum_disj_N</c> and the rest) are
     /// never aliased: only their own module's clauses call them, and two bundles
     /// linked apart mint the same names. A module an earlier call promoted is no
     /// longer a candidate; its aliases are part of what <c>user</c> resolves.</para></summary>
@@ -1942,20 +1942,20 @@ public sealed partial class PrologEngine
     internal int _nativeBlockConsultSeq;
     // the engine's monotonic synthesized-helper sequence: every
     // consult/assert transform on this engine draws unique helper ids, so a
-    // second consult's `$disj_N` can never collide with the first's in the same
+    // second consult's `$shum_disj_N` can never collide with the first's in the same
     // module. Per-engine (not global) so the atom space stays bounded across
     // engines/processes; the query stub uses the reserved `$q` prefix instead.
     private int _metaHelperSeq;
     internal int NextMetaHelperId() => ++_metaHelperSeq;
 
     /// <summary>A bundle's <see cref="Shumway.Compiler.Parsing.MetaTransform"/>
-    /// helpers (<c>$disj_N</c> / <c>$neg_N</c> / <c>$once_N</c> / …) were
+    /// helpers (<c>$shum_disj_N</c> / <c>$shum_neg_N</c> / <c>$shum_once_N</c> / …) were
     /// numbered by ShmoCompiler's per-module 0-based counter at compile time —
     /// a counter this engine's runtime <see cref="NextMetaHelperId"/> knows
     /// nothing about. But a bundled module's dynamic clauses are re-transformed
     /// at query setup with <see cref="NextMetaHelperId"/>, which also starts
     /// low, so a dynamic clause's helper can mint the same mangled functor id
-    /// (e.g. <c>clpz$$disj_253</c>) as a compiled static helper. The static-link
+    /// (e.g. <c>clpz$$shum_disj_253</c>) as a compiled static helper. The static-link
     /// partition adds the query-setup (dynamic) predicate first, so it shadows
     /// the bundled static body — a caller then reaches the wrong helper (the bug
     /// that broke clpz narrowing's bounded-domain if-then-else). Advancing the
@@ -1966,15 +1966,10 @@ public sealed partial class PrologEngine
     {
         var (atomId, _) = Shumway.Core.FunctorTable.Lookup(functorId);
         string name = Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "";
-        // MetaTransform helper names are `<prefix>$<kind>_<id>` (module mangling
-        // prepends `mod$`). The id is the trailing `_<digits>` and is preceded
-        // by a `$<kind>_` marker — required so a plain user predicate whose name
-        // happens to end in `_<digits>` is not mistaken for a helper.
-        int lastUnderscore = name.LastIndexOf('_');
-        if (lastUnderscore <= 0 || lastUnderscore == name.Length - 1) return;
-        int dollar = name.LastIndexOf('$', lastUnderscore);
-        if (dollar < 0 || dollar >= lastUnderscore - 1) return;
-        if (!int.TryParse(name.AsSpan(lastUnderscore + 1), out int id)) return;
+        // The id is the number that ends a helper's name. Of a helper only: a
+        // predicate of the program may end in `_<digits>` too.
+        if (Shumway.Core.GeneratedNames.HelperKind(name) is null) return;
+        if (!int.TryParse(name.AsSpan(name.LastIndexOf('_') + 1), out int id)) return;
         if (id > _metaHelperSeq) _metaHelperSeq = id;
     }
 

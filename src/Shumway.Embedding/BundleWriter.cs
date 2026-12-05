@@ -374,7 +374,7 @@ public static class BundleWriter
                 sources.Add((e.ModuleName, e.Source));
         }
         // A bundle that bakes the prelude runs on that prelude, not on the
-        // engine's own: its helper predicates ($prelude$$disj_N) are numbered
+        // engine's own: its helper predicates ($prelude$$shum_disj_N) are numbered
         // by the compile that made them, and compiled code names them.
         Shumway.Embedding.PrologEngine engine;
         // The engine libraries the code calls load first, as at run time.
@@ -401,7 +401,7 @@ public static class BundleWriter
     /// code may hand the activation: what the bytecode-backed entries carry,
     /// and what the warm engine consulted (its own prelude, and the entries
     /// that are only source, which the loading engine consults too). Not the
-    /// control helpers of what is consulted ($disj_N, $neg_N): each consult
+    /// control helpers of what is consulted ($shum_disj_N, $shum_neg_N): each consult
     /// numbers its own.</summary>
     private static HashSet<int> BytecodeAtRunTime(BundleEntry[] entries, PrologEngine warmEngine)
     {
@@ -424,19 +424,10 @@ public static class BundleWriter
         return fids;
     }
 
-    // "$kind_N", bare or after a module's prefix ("mod$$kind_N").
+    // A helper of a consulted clause, bare or in a module. Not a query's.
     private static bool IsControlHelper(string name)
-    {
-        int underscore = name.LastIndexOf('_');
-        int dollar = name.LastIndexOf('$');
-        if (dollar < 0 || underscore <= dollar + 1 || underscore == name.Length - 1) return false;
-        if (dollar > 0 && name[dollar - 1] != '$') return false;
-        for (int i = underscore + 1; i < name.Length; i++)
-            if (name[i] is < '0' or > '9') return false;
-        for (int i = dollar + 1; i < underscore; i++)
-            if (name[i] is < 'a' or > 'z') return false;
-        return true;
-    }
+        => Shumway.Core.GeneratedNames.HelperKind(name) is not null
+           && !Shumway.Core.GeneratedNames.IsOfQuery(name);
 
     // The assemblies of the engine's builtins, which persisted IL calls directly:
     // they load wherever a bundle does. A host's builtin travels by name.
@@ -467,8 +458,8 @@ public static class BundleWriter
         // of this too). Three cases:
         //  * a bytecode-backed entry emits its decoded fids plus its dynamic
         //    seeds' fids. The baked $prelude entry is one: the warm engine
-        //    loaded it (BuildWarmEngine), so its helpers ($prelude$$disj_N /
-        //    $neg_N) are the ones the bundle ships;
+        //    loaded it (BuildWarmEngine), so its helpers ($prelude$$shum_disj_N /
+        //    $shum_neg_N) are the ones the bundle ships;
         //  * a $prelude entry without bytecode emits the prelude-owned set by
         //    name (a "$prelude$…" name, or a bare indicator from the compiled
         //    prelude object's public/dynamic set);
@@ -546,7 +537,7 @@ public static class BundleWriter
         }
 
         // A dynamic predicate's snapshot body calls the MetaTransform helpers
-        // ($disj_N / $neg_N / ...) the warm engine's Query("true.") minted for
+        // ($shum_disj_N / $shum_neg_N / ...) the warm engine's Query("true.") minted for
         // its clauses' control constructs. Those helpers are query-region
         // predicates — not in the entry's decoded bytecode, so the emitOnly
         // rules above leave them out and the baked snapshot's calls dangle at
@@ -565,8 +556,8 @@ public static class BundleWriter
                     if (!seen.Add(cf)) continue;
                     var (caid, _) = Shumway.Core.FunctorTable.Lookup(cf);
                     string cn = Shumway.Core.AtomTable.GetById(caid)?.Name ?? "";
-                    if ((cn.Contains("$disj_") || cn.Contains("$neg_") || cn.Contains("$once_")
-                         || cn.Contains("$ign_") || cn.Contains("$catchgoal_") || cn.Contains("$cutb_"))
+                    if (Shumway.Core.GeneratedNames.HelperKind(cn)
+                            is "disj" or "neg" or "once" or "ign" or "catchgoal" or "cutb"
                         && predicates.ContainsKey(cf))
                     {
                         emitOnly.Add(cf);

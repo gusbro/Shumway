@@ -405,7 +405,7 @@ public sealed partial class PrologEngine
         return matched;
     }
 
-    /// <summary>Decodes the recovery goal cell — a <c>'$catchrec_N'(Vars)</c>
+    /// <summary>Decodes the recovery goal cell — a <c>'$shum_catchrec_N'(Vars)</c>
     /// helper call — into argument registers and returns its code address,
     /// so the interpreter can be re-entered to run the recovery.</summary>
     private static int SetupRecoveryCall(Activation engine, int recoveryHeapIdx)
@@ -448,7 +448,7 @@ public sealed partial class PrologEngine
         var addresses = engine.CurrentFunctorAddresses;
         if (addresses is not null && addresses.TryGetValue(functorId, out int address))
             return address;
-        // Last chance: a '$catchrec_N' compiled by a different activation's
+        // Last chance: a '$shum_catchrec_N' compiled by a different activation's
         // assert/setup (the Logtalk suspended-outer-query shape) — materialize
         // it into this one. See TryMaterializeAssertHelper.
         int late = engine.ResolveLateHelper?.Invoke(functorId) ?? -1;
@@ -1125,12 +1125,12 @@ public sealed partial class PrologEngine
             // the derivation is being regenerated: a clause whose transform
             // TransformClauses does not hand back from its memo (changed,
             // under new modes, under debug codegen) takes fresh MetaTransform
-            // helper names ('$disj_N', '$catchgoal_N', ...) from the engine's
+            // helper names ('$shum_disj_N', '$shum_catchgoal_N', ...) from the engine's
             // NextMetaHelperId counter. Any compiled artifact from the previous
             // derivation still calls the old helper ids — helpers that no
             // longer exist in the new clause set, so the link bakes an
             // undefined sentinel and the call raises existence_error
-            // ('$disj_N'/K — the long-standing Logtalk '$disj_95' gap; hit
+            // ('$shum_disj_N'/K — the long-standing Logtalk '$shum_disj_95' gap; hit
             // reliably by lgtunit's runtime send-cache asserta, which bumps
             // the derivation between queries). Nothing compiled may outlive
             // the derivation that produced its call sites — but that is a
@@ -1143,7 +1143,7 @@ public sealed partial class PrologEngine
             // _staticPredicateCache.Clear()).
             //  * the linked static region (_staticLink) is still dropped — a
             //    dynamic clause recompiled under the new derivation calls new
-            //    '$disj_N' helpers, and those helper predicates are static:
+            //    '$shum_disj_N' helpers, and those helper predicates are static:
             //    they only reach the code space through a fresh static link.
             // The dynamic compiled cache is pruned below, once the modules'
             // head functors are known (PruneDynamicCompiles).
@@ -1152,7 +1152,7 @@ public sealed partial class PrologEngine
             _staticLink = null;
             // The IL tier's promoted delegates are deliberately not evicted
             // here: a delegate compiled under the previous derivation calls
-            // that derivation's '$disj_N' helper ids, and those stay
+            // that derivation's '$shum_disj_N' helper ids, and those stay
             // resolvable forever through the late-helper registry
             // (RegisterLateHelpers + TryMaterializeAssertHelper) — while a
             // blanket eviction would unwire delegates whose resume markers
@@ -1665,12 +1665,12 @@ public sealed partial class PrologEngine
         // A compiled predicate must never be silently dropped: when the static
         // link is reused, any static-classified predicate absent from it (a
         // MetaTransform helper freshly minted by a dynamic recompile — the
-        // '$disj_N' of a mutated predicate's new derivation, whose ids did not
+        // '$shum_disj_N' of a mutated predicate's new derivation, whose ids did not
         // exist when the cached region was linked) is re-routed to the query
         // region so it still links and lands in the address map. Without this,
         // the recompiled dynamic clause (linked on a persistent rebuild) calls
         // — or meta-calls, via a findall collect-loop goal term — a helper
-        // nothing ever linked: existence_error('$disj_N'/K), hit by Logtalk
+        // nothing ever linked: existence_error('$shum_disj_N'/K), hit by Logtalk
         // under IL promotion.
         if (_staticLink is { } cachedStatic)
         {
@@ -1742,16 +1742,16 @@ public sealed partial class PrologEngine
         // Synthetic query clause — rewrite in the user module's context, but
         // with the user locals (which don't include __query__) so the
         // head functor remains bare. the stub's synthesized helpers
-        // use the reserved `$q` namespace: they are rewritten under the same
+        // use the reserved `$shum_q_` namespace: they are rewritten under the same
         // user-module mangling as the consulted clauses' helpers, so without
-        // the prefix a stub `$disj_1` collides with a consulted `$disj_1`
-        // (the helper-name-collision latent bug). `$q` names are reused
+        // the prefix a stub `$shum_disj_1` collides with a consulted `$shum_disj_1`
+        // (the helper-name-collision latent bug). `$shum_q_` names are reused
         // query-to-query, keeping the atom space bounded.
         List<Clause> queryClauses;
         List<Clause> queryTransformedKept;
         {
             var prevPrefix = Shumway.Compiler.Parsing.MetaTransform.HelperPrefix;
-            Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = "$q";
+            Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = GeneratedNames.QueryPrefix;
             List<Clause> queryTransformed;
             try
             {
@@ -2705,7 +2705,7 @@ public sealed partial class PrologEngine
     /// functor name, or -1. Normally the first '$'; for a module whose own
     /// name starts with '$' ("$prelude") the first '$' is the module's, and
     /// only helper-shaped locals ('$'-leading bare name — the '$$' seam) are
-    /// recognised: an inline-catch '$catchrec_N' recovery term carries the
+    /// recognised: an inline-catch '$shum_catchrec_N' recovery term carries the
     /// bare name and must resolve, while other '$'-module locals stay
     /// unaliased.</summary>
     private static int ModuleSeparatorIndex(string mangledName)
@@ -2720,7 +2720,7 @@ public sealed partial class PrologEngine
     /// <c>user</c>'s do, since user is the global module and its predicates
     /// are reachable from everywhere; so do those of a library without a module
     /// directive loaded from its bundle, which are user's as its source's are
-    /// (amendment); so does a compiler-generated helper (<c>m$'$neg_3'</c>),
+    /// (amendment); so does a compiler-generated helper (<c>m$'$shum_neg_3'</c>),
     /// whose callers name it unqualified. Any other module's local is private:
     /// an alias would let a runtime call/1 anywhere reach it.</summary>
     private bool KeepsBareAlias(string mangledName, int dollar)

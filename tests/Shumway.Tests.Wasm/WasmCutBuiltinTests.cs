@@ -5,7 +5,7 @@ namespace Shumway.Tests.Wasm;
 /// <summary>Cut and builtins in the wasm backend. Cut is B moving down to a
 /// barrier: neck_cut against the entry barrier the driver stages, deep cut
 /// against a Y-captured level (allocate_get_level / cut_deallocate_proceed),
-/// and the inline if-then-else that ADR-025 lowers to a $disj helper with a
+/// and the inline if-then-else that ADR-025 lowers to a $shum_disj helper with a
 /// sentinel-arity try_me_else. A builtin leaves the module through
 /// <c>BuiltinRequest</c> -- its id and the return cursor in the mailbox --
 /// and the host runs it and re-enters; in tail position the cursor is the
@@ -132,7 +132,7 @@ public class WasmCutBuiltinTests
     [InlineData(0, "neg")]
     public void InlineIfThenElse(long x, string expected)
     {
-        // sign/2 lowers to a $disj helper: try_me_else with the ADR-025
+        // sign/2 lowers to a $shum_disj helper: try_me_else with the ADR-025
         // sentinel arity, neck_cut committing the condition, =/2 as a tail
         // builtin, trust_me for the else.
         using var h = Harness();

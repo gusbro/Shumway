@@ -14,7 +14,7 @@ namespace Shumway.Tests.Embedding;
 /// <para>The report: stopped on <c>main</c>'s first goal (a writeln), F10 printed the text but
 /// the caret did not move, and a second F10 ran the entire body of the following <c>catch/3</c>.
 /// The cause was in <c>MetaTransform</c>: the rewrite replaced <c>catch(...)</c> with a call to
-/// a fresh <c>'$catchgoal_N'</c> helper, and the fresh compound had no source position — so the
+/// a fresh <c>'$shum_catchgoal_N'</c> helper, and the fresh compound had no source position — so the
 /// debug compiler mapped its call port to the previous goal's line. The step did stop on the
 /// catch; it just reported the writeln's line, so it looked like nothing had happened. The
 /// replacement now carries the construct's own position.</para>
@@ -80,7 +80,7 @@ public class Adr035CatchRepro
         Assert.Equal(StopReason.Call, stops[1].Reason);
         Assert.Equal(4, stops[1].Line);
 
-        // And it is named for the construct the user wrote — catch/3 — not the '$catchgoal_N'
+        // And it is named for the construct the user wrote — catch/3 — not the '$shum_catchgoal_N'
         // helper the meta transform lowered it to.
         Assert.Equal("catch/3", stops[1].Goal);
     }
@@ -181,7 +181,7 @@ public class Adr035CatchRepro
     public void StepOut_FromInsideAnInlineCatchConjunction_StopsAtTheNextGoal()
     {
         // The Blint shape: catch wraps an inline conjunction, so its goals are compiled into
-        // the '$catchgoal' helper (not a separate predicate). Stepping into one of them and
+        // the '$shum_catchgoal' helper (not a separate predicate). Stepping into one of them and
         // then Step Out must land on the next goal of that conjunction, not run to the end.
         //   2: main :-
         //   3:     writeln(hello),
@@ -221,7 +221,7 @@ public class Adr035CatchRepro
     public void StepOut_FromInsideTheLastCatchGoal_CrossesCatchEnd_AndStopsAfterTheCatch()
     {
         // Step Out from inside the last goal of the catch conjunction: after it, the only thing
-        // left in the '$catchgoal' helper is the internal '$catch_end', then control returns to
+        // left in the '$shum_catchgoal' helper is the internal '$catch_end', then control returns to
         // main's next goal. Step Out must cross that internal boundary and stop on done, not run
         // to the end.
         //   2: main :-

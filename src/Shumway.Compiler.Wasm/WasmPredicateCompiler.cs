@@ -597,7 +597,7 @@ public static class WasmPredicateCompiler
                 // it reaches the callee by a local jump or an in-wasm hop, so
                 // it is neither a crossing nor this member's compilable work.
                 //
-                // Except a call to this predicate's own '$catchgoal_N' helper.
+                // Except a call to this predicate's own '$shum_catchgoal_N' helper.
                 // catch/3 in a body is rewritten to that call (MetaTransform.
                 // RewriteCatch), and the helper's $catch_begin/$catch_end are
                 // the CALLER's catch: two host crossings every time this body
@@ -631,7 +631,7 @@ public static class WasmPredicateCompiler
                     {
                         var (aid, _) = Shumway.Core.FunctorTable.Lookup(callee);
                         string nm = Shumway.Core.AtomTable.GetById(aid)?.Name ?? "";
-                        if (nm.Contains("$catchgoal_")) _sureExits[sec] += 2;
+                        if (Shumway.Core.GeneratedNames.HelperKind(nm) == "catchgoal") _sureExits[sec] += 2;
                     }
                     return;
                 case Opcode.GetBlit:

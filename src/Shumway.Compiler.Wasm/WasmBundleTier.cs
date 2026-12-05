@@ -14,7 +14,7 @@ namespace Shumway.Compiler.Wasm;
 /// compiling those predicates itself.
 ///
 /// <para>The rules of the bundle's dynamic predicates take helper predicates
-/// when an engine first links them (<c>'$disj_N'</c> and kin), as the IL
+/// when an engine first links them (<c>'$shum_disj_N'</c> and kin), as the IL
 /// tier's bake of a dynamic predicate takes the helpers it reaches. They are
 /// baked into a second module, under names every process gives them
 /// (<see cref="WasmPortableNames"/>). Apart, so that an engine that has not

@@ -44,9 +44,8 @@ load(no).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
-        // The same, the program's predicates named with a leading '$', as the
-        // compiler names the helpers it generates: they are compiled from
-        // their own clauses.
+        // The same, the program's predicates named with a leading '$': only the
+        // names with the engine's prefix are generated (ADR-059, amendment).
         ["a_caller_named_with_a_dollar_waiting_in_the_load"] = new(
             new[] { "base.pl", @"
 run(R, Load) :- '$run'(R, Load).
@@ -57,8 +56,8 @@ run(R, Load) :- '$run'(R, Load).
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:$run/2"),
 
-        // And one named as a helper is, to the digits.
-        ["a_caller_named_as_a_helper_waiting_in_the_load"] = new(
+        // And one named with a kind and a number.
+        ["a_caller_named_as_a_helper_was_waiting_in_the_load"] = new(
             new[] { "base.pl", @"
 run(R, Load) :- '$cutb_900000'(R, Load).
 '$cutb_900000'(R, Load) :- '$load_it'(Load), last([a, b], R).

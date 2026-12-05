@@ -1133,37 +1133,19 @@ public sealed partial class PrologEngine
             return AtomTable.GetById(atomId)?.Name == "__query__";
         }
 
-        // Whether fid names a predicate a transform made (MetaTransform.HelperName).
-        // Not any name that starts with '$': a program names its own predicates
-        // so ('$lgt_load_files'), and those are compiled from their own clauses.
-        private static bool IsGenerated(int fid)
-        {
-            var (atomId, _) = FunctorTable.Lookup(BareOf(fid));
-            return KindEnd(AtomTable.GetById(atomId)?.Name) > 0;
-        }
+        // Whether fid names a predicate the engine generated (ADR-059's
+        // amendment). Not any name that starts with '$': a program names its own
+        // predicates so ('$lgt_load_files').
+        private static bool IsGenerated(int fid) => GeneratedNames.Is(fid);
 
-        // The kind of a generated helper ('$disj_12' is a '$disj'), or null
-        // when fid names no helper.
+        // The kind of a generated helper ('$shum_disj_12' is a 'disj', a query's
+        // 'q_disj'), or null when fid names no helper.
         private static string? HelperKind(int fid)
         {
-            var (atomId, arity) = FunctorTable.Lookup(BareOf(fid));
+            var (atomId, arity) = FunctorTable.Lookup(fid);
             string? name = AtomTable.GetById(atomId)?.Name;
-            int end = KindEnd(name);
-            return end > 0 ? name!.Substring(0, end) + "/" + arity : null;
-        }
-
-        // Where the kind of a helper's name ends, the '_' of '$kind_N', or -1 for
-        // any other name: '$', maybe a prefix that ends in '$' ('$q$disj_3'), the
-        // kind in lower-case letters, '_', digits.
-        private static int KindEnd(string? name)
-        {
-            if (name is null || name.Length < 4 || name[0] != '$') return -1;
-            int end = name.Length;
-            while (end > 0 && name[end - 1] >= '0' && name[end - 1] <= '9') end--;
-            if (end == name.Length || end < 3 || name[end - 1] != '_') return -1;
-            int underscore = end - 1, at = underscore;
-            while (at > 0 && name[at - 1] >= 'a' && name[at - 1] <= 'z') at--;
-            return at < underscore && name[at - 1] == '$' ? underscore : -1;
+            return GeneratedNames.HelperKind(name) is { } kind
+                ? (GeneratedNames.IsOfQuery(name) ? "q_" : "") + kind + "/" + arity : null;
         }
     }
 }

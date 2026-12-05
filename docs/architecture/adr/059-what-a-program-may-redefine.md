@@ -6,6 +6,9 @@ Accepted (2026-09-28). Amends [ADR-008](008-module-visibility.md) (a module may
 no longer shadow an ISO builtin) and replaces the rule in
 `ConsultPipeline.IsProtectedHead`.
 
+Amended 2026-12-04: the predicates the engine generates for a program are
+named `$shum_...` (the amendment at the end).
+
 ## Context
 
 Whether a clause may define a predicate the system already provides was
@@ -137,3 +140,62 @@ that choice.
   staleness test covers it.
 - The library suites (SWI, Scryer, Logtalk, clp(Z)) load as before, save for
   a clause that shadowed an ISO builtin, which is reported.
+
+## Amendment (2026-12-04): the predicates the engine generates are named `$shum_...`
+
+### Context
+
+The compiler makes predicates of its own for a program: a helper for a `;`,
+a `\+`, an `->`, a `once/1`, a `catch/3` or a `findall/3` of a clause body,
+two predicates for the clauses of a tabled one, a copy of a dynamic
+predicate's snapshot. They were named `$disj_12`, `$tbase$p`, `$snapshot$p`:
+a leading `$`, and nothing else that was the engine's. The code that has to
+tell them from the program's predicates went by the leading `$`, or by the
+shape of the rest of the name.
+
+A program may name its predicates with a leading `$`, and libraries do: the
+Logtalk runtime names all of its own `$lgt_...`. A load in a goal took those
+for helpers, compiled the wrong clauses for them and raised an error, and the
+runtime no longer started (as reported in #316).
+
+### Decision
+
+1. Every predicate the engine generates for a program has a name that starts
+   with `$shum_`:
+
+   | name | what it is |
+   |---|---|
+   | `$shum_disj_12` | a helper of a clause: its kind and a number |
+   | `$shum_q_disj_3` | a helper of a query, a name the next query uses again |
+   | `$shum_tbase$p`, `$shum_trec$p` | the base and the recursive clauses of the tabled `p` |
+   | `$shum_snapshot$p` | the copy of the dynamic `p`'s snapshot that a module runs |
+
+   In a module the name follows the module's: `m$$shum_disj_12`.
+2. The engine tells a generated predicate by that prefix, and by nothing else.
+   A name with a leading `$` and another prefix is the program's, compiled
+   and loaded as any other.
+3. The prefix is reserved by convention. Nothing refuses a program that
+   defines a `$shum_...` predicate: it does so on purpose, and the engine may
+   treat that predicate as one of its own.
+4. The predicates the engine writes by hand keep their names: the primitives
+   its helpers call (`'$findall_push'/0`, `'$bagof_next'/2`), the prelude's
+   internal ones (`'$must_be'/3`). They are engine predicates of the table of
+   point 1 of the decision above, not generated ones.
+
+### Consequences
+
+- A bundle built before this carries helpers under their old names, which the
+  engine no longer takes for helpers: it is built again. The formats do not
+  change.
+- What hides internal predicates from the user (`listing/1`, the debugger,
+  the error messages) goes on hiding every name with a leading `$`, the
+  program's too.
+
+### Tests
+
+`GeneratedNamesTests`: the names the engine gives, alone and in a module, and
+the names it does not take for its own (`$lgt_load_files`, `$disj_12`).
+`LoadInAGoalRunningTests`, the cases `a_caller_named_with_a_dollar_...` and
+`a_caller_named_as_a_helper_was_...`: a program's predicates with a leading
+`$` run through a load in a goal. Red counter-proof: with the leading `$` as
+the test, both raise the error of #316.

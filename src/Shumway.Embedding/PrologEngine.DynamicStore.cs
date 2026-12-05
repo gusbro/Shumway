@@ -237,7 +237,7 @@ public sealed partial class PrologEngine
         var (atomId, arity) = FunctorTable.Lookup(fid);
         string name = AtomTable.GetById(atomId)?.Name ?? "";
         int shadowFid = FunctorTable.Intern(
-            AtomTable.Intern("$snapshot$" + name, permanent: true).Id, arity);
+            AtomTable.Intern(GeneratedNames.Snapshot + name, permanent: true).Id, arity);
         var clone = new Shumway.Compiler.Wam.CompiledPredicate(
             snap.Bytecode, shadowFid, snap.Arity, snap.ClauseCount, snap.CallSites,
             snap.DispatchSites, snap.SwitchTables, snap.SwitchTableIdSites,
@@ -1158,31 +1158,31 @@ public sealed partial class PrologEngine
     /// <summary>ADR-035 — the debugger-facing name of a synthesised control-construct helper.
     ///
     /// <para><see cref="Shumway.Compiler.Parsing.MetaTransform"/> rewrites a control construct
-    /// into a call to a fresh helper predicate — <c>catch/3</c> becomes <c>'$catchgoal_N'</c>,
-    /// <c>\+</c> becomes <c>'$neg_N'</c>, <c>once/1</c> / <c>ignore/1</c> become
-    /// <c>'$once_N'</c> / <c>'$ign_N'</c>, a disjunction becomes <c>'$disj_N'</c>. A debugger
+    /// into a call to a fresh helper predicate — <c>catch/3</c> becomes <c>'$shum_catchgoal_N'</c>,
+    /// <c>\+</c> becomes <c>'$shum_neg_N'</c>, <c>once/1</c> / <c>ignore/1</c> become
+    /// <c>'$shum_once_N'</c> / <c>'$shum_ign_N'</c>, a disjunction becomes <c>'$shum_disj_N'</c>. A debugger
     /// stopped on (or showing a frame for) one of these should name the construct the user
     /// wrote, not the internal helper it was lowered to. Given the demangled helper name (and
     /// its helper arity), returns the construct's <c>(Name, Arity)</c>; anything unrecognised is
     /// returned unchanged.</para></summary>
     internal static (string Name, int Arity) DebugConstructName(string demangled, int arity)
     {
-        if (demangled.StartsWith("$catchgoal_", StringComparison.Ordinal)
-            || demangled.StartsWith("$catchrec_", StringComparison.Ordinal))
+        if (GeneratedNames.IsHelperOfKind(demangled, "catchgoal")
+            || GeneratedNames.IsHelperOfKind(demangled, "catchrec"))
             return ("catch", 3);
-        if (demangled.StartsWith("$neg_", StringComparison.Ordinal)) return ("\\+", 1);
-        if (demangled.StartsWith("$once_", StringComparison.Ordinal)) return ("once", 1);
-        if (demangled.StartsWith("$ign_", StringComparison.Ordinal)) return ("ignore", 1);
-        if (demangled.StartsWith("$cutb_", StringComparison.Ordinal)) return ("call", 1);
-        // ADR-035 (Camino B) — the all-solutions meta-predicates lower to a $disj /
-        // $neg collect loop tagged with their own kind (MetaTransform.NextHelperKind),
+        if (GeneratedNames.IsHelperOfKind(demangled, "neg")) return ("\\+", 1);
+        if (GeneratedNames.IsHelperOfKind(demangled, "once")) return ("once", 1);
+        if (GeneratedNames.IsHelperOfKind(demangled, "ign")) return ("ignore", 1);
+        if (GeneratedNames.IsHelperOfKind(demangled, "cutb")) return ("call", 1);
+        // ADR-035 (Camino B) — the all-solutions meta-predicates lower to a $shum_disj /
+        // $shum_neg collect loop tagged with their own kind (MetaTransform.NextHelperKind),
         // so they show and stop as the goal the user actually wrote, not a transparent
-        // ';'. A genuine user ';'/'->' stays a $disj_N and is rendered transparent.
-        if (demangled.StartsWith("$findall_", StringComparison.Ordinal)) return ("findall", 3);
-        if (demangled.StartsWith("$bagof_", StringComparison.Ordinal)) return ("bagof", 3);
-        if (demangled.StartsWith("$setof_", StringComparison.Ordinal)) return ("setof", 3);
-        if (demangled.StartsWith("$forall_", StringComparison.Ordinal)) return ("forall", 2);
-        if (demangled.StartsWith("$disj_", StringComparison.Ordinal)) return (";", 2);
+        // ';'. A genuine user ';'/'->' stays a $shum_disj_N and is rendered transparent.
+        if (GeneratedNames.IsHelperOfKind(demangled, "findall")) return ("findall", 3);
+        if (GeneratedNames.IsHelperOfKind(demangled, "bagof")) return ("bagof", 3);
+        if (GeneratedNames.IsHelperOfKind(demangled, "setof")) return ("setof", 3);
+        if (GeneratedNames.IsHelperOfKind(demangled, "forall")) return ("forall", 2);
+        if (GeneratedNames.IsHelperOfKind(demangled, "disj")) return (";", 2);
         return (demangled, arity);
     }
 
@@ -1678,7 +1678,8 @@ public sealed partial class PrologEngine
         // (DCG / Meta / Phrase / mode-spec), same ModuleRewrite, same
         // PredicateCompiler with isDynamic=true so the result is a
         // trampoline.
-        var transformed = ClausePipeline.Apply(new[] { stubClause }, Modes, helperPrefix: "$q");
+        var transformed = ClausePipeline.Apply(new[] { stubClause }, Modes,
+            helperPrefix: GeneratedNames.QueryPrefix);
         var dynCtx = new ModuleRewrite.Context(
             DefaultModuleName, new HashSet<int>(), _dynStore.Functors);
         var rewritten = transformed.Select(c => ModuleRewrite.Rewrite(c, dynCtx)).ToList();
@@ -2677,7 +2678,7 @@ public sealed partial class PrologEngine
 
     /// <summary>The clause pipeline over clauses of one module, the transform
     /// of each rule memoized by its variant key: a rule asserted or consulted
-    /// again takes the helper predicates (<c>'$disj_N'</c> and kin) its earlier
+    /// again takes the helper predicates (<c>'$shum_disj_N'</c> and kin) its earlier
     /// variant took, instead of minting fresh ones. A helper's name is a
     /// permanent atom (ADR-003) and the late-helper registry keeps its code for
     /// the engine's life, so this is what keeps an engine that asserts and
@@ -2897,15 +2898,15 @@ public sealed partial class PrologEngine
             var ctx = AssertContextFor(functorId);
             // Apply the same transforms the setup path runs. The first
             // transformed clause is the asserted one; any MetaTransform
-            // helper clauses (a body catch/3 → '$catchgoal_N'/'$catchrec_N',
-            // a nested control construct → '$disj_N', ...) follow it. The
+            // helper clauses (a body catch/3 → '$shum_catchgoal_N'/'$shum_catchrec_N',
+            // a nested control construct → '$shum_disj_N', ...) follow it. The
             // setup path keys the same memo under the owner's name, so its
             // re-derivation of the predicate takes these helpers too.
             var transformed = TransformClauses(new[] { newClause }, ctx.ModuleName, inlineIte: false);
             if (transformed.Count == 0) return null;
             toCompile = ModuleRewrite.Rewrite(transformed[0], ctx);
             // the helpers used to be dropped here, leaving the
-            // asserted clause's body calling a '$catchgoal_N' that nothing
+            // asserted clause's body calling a '$shum_catchgoal_N' that nothing
             // defines until the next query setup regenerates it from the
             // store — an existence_error when the clause runs in the same
             // query it was asserted in (Logtalk's hooked test-file aux
@@ -3010,7 +3011,7 @@ public sealed partial class PrologEngine
     /// clause (<paramref name="transformed"/>[1..]). Helpers are grouped by
     /// head functor and each group compiled as one multi-clause static
     /// predicate via <see cref="Shumway.Compiler.Wam.PredicateCompiler"/> —
-    /// an if-then-else '$disj_N' has two clauses (the guarded then-branch
+    /// an if-then-else '$shum_disj_N' has two clauses (the guarded then-branch
     /// and the else-branch) and per-clause compilation registered only the
     /// last one, so `(C -&gt; T ; E)` in a runtime-asserted clause ran the
     /// else unconditionally (Logtalk's type::check "callable(X) failing on
@@ -3133,49 +3134,22 @@ public sealed partial class PrologEngine
         foreach (int fid in helpers) _runtimeAssertHelperPreds.Remove(fid);
     }
 
-    /// <summary>Whether a functor names a MetaTransform helper
-    /// (<c>[mod$]$disj_N</c> family) — the registry filter for
-    /// <see cref="RegisterLateHelpers"/>.</summary>
+    /// <summary>Whether a functor names a helper of a clause
+    /// (<c>[mod$]$shum_disj_N</c> and its family, ADR-059's amendment): the
+    /// registry filter for <see cref="RegisterLateHelpers"/>. Not a query's
+    /// helper: its name is the next query's too, so a registry where the
+    /// first compile wins would run a previous query's body under it.</summary>
     internal static bool IsMetaHelperFunctorName(int fid)
     {
-        var (atomId, _) = Shumway.Core.FunctorTable.Lookup(fid);
-        string? name = Shumway.Core.AtomTable.GetById(atomId)?.Name;
-        if (name is null) return false;
-        // MetaTransform helper names are '{prefix}${kind}_{id}' — after any
-        // module mangling, the segment following the last '$' is
-        // '<letters>_<digits>' (disj_12, catchrec_7, bagof_1739, …). Match the
-        // shape rather than an enumerated kind list, so a new helper kind can
-        // never silently fall outside the late-materialization registry.
-        int last = name.LastIndexOf('$');
-        if (last < 0 || last + 2 >= name.Length) return false;
-        // The helper's own name starts with '$' — bare it is '$disj_12',
-        // module-mangled 'mod$$disj_12' (a double dollar). A single-dollar
-        // name is a mangled user local, and a user predicate named like
-        // 'mod$test_326' fits the letters_digits shape by accident: register
-        // it (under its bare name, first-compile-wins) and the module wall
-        // leaks: a bare test_326 resolved cross-module instead of raising
-        // existence_error (ADR-056).
-        if (last > 0 && name[last - 1] != '$') return false;
-        // Never register the query-stub's own '$q…' helpers: their ids are
-        // deliberately reused query-to-query (MetaTransform.HelperPrefix "$q"),
-        // so a first-compile-wins registry would materialize a previous query's
-        // body under the next query's name — silent wrong execution.
-        if (name[last + 1] == 'q') return false;
-        int i = last + 1;
-        int letters = 0;
-        while (i < name.Length && name[i] >= 'a' && name[i] <= 'z') { i++; letters++; }
-        if (letters == 0 || i >= name.Length || name[i] != '_') return false;
-        i++;
-        int digits = 0;
-        while (i < name.Length && name[i] >= '0' && name[i] <= '9') { i++; digits++; }
-        return digits > 0 && i == name.Length;
+        string? name = Shumway.Core.AtomTable.GetById(Shumway.Core.FunctorTable.Lookup(fid).AtomId)?.Name;
+        return GeneratedNames.HelperKind(name) is not null && !GeneratedNames.IsOfQuery(name);
     }
 
     /// <summary>Registers every helper-shaped compiled predicate for on-demand
     /// cross-activation materialization. First compile wins (ids are minted once,
     /// so a fid's bytecode never legitimately changes). Each helper is also
     /// registered under its bare (unmangled) functor: goal-as-data references —
-    /// the '$catchrec_N'(RecVars) recovery term '$catch_begin' stores, a
+    /// the '$shum_catchrec_N'(RecVars) recovery term '$catch_begin' stores, a
     /// meta-called collect-loop goal — carry the bare name, which normally
     /// resolves through the map's bare aliases but must resolve here too when
     /// the asking activation never linked the helper.</summary>
@@ -3212,7 +3186,7 @@ public sealed partial class PrologEngine
     /// <summary>The on-demand half of the ADR-015 visibility story for
     /// runtime-assert helpers. An asserted clause is visible to every live
     /// activation through the shared dynamic chains — but its MetaTransform
-    /// helpers (<c>'$disj_N'</c>, <c>'$catchgoal_N'</c>, …) were linked only into
+    /// helpers (<c>'$shum_disj_N'</c>, <c>'$shum_catchgoal_N'</c>, …) were linked only into
     /// the asserting activation's transient region and address map. A different
     /// activation (the outer query suspended around a nested
     /// consult-with-initialization — the Logtalk load shape) then runs the clause

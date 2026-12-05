@@ -18,7 +18,7 @@ public sealed partial class IlPredicateCompiler
 
     /// <summary>Region compilation toggle. Default on since the
     /// validation showed regions fix the if-then-else lowering tax
-    /// (the <c>$disj</c> helper costs two trampoline round-trips per iteration
+    /// (the <c>$shum_disj</c> helper costs two trampoline round-trips per iteration
     /// and breaks self-loop detection — regions make both intra-method
     /// branches: ~2× on ITE-recursion shapes, qsort −22%, boyer −15%, corpus
     /// output-identical, one-shot neutral under default promotion). Set
@@ -77,13 +77,11 @@ public sealed partial class IlPredicateCompiler
     public static ISet<int>? RegionInstalledFids;
 
     /// <summary>A query's stub or one of its helpers (<c>__query__</c>,
-    /// <c>$q$kind_N</c>, module-mangled <c>mod$$q$kind_N</c>): one body per
-    /// query under one functor, never compiled, and not a caller a region
+    /// <c>$shum_q_kind_N</c>, in a module <c>mod$$shum_q_kind_N</c>): one body
+    /// per query under one functor, never compiled, and not a caller a region
     /// counts.</summary>
     public static bool IsQueryStubHelper(string name)
-        => name == "__query__"
-           || name.StartsWith("$q$", StringComparison.Ordinal)
-           || name.Contains("$$q$", StringComparison.Ordinal);
+        => name == "__query__" || GeneratedNames.IsOfQuery(name);
 
     // The static callers of each predicate of the map, built once per map
     // (the query's view of the program, as the pure-eligibility cache).

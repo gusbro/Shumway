@@ -12,8 +12,8 @@ namespace Shumway.Compiler.Parsing;
 /// <para><b>Negation as failure</b> (<c>\+ G</c> and the synonym
 /// <c>not(G)</c>): rewritten using the classic two-clause helper:</para>
 /// <code>
-///   '$neg_N'(V1, ..., Vk) :- G, !, fail.
-///   '$neg_N'(V1, ..., Vk).
+///   '$shum_neg_N'(V1, ..., Vk) :- G, !, fail.
+///   '$shum_neg_N'(V1, ..., Vk).
 /// </code>
 /// <para>The compiler later compiles these two clauses with the existing
 /// <c>try_me_else</c> / <c>trust_me</c> machinery and the
@@ -259,8 +259,8 @@ public static class MetaTransform
         // Arity construct: without the rewrite every snip built G as a heap
         // term and meta-dispatched through the prelude's once/1 + call/1 at
         // runtime. Rewrite to the negation-helper shape instead:
-        //   '$once_N'(Vars) :- G, !.            (once)
-        //   '$ign_N'(Vars)  :- G, !.  '$ign_N'(Vars).   (ignore)
+        //   '$shum_once_N'(Vars) :- G, !.            (once)
+        //   '$shum_ign_N'(Vars)  :- G, !.  '$shum_ign_N'(Vars).   (ignore)
         // G compiles as real inline WAM inside the helper; a `!` inside G cuts
         // to the helper's clause — exactly once/1's opaque cut barrier; and
         // bindings flow out through the helper head's shared variables. A
@@ -317,7 +317,7 @@ public static class MetaTransform
                     collectLoop,
                     (Term)new CompoundTerm("$findall_collect", new[] { fa.Args[2] }),
                 }), "findall", goal.Position);
-            // ADR-035 — name the collect-loop's $disj helper for the meta-predicate
+            // ADR-035 — name the collect-loop's $shum_disj helper for the meta-predicate
             // it stands for, so the debugger shows/stops on it as findall/3 (a real
             // user goal) rather than a transparent user ';'.
             _nextHelperKind = "findall";
@@ -366,7 +366,7 @@ public static class MetaTransform
                 Position = goal.Position,
             };
             // ADR-035 — the outer '\+' is the forall/2 goal (its inner '\+ Action'
-            // stays a plain $neg). Name it so the debugger shows/stops on forall/2.
+            // stays a plain $shum_neg). Name it so the debugger shows/stops on forall/2.
             _nextHelperKind = "forall";
             return TransformGoal(rewritten, ref counter, helpers);
         }
@@ -471,9 +471,9 @@ public static class MetaTransform
 
     /// <summary>Synthesized-helper naming context. The old per-Apply
     /// counter restarted at zero on every transform run, so a query stub's
-    /// synthesized <c>$disj_1</c> (e.g. a findall collect loop) could collide —
+    /// synthesized <c>$shum_disj_1</c> (e.g. a findall collect loop) could collide —
     /// same module mangling, same arity — with a consulted clause's
-    /// <c>$disj_1</c>: the query-region definition shadowed the consulted helper
+    /// <c>$shum_disj_1</c>: the query-region definition shadowed the consulted helper
     /// and the caller executed the wrong body (surfaced as an
     /// instantiation_error inside <c>findall</c> over an if-then-else predicate;
     /// latent for a long time).
@@ -487,7 +487,7 @@ public static class MetaTransform
     /// reuse a name; different engines may reuse names (their programs are
     /// separate), keeping the atom space bounded.</item>
     /// <item><see cref="HelperPrefix"/> — the query-stub path passes a reserved
-    /// <c>$q</c> prefix with the per-Apply counter: query helper names are
+    /// <c>$shum_q_</c> prefix with the per-Apply counter: query helper names are
     /// reused query-to-query (bounded atoms) and can never collide with
     /// consult-time names.</item>
     /// </list>
@@ -509,7 +509,7 @@ public static class MetaTransform
     /// <summary>ADR-035 (Camino B) — the meta-predicate a synthesised
     /// disjunction / negation helper actually stands for. findall/bagof/setof
     /// lower to a <c>;</c> collect loop and forall to a <c>\+</c>, all of which
-    /// otherwise become an indistinguishable <c>$disj_N</c> / <c>$neg_N</c> —
+    /// otherwise become an indistinguishable <c>$shum_disj_N</c> / <c>$shum_neg_N</c> —
     /// the same helpers a user-written <c>;</c> / <c>\+</c> produces. For the
     /// debugger those user constructs are transparent control flow, but a
     /// findall is a goal the user wrote and must stop / show as <c>findall/3</c>.
@@ -538,7 +538,7 @@ public static class MetaTransform
             kind = k;
         }
         int id = _helperIdProvider is { } p ? p() : ++counter;
-        return $"{_helperPrefix}${kind}_{id}";
+        return (_helperPrefix ?? Shumway.Core.GeneratedNames.Prefix) + kind + "_" + id;
     }
 
     /// <summary>The bagof/setof calls of the clause being transformed whose
@@ -900,7 +900,7 @@ public static class MetaTransform
             Term cond = TransformGoal(ite.Args[0], ref counter, helpers, cutK: null);
             Term then = TransformGoal(ite.Args[1], ref counter, helpers, cutK);
             Term recursedRightIte = TransformGoal(right, ref counter, helpers, cutK);
-            // Clause 1: '$disj_N'(...) :- A, !, B.
+            // Clause 1: '$shum_disj_N'(...) :- A, !, B.
             Term clause1Body = new CompoundTerm(",", new[]
             {
                 cond,
@@ -910,7 +910,7 @@ public static class MetaTransform
                 ClauseKind.Rule,
                 new CompoundTerm(":-", new[] { BuildHelperHead(), clause1Body }),
                 left.Position));
-            // Clause 2: '$disj_N'(...) :- C.
+            // Clause 2: '$shum_disj_N'(...) :- C.
             helpers.Add(new Clause(
                 ClauseKind.Rule,
                 new CompoundTerm(":-", new[] { BuildHelperHead(), recursedRightIte }),
@@ -931,7 +931,7 @@ public static class MetaTransform
             Term scThen = TransformGoal(sc.Args[1], ref counter, helpers, cutK);
             Term recursedRightSc = TransformGoal(right, ref counter, helpers, cutK);
             string kVar = $"$SoftB_{counter++}";
-            // Clause 1: '$disj_N'(...) :- '$choice_level'(K), A, '$soft_cut'(K), B.
+            // Clause 1: '$shum_disj_N'(...) :- '$choice_level'(K), A, '$soft_cut'(K), B.
             Term scClause1 = new CompoundTerm(",", new[]
             {
                 (Term)new CompoundTerm("$choice_level", new Term[] { new VarTerm(kVar) }),
@@ -949,7 +949,7 @@ public static class MetaTransform
                 ClauseKind.Rule,
                 new CompoundTerm(":-", new[] { BuildHelperHead(), scClause1 }),
                 left.Position));
-            // Clause 2: '$disj_N'(...) :- C.
+            // Clause 2: '$shum_disj_N'(...) :- C.
             helpers.Add(new Clause(
                 ClauseKind.Rule,
                 new CompoundTerm(":-", new[] { BuildHelperHead(), recursedRightSc }),
@@ -960,12 +960,12 @@ public static class MetaTransform
         // Plain disjunction.
         Term recursedLeft = TransformGoal(branchLeft, ref counter, helpers, cutK);
         Term recursedRight = TransformGoal(right, ref counter, helpers, cutK);
-        // Clause 1: '$disj_N'(...) :- A.
+        // Clause 1: '$shum_disj_N'(...) :- A.
         helpers.Add(new Clause(
             ClauseKind.Rule,
             new CompoundTerm(":-", new[] { BuildHelperHead(), recursedLeft }),
             left.Position));
-        // Clause 2: '$disj_N'(...) :- B.
+        // Clause 2: '$shum_disj_N'(...) :- B.
         helpers.Add(new Clause(
             ClauseKind.Rule,
             new CompoundTerm(":-", new[] { BuildHelperHead(), recursedRight }),
@@ -974,7 +974,7 @@ public static class MetaTransform
     }
 
     /// <summary>Synthesizes the once/ignore helper (see the
-    /// TransformGoal case): <c>'$once_N'(V..) :- G, !.</c>, plus a bare-fact
+    /// TransformGoal case): <c>'$shum_once_N'(V..) :- G, !.</c>, plus a bare-fact
     /// second clause for ignore. Mirrors <see cref="SynthesizeNegationHelper"/>:
     /// the free named variables flow through the helper head, so bindings G
     /// makes are visible to the caller after the commit.</summary>
@@ -996,7 +996,7 @@ public static class MetaTransform
         if (ignoreMode && GoalHasLocalCut(innerGoal))
             innerGoal = SynthesizeCutBarrierHelper(innerGoal, ref counter, helpers);
 
-        // Clause 1: '$once_N'(V1..) :- G, !.
+        // Clause 1: '$shum_once_N'(V1..) :- G, !.
         Term clause1Body = BarrierBody(innerGoal, ref counter, helpers,
             g => new CompoundTerm(",", new[] { g, (Term)new AtomTerm("!") }));
         helpers.Add(new Clause(
@@ -1033,7 +1033,7 @@ public static class MetaTransform
     }
 
     /// <summary>A goal whose own <c>!</c> must stay local to it, as a
-    /// <c>call/1</c> argument's does: <c>'$cutb_N'(V..) :- G.</c> The helper
+    /// <c>call/1</c> argument's does: <c>'$shum_cutb_N'(V..) :- G.</c> The helper
     /// clause is the cut's barrier. Not call(G): that runs G at run time
     /// outside the module the clause belongs to, and a private predicate G
     /// calls is then not found.</summary>
@@ -1083,7 +1083,7 @@ public static class MetaTransform
             ? (Term)new AtomTerm(helperName)
             : new CompoundTerm(helperName, freeVars.Select(n => (Term)new VarTerm(n)).ToArray());
 
-        // Clause 1: '$neg_N'(V1..) :- G, !, fail.
+        // Clause 1: '$shum_neg_N'(V1..) :- G, !, fail.
         Term clause1Body = new CompoundTerm(",", new[]
         {
             innerGoal,
@@ -1098,7 +1098,7 @@ public static class MetaTransform
             new CompoundTerm(":-", new[] { BuildHelperHead(), clause1Body }),
             innerGoal.Position));
 
-        // Clause 2: '$neg_N'(V1..).   (a bare fact)
+        // Clause 2: '$shum_neg_N'(V1..).   (a bare fact)
         helpers.Add(new Clause(ClauseKind.Fact, BuildHelperHead(), innerGoal.Position));
 
         // The call site uses the same names, so the outer clause's
@@ -1340,11 +1340,11 @@ public static class MetaTransform
     /// <summary>Rewrites <c>catch(Goal, Catcher, Recovery)</c> into the
     /// in-engine form: a call to a synthesised goal helper
     /// <code>
-    ///   '$catchgoal_N'(AllVars) :-
-    ///       '$catch_begin'(Catcher, '$catchrec_N'(RecVars)),
+    ///   '$shum_catchgoal_N'(AllVars) :-
+    ///       '$catch_begin'(Catcher, '$shum_catchrec_N'(RecVars)),
     ///       Goal', '$catch_end'.
     /// </code>
-    /// plus a recovery helper <c>'$catchrec_N'(RecVars) :- Recovery'.</c>
+    /// plus a recovery helper <c>'$shum_catchrec_N'(RecVars) :- Recovery'.</c>
     ///
     /// <para>Goal' is compiled inline in the goal helper, so it runs in the
     /// live engine with full backtracking. <c>'$catch_begin'</c> pushes a
@@ -1359,7 +1359,7 @@ public static class MetaTransform
     {
         // catchgoal/catchrec share one id.
         string goalName = HelperName("catchgoal", ref counter);
-        string recName = goalName.Replace("$catchgoal_", "$catchrec_");
+        string recName = goalName.Replace("catchgoal_", "catchrec_");
 
         var allVars = new List<string>();
         var allSeen = new HashSet<string>();
@@ -1373,8 +1373,8 @@ public static class MetaTransform
             ? new AtomTerm(name)
             : new CompoundTerm(name, vars.Select(n => (Term)new VarTerm(n)).ToArray());
 
-        // '$catchgoal_N'(AllVars) :-
-        //   '$catch_begin'(Catcher, '$catchrec_N'(RecVars)), Goal', '$catch_end'.
+        // '$shum_catchgoal_N'(AllVars) :-
+        //   '$catch_begin'(Catcher, '$shum_catchrec_N'(RecVars)), Goal', '$catch_end'.
         Term catchBegin = new CompoundTerm("$catch_begin", new Term[]
         {
             catcher,
@@ -1392,7 +1392,7 @@ public static class MetaTransform
             new CompoundTerm(":-", new Term[] { Invoke(goalName, allVars), goalBody }),
             goal.Position));
 
-        // '$catchrec_N'(RecVars) :- Recovery'.
+        // '$shum_catchrec_N'(RecVars) :- Recovery'.
         helpers.Add(new Clause(
             ClauseKind.Rule,
             new CompoundTerm(":-", new Term[]

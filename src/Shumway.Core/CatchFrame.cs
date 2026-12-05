@@ -20,7 +20,7 @@ public struct CatchFrame
     public int CatcherHeapIdx;
 
     /// <summary>Heap index of the recovery goal — a
-    /// <c>'$catchrec_N'(Vars...)</c> helper call — executed in place of the
+    /// <c>'$shum_catchrec_N'(Vars...)</c> helper call — executed in place of the
     /// rest of the catch on a catcher match.</summary>
     public int RecoveryHeapIdx;
 
