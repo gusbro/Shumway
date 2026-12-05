@@ -252,7 +252,9 @@ public sealed class TermImageTests
     public void ABundleCarriesTheImages()
     {
         var reference = Reference();
-        var bundle = new Bundle(new[] { new BundleEntry("images", Program) });
+        // An entry named user is the program a top level consults: the goals
+        // call its predicates that are not public.
+        var bundle = new Bundle(new[] { new BundleEntry("user", Program) });
         byte[] bytes = BundleWriter.ToBytes(bundle, includeCompiledBytecode: true, includeCompiledIl: true);
         var e = new PrologEngine();
         e.LoadBundle(BundleReader.FromBytes(bytes));

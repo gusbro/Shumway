@@ -10,7 +10,7 @@ namespace Shumway.Compiler.Parsing;
 /// <c>ifthen(X,Y) :- X -&gt; !, Y.  ifthen(_,_) :- !.</c> and call them with
 /// statically-known goals: <c>ifthen(not(flag), (writeln(A), writeln(B)))</c>.
 /// Each such call costs the goal-TERM construction on the heap at the call
-/// site, the wrapper's frame + its lowered <c>$disj</c> helper call, and a
+/// site, the wrapper's frame + its lowered <c>$shum_disj</c> helper call, and a
 /// runtime meta-dispatch per goal argument. Unfolding the wrapper at the call
 /// site —
 /// <c>( not(flag) -&gt; writeln(A), writeln(B) ; true )</c> — turns all of it

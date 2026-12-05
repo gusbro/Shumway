@@ -26,6 +26,12 @@ public static class ModuleRewrite
         public HashSet<int> LocalFunctors { get; }
         public ISet<int> DynamicFunctors { get; }
 
+        /// <summary>ADR-038 (sixth amendment): the dynamics only the consult's
+        /// scan of literal asserts marked, which nothing declared or asserted
+        /// into yet. Such a mark is not a definition: an import takes the name
+        /// over it in the legacy world.</summary>
+        public ISet<int>? ImplicitDynamics { get; init; }
+
         /// <summary>ADR-038 — this module's import table: bare functor id →
         /// the export-qualified source module that provides it. A call that
         /// misses <see cref="LocalFunctors"/> resolves through here to
@@ -102,6 +108,30 @@ public static class ModuleRewrite
         /// transform can be revalidated when a later load makes a name
         /// public.</summary>
         public Dictionary<int, bool>? GlobalLookups { get; private set; }
+
+        /// <summary>ADR-038 (fifth amendment): <c>user</c>'s import table, for
+        /// text without <c>:- module/2</c> given a module. A call that misses
+        /// <see cref="Imports"/> resolves through it. Null elsewhere.</summary>
+        public IReadOnlyDictionary<int, string>? UserImports { get; init; }
+
+        /// <summary>ADR-015 (amendment of 2026-12-03): receives each name a
+        /// call of this context leaves bare, for <c>user</c>. A load in a goal
+        /// that defines such a name in <c>user</c> links <c>user</c>'s callers
+        /// again; it looks for them only when the name is here.</summary>
+        public HashSet<int>? BareCalls { get; init; }
+
+        /// <summary>The lookups this rewrite made in <see cref="UserImports"/>,
+        /// with what each found, so a cached transform can be revalidated when
+        /// <c>user</c> imports differently.</summary>
+        public Dictionary<int, string?>? UserImportLookups { get; private set; }
+
+        internal bool LookupUserImport(int fid, out string source)
+        {
+            string? found = UserImports!.TryGetValue(fid, out string? s) ? s : null;
+            (UserImportLookups ??= new Dictionary<int, string?>())[fid] = found;
+            source = found ?? "";
+            return found is not null;
+        }
 
         internal bool LookupVisibleGlobal(int fid)
         {
@@ -236,11 +266,12 @@ public static class ModuleRewrite
             if (IsLocal(a.Name, 0, ctx) && !IsDynamic(a.Name, 0, ctx))
                 return new AtomTerm(MangledName(a.Name, ctx)) { Position = a.Position };
             // ADR-038 — imported name → Source$name (before the bare-global path).
-            if (!IsDynamic(a.Name, 0, ctx) && TryResolveImportedName(a.Name, 0, ctx, out string aName))
+            if (!HidesImport(a.Name, 0, ctx) && TryResolveImportedName(a.Name, 0, ctx, out string aName))
                 return new AtomTerm(aName) { Position = a.Position };
             if (IsBuiltin(a.Name, 0)) return goal;
             if (IsOwnUnknown(a.Name, 0, ctx))
                 return new AtomTerm(MangledName(a.Name, ctx)) { Position = a.Position };
+            ctx.BareCalls?.Add(FunctorTable.Intern(AtomTable.Intern(a.Name, permanent: true).Id, 0));
             return goal;
         }
 
@@ -351,7 +382,7 @@ public static class ModuleRewrite
                 return new CompoundTerm(MangledName(c.Functor, ctx), c.Args)
                     { Position = c.Position };
             // ADR-038 — imported name → Source$name (before the bare-global path).
-            if (!IsDynamic(c.Functor, c.Args.Length, ctx)
+            if (!HidesImport(c.Functor, c.Args.Length, ctx)
                 && TryResolveImportedName(c.Functor, c.Args.Length, ctx, out string cName))
                 return new CompoundTerm(cName, c.Args)
                     { Position = c.Position };
@@ -401,6 +432,7 @@ public static class ModuleRewrite
             if (IsOwnUnknown(c.Functor, c.Args.Length, ctx))
                 return new CompoundTerm(MangledName(c.Functor, ctx), c.Args)
                     { Position = c.Position };
+            ctx.BareCalls?.Add(FunctorTable.Intern(AtomTable.Intern(c.Functor, permanent: true).Id, c.Args.Length));
             return c;
         }
 
@@ -472,7 +504,7 @@ public static class ModuleRewrite
             case CompoundTerm k when k.Functor != ":": name = k.Functor; arity = k.Args.Length + extra; break;
             default: return arg;
         }
-        if (IsControlFlow(name, arity) || IsDynamic(name, arity, ctx)) return arg;
+        if (IsControlFlow(name, arity) || StaysDynamic(name, arity, ctx)) return arg;
         string? renamed = IsLocal(name, arity, ctx) ? MangledName(name, ctx)
             : TryResolveImportedName(name, arity, ctx, out string imported) ? imported
             : !IsBuiltin(name, arity) && IsOwnUnknown(name, arity, ctx) ? MangledName(name, ctx)
@@ -568,7 +600,7 @@ public static class ModuleRewrite
         if (IsControlFlow(name, arity)) return !inUser;
         if (MetaGoalPositions(name, arity) is not null)
             return true;
-        if (IsDynamic(name, arity, ctx)) return false;
+        if (StaysDynamic(name, arity, ctx)) return false;
         bool local = IsLocal(name, arity, ctx);
         if (local && ctx.ModuleName != PrologEngine.DefaultModuleName) return true;
         if (TryResolveImport(name, arity, ctx, out _)) return true;
@@ -731,6 +763,23 @@ public static class ModuleRewrite
         return ctx.DynamicFunctors.Contains(functorId);
     }
 
+    // A global dynamic hides an import in the legacy world; a scan's mark
+    // does not (ADR-038, sixth amendment).
+    private static bool HidesImport(string name, int arity, Context ctx)
+    {
+        if (!IsDynamic(name, arity, ctx)) return false;
+        if (ctx.ImplicitDynamics is not { Count: > 0 } marks) return true;
+        int functorId = FunctorTable.Intern(
+            AtomTable.Intern(name, permanent: true).Id, arity);
+        return !marks.Contains(functorId);
+    }
+
+    // A dynamic the call reaches as it is: one that hides an import, or a
+    // name nothing imports.
+    private static bool StaysDynamic(string name, int arity, Context ctx)
+        => IsDynamic(name, arity, ctx)
+           && (HidesImport(name, arity, ctx) || !TryResolveImport(name, arity, ctx, out _));
+
     private static Term? MangleIfLocal(string name, int arity, Context ctx, Func<Term> build)
     {
         int functorId = FunctorTable.Intern(
@@ -800,14 +849,21 @@ public static class ModuleRewrite
     // ADR-038 — resolve name/arity through the module's import table.
     private static bool TryResolveImport(string name, int arity, Context ctx, out string sourceModule)
     {
-        if (ctx.Imports.Count == 0)
+        if (ctx.Imports.Count == 0 && ctx.UserImports is null)
         {
             sourceModule = "";
             return false;
         }
         int functorId = FunctorTable.Intern(
             AtomTable.Intern(name, permanent: true).Id, arity);
-        return ctx.Imports.TryGetValue(functorId, out sourceModule!);
+        if (ctx.Imports.TryGetValue(functorId, out string? own))
+        {
+            sourceModule = own;
+            return true;
+        }
+        if (ctx.UserImports is not null) return ctx.LookupUserImport(functorId, out sourceModule);
+        sourceModule = "";
+        return false;
     }
 
     // What an own-module qualification must keep: a control construct or

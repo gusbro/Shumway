@@ -1310,7 +1310,7 @@ public sealed partial class PrologEngine
     /// over all candidates at once, so a name shared by two modules skips both.
     /// Public/dynamic predicates are already bare-global and need no alias.</para>
     ///
-    /// <para>The compiler's control helpers (<c>$disj_N</c> and the rest) are
+    /// <para>The compiler's control helpers (<c>$shum_disj_N</c> and the rest) are
     /// never aliased: only their own module's clauses call them, and two bundles
     /// linked apart mint the same names. A module an earlier call promoted is no
     /// longer a candidate; its aliases are part of what <c>user</c> resolves.</para></summary>
@@ -1465,8 +1465,8 @@ public sealed partial class PrologEngine
     /// import table (first-import-wins), so an interactive query following a
     /// goal-form <c>use_module(library(X))</c> resolves the imported predicates.
     /// Invalidates the rewrite caches when it adds anything.</summary>
-    internal void ImportAllExportsIntoUser(string sourceModule)
-        => ImportExportsIntoUser(sourceModule, only: null);
+    internal List<int>? ImportAllExportsIntoUser(string sourceModule, bool relink = true)
+        => ImportExportsIntoUser(sourceModule, only: null, relink);
 
     /// <summary>A bundle consulted directly imports into <c>user</c>, as a
     /// module file consulted directly does: the exports of each of its
@@ -1493,14 +1493,15 @@ public sealed partial class PrologEngine
     /// export surface when it is null. The caller has checked that each one is
     /// exported. The module's exported operators come in either way, as in the
     /// directive.</summary>
-    internal void ImportExportsIntoUser(string sourceModule, IReadOnlyCollection<int>? only)
+    internal List<int>? ImportExportsIntoUser(string sourceModule, IReadOnlyCollection<int>? only,
+        bool relink = true)
     {
         // ADR-046 — the module's exported operators become part of the
         // top-level syntax too (a directly-consulted module or a goal-form
         // use_module is a user-level import).
         ApplyExportedOperators(sourceModule, _operators);
-        if (!_modules.TryGetValue(sourceModule, out ModuleManifest? srcManifest)) return;
-        if (!_modules.TryGetValue(DefaultModuleName, out ModuleManifest? userManifest)) return;
+        if (!_modules.TryGetValue(sourceModule, out ModuleManifest? srcManifest)) return null;
+        if (!_modules.TryGetValue(DefaultModuleName, out ModuleManifest? userManifest)) return null;
         bool changed = false;
         List<int>? added = null;
         List<(int Fid, string Provider)>? addedFrom = null;
@@ -1534,6 +1535,10 @@ public sealed partial class PrologEngine
         // Imported by a running goal: its code calls the bare names now.
         if (_liveConsultEngine is { } live && addedFrom is not null)
             LinkImportsLive(live, addedFrom);
+        // The code that named an imported name calls the import now. A
+        // consult that imports does this with its own callers.
+        if (relink && added is not null) Consults.RelinkImportsIntoUser(added);
+        return added;
     }
 
     // The prelude is exempt from shadow warnings — importing a name it also
@@ -1793,10 +1798,30 @@ public sealed partial class PrologEngine
     internal string? ViewImportSource(string module, int fid)
     {
         if (ModuleImportSource(module, fid) is { } src) return src;
-        return module != DefaultModuleName
-               && _modules.TryGetValue(module, out ModuleManifest? m) && !m.IsExportQualified
-            ? ModuleImportSource(DefaultModuleName, fid)
-            : null;
+        return SeesUserImports(module) ? ModuleImportSource(DefaultModuleName, fid) : null;
+    }
+
+    /// <summary>ADR-038 (fifth amendment): whether <paramref name="module"/> is
+    /// text without <c>:- module/2</c> given a module, which calls and asks
+    /// through what <c>user</c> imports after its own imports. Not the
+    /// engine's own modules (<c>$prelude</c>).</summary>
+    internal bool SeesUserImports(string module)
+        => module != DefaultModuleName && module.Length > 0 && module[0] != '$'
+           && _modules.TryGetValue(module, out ModuleManifest? m) && !m.IsExportQualified;
+
+    /// <summary><c>user</c>'s import table, read live.</summary>
+    internal IReadOnlyDictionary<int, string> UserImportTable()
+        => _modules.TryGetValue(DefaultModuleName, out ModuleManifest? user) ? user.Imports : NoImports;
+
+    /// <summary>True when every lookup a cached transform made in <c>user</c>'s
+    /// imports still finds what it found.</summary>
+    internal bool UserImportLookupsStillValid(Dictionary<int, string?>? lookups)
+    {
+        if (lookups is null) return true;
+        var imports = UserImportTable();
+        foreach (var (fid, seen) in lookups)
+            if ((imports.TryGetValue(fid, out string? now) ? now : null) != seen) return false;
+        return true;
     }
 
     /// <summary>Static clauses with head functor <paramref name="fid"/> in
@@ -1848,14 +1873,18 @@ public sealed partial class PrologEngine
             string own = module + "$" + name;
             if (_dynStore.IsDynamic(MangleFunctor(module, fid))) return own;
             if (GetModuleMangledSet(module, m).Contains(fid)) return own;
-            if (m.Imports.TryGetValue(fid, out string? isrc))
+            if (ViewImportSource(module, fid) is { } isrc)
                 return ModuleOwnsDynamics(isrc) || !_dynStore.IsDynamic(fid) ? isrc + "$" + name : name;
             if (ModuleRewrite.IsMangledName(name) || IsVisibleGlobalFunctor(fid)) return name;
             return own;
         }
-        if (_dynStore.IsDynamic(fid)) return name;   // a legacy module's dynamics are global
+        // A legacy module's dynamics are global; a scan's mark is not a
+        // definition and leaves the name to an import (ADR-038, sixth amendment).
+        if (_dynStore.IsDynamic(fid)
+            && !(_dynStore.IsImplicitOnly(fid) && ViewImportSource(module, fid) is not null))
+            return name;
         if (GetModuleMangledSet(module, m).Contains(fid)) return module + "$" + name;
-        if (m.Imports.TryGetValue(fid, out string? src)) return src + "$" + name;
+        if (ViewImportSource(module, fid) is { } src) return src + "$" + name;
         return name;
     }
 
@@ -1913,20 +1942,20 @@ public sealed partial class PrologEngine
     internal int _nativeBlockConsultSeq;
     // the engine's monotonic synthesized-helper sequence: every
     // consult/assert transform on this engine draws unique helper ids, so a
-    // second consult's `$disj_N` can never collide with the first's in the same
+    // second consult's `$shum_disj_N` can never collide with the first's in the same
     // module. Per-engine (not global) so the atom space stays bounded across
     // engines/processes; the query stub uses the reserved `$q` prefix instead.
     private int _metaHelperSeq;
     internal int NextMetaHelperId() => ++_metaHelperSeq;
 
     /// <summary>A bundle's <see cref="Shumway.Compiler.Parsing.MetaTransform"/>
-    /// helpers (<c>$disj_N</c> / <c>$neg_N</c> / <c>$once_N</c> / …) were
+    /// helpers (<c>$shum_disj_N</c> / <c>$shum_neg_N</c> / <c>$shum_once_N</c> / …) were
     /// numbered by ShmoCompiler's per-module 0-based counter at compile time —
     /// a counter this engine's runtime <see cref="NextMetaHelperId"/> knows
     /// nothing about. But a bundled module's dynamic clauses are re-transformed
     /// at query setup with <see cref="NextMetaHelperId"/>, which also starts
     /// low, so a dynamic clause's helper can mint the same mangled functor id
-    /// (e.g. <c>clpz$$disj_253</c>) as a compiled static helper. The static-link
+    /// (e.g. <c>clpz$$shum_disj_253</c>) as a compiled static helper. The static-link
     /// partition adds the query-setup (dynamic) predicate first, so it shadows
     /// the bundled static body — a caller then reaches the wrong helper (the bug
     /// that broke clpz narrowing's bounded-domain if-then-else). Advancing the
@@ -1937,15 +1966,10 @@ public sealed partial class PrologEngine
     {
         var (atomId, _) = Shumway.Core.FunctorTable.Lookup(functorId);
         string name = Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "";
-        // MetaTransform helper names are `<prefix>$<kind>_<id>` (module mangling
-        // prepends `mod$`). The id is the trailing `_<digits>` and is preceded
-        // by a `$<kind>_` marker — required so a plain user predicate whose name
-        // happens to end in `_<digits>` is not mistaken for a helper.
-        int lastUnderscore = name.LastIndexOf('_');
-        if (lastUnderscore <= 0 || lastUnderscore == name.Length - 1) return;
-        int dollar = name.LastIndexOf('$', lastUnderscore);
-        if (dollar < 0 || dollar >= lastUnderscore - 1) return;
-        if (!int.TryParse(name.AsSpan(lastUnderscore + 1), out int id)) return;
+        // The id is the number that ends a helper's name. Of a helper only: a
+        // predicate of the program may end in `_<digits>` too.
+        if (Shumway.Core.GeneratedNames.HelperKind(name) is null) return;
+        if (!int.TryParse(name.AsSpan(name.LastIndexOf('_') + 1), out int id)) return;
         if (id > _metaHelperSeq) _metaHelperSeq = id;
     }
 

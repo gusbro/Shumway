@@ -78,9 +78,9 @@ public class Adr035ControlTransparencyTests
         Assert.Contains(stops, s => s.Goal is "cond/1" or "used/1" or "more/1");
         // ...and never on, or under a frame of, a control construct or its lowered plumbing.
         Assert.DoesNotContain(stops, s =>
-            s.Goal is ";/2" or ",/2" or "->/2" || s.Goal.StartsWith("$disj_") || s.Goal.StartsWith("$call"));
+            s.Goal is ";/2" or ",/2" or "->/2" || s.Goal.StartsWith("$shum_disj_") || s.Goal.StartsWith("$call"));
         Assert.DoesNotContain(stops, s => s.Frames.Any(f =>
-            f.Name is "," or ";" or "->" or "*->" || f.Name.StartsWith("$disj_") || f.Name.StartsWith("$call")));
+            f.Name is "," or ";" or "->" or "*->" || f.Name.StartsWith("$shum_disj_") || f.Name.StartsWith("$call")));
     }
 
     [Fact]
@@ -105,8 +105,8 @@ public class Adr035ControlTransparencyTests
         // Step into the disjunction and land on the first branch's goal, not on a ;/2, and
         // never surface the disjunction as a stop or a frame (Call or Redo).
         Assert.Contains(stops, s => s.Goal == "a/1");
-        Assert.DoesNotContain(stops, s => s.Goal is ";/2" || s.Goal.StartsWith("$disj_"));
-        Assert.DoesNotContain(stops, s => s.Frames.Any(f => f.Name is ";" || f.Name.StartsWith("$disj_")));
+        Assert.DoesNotContain(stops, s => s.Goal is ";/2" || s.Goal.StartsWith("$shum_disj_"));
+        Assert.DoesNotContain(stops, s => s.Frames.Any(f => f.Name is ";" || f.Name.StartsWith("$shum_disj_")));
     }
 
     [Fact]
@@ -124,9 +124,9 @@ public class Adr035ControlTransparencyTests
         var stops = Walk(engine, bpLine: 3, "run(Xs).", StepMode.Into);
 
         // findall lowers to a `;` collect loop, but it is a goal the user wrote: it stops at its
-        // own line and shows as findall/3 — never leaking the ;/2 or $disj_N it compiled to.
+        // own line and shows as findall/3 — never leaking the ;/2 or $shum_disj_N it compiled to.
         Assert.Contains(stops, s => s.Goal == "findall/3" && s.Line == 3);
-        Assert.DoesNotContain(stops, s => s.Goal is ";/2" || s.Goal.StartsWith("$disj_"));
+        Assert.DoesNotContain(stops, s => s.Goal is ";/2" || s.Goal.StartsWith("$shum_disj_"));
         // The user's own enumerated goal inside it is still reached.
         Assert.Contains(stops, s => s.Goal == "item/1");
     }

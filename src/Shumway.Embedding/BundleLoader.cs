@@ -1012,8 +1012,7 @@ internal sealed class BundleLoader
     /// the global tables), so a hash of the inputs is a sound identity.</summary>
     private static string PersistedIlCacheKey(BundleEntry entry)
     {
-        using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(
-            System.Security.Cryptography.HashAlgorithmName.SHA256);
+        using var sha = new ContentHash();
         var len = new byte[4];
         void Add(byte[]? b)
         {
@@ -1344,8 +1343,7 @@ internal sealed class BundleLoader
         List<Shumway.Compiler.Wam.CompiledPredicate> staticPreds, int loadOffset,
         IReadOnlyDictionary<int, int>? aliases)
     {
-        using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(
-            System.Security.Cryptography.HashAlgorithmName.SHA256);
+        using var sha = new ContentHash();
         var word = new byte[4];
         void AddInt(int v)
         {
@@ -1370,8 +1368,7 @@ internal sealed class BundleLoader
 
     private static byte[] LinkDigest(Shumway.Compiler.Wam.CompiledPredicate p)
     {
-        using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(
-            System.Security.Cryptography.HashAlgorithmName.SHA256);
+        using var sha = new ContentHash();
         var word = new byte[4];
         void AddInt(int v)
         {
@@ -1815,7 +1812,7 @@ internal sealed class BundleLoader
                 E._precompiledStaticPredicates[pred.FunctorId] = pred;
                 // Keep the runtime meta-helper counter above every bundled
                 // helper id so a query-setup re-transform of this module's
-                // dynamic clauses can't mint a colliding `mod$$disj_N` fid.
+                // dynamic clauses can't mint a colliding `mod$$shum_disj_N` fid.
                 E.ObserveBundleHelperId(pred.FunctorId);
             }
         return module;
@@ -1968,7 +1965,7 @@ internal sealed class BundleLoader
         {
             E._hookIndexValid = false;
             foreach (int hookFid in PrologEngine.GlobalHookFunctors)
-                E.InvalidateIlForFunctor(hookFid);
+                E.InvalidateIlForFunctor(hookFid, load: true);
         }
 
         // seed _dynamicClauses with the source-declared

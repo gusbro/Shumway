@@ -131,10 +131,11 @@ public sealed class CallSiteTierChangeTests
         Assert.Equal(0, EntriesOf(engine, oracle));
     }
 
-    /// <summary>The lazy mode's relink: the tick evicts the redefined
-    /// delegate after the throwaway query rewrote its sites to CallIl, and
-    /// nothing recompiles it. Before the healing this threw "CallIl: no IL
-    /// delegate ... invariant violated" at the first call.</summary>
+    /// <summary>The lazy mode's relink: the consult evicts the redefined
+    /// delegate after a query rewrote its sites to CallIl, the tick finds
+    /// nothing more to evict, and nothing recompiles it. Before the healing
+    /// this threw "CallIl: no IL delegate ... invariant violated" at the
+    /// first call.</summary>
     [DiagFact]
     public void ARelinkEvictionAfterTheSitesWereRewrittenHeals()
     {
@@ -152,11 +153,12 @@ public sealed class CallSiteTierChangeTests
         PromoteLo(engine);
         Assert.True(engine.Query(Goal).Success);
 
+        int lo = Fid(engine, "lo", 1);
         engine.ConsultString("lo(4).");             // lo/1's code changes
         var wasm = engine.IlPromotion.Wasm!;
         wasm.CompileAllTick(engine);
         Assert.Equal(1, wasm.RelinkEvictions);
-        Assert.Null(engine.IlPromotion.TryGet(Fid(engine, "lo", 1)));
+        Assert.Null(engine.IlPromotion.TryGet(lo));
 
         // Healed: the answer is the live one, on bytecode.
         Assert.Equal(0, EntriesOf(engine, oracle));

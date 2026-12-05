@@ -30,7 +30,7 @@ public static class ClausePipeline
     /// transforms into the same module never reuse a helper name; null keeps the
     /// per-Apply counter (standalone tooling, where module mangling isolates).</param>
     /// <param name="helperPrefix">Reserved namespace for the query
-    /// stub's helpers (<c>$q</c>): names are reused query-to-query (bounded atom
+    /// stub's helpers (<c>$shum_q_</c>): names are reused query-to-query (bounded atom
     /// space) and can never collide with consult-time helper names.</param>
     /// <param name="dcgFailFast">Enables the DCG leading-terminal hoist. Debug
     /// codegen passes false — the hoist erases the first terminal's body goal

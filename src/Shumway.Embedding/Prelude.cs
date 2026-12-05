@@ -774,7 +774,7 @@ internal static class Prelude
         % The synchronous paths '$scc_forget' the handler first, so only a
         % genuinely-abandoned scope ever fires asynchronously. Uses
         % '$catch_begin'/'$catch_end' directly (an inline catch(...) in a prelude
-        % clause lowers to a '$catchrec_N' helper whose per-Apply counter collides
+        % clause lowers to a '$shum_catchrec_N' helper whose per-Apply counter collides
         % with the query's own — no compiled address); the recovery is the
         % stable-address public '$scc_recover'/2.
         :- dynamic('$cleanup_pending'/2).
@@ -857,7 +857,7 @@ internal static class Prelude
         % ran); on teardown there is nobody left to catch it.
         % The catch goal is built at runtime so MetaTransform takes the
         % runtime catch/3 clause (see '$module_attr_goals': an inlined static
-        % catch has no baked '$catchrec' address and silently fails).
+        % catch has no baked '$shum_catchrec' address and silently fails).
         '$drain_cleanups' :-
             '$drain_cleanups'(none, Ball),
             ( Ball = ball(E) -> throw(E) ; true ).
@@ -1110,7 +1110,7 @@ internal static class Prelude
         % '$attr_reattach'). The catch goal is built at runtime (Goal is a
         % variable at the call site) so MetaTransform takes the runtime
         % catch/3 clause instead of inlining catch helpers — the baked
-        % prelude carries no addresses for clause-generated '$catchrec'
+        % prelude carries no addresses for clause-generated '$shum_catchrec'
         % helpers.
         '$module_attr_goals'(M, V, G) :-
             var(V),
@@ -2312,7 +2312,7 @@ internal static class Prelude
         % ===== tabling =====
         % A `:- table p/N` predicate is transformed at consult time. Its
         % clauses are split: base clauses (no tabled body call) become
-        % '$tbase$p'/N, recursive clauses become '$trec$p'/N with the
+        % '$shum_tbase$p'/N, recursive clauses become '$shum_trec$p'/N with the
         % single tabled body literal turned into a '$tbl_consume' call. A
         % driver clause routes p through '$table_call'.
         %

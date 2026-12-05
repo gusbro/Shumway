@@ -8,10 +8,10 @@ namespace Shumway.Tests.Embedding;
 /// <summary>
 /// Differential harness for the prelude's Tier-1 IL. Every public prelude
 /// predicate is exercised with the same query three ways — Tier-0 WAM (the
-/// tier off), the prelude's baked IL (taken at once), and the IL the tier
-/// generates for a prelude consulted from its text (promotion forced on the
-/// first call) — and the full solution sets and any captured output must be
-/// byte-identical.
+/// tier off), the prelude's baked IL (taken when called, as an engine takes
+/// it), and the IL the tier generates for a prelude consulted from its text
+/// (promotion forced on the first call) — and the full solution sets and any
+/// captured output must be byte-identical.
 ///
 /// <para>Crucially, each case also asserts the predicate-under-test actually
 /// promoted to IL (<see cref="IlPromotionStore.IsPromoted"/>), so a silent
@@ -20,11 +20,13 @@ namespace Shumway.Tests.Embedding;
 /// fallback. A predicate that legitimately cannot be IL (none of the public
 /// surface today) would be listed in <see cref="WamOnly"/> with a reason.</para>
 ///
-/// <para>IL promotion is synchronous (IlPromotionStore compiles inline once the
-/// call count crosses Threshold), so the IL run warms up once (promoting the
-/// whole call tree) and then re-runs the measured query under IL. Pure cases
-/// reuse the query as their warm-up; side-effecting cases supply a benign
-/// warm-up so the measured run starts from clean state.</para>
+/// <para>The IL run warms up once, which requests the code of the whole call
+/// tree, waits for it to be installed, and then re-runs the measured query
+/// under IL. Pure cases reuse the query as their warm-up; side-effecting cases
+/// supply a benign warm-up so the measured run starts from clean state. Each
+/// engine takes only the code its case calls: installing all of the baked
+/// prelude costs about a second an engine, and
+/// <see cref="PreludeIlInstallTests"/> does it once.</para>
 /// </summary>
 public sealed class PreludeIlDifferentialTests
 {
@@ -94,7 +96,7 @@ public sealed class PreludeIlDifferentialTests
         // ---- control ----
         // Variable goal so the Phase-33 W1 MetaTransform rewrite does not apply —
         // exercises the prelude once/1 / ignore/1 (the runtime fallback path).
-        // (A literal once(G)/ignore(G) is compiled inline via the '$once_N'
+        // (A literal once(G)/ignore(G) is compiled inline via the '$shum_once_N'
         // helper and never reaches the prelude predicate.)
         new("once/1", "G = member(X, [a, b, c]), once(G)"),
         new("ignore/1", "G = fail, ignore(G)"),
@@ -187,14 +189,20 @@ public sealed class PreludeIlDifferentialTests
         var e = baked ? new PrologEngine() : PrologEngine.WithConsultedPrelude();
         e.Out = sw;
         e.IlPromotion.Threshold = ilThreshold;
-        // The baked prelude's code, all of it, before the first query.
-        if (ilThreshold > 0) e.IlPromotion.PromoteOffers();
+        // A baked predicate's code is requested at its first call.
+        e.IlPromotion.PersistedFreeBytes = int.MaxValue;
         e.ConsultString(Helpers);
         if (!string.IsNullOrEmpty(c.Setup)) e.ConsultString(c.Setup);
 
-        // IL: warm up once (synchronous promotion of the whole call tree).
+        // IL: warm up once, then install what the warm-up called.
         if (ilThreshold > 0)
+        {
             foreach (var _ in e.QueryAll((c.Warmup ?? c.Query) + ".")) { }
+            Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        }
+        // Before the measured query: it starts on IL, not on a delegate
+        // installed while it ran.
+        bool promoted = IsPromoted(e, c.Pred);
 
         // Discard everything emitted by consult + warm-up; measure only the
         // query's own output.
@@ -202,7 +210,6 @@ public sealed class PreludeIlDifferentialTests
         var sols = new System.Collections.Generic.List<string>();
         foreach (var s in e.QueryAll(c.Query + ".")) sols.Add(Canon(s));
 
-        bool promoted = IsPromoted(e, c.Pred);
         return (sols, sw.ToString(), promoted);
     }
 

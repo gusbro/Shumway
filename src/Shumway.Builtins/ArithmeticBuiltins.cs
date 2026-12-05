@@ -242,8 +242,10 @@ public static class ArithmeticBuiltins
         => v >= Cell.MinInt60 && v <= Cell.MaxInt60   // the inline range (ADR-002), not long's
             ? Cell.Int((long)v) : engine.MakeBigInt(v);
 
-    private sealed class BetweenBigCursor
+    private sealed class BetweenBigCursor : IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private System.Numerics.BigInteger _current;
         private readonly System.Numerics.BigInteger _hi;
         private readonly int _returnPc;
@@ -273,8 +275,10 @@ public static class ArithmeticBuiltins
     /// enumeration: the running position plus a cached resume delegate; the
     /// choice point is retried in place, so advancing allocates nothing per
     /// step.</summary>
-    private sealed class BetweenCursor
+    private sealed class BetweenCursor : IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private long _current;
         private readonly long _hi;
         private readonly int _returnPc;

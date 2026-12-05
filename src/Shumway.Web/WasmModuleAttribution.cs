@@ -25,7 +25,7 @@ internal sealed class WasmModuleAttribution
     }
 
     /// <summary>A name's module is its prefix up to the scope '$' — one more
-    /// '$' along when the name itself starts with one ($q$..., $prelude$$...).
+    /// '$' along when the name itself starts with one ($shum_q_..., $prelude$$...).
     /// </summary>
     public static string PrefixModuleOf(string name)
     {
@@ -37,7 +37,7 @@ internal sealed class WasmModuleAttribution
 
     /// <summary>The owning module of <paramref name="functorId"/>: its name
     /// prefix, else the manifest that exports it, else "user" for source
-    /// predicates and "generated" for compiler helpers ($disj_N and friends,
+    /// predicates and "generated" for compiler helpers ($shum_disj_N and friends,
     /// which belong to whatever clause spawned them).</summary>
     public string ModuleOf(int functorId)
     {

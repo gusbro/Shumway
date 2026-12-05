@@ -237,14 +237,14 @@ public sealed class GroupBuildCountTests(ITestOutputHelper o)
     [Theory]
     // The shape MetaTransform gives a query stub's helpers, bare and
     // module-mangled (MetaTransform.HelperName: "{prefix}${kind}_{id}").
-    [InlineData("$q$disj_1", true)]
-    [InlineData("$q$neg_2", true)]
-    [InlineData("user$$q$disj_1", true)]
+    [InlineData("$shum_q_disj_1", true)]
+    [InlineData("$shum_q_neg_2", true)]
+    [InlineData("user$$shum_q_disj_1", true)]
     [InlineData("__query__", true)]
     // ...and what must not be swept up with them: consult-time helpers carry
     // the engine's monotonic id and are perfectly stable.
-    [InlineData("$disj_1", false)]
-    [InlineData("user$$disj_17", false)]
+    [InlineData("$shum_disj_1", false)]
+    [InlineData("user$$shum_disj_17", false)]
     [InlineData("clpfd$clpfd_run", false)]
     [InlineData("queens", false)]
     public void QueryStubHelpersAreExcludedFromPromotion(string name, bool excluded)
@@ -255,7 +255,7 @@ public sealed class GroupBuildCountTests(ITestOutputHelper o)
         // different body every time: the same replay hazard __query__ is
         // excluded for. On the wasm tier promoting one also rebuilt the whole
         // group module on every such query -- 13 seconds after consulting
-        // boards.pl, attributed by the status line to '$q$disj_1'/5.
+        // boards.pl, attributed by the status line to '$shum_q_disj_1'/5.
         int fid = Shumway.Core.FunctorTable.Intern(
             Shumway.Core.AtomTable.Intern(name, permanent: true).Id, 5);
         Assert.Equal(excluded, IlPromotionStore.IsExcludedFromPromotion(fid));

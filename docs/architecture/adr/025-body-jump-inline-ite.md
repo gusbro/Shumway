@@ -57,7 +57,7 @@ showed ~52 clean opcodes; define the constant in the MEASURING project too).
 ## Context
 
 At Tier-0, `(Cond -> Then ; Else)` and plain disjunction `(A ; B)` lower via
-`MetaTransform` to a **synthesized helper predicate** (`$disj_N`) reached by a
+`MetaTransform` to a **synthesized helper predicate** (`$shum_disj_N`) reached by a
 full `Call`: the helper's 2-clause dispatch pushes a choice point
 (`try_me_else`/`trust_me`), the host's free variables are marshalled through
 the helper's head, and a deterministic if-then-else pays a call + CP + return

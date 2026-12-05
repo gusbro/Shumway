@@ -112,7 +112,7 @@ public class Chunk161Tests
         // After Phase 14's fix to align ShmoCompiler's transform
         // pipeline with ConsultString's, control structures like
         // `(A ; B)` and `(A -> B ; C)` get rewritten into
-        // `$disj_N`/`$neg_N` helpers before the call-graph walk.
+        // `$shum_disj_N`/`$shum_neg_N` helpers before the call-graph walk.
         // The helpers' own call-graph entries hold the original
         // branch goals; the caller's edge points at the helper.
         var obj = ShmoCompiler.CompileSource("""
@@ -127,7 +127,7 @@ public class Chunk161Tests
         Assert.DoesNotContain(new PredicateRef(";", 2), edges);
         Assert.DoesNotContain(new PredicateRef("->", 2), edges);
         // The disjunction-helper edge is present.
-        Assert.Contains(edges, e => e.Name.StartsWith("$disj_"));
+        Assert.Contains(edges, e => e.Name.StartsWith("$shum_disj_"));
         // Walking transitively from the helper, we should still see
         // every branch goal somewhere in the defined set.
         Assert.Contains(obj.Defined, d => d.Indicator.Name == "a");
@@ -139,7 +139,7 @@ public class Chunk161Tests
     [Fact]
     public void CallGraph_NegationAndCall_Walked()
     {
-        // \+ G now goes through a $neg_N helper after MetaTransform.
+        // \+ G now goes through a $shum_neg_N helper after MetaTransform.
         // call(h(X)) with a statically-known goal h(X) gets inlined
         // by the wrapper, but in the .shmo callgraph it stays as a
         // call/1 edge that the linker resolves via the builtin
@@ -150,8 +150,8 @@ public class Chunk161Tests
             """);
         var rawEdges = obj.CallGraph[new PredicateRef("f", 1)];
         var edges = Targets(rawEdges);
-        // \+ now resolves through a $neg_N helper (no direct g/1).
-        Assert.Contains(edges, e => e.Name.StartsWith("$neg_"));
+        // \+ now resolves through a $shum_neg_N helper (no direct g/1).
+        Assert.Contains(edges, e => e.Name.StartsWith("$shum_neg_"));
         // h/1 stays a direct edge — call/1 with a known goal
         // descends into the goal directly.
         Assert.Contains(new PredicateRef("h", 1), edges);
@@ -163,7 +163,7 @@ public class Chunk161Tests
         // linker only consults IsMeta for unresolved references.
         Assert.True(rawEdges.Single(e => e.Target == new PredicateRef("h", 1)).IsMeta);
         // g/1 is reachable via the negation helper's own callgraph.
-        var negHelper = edges.First(e => e.Name.StartsWith("$neg_"));
+        var negHelper = edges.First(e => e.Name.StartsWith("$shum_neg_"));
         var negEdges = Targets(obj.CallGraph[negHelper]);
         Assert.Contains(new PredicateRef("g", 1), negEdges);
     }

@@ -1,3 +1,4 @@
+using Shumway.Compiler.Ast;
 using Shumway.Core;
 
 namespace Shumway.Embedding;
@@ -52,7 +53,7 @@ public sealed partial class PrologEngine
             if (!create) return -1;
             m = CreateModuleByName(module);
         }
-        if (m.Imports.TryGetValue(bareFid, out string? src))
+        if (ViewImportSource(module, bareFid) is { } src)
             return ModuleOwnsDynamics(src) ? MangleFunctor(src, bareFid) : bareFid;
         if (!m.OwnsDynamics) return bareFid;
         int own = MangleFunctor(module, bareFid);
@@ -101,6 +102,32 @@ public sealed partial class PrologEngine
         return false;
     }
 
+    /// <summary>Whether a call in <paramref name="module"/> to
+    /// <paramref name="fid"/>, a name the module does not define, reaches a
+    /// predicate elsewhere: one the module imports, a library's (its bare name
+    /// included), a builtin a program may redefine, another module's public
+    /// one.</summary>
+    internal bool ResolvesOutsideModule(string module, int fid)
+        => ViewImportSource(module, fid) is not null || ResolvesGlobally(module, fid);
+
+    /// <summary>The same, leaving out what the module imports.</summary>
+    internal bool ResolvesGlobally(string module, int fid)
+    {
+        if (_preludeFunctors.Contains(fid) || _libraryFunctors.Contains(fid)) return true;
+        if (BareLibraryAliases() is { } aliases && aliases.ContainsKey(fid)) return true;
+        if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)) return true;
+        foreach (var (name, other) in _modules)
+            if (name != module && other.PublicFunctors.Contains(fid)) return true;
+        return false;
+    }
+
+    /// <summary>ADR-015 (amendment of 2026-12-03): the names <c>user</c>'s
+    /// code calls bare, as its compiles found them. Only grows: a name left
+    /// here costs a load that defines it one look for callers.</summary>
+    internal readonly HashSet<int> _userBareCalls = new();
+
+    internal HashSet<int>? BareCallsOf(string module) => module == DefaultModuleName ? _userBareCalls : null;
+
     /// <summary>A rewrite context for the clauses of <paramref name="module"/>:
     /// the global dynamic set, the meta-argument specs and, for a module that
     /// owns its dynamics, the view of the global namespace it resolves
@@ -112,6 +139,9 @@ public sealed partial class PrologEngine
         bool qualifiedResolver = false, bool? scopesOperators = null)
         => new ModuleRewrite.Context(module, locals, _dynStore.Functors, imports)
         {
+            UserImports = SeesUserImports(module) ? UserImportTable() : null,
+            ImplicitDynamics = _dynStore.ImplicitOnly,
+            BareCalls = BareCallsOf(module),
             ScopesOperators = scopesOperators ?? IsExportQualifiedModule(module),
             OwnsDynamics = ownsDynamics,
             IsVisibleGlobal = ownsDynamics ? IsVisibleGlobalFunctor : null,
@@ -130,6 +160,95 @@ public sealed partial class PrologEngine
 
     private readonly Dictionary<string, ModuleRewrite.Context> _ownedDynamicContexts = new();
 
+    // Each module's locals with the clauses they were taken from: the list,
+    // its length, its last clause, and the counts of its publics and of a
+    // bundle's locals.
+    private readonly Dictionary<string, (List<Clause> Clauses, int Count, Clause? Last, int Publics,
+        int Bundle, HashSet<int> Locals)> _localsByManifest = new();
+
+    /// <summary>The locals a call in the clauses of <paramref name="module"/>
+    /// resolves against, as the setup's rewrite takes them: the module's heads
+    /// but its publics and the global hooks, and a bundle's locals. The set the
+    /// setup used while the module's clauses are the ones it saw; after a load
+    /// in the running query, the set of the clauses as they are.</summary>
+    internal HashSet<int> CurrentLocalsOf(string module)
+    {
+        if (!_modules.TryGetValue(module, out var m)) return EmptyLocalsSentinel;
+        var clauses = m.Clauses;
+        int count = clauses.Count;
+        Clause? last = count > 0 ? clauses[count - 1] : null;
+        int bundle = _precompiledModuleLocals.TryGetValue(module, out var bundleLocals) ? bundleLocals.Count : 0;
+        if (_localsByManifest.TryGetValue(module, out var e) && ReferenceEquals(e.Clauses, clauses)
+            && e.Count == count && ReferenceEquals(e.Last, last)
+            && e.Publics == m.PublicFunctors.Count && e.Bundle == bundle)
+            return e.Locals;
+        var locals = new HashSet<int>();
+        foreach (var c in clauses)
+        {
+            if (c.Kind == ClauseKind.Directive) continue;
+            int head = HeadFunctorIdOf(c);
+            if (!m.PublicFunctors.Contains(head) && !IsGlobalHookFunctor(head)) locals.Add(head);
+        }
+        if (bundleLocals is not null) locals.UnionWith(bundleLocals);
+        _localsByManifest[module] = (clauses, count, last, m.PublicFunctors.Count, bundle, locals);
+        return locals;
+    }
+
+    /// <summary>The setup rewrote <paramref name="module"/> with
+    /// <paramref name="locals"/>: they are the module's while its clauses
+    /// stay as they are.</summary>
+    internal void NoteSetupLocals(string module, ModuleManifest m, HashSet<int> locals)
+    {
+        var clauses = m.Clauses;
+        int count = clauses.Count;
+        int bundle = _precompiledModuleLocals.TryGetValue(module, out var bundleLocals) ? bundleLocals.Count : 0;
+        _localsByManifest[module] = (clauses, count, count > 0 ? clauses[count - 1] : null,
+            m.PublicFunctors.Count, bundle, locals);
+    }
+
+    /// <summary>A load changed the clauses of <paramref name="module"/>: its
+    /// locals are taken from them again when next asked.</summary>
+    internal void ForgetCurrentLocals(string module) => _localsByManifest.Remove(module);
+
+    /// <summary>The module whose context the setup rewrites the clauses of
+    /// dynamic predicate <paramref name="fid"/> in: the modern module that
+    /// owns it, else the legacy module that seeded it, else user.</summary>
+    internal string DynamicContextModule(int fid)
+    {
+        if (TryDemangleModule(fid, out string module, out _) && _modules[module].OwnsDynamics) return module;
+        return _dynamicSeedModule.TryGetValue(fid, out var seed) ? seed : DefaultModuleName;
+    }
+
+    private readonly Dictionary<string, ModuleRewrite.Context> _assertContexts = new();
+
+    /// <summary>The context a clause asserted into dynamic predicate
+    /// <paramref name="fid"/> compiles in: the one the setup rewrites the
+    /// predicate's clauses in, with the module's locals as they are now. A
+    /// load in the running query may have made local a name the last setup
+    /// resolved elsewhere.</summary>
+    internal ModuleRewrite.Context AssertContextFor(int fid)
+    {
+        if (OwnedDynamicContextFor(fid) is { } owned) return owned;
+        string module = DynamicContextModule(fid);
+        var locals = CurrentLocalsOf(module);
+        var imports = ImportsOf(module);
+        if (_assertContexts.TryGetValue(module, out var ctx)
+            && ReferenceEquals(ctx.LocalFunctors, locals) && ReferenceEquals(ctx.Imports, imports))
+            return ctx;
+        ctx = module == DefaultModuleName
+            ? new ModuleRewrite.Context(DefaultModuleName, locals, _dynStore.Functors, imports)
+                { BareCalls = _userBareCalls, ImplicitDynamics = _dynStore.ImplicitOnly }
+            : new ModuleRewrite.Context(module, locals, _dynStore.Functors, imports)
+            {
+                UserImports = SeesUserImports(module) ? UserImportTable() : null,
+                ImplicitDynamics = _dynStore.ImplicitOnly,
+                MetaArgSpec = MetaArgSpec,
+                ScopesOperators = IsExportQualifiedModule(module),
+            };
+        _assertContexts[module] = ctx;
+        return ctx;
+    }
+
     /// <summary>The context the clauses of a modern module's dynamic predicate
     /// compile in, or null when <paramref name="fid"/> is not one: the
     /// module's own, with the locals its static transform uses, so a clause
@@ -140,8 +259,9 @@ public sealed partial class PrologEngine
         if (!TryDemangleModule(fid, out string module, out _)) return null;
         var m = _modules[module];
         if (!m.OwnsDynamics) return null;
-        HashSet<int> locals = _moduleTransformCache.TryGetValue(module, out var mte)
-            ? mte.Locals
+        // The setup's rewrite of the module, as its clauses are now.
+        HashSet<int> locals = _moduleTransformCache.ContainsKey(module)
+            ? CurrentLocalsOf(module)
             : GetModuleMangledSet(module, m);
         if (_ownedDynamicContexts.TryGetValue(module, out var ctx)
             && ReferenceEquals(ctx.LocalFunctors, locals)
@@ -183,25 +303,43 @@ public sealed partial class PrologEngine
     internal int ResolveModuleFallback(Activation engine, int fid)
     {
         if (engine.CurrentFunctorAddresses is not { } map) return -1;
-        if (!TryDemangleModule(fid, out string module, out int bare)) return -1;
+        if (!TryDemangleModule(fid, out string module, out int bare))
+            return ResolveThroughUserImports(engine, map, fid);
         var m = _modules[module];
         if (!m.OwnsDynamics) return -1;
-        if (m.Imports.TryGetValue(bare, out string? src))
+        if (ViewImportSource(module, bare) is { } src)
         {
             int target = ModuleOwnsDynamics(src) || !_dynStore.IsDynamic(bare)
                 ? MangleFunctor(src, bare) : bare;
-            if (map.TryGetValue(target, out int addr) && !CallTarget.IsUnresolved(addr))
+            if (map.TryGetValue(target, out int addr) && !CallTarget.IsUnresolved(addr)
+                && !IsUnlinkedEntry(engine, addr))
             {
                 Activation.CountModuleFallbackResolution();
                 return addr;
             }
         }
         if (IsVisibleGlobalFunctor(bare)
-            && map.TryGetValue(bare, out int global) && !CallTarget.IsUnresolved(global))
+            && map.TryGetValue(bare, out int global) && !CallTarget.IsUnresolved(global)
+            && !IsUnlinkedEntry(engine, global))
         {
             Activation.CountModuleFallbackResolution();
             return global;
         }
         return -1;
+    }
+
+    /// <summary>ADR-038 (fifth amendment) point 2: a bare call with nothing
+    /// linked behind it, from code compiled without <c>user</c>'s imports (a
+    /// <c>.shmo</c>, a bundle's code, code compiled before the import),
+    /// resolved through them. The linked address, or -1.</summary>
+    private int ResolveThroughUserImports(Activation engine, IReadOnlyDictionary<int, int> map, int fid)
+    {
+        if (!UserImportTable().TryGetValue(fid, out string? src)) return -1;
+        int target = ModuleOwnsDynamics(src) || !_dynStore.IsDynamic(fid) ? MangleFunctor(src, fid) : fid;
+        if (target == fid || !map.TryGetValue(target, out int addr) || CallTarget.IsUnresolved(addr)
+            || IsUnlinkedEntry(engine, addr))
+            return -1;
+        Activation.CountModuleFallbackResolution();
+        return addr;
     }
 }

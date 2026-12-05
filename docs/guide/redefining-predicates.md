@@ -83,3 +83,12 @@ redefined as above, `nonmember/2`, which uses `member/2`, is unaffected.
 `assertz/1`, `asserta/1` and `retract/1` raise `permission_error(modify,
 static_procedure, PI)` for every system predicate, whatever its kind. So does
 `:- dynamic` for a predicate the file could not define.
+
+## Names the engine generates
+
+The compiler makes predicates of its own for a program, for instance one for
+each disjunction of a clause body. Their names start with `$shum_`
+(`$shum_disj_12`). Nothing stops a program from defining a predicate with
+that prefix, but the engine may treat it as one it generated, so leave the
+prefix to the engine. A name with a leading `$` and any other prefix is the
+program's own, as in any Prolog system.

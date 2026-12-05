@@ -360,7 +360,7 @@ public class IncrementalConsultTests
         // predicate) used inside DCG `{ }` braces. The re-expansion pass must
         // rewrite brace goals — the DCG rule itself is core-transformed later,
         // and skipping it wholesale left the macro as a runtime
-        // existence_error (clpz$$disj/cis_leq).
+        // existence_error (clpz$$shum_disj/cis_leq).
         var e = new PrologEngine();
         e.ConsultString("""
             :- op(700, xfx, mleq).

@@ -132,8 +132,10 @@ public static class StringBuiltins
     /// split: the string being split and the running split index, plus a
     /// cached resume delegate — allocated once per call, re-pushed unchanged
     /// on each backtrack (no per-split closure).</summary>
-    private sealed class StringConcatSplitCursor
+    private sealed class StringConcatSplitCursor : IReturnHolder
     {
+        int IReturnHolder.ReturnPc => _returnPc;
+
         private readonly string _ab;
         private readonly int _returnPc;
         private int _splitIdx;

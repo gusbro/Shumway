@@ -405,7 +405,7 @@ public sealed partial class PrologEngine
         return matched;
     }
 
-    /// <summary>Decodes the recovery goal cell — a <c>'$catchrec_N'(Vars)</c>
+    /// <summary>Decodes the recovery goal cell — a <c>'$shum_catchrec_N'(Vars)</c>
     /// helper call — into argument registers and returns its code address,
     /// so the interpreter can be re-entered to run the recovery.</summary>
     private static int SetupRecoveryCall(Activation engine, int recoveryHeapIdx)
@@ -448,7 +448,7 @@ public sealed partial class PrologEngine
         var addresses = engine.CurrentFunctorAddresses;
         if (addresses is not null && addresses.TryGetValue(functorId, out int address))
             return address;
-        // Last chance: a '$catchrec_N' compiled by a different activation's
+        // Last chance: a '$shum_catchrec_N' compiled by a different activation's
         // assert/setup (the Logtalk suspended-outer-query shape) — materialize
         // it into this one. See TryMaterializeAssertHelper.
         int late = engine.ResolveLateHelper?.Invoke(functorId) ?? -1;
@@ -858,8 +858,9 @@ public sealed partial class PrologEngine
             return false;
         }
         var ctx = OwnedDynamicContextFor(fid) ?? new ModuleRewrite.Context(
-            DefaultModuleName, _staticRewriteUserLocals ?? EmptyLocalsSentinel,
-            _dynStore.Functors, ImportsOf(DefaultModuleName));
+            DefaultModuleName, CurrentLocalsOf(DefaultModuleName),
+            _dynStore.Functors, ImportsOf(DefaultModuleName))
+            { BareCalls = _userBareCalls, ImplicitDynamics = _dynStore.ImplicitOnly };
         var entry = RewriteDynamicPredicate(fid, clauses, ctx, Modes);
         // The helpers its rewrite made are linked by a full build, and the
         // snapshot would call them.
@@ -1123,12 +1124,12 @@ public sealed partial class PrologEngine
             // the derivation is being regenerated: a clause whose transform
             // TransformClauses does not hand back from its memo (changed,
             // under new modes, under debug codegen) takes fresh MetaTransform
-            // helper names ('$disj_N', '$catchgoal_N', ...) from the engine's
+            // helper names ('$shum_disj_N', '$shum_catchgoal_N', ...) from the engine's
             // NextMetaHelperId counter. Any compiled artifact from the previous
             // derivation still calls the old helper ids — helpers that no
             // longer exist in the new clause set, so the link bakes an
             // undefined sentinel and the call raises existence_error
-            // ('$disj_N'/K — the long-standing Logtalk '$disj_95' gap; hit
+            // ('$shum_disj_N'/K — the long-standing Logtalk '$shum_disj_95' gap; hit
             // reliably by lgtunit's runtime send-cache asserta, which bumps
             // the derivation between queries). Nothing compiled may outlive
             // the derivation that produced its call sites — but that is a
@@ -1141,7 +1142,7 @@ public sealed partial class PrologEngine
             // _staticPredicateCache.Clear()).
             //  * the linked static region (_staticLink) is still dropped — a
             //    dynamic clause recompiled under the new derivation calls new
-            //    '$disj_N' helpers, and those helper predicates are static:
+            //    '$shum_disj_N' helpers, and those helper predicates are static:
             //    they only reach the code space through a fresh static link.
             // The dynamic compiled cache is pruned below, once the modules'
             // head functors are known (PruneDynamicCompiles).
@@ -1150,7 +1151,7 @@ public sealed partial class PrologEngine
             _staticLink = null;
             // The IL tier's promoted delegates are deliberately not evicted
             // here: a delegate compiled under the previous derivation calls
-            // that derivation's '$disj_N' helper ids, and those stay
+            // that derivation's '$shum_disj_N' helper ids, and those stay
             // resolvable forever through the late-helper registry
             // (RegisterLateHelpers + TryMaterializeAssertHelper) — while a
             // blanket eviction would unwire delegates whose resume markers
@@ -1189,11 +1190,13 @@ public sealed partial class PrologEngine
                     && mte.BundleLocalsCount == bundleLocalsCount
                     && QualifiedResolutionsStillValid(mte.QualifiedResolutions)
                     && MetaArgLookupsStillValid(mte.MetaArgLookups)
-                    && GlobalLookupsStillValid(mte.GlobalLookups))
+                    && GlobalLookupsStillValid(mte.GlobalLookups)
+                    && UserImportLookupsStillValid(mte.UserImportLookups))
                 {
                     allRewritten.AddRange(mte.Rewritten);
                     if (name == DefaultModuleName) userLocalsCache = mte.Locals;
                     moduleLocalsCache[name] = mte.Locals;
+                    NoteSetupLocals(name, manifest, mte.Locals);
                     continue;
                 }
                 // This module regenerates: its previous compiled predicates
@@ -1227,6 +1230,7 @@ public sealed partial class PrologEngine
                     locals.UnionWith(bundleLocals);
                 if (name == DefaultModuleName) userLocalsCache = locals;
                 moduleLocalsCache[name] = locals;
+                NoteSetupLocals(name, manifest, locals);
 
                 var ctx = NewRewriteContext(name, locals, manifest.Imports,
                     manifest.OwnsDynamics, qualifiedResolver: true,
@@ -1270,6 +1274,7 @@ public sealed partial class PrologEngine
                     QualifiedResolutions = ctx.QualifiedResolutions,
                     MetaArgLookups = ctx.MetaArgLookups,
                     GlobalLookups = ctx.GlobalLookups,
+                    UserImportLookups = ctx.UserImportLookups,
                     Rewritten = moduleRewritten,
                     Locals = locals,
                     HeadFids = moduleHeadFids,
@@ -1344,7 +1349,8 @@ public sealed partial class PrologEngine
             // LocalsRef check below covers the imports too.
             var userLocals = userLocalsCache ?? EmptyLocalsSentinel;
             var dynCtx = new ModuleRewrite.Context(
-                DefaultModuleName, userLocals, _dynStore.Functors, ImportsOf(DefaultModuleName));
+                DefaultModuleName, userLocals, _dynStore.Functors, ImportsOf(DefaultModuleName))
+                { BareCalls = _userBareCalls, ImplicitDynamics = _dynStore.ImplicitOnly };
             // per-module contexts for dynamic predicates whose
             // clauses came from a named module (bundle seeds / source-
             // carrying entries). Built lazily; everything unattributed
@@ -1372,6 +1378,8 @@ public sealed partial class PrologEngine
                             _dynStore.Functors,
                             ImportsOf(seedModule))
                         {
+                            UserImports = SeesUserImports(seedModule) ? UserImportTable() : null,
+                            ImplicitDynamics = _dynStore.ImplicitOnly,
                             MetaArgSpec = MetaArgSpec,
                             ScopesOperators = IsExportQualifiedModule(seedModule),
                         };
@@ -1656,12 +1664,12 @@ public sealed partial class PrologEngine
         // A compiled predicate must never be silently dropped: when the static
         // link is reused, any static-classified predicate absent from it (a
         // MetaTransform helper freshly minted by a dynamic recompile — the
-        // '$disj_N' of a mutated predicate's new derivation, whose ids did not
+        // '$shum_disj_N' of a mutated predicate's new derivation, whose ids did not
         // exist when the cached region was linked) is re-routed to the query
         // region so it still links and lands in the address map. Without this,
         // the recompiled dynamic clause (linked on a persistent rebuild) calls
         // — or meta-calls, via a findall collect-loop goal term — a helper
-        // nothing ever linked: existence_error('$disj_N'/K), hit by Logtalk
+        // nothing ever linked: existence_error('$shum_disj_N'/K), hit by Logtalk
         // under IL promotion.
         if (_staticLink is { } cachedStatic)
         {
@@ -1733,15 +1741,16 @@ public sealed partial class PrologEngine
         // Synthetic query clause — rewrite in the user module's context, but
         // with the user locals (which don't include __query__) so the
         // head functor remains bare. the stub's synthesized helpers
-        // use the reserved `$q` namespace: they are rewritten under the same
+        // use the reserved `$shum_q_` namespace: they are rewritten under the same
         // user-module mangling as the consulted clauses' helpers, so without
-        // the prefix a stub `$disj_1` collides with a consulted `$disj_1`
-        // (the helper-name-collision latent bug). `$q` names are reused
+        // the prefix a stub `$shum_disj_1` collides with a consulted `$shum_disj_1`
+        // (the helper-name-collision latent bug). `$shum_q_` names are reused
         // query-to-query, keeping the atom space bounded.
         List<Clause> queryClauses;
+        List<Clause> queryTransformedKept;
         {
             var prevPrefix = Shumway.Compiler.Parsing.MetaTransform.HelperPrefix;
-            Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = "$q";
+            Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = GeneratedNames.QueryPrefix;
             List<Clause> queryTransformed;
             try
             {
@@ -1753,6 +1762,7 @@ public sealed partial class PrologEngine
             {
                 Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = prevPrefix;
             }
+            queryTransformedKept = queryTransformed;
             // ADR-038 — resolve the query goal through the user module's import
             // table too, so a REPL `?- use_module(library(X))` then a bare call
             // to an imported predicate resolves to Source$name.
@@ -1761,11 +1771,17 @@ public sealed partial class PrologEngine
                 ? new ModuleRewrite.Context(
                     DefaultModuleName, userLocals,
                     _dynStore.Functors, userManifest.Imports)
-                { QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec }
+                {
+                    QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec,
+                    BareCalls = _userBareCalls, ImplicitDynamics = _dynStore.ImplicitOnly,
+                }
                 : new ModuleRewrite.Context(
                     DefaultModuleName, userLocals,
                     _dynStore.Functors)
-                { QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec };
+                {
+                    QualifiedStaticResolver = ResolveQualifiedStatic, MetaArgSpec = MetaArgSpec,
+                    BareCalls = _userBareCalls,
+                };
             queryClauses = new List<Clause>(queryTransformed.Count);
             foreach (var clause in queryTransformed)
                 queryClauses.Add(ModuleRewrite.Rewrite(clause, ctx));
@@ -2198,6 +2214,10 @@ public sealed partial class PrologEngine
         // copying it a second time.
         var mutableSwitchTables = mergedSwitchTables;
         engine.SwitchTables = mutableSwitchTables;
+        engine.ArtifactCodeResolver = (codeId, fid) => ArtifactCodeStart(engine, codeId, fid);
+        engine.RetiredCallResolver = _retiredCallResolver ??= RetiredCallResume;
+        engine.RetiredCodeLeft = _retiredCodeLeft ??= a => RetargetRetiredChoicePoints(a);
+        engine.RetiredBuildResolver = _retiredBuildResolver ??= RetiredBuildAddress;
         engine.ResolveLateHelper = fid =>
         {
             int address = TryMaterializeAssertHelper(engine, fid);
@@ -2375,7 +2395,7 @@ public sealed partial class PrologEngine
             // theirs version by version, its literals being pinned.
             ChainPatcher.NoteCodeUnit(DynChains, _dynamicLink!.Bytecode, System.Array.Empty<int>());
             NoteDynamicRegionAtoms(program, _dynamicLink!);
-            ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!);
+            ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!, sourceOf: StaticRegionSources());
         }
         // associate this engine with the table describing the
         // buffer it runs on: every in-place dynamic mutation this engine
@@ -2461,6 +2481,7 @@ public sealed partial class PrologEngine
             QueryText = queryText,
             QueryStart = queryStart,
             QueryEnd = queryStart + queryBytes.Length,
+            QueryClauses = queryTransformedKept,
         };
         engine.HostProgram = _cur;
         engine.ProgramMoved = _onProgramMoved ??= OnProgramMoved;
@@ -2684,7 +2705,7 @@ public sealed partial class PrologEngine
     /// functor name, or -1. Normally the first '$'; for a module whose own
     /// name starts with '$' ("$prelude") the first '$' is the module's, and
     /// only helper-shaped locals ('$'-leading bare name — the '$$' seam) are
-    /// recognised: an inline-catch '$catchrec_N' recovery term carries the
+    /// recognised: an inline-catch '$shum_catchrec_N' recovery term carries the
     /// bare name and must resolve, while other '$'-module locals stay
     /// unaliased.</summary>
     private static int ModuleSeparatorIndex(string mangledName)
@@ -2699,7 +2720,7 @@ public sealed partial class PrologEngine
     /// <c>user</c>'s do, since user is the global module and its predicates
     /// are reachable from everywhere; so do those of a library without a module
     /// directive loaded from its bundle, which are user's as its source's are
-    /// (amendment); so does a compiler-generated helper (<c>m$'$neg_3'</c>),
+    /// (amendment); so does a compiler-generated helper (<c>m$'$shum_neg_3'</c>),
     /// whose callers name it unqualified. Any other module's local is private:
     /// an alias would let a runtime call/1 anywhere reach it.</summary>
     private bool KeepsBareAlias(string mangledName, int dollar)
@@ -2780,23 +2801,41 @@ public sealed partial class PrologEngine
     {
         if (_runtimeImportMapGen == _derivationGen) return _runtimeImportMapCache;
         Dictionary<long, int>? map = null;
+        var userImports = UserImportTable();
         foreach (var (name, manifest) in _modules)
         {
-            if (manifest.Imports.Count == 0) continue;
+            // ADR-038 (fifth amendment): text without module/2 given a module
+            // calls what user imports after its own imports.
+            bool seesUser = userImports.Count > 0 && SeesUserImports(name);
+            if (manifest.Imports.Count == 0 && !seesUser) continue;
             int moduleAtomId = AtomTable.Intern(name, permanent: true).Id;
             foreach (var (bareFid, srcModule) in manifest.Imports)
-            {
-                var (nameAtomId, arity) = FunctorTable.Lookup(bareFid);
-                string predName = AtomTable.GetById(nameAtomId)?.Name ?? "";
-                int mangledAtom = AtomTable.Intern(
-                    srcModule + "$" + predName, permanent: true).Id;
-                int mangledSourceFid = FunctorTable.Intern(mangledAtom, arity);
-                (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = mangledSourceFid;
-            }
+                (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = ImportedFid(srcModule, bareFid);
+            if (seesUser)
+                foreach (var (bareFid, srcModule) in userImports)
+                    if (!manifest.Imports.ContainsKey(bareFid))
+                        (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = ImportedFid(srcModule, bareFid);
         }
         _runtimeImportMapCache = map;
         _runtimeImportMapGen = _derivationGen;
         return map;
+    }
+
+    /// <summary>ADR-015: a load in a goal changed what the program imports.
+    /// The running query's import map, which resolves a goal built at run
+    /// time, is built again, and the meta-call routes it cached go.</summary>
+    internal void RefreshImportMapLive(Activation engine)
+    {
+        _runtimeImportMapGen = -1;
+        engine.CurrentImportMap = BuildRuntimeImportMap();
+        engine.MetaRouteCache = null;
+    }
+
+    private static int ImportedFid(string srcModule, int bareFid)
+    {
+        var (nameAtomId, arity) = FunctorTable.Lookup(bareFid);
+        string predName = AtomTable.GetById(nameAtomId)?.Name ?? "";
+        return FunctorTable.Intern(AtomTable.Intern(srcModule + "$" + predName, permanent: true).Id, arity);
     }
 
     private static HashSet<int> ComputeLocalFunctors(

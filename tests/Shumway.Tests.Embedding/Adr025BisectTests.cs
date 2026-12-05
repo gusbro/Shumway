@@ -7,8 +7,8 @@ namespace Shumway.Tests.Embedding;
 /// Regression suite for the helper-name collision latent bug (found while
 /// validating ADR-025, present at least since phase-32): MetaTransform's
 /// synthesized-helper counter restarted at zero per transform run, so a query
-/// stub's `$disj_1` (e.g. the findall collect-loop) collided — same module
-/// mangling, same arity — with a consulted clause's `$disj_1` (a user
+/// stub's `$shum_disj_1` (e.g. the findall collect-loop) collided — same module
+/// mangling, same arity — with a consulted clause's `$shum_disj_1` (a user
 /// if-then-else): the query-region definition shadowed the consulted helper and
 /// the caller executed the wrong body (instantiation_error from garbage
 /// registers). Fixed by a process-global helper-name sequence.
@@ -30,7 +30,7 @@ public class HelperNameCollisionRegressionTests
     public void FindallOverConsultedIte_DefaultEngine()
     {
         // The original repro: the findall query's own collect-loop helper used to
-        // collide with classify's consulted `$disj` helper.
+        // collide with classify's consulted `$shum_disj` helper.
         var e = E(Classify);
         Assert.True(e.Query("findall(R, classify(5, R), L), L == [pos].").Success);
         Assert.True(e.Query("findall(R, classify(0, R), L), L == [nonpos].").Success);

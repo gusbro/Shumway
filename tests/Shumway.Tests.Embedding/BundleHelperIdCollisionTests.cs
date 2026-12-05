@@ -5,12 +5,12 @@ using Xunit;
 namespace Shumway.Tests.Embedding;
 
 /// <summary>
-/// A bundle's MetaTransform helpers (<c>$disj_N</c> / <c>$neg_N</c> / …) are
+/// A bundle's MetaTransform helpers (<c>$shum_disj_N</c> / <c>$shum_neg_N</c> / …) are
 /// numbered by ShmoCompiler's per-module 0-based counter. The engine's runtime
 /// <c>NextMetaHelperId</c> — which re-numbers a bundled module's dynamic clause
 /// helpers at query setup — starts low too, so without intervention a dynamic
 /// clause's helper can mint the same mangled functor id as a compiled static
-/// helper (e.g. <c>clpz$$disj_253</c>) and shadow it with the wrong body. The
+/// helper (e.g. <c>clpz$$shum_disj_253</c>) and shadow it with the wrong body. The
 /// symptom in the field: clpz constraint narrowing (label/1, queens, every
 /// non-singleton domain update) silently failed or gave a wrong answer when
 /// clpz was compiled to a bundle, while running correctly live.
@@ -29,9 +29,9 @@ public class BundleHelperIdCollisionTests
     public void ObserveBundleHelperId_AdvancesCounterPastHelperNumber()
     {
         var e = new PrologEngine();
-        e.ObserveBundleHelperId(HelperFid("clpz$$disj_253", 3));
+        e.ObserveBundleHelperId(HelperFid("clpz$$shum_disj_253", 3));
         // The next runtime helper id must land above the bundled one, so a
-        // query-setup re-transform can never reproduce clpz$$disj_253.
+        // query-setup re-transform can never reproduce clpz$$shum_disj_253.
         Assert.True(e.NextMetaHelperId() > 253);
     }
 
@@ -39,16 +39,16 @@ public class BundleHelperIdCollisionTests
     public void ObserveBundleHelperId_TakesMaximumAcrossManyHelpers()
     {
         var e = new PrologEngine();
-        e.ObserveBundleHelperId(HelperFid("a$$disj_10", 2));
-        e.ObserveBundleHelperId(HelperFid("b$$neg_500", 1));   // highest
-        e.ObserveBundleHelperId(HelperFid("c$$once_7", 1));
+        e.ObserveBundleHelperId(HelperFid("a$$shum_disj_10", 2));
+        e.ObserveBundleHelperId(HelperFid("b$$shum_neg_500", 1));   // highest
+        e.ObserveBundleHelperId(HelperFid("c$$shum_once_7", 1));
         Assert.True(e.NextMetaHelperId() > 500);
     }
 
     [Theory]
-    [InlineData("$disj_42")]        // bare (unmangled) helper
-    [InlineData("mod$$neg_42")]     // mangled negation helper
-    [InlineData("mod$$catchgoal_42")]
+    [InlineData("$shum_disj_42")]        // bare (unmangled) helper
+    [InlineData("mod$$shum_neg_42")]     // mangled negation helper
+    [InlineData("mod$$shum_catchgoal_42")]
     public void ObserveBundleHelperId_RecognisesHelperShapes(string name)
     {
         var e = new PrologEngine();
@@ -65,6 +65,8 @@ public class BundleHelperIdCollisionTests
         int before = e.NextMetaHelperId();      // consumes one id
         e.ObserveBundleHelperId(HelperFid("append", 3));     // no underscore
         e.ObserveBundleHelperId(HelperFid("list_42", 2));    // digits, but no `$` marker
+        e.ObserveBundleHelperId(HelperFid("$lgt_send_9000", 2));   // a program's `$` name
+        e.ObserveBundleHelperId(HelperFid("m$$disj_9000", 2));     // not the engine's prefix
         // The counter only moved by the natural NextMetaHelperId increments,
         // not by a bogus parse of "append"/"some_pred".
         Assert.Equal(before + 1, e.NextMetaHelperId());

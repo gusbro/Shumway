@@ -259,3 +259,16 @@ longer carries its large snapshots: the `.tar.gz` of the runtime and the
 libraries went from 18.3 MB to 17.5 MB.
 
 Tests: `SnapshotSizeLimitTests`.
+
+
+## Amendment (2026-12-03): a load does not resume the code it retired
+
+Point 6 holds for a mutation: a call that began before it finishes on the
+clauses it began with, and its resumes take the retired code. Code a load
+retires, because a name it calls changed meaning or a predicate it copied
+changed, is not resumed: the frame continues on Tier-0, in the bytecode the
+code was compiled from, which keeps the clause the frame runs and its
+alternatives (ADR-049, point 13). For a snapshot that bytecode is its
+shadow region, which the load patches as it patches any code a frame runs
+(ADR-049, point 17). `ResolveRetiredResume` tells the two retirements apart,
+and a load's wins when both retired the code.

@@ -216,7 +216,7 @@ program ran slower after `off` than in a session that never compiled.
 A rule of a dynamic predicate takes helper predicates when an engine first
 links it: one for a disjunction, one for a negation, one for the goal of a
 `catch/3`. Each is named with a number of that engine's counter, so the same
-rule's helper is `'$disj_41'` in one process and `'$disj_97'` in the next. A
+rule's helper is `'$shum_disj_41'` in one process and `'$shum_disj_97'` in the next. A
 relocatable module names its members, and the bake left these out: a member
 the loading engine names differently refuses the whole module. A host then
 compiled them itself at every load. For the largest library measured that was

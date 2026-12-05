@@ -395,6 +395,32 @@ public sealed partial class IlPredicateCompiler
             or ("retractall", 1) or ("abolish", 1) or ("abolish", 2)
             or ("consult", 1) or ("reconsult", 1) or ("restore_state", 1);
 
+    // ADR-049 (point 14): a builtin that may load code. A load hands a method
+    // it retired to Tier-0 at the method's next wake test, and a CP-free
+    // guard's failure reaches the next clause past every test: a guard that
+    // may load keeps its choice point. A foreign predicate may run another
+    // activation.
+    private static bool MayLoadCode(Shumway.Builtins.BuiltinEntry e)
+        => e.MayChangeCode && e.Name is not ("assert" or "asserta" or "assertz" or "retract"
+            or "$retractall_modifiable" or "abolish" or "garbage_collect_clauses" or "compact_dynamic_buffer");
+
+    private static bool CallsCodeLoader(CompiledPredicate callee)
+    {
+        byte[] code = callee.BytecodeUnfused;
+        for (int pc = 0; pc < code.Length;)
+        {
+            var op = (Opcode)code[pc];
+            if (op == Opcode.Meta) { pc += 6; continue; }
+            if ((op == Opcode.CallBuiltin || op == Opcode.ExecuteBuiltin)
+                && MayLoadCode(Shumway.Builtins.BuiltinsRegistry.GetById(BytecodeIO.ReadInt32(code, pc + 1))))
+                return true;
+            int size = OpcodeTable.Get(op).Size;
+            if (size <= 0) return true;
+            pc += size;
+        }
+        return false;
+    }
+
     /// <summary>ADR-031 recogniser — true when the clause byte range is a
     /// CP-free guard committing via a cut. Three tiers share one walk:
     ///
@@ -648,6 +674,11 @@ public sealed partial class IlPredicateCompiler
                         }
                         extras.AddDyn(callee.FunctorId);
                     }
+                    if (CallsCodeLoader(callee))
+                    {
+                        CountReject(ref CpFreeGuardStats.RejectCalleeShape, pc);
+                        return false;
+                    }
                     if (IsLeafPredicate(callee) || IsInlinableLeafRule(callee))
                     {
                         sawCall = true;
@@ -705,7 +736,7 @@ public sealed partial class IlPredicateCompiler
                     var entry = Shumway.Builtins.BuiltinsRegistry.GetById(
                         BytecodeIO.ReadInt32(code, pc + 1));
                     if (entry.IsCall || entry.IsDollarCall || entry.IsBacktrackable
-                        || entry.OpensCatchScope)
+                        || entry.OpensCatchScope || MayLoadCode(entry))
                     {
                         CountGuardOpReject(op, pc);
                         return false;

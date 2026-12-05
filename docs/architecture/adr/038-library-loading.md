@@ -13,6 +13,12 @@ export-qualified modules (the second amendment at the end).
 Amended 2026-11-23: a library's bundle beside its source is the library when
 it is current (the fourth amendment at the end).
 
+Amended 2026-12-04: text without `:- module/2` calls what `user` imports, as
+it already asked about it (the fifth amendment at the end).
+
+Amended 2026-12-04: an `assertz` the consult sees is keyed as it runs, and
+the consult's mark is not a definition (the sixth amendment at the end).
+
 ## Implementation status
 
 All four components are implemented and tested:
@@ -675,3 +681,143 @@ the first directory of the search path with either file answers.
 same time are the library, an older one and one of another format are not,
 the last without a warning. Red counter-proof: with the source first, the
 newer bundle is not loaded.
+
+## Fifth amendment (2026-12-04): text without a module directive calls what `user` imports
+
+### Context
+
+The third amendment gave text without `:- module/2` the view of `user`'s
+imports when it asks: `predicate_property/2` and `clause/2` with no module
+answer through them, as they do for the same text consulted into `user`. Its
+calls did not get that view. A module made from such text (a `:- module/1`
+name, a link that names it after its file, a bundle entry, `M:consult/1`)
+compiled a call to a name it neither defines nor imports to the bare name.
+The call raised the existence error for a name `user` imports, while
+`predicate_property(m:lp(_), imported_from(lib))` held for it.
+
+A goal that ran the import did reach it: the load gave the goal's code the
+bare name of each name `user` imports (ADR-015, amendment of 2026-12-03). So
+the goal answered with the import and the next query raised the error.
+
+### Decision
+
+1. **A call in such a module resolves through what `user` imports** when the
+   module neither defines nor imports the name itself. It comes after the
+   module's own imports and before the builtins and the global namespace, as
+   the same call does in `user`. This holds for a body goal, for `M:Goal`
+   written in the text or called at run time, for the rules of the dynamic
+   predicates the module compiles, and for the key of a database operation
+   on such a name.
+2. **Code compiled without `user`'s imports** calls such a name by its bare
+   name: separately compiled code (a `.shmo`, a bundle's code), and code
+   compiled before `user` imported the name. A bare call with nothing linked
+   behind it resolves through `user`'s imports when it runs, as a call of a
+   module that owns its dynamics resolves through its imports (first
+   amendment, point 7). A bare call that found a callee when it was linked
+   keeps it.
+3. **A change to `user`'s imports reaches the code that looked them up.** The
+   setup compiles a module again when a name it looked up in `user`'s
+   imports is imported from elsewhere now, or imported where it was not. In
+   a goal that imports into `user`, a call with nothing linked behind it
+   reaches the import by its bare name, and the module's code that called
+   another predicate by such a name (one `user` imported before, a library
+   predicate, another module's public one) is linked again (ADR-015,
+   amendment of 2026-12-03).
+4. **What `user` defines is not imported.** A module's compiled code reaches
+   `user`'s own predicates only by a meta-call (ADR-056, point 4), in the
+   next query and in the goal that loads them.
+5. Text under `:- module/2` is unchanged: it calls what it imports and the
+   global namespace.
+
+### Consequences
+
+- `predicate_property/2` and a call agree in such a module.
+- `use_module/1` run by a goal anywhere changes what such modules call, in
+  that goal and in the next query.
+- With nothing imported into `user` the compile does what it did. Otherwise
+  each name a module's compile leaves unresolved after its own imports is
+  looked up in `user`'s table once per compile, and a module compiled before
+  is checked against the names it looked up when the program changes. At run
+  time only a call with nothing linked behind it looks.
+- Pending: Tier-1 code of such a module calls a name it does not define by
+  the bare name, through the address map, which leads a predicate of `user`'s
+  to it. Tier-0 raises the existence error for the same call. Point 4 holds
+  on Tier-0 and for the persisted IL of a bundle.
+
+### Tests
+
+`BundleCodeAfterALoadTests`: a bundle entry without `:- module/2`, loaded from
+its text, its bytecode and its bytecode with IL, calls what `user` imports
+after a `use_module/1` in a file the top level consults and in a goal of the
+entry itself, over a global predicate of the same name too, and answers the
+same in that goal and in the next query; a predicate `user` defines stays out
+of its calls, and `user`'s own code calls it. `ModuleReflectionTests`: such
+text calls what `user` imports however it is loaded (consulted, under
+`:- module/1`, compiled and linked, linked through a consult), is called into
+with `M:Goal` written and built at run time, takes the import over a global
+once `user` imports it, and keys a database operation through it; text under
+`:- module/2` neither sees nor calls it. `LoadInAGoalTests`
+(`a_predicate_of_user_is_not_another_modules`,
+`a_predicate_of_user_is_not_a_module_the_goal_loads`, on Tier-0). Each
+mechanism has a red counter-proof among these: the compile's lookup, the
+fallback at run time, the import map of `M:Goal`, the static `M:Goal`, the
+revalidation of a cached compile, the relink in a goal, and the database
+key.
+
+## Sixth amendment (2026-12-04): what a literal `assertz` names is keyed as it runs
+
+### Context
+
+With `implicit_dynamic` on, the consult marks the head of each literal
+`assertz/1`, `asserta/1` or `assert/1` in a clause body as a dynamic, so the
+link gives its calls a trampoline before anything is asserted. The mark keys
+the head as the clause's module would without imports: the bare name in the
+legacy world, `M$p` in a module that owns its dynamics. The assert keys it
+through the module's imports when it runs (first amendment, fifth amendment
+point 1). In the legacy world a global dynamic takes a name over an import,
+and the mark counts as one, so it took the name from the import too:
+
+- `user` imports the dynamic `dp/1` of `dep`, and a file of `user` or a
+  `:- module/1` module asserts `dp(X)`. The assert adds to `dep`'s `dp/1`,
+  and `user`'s call of `dp/1` raised the existence error, before any
+  assert and after it.
+- The same with a static import: the assert raises the permission error
+  on `dep`'s predicate, as it should, and the call of the import raised
+  the existence error.
+- The file read before the `use_module/1`: the same, since the mark was
+  there when the import came. A call qualified with the module, `M:dp(X)`,
+  also reached the mark.
+- A `:- module/2` module that imports `dp/1` and asserts it: the mark took
+  the module's own name, `M$dp`, and a call `M:dp(X)` reaches the module's
+  own dynamics before its imports, so it raised the existence error.
+
+### Decision
+
+1. **The mark keys an unqualified head as the assert will**: through the
+   imports the clause's module sees (its own, then `user`'s for text
+   without `:- module/2`), and failing those the module's own name or the
+   global one. A head the imports lead to a static predicate, or to a
+   dynamic one, gets no mark.
+2. **A mark is not a definition.** Until something declares the predicate
+   or asserts a clause into it, a mark does not take a name over an import
+   in the legacy world, in the text's calls and in calls qualified with its
+   module. A global dynamic that was declared or asserted into still does.
+
+### Consequences
+
+- A call and an assert of the same name in the same text reach the same
+  predicate.
+- The order of the loads no longer matters for a mark: an import that comes
+  after the file that asserts the name wins over the mark.
+- Nothing changes for a name no import provides.
+
+### Tests
+
+`ImplicitDynamicImportTests`: a file of `user`, a `:- module/1` module and
+a `:- module/2` one that assert an imported dynamic, read after the import
+and before it, with the call before the assert and after it, on Tier-0 and
+on Tier-1. The calls are the text's own, the top level's, and calls
+qualified with the text's module, written and built at run time. A static
+import keeps its calls and refuses the assert; a name nothing imports is
+still marked. Each point has a red counter-proof: without point 1 the
+`:- module/2` cases fail, without point 2 the cases read before the import.

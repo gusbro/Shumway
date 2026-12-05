@@ -455,15 +455,27 @@ internal sealed class ConsultPipeline
     /// same source gave before when <paramref name="withdraw"/> (a reload).
     /// A clause for a protected procedure in the global module is refused
     /// as it is in a file of that module.</summary>
-    private void CommitForeignClauses(string sourceKey, bool withdraw,
-        List<(string Target, Clause Clause)>? foreign, bool globalModuleProtected)
+    private Dictionary<string, HashSet<int>>? CommitForeignClauses(string sourceKey, bool withdraw,
+        List<(string Target, Clause Clause)>? foreign, bool globalModuleProtected,
+        out Dictionary<string, int>? addedFrom)
     {
+        addedFrom = null;
         bool changed = false;
+        // The predicates of other modules this source gave clauses to or took
+        // them from, by module.
+        Dictionary<string, HashSet<int>>? touched = null;
+        void Touch(string module, int fid)
+        {
+            touched ??= new Dictionary<string, HashSet<int>>();
+            if (!touched.TryGetValue(module, out var fids)) touched[module] = fids = new HashSet<int>();
+            fids.Add(fid);
+        }
         if (withdraw)
             for (int i = E._foreignClauses.Count - 1; i >= 0; i--)
             {
                 var (src, tgt, old) = E._foreignClauses[i];
                 if (src != sourceKey) continue;
+                Touch(tgt, HeadFunctorIdOf(old));
                 if (E._modules.TryGetValue(tgt, out var tm))
                     for (int k = tm.Clauses.Count - 1; k >= 0; k--)
                         if (ReferenceEquals(tm.Clauses[k], old)) { tm.Clauses.RemoveAt(k); break; }
@@ -493,8 +505,12 @@ internal sealed class ConsultPipeline
                 var defined = new HashSet<int>();
                 foreach (var c in list) defined.Add(HeadFunctorIdOf(c));
                 foreach (int fid in defined)
+                {
+                    Touch(tgt, fid);
                     if (RemoveDefinitionFromOtherSources(tm, fid, sourceKey) is { } previous)
                         WarnRedefined(tgt, fid, sourceKey, previous);
+                }
+                (addedFrom ??= new Dictionary<string, int>())[tgt] = tm.Clauses.Count;
                 foreach (var c in list)
                 {
                     tm.Clauses.Add(c);
@@ -503,12 +519,13 @@ internal sealed class ConsultPipeline
                 changed = true;
             }
         }
-        if (!changed) return;
+        if (!changed) return touched;
         E._skipCompileMergedCache = null;
         E._staticLink = null;
         E.DropStaticClauseCaches();
         E._hookIndexValid = false;
         if (E._liveConsultEngine is null) E.InvalidatePersistent();
+        return touched;
     }
 
     /// <summary>Removes the clauses of <paramref name="fid"/> in
@@ -531,6 +548,283 @@ internal sealed class ConsultPipeline
             previous = from;
         }
         return previous;
+    }
+
+    /// <summary>The code of <paramref name="module"/> that calls a predicate
+    /// the clauses from <paramref name="firstAdded"/> on make local to the
+    /// module, where the module resolved it elsewhere before (an import, a
+    /// library predicate, a builtin a program may redefine, another module's
+    /// public one), or one of <paramref name="imported"/>, which the load
+    /// imports into the module, or one of <paramref name="withdrawn"/> the
+    /// module no longer defines and resolves elsewhere: its static clauses before
+    /// <paramref name="firstAdded"/>, and the dynamic predicates whose rules
+    /// it compiles. A clause calls it when it holds the name anywhere, as a
+    /// goal or as a closure. <paramref name="had"/> holds the heads the module
+    /// had besides the clauses before <paramref name="firstAdded"/>: a module
+    /// loaded again had the ones of its last load.</summary>
+    private (List<Clause>? Statics, List<int>? Dynamics, HashSet<string>? Names) ShadowedCallers(
+        string module, int firstAdded, HashSet<int>? had, List<int>? imported, HashSet<int>? withdrawn)
+    {
+        if (!E._modules.TryGetValue(module, out var manifest)
+            || (firstAdded >= manifest.Clauses.Count && imported is null && withdrawn is null))
+            return (null, null, null);
+        var before = had is null ? new HashSet<int>() : new HashSet<int>(had);
+        for (int i = 0; i < firstAdded; i++)
+            if (manifest.Clauses[i].Kind != ClauseKind.Directive)
+                before.Add(HeadFunctorIdOf(manifest.Clauses[i]));
+        HashSet<string>? names = null;
+        var seen = new HashSet<int>();
+        for (int i = firstAdded; i < manifest.Clauses.Count; i++)
+        {
+            var c = manifest.Clauses[i];
+            if (c.Kind == ClauseKind.Directive) continue;
+            int fid = HeadFunctorIdOf(c);
+            if (!seen.Add(fid) || before.Contains(fid) || manifest.PublicFunctors.Contains(fid)
+                || PrologEngine.IsGlobalHookFunctor(fid))
+                continue;
+            // A name user's code called with nothing behind it is user's own now.
+            if (!E.ResolvesOutsideModule(module, fid)
+                && !(E.BareCallsOf(module) is { } bare && bare.Contains(fid)))
+                continue;
+            var (atomId, _) = FunctorTable.Lookup(fid);
+            if (AtomTable.GetById(atomId)?.Name is { } name) (names ??= new HashSet<string>()).Add(name);
+        }
+        // An import the module's own definition hides changes nothing.
+        if (imported is not null)
+            foreach (int fid in imported)
+            {
+                if (!seen.Add(fid) || before.Contains(fid)) continue;
+                var (atomId, _) = FunctorTable.Lookup(fid);
+                if (AtomTable.GetById(atomId)?.Name is { } name) (names ??= new HashSet<string>()).Add(name);
+            }
+        if (withdrawn is not null)
+        {
+            var heads = new HashSet<int>();
+            foreach (var c in manifest.Clauses)
+                if (c.Kind != ClauseKind.Directive) heads.Add(HeadFunctorIdOf(c));
+            foreach (int fid in withdrawn)
+            {
+                if (heads.Contains(fid) || !seen.Add(fid) || !E.ResolvesOutsideModule(module, fid)) continue;
+                var (atomId, _) = FunctorTable.Lookup(fid);
+                if (AtomTable.GetById(atomId)?.Name is { } name) (names ??= new HashSet<string>()).Add(name);
+            }
+        }
+        if (names is null) return (null, null, null);
+        List<Clause>? statics = null;
+        var pending = new Stack<Term>();
+        for (int i = 0; i < firstAdded; i++)
+        {
+            var c = manifest.Clauses[i];
+            if (c.Kind is ClauseKind.Directive or ClauseKind.Fact || IsDynamicHead(module, c)) continue;
+            if (CallsAny(c.Term, names, pending)) (statics ??= new List<Clause>()).Add(c);
+        }
+        List<int>? dynamics = null;
+        foreach (var (fid, clauses) in E._dynStore.Slots)
+        {
+            if (clauses.Count == 0 || E._dynStore.HoldsOnlyFacts(fid) || E.DynamicContextModule(fid) != module)
+                continue;
+            foreach (var c in clauses)
+                if (c.Kind != ClauseKind.Fact && CallsAny(c.Term, names, pending))
+                {
+                    (dynamics ??= new List<int>()).Add(fid);
+                    break;
+                }
+        }
+        return (statics, dynamics, names);
+    }
+
+    /// <summary>What a load changes in the code that calls a name: the
+    /// callers <see cref="ShadowedCallers"/> finds, linked again in the running
+    /// query, and their compiled code evicted. Shared by a consult and by an
+    /// import into <c>user</c> made after the load that defined it.</summary>
+    private sealed class ShadowRelink
+    {
+        private readonly ConsultPipeline _pipeline;
+        private Dictionary<string, List<Clause>>? _callers;
+        private List<int>? _dynamics;
+        private Dictionary<string, HashSet<string>>? _changedNames;
+
+        public ShadowRelink(ConsultPipeline pipeline) => _pipeline = pipeline;
+
+        private PrologEngine E => _pipeline.E;
+
+        public void Add(string module, int firstAdded, HashSet<int>? had, List<int>? imported,
+            HashSet<int>? withdrawn)
+        {
+            var (statics, dynamics, names) = _pipeline.ShadowedCallers(module, firstAdded, had, imported, withdrawn);
+            if (names is not null)
+            {
+                _changedNames ??= new Dictionary<string, HashSet<string>>();
+                if (_changedNames.TryGetValue(module, out var known)) known.UnionWith(names);
+                else _changedNames[module] = names;
+            }
+            if (statics is not null)
+            {
+                _callers ??= new Dictionary<string, List<Clause>>();
+                if (!_callers.TryGetValue(module, out var callers)) _callers[module] = statics;
+                else
+                    foreach (var c in statics)
+                        if (!callers.Contains(c)) callers.Add(c);
+            }
+            if (dynamics is not null)
+                foreach (int fid in dynamics)
+                    if (!(_dynamics ??= new List<int>()).Contains(fid)) _dynamics.Add(fid);
+        }
+
+        /// <summary>ADR-038 (fifth amendment): text without module/2 calls what
+        /// user imports, where it neither defines nor imports the name itself.
+        /// A call that had nothing behind it reaches the import by its bare
+        /// name; one that reached another predicate is linked again.</summary>
+        public void AddUserImportsElsewhere(List<int> imported, HashSet<int>? reimports)
+        {
+            foreach (var (name, m) in E._modules)
+            {
+                if (!E.SeesUserImports(name)) continue;
+                List<int>? changed = null;
+                foreach (int fid in imported)
+                    if (!m.Imports.ContainsKey(fid)
+                        && (reimports is not null && reimports.Contains(fid) || E.ResolvesGlobally(name, fid)))
+                        (changed ??= new List<int>()).Add(fid);
+                if (changed is not null) Add(name, m.Clauses.Count, null, changed, null);
+            }
+        }
+
+        /// <summary>Names imported into user after its code was read.</summary>
+        public void AddImportsIntoUser(List<int> imported)
+        {
+            if (E._modules.TryGetValue(PrologEngine.DefaultModuleName, out var user))
+                Add(PrologEngine.DefaultModuleName, user.Clauses.Count, null, imported, null);
+            AddUserImportsElsewhere(imported, reimports: null);
+        }
+
+        /// <summary>Links the callers again in the running query (and the
+        /// suspended ones that share its code), compiles the dynamic views
+        /// again from the store, and patches the code running at the load
+        /// (ADR-015). The first reason the running code cannot follow, or
+        /// null.</summary>
+        public string? LinkLive(Activation liveEng)
+        {
+            string? error = null;
+            if (_callers is not null)
+                foreach (var (target, callers) in _callers)
+                {
+                    E.LinkConsultedStaticPredicatesLive(liveEng, callers, target);
+                    if (E.OtherLiveEnginesByTable(liveEng) is { } others)
+                        foreach (var other in others)
+                            E.LinkConsultedStaticPredicatesLive(other, callers, target);
+                }
+            // A dynamic predicate's view is compiled again from the store, its
+            // rules in the module's context as it is now.
+            if (_dynamics is not null)
+                foreach (int fid in _dynamics)
+                {
+                    error ??= E.RebuildDynamicViewRunning(liveEng, fid, _changedNames);
+                    if (E.OtherLiveEnginesByTable(liveEng) is { } others)
+                        foreach (var other in others)
+                            error ??= E.RebuildDynamicViewRunning(other, fid, _changedNames);
+                }
+            // The code running at the load, the goal's body and the versions
+            // the load replaced, calls what the program calls now.
+            if (_changedNames is not null)
+            {
+                error ??= E.PatchRunningCode(liveEng, _changedNames);
+                if (E.OtherLiveEnginesByTable(liveEng) is { } others)
+                    foreach (var other in others)
+                        error ??= E.PatchRunningCode(other, _changedNames);
+            }
+            return error;
+        }
+
+        /// <summary>The callers' compiled code goes; a dynamic one's as after
+        /// a mutation.</summary>
+        public void Evict(Action<string, int> evict)
+        {
+            if (_callers is not null)
+                foreach (var (target, callers) in _callers)
+                    foreach (var c in callers) evict(target, HeadFunctorIdOf(c));
+            if (_dynamics is not null)
+                foreach (int fid in _dynamics) E.InvalidateDynamicCache(fid, load: true);
+        }
+    }
+
+    // Under the bare name and the module's own: a caller compiled in the
+    // module looked it up by the one, an importer by the other.
+    private void EvictLoaded(HashSet<int> changedHeads, string module, int bare)
+    {
+        E.ForgetCurrentLocals(module);
+        foreach (int fid in new[] { bare, PrologEngine.MangleFunctor(module, bare) })
+            if (changedHeads.Add(fid))
+            {
+                E.InvalidateIlForFunctor(fid, load: true);
+                // And the code that copied the old clauses in: a region it
+                // is a member of, a caller that inlined it.
+                E.IlPromotion.StaticClausesChanged(fid);
+            }
+    }
+
+    /// <summary>The running query's views hold what the load did: the
+    /// evicted heads, and the choice points of the compiled code the eviction
+    /// retired, which continue on Tier-0 at their alternatives (ADR-049,
+    /// point 14). Code running at the load that the program as it is now
+    /// does not compile to the same calls raises: the patch does not
+    /// guess.</summary>
+    private void FinishLiveRelink(HashSet<int> changedHeads, string? runningCodeError)
+    {
+        if (E._liveConsultEngine is not { } liveView) return;
+        E.NoteViewRelinked(liveView, changedHeads);
+        if (E.OtherLiveEnginesByTable(liveView) is { } others)
+            foreach (var other in others) E.NoteViewRelinked(other, changedHeads);
+        runningCodeError ??= E.RetargetRetiredChoicePoints(liveView);
+        if (E.OtherLiveEnginesByTable(liveView) is { } cpOthers)
+            foreach (var other in cpOthers) runningCodeError ??= E.RetargetRetiredChoicePoints(other);
+        if (runningCodeError is not null)
+            throw new ShumwayPrologException(IsoError.SystemError(runningCodeError, liveView));
+    }
+
+    /// <summary>ADR-015, ADR-038 (fifth amendment): names a goal or the host
+    /// imported into <c>user</c> after the load that defined them, linked as
+    /// a file of <c>user</c> with the directive links them: the code of
+    /// <c>user</c> and of the modules without <c>:- module/2</c> that names
+    /// one, and the code running at the import.</summary>
+    internal void RelinkImportsIntoUser(List<int> imported)
+    {
+        var shadow = new ShadowRelink(this);
+        shadow.AddImportsIntoUser(imported);
+        string? runningCodeError = null;
+        if (E._liveConsultEngine is { } live)
+        {
+            E.RefreshImportMapLive(live);
+            if (E.OtherLiveEnginesByTable(live) is { } importers)
+                foreach (var other in importers) E.RefreshImportMapLive(other);
+            runningCodeError = shadow.LinkLive(live);
+        }
+        var changedHeads = new HashSet<int>();
+        foreach (int fid in imported) EvictLoaded(changedHeads, PrologEngine.DefaultModuleName, fid);
+        shadow.Evict((module, bare) => EvictLoaded(changedHeads, module, bare));
+        FinishLiveRelink(changedHeads, runningCodeError);
+    }
+
+    private bool IsDynamicHead(string module, Clause c)
+    {
+        int fid = HeadFunctorIdOf(c);
+        return E._dynStore.IsDynamic(fid) || E._dynStore.IsDynamic(PrologEngine.MangleFunctor(module, fid));
+    }
+
+    // Whether term holds an atom or a compound named in names.
+    private static bool CallsAny(Term term, HashSet<string> names, Stack<Term> pending)
+    {
+        pending.Clear();
+        pending.Push(term);
+        while (pending.Count > 0)
+        {
+            Term t = pending.Pop();
+            if (t is AtomTerm a ? names.Contains(a.Name)
+                : t is CompoundTerm ct && names.Contains(ct.Functor))
+                return true;
+            if (t is CompoundTerm walk)
+                foreach (var arg in walk.Args) pending.Push(arg);
+        }
+        return false;
     }
 
     /// <summary>Removes the clauses other sources gave <paramref name="target"/>
@@ -1788,7 +2082,7 @@ internal sealed class ConsultPipeline
                 earlyHooksActive = true;
                 int seq = E._earlyHookSeq++;
                 earlyHookModuleName = "$early_hooks$" + seq;
-                earlyHookPredName = "$early_te$" + seq;
+                earlyHookPredName = GeneratedNames.Prefix + "early_te$" + seq;
                 var earlyManifest = new ModuleManifest(earlyHookModuleName);
                 foreach (var pc in clauses)
                 {
@@ -2524,7 +2818,8 @@ internal sealed class ConsultPipeline
         // call, but the assertz itself no longer raises permission
         // _error.
         if (E._flags.ImplicitDynamic)
-            E.CollectImplicitDynamics(clauses, publics, ownsDynamics ? moduleName : null);
+            E.CollectImplicitDynamics(clauses, publics, ownsDynamics ? moduleName : null, pendingImports,
+                seesUserImports: !isExportQualified && moduleName.Length > 0 && moduleName[0] != '$');
 
         // ADR-035 — the predicates the `:- disable_debug.` regions covered. The
         // module name is only settled now (the `:- module` directive may sit
@@ -2562,12 +2857,30 @@ internal sealed class ConsultPipeline
                 }
         ModuleManifest committedManifest;
         int consultBaseOffset;
+        // The predicates of the module's previous load that this load does
+        // not define: they go.
+        HashSet<int>? removedHeads = null;
+        // Those of its previous load, all of them.
+        HashSet<int>? reloadedHeads = null;
+        // In a goal: what the load imports into a module it adds to, where
+        // the module imported the name from nowhere or elsewhere before.
+        List<int>? newImports = null;
+        HashSet<int>? reimports = null;
+        List<int>? importedIntoUser = null;
 
         if (moduleDirectiveSeen || (moduleName != PrologEngine.DefaultModuleName && !intoModule))
         {
             // Explicit module (or a per-file fallback module
             // from a source-carrying bundle entry): replace any previous
             // load of this module.
+            HashSet<int>? previousHeads = null;
+            if (E._modules.TryGetValue(moduleName, out var previousManifest))
+            {
+                previousHeads = new HashSet<int>();
+                foreach (var c in previousManifest.Clauses)
+                    if (c.Kind != ClauseKind.Directive) previousHeads.Add(HeadFunctorIdOf(c));
+                reloadedHeads = new HashSet<int>(previousHeads);
+            }
             var manifest = new ModuleManifest(moduleName);
             committedManifest = manifest;
             consultBaseOffset = 0;
@@ -2611,6 +2924,12 @@ internal sealed class ConsultPipeline
                     if (ftgt == moduleName && fsrc != ownSource)
                         manifest.Clauses.Add(fclause);
                 DropForeignDefinitions(manifest, own, ownSource);
+                if (previousHeads is not null)
+                {
+                    foreach (var c in manifest.Clauses)
+                        if (c.Kind != ClauseKind.Directive) previousHeads.Remove(HeadFunctorIdOf(c));
+                    if (previousHeads.Count > 0) removedHeads = previousHeads;
+                }
             }
             // Record where this module's source came from (the .pl being
             // consulted, or null for an embedded-string load) so the
@@ -2627,7 +2946,7 @@ internal sealed class ConsultPipeline
             // not as a use_module dependency) imports its exports into `user`,
             // so they are callable bare right after loading.
             if (isExportQualified && E._useModuleLoadDepth == 0)
-                E.ImportAllExportsIntoUser(moduleName);
+                importedIntoUser = E.ImportAllExportsIntoUser(moduleName, relink: false);
         }
         else
         {
@@ -2654,7 +2973,21 @@ internal sealed class ConsultPipeline
             // Recorded through the warning-emitting helper: a top-level import
             // hides same-named bare-global publics (clpfd + clpz coexistence).
             if (pendingImports is not null)
+            {
+                Dictionary<int, string?>? importedBefore = null;
+                if (E._liveConsultEngine is not null)
+                    foreach (var (fid, _) in pendingImports)
+                        (importedBefore ??= new Dictionary<int, string?>())[fid] =
+                            existing.Imports.TryGetValue(fid, out var src) ? src : null;
                 E.RecordUserImports(existing, pendingImports);
+                if (importedBefore is not null)
+                    foreach (var (fid, src) in importedBefore)
+                        if (existing.Imports.TryGetValue(fid, out var now) && now != src)
+                        {
+                            (newImports ??= new List<int>()).Add(fid);
+                            if (src is not null) (reimports ??= new HashSet<int>()).Add(fid);
+                        }
+            }
             if (pendingImportedModules is not null)
                 foreach (string m in pendingImportedModules)
                     if (!existing.ImportedModules.Contains(m)) existing.ImportedModules.Add(m);
@@ -2675,12 +3008,35 @@ internal sealed class ConsultPipeline
         }
 
         // ADR-055: the clauses this source defined for other modules.
+        Dictionary<string, HashSet<int>>? touched;
+        Dictionary<string, int>? foreignAddedFrom;
         {
             bool moduleSource = moduleDirectiveSeen || moduleName != PrologEngine.DefaultModuleName;
-            CommitForeignClauses(ForeignSourceKey(moduleName, moduleSource),
+            touched = CommitForeignClauses(ForeignSourceKey(moduleName, moduleSource),
                 withdraw: moduleSource || reconsult, foreignStatic,
-                globalModuleProtected: !preludeSource && !librarySource);
+                globalModuleProtected: !preludeSource && !librarySource, out foreignAddedFrom);
         }
+
+        // A name the load made local to a module that resolved it elsewhere
+        // before (an import, a library's predicate, a builtin, another
+        // module's public one), that it imports into the module, or that it
+        // withdrew and the module resolves elsewhere now: the module's code
+        // that calls it calls what the next setup rewrites it to call.
+        var shadow = new ShadowRelink(this);
+        string? runningCodeError = null;
+        shadow.Add(moduleName, consultBaseOffset, reloadedHeads, newImports, removedHeads);
+        if (newImports is not null && moduleName == PrologEngine.DefaultModuleName)
+            shadow.AddUserImportsElsewhere(newImports, reimports);
+        // A module file loaded directly gave user its exports.
+        if (importedIntoUser is not null) shadow.AddImportsIntoUser(importedIntoUser);
+        if (foreignAddedFrom is not null)
+            foreach (var (target, first) in foreignAddedFrom)
+                shadow.Add(target, first, null, null, touched is not null && touched.TryGetValue(target, out var t) ? t : null);
+        if (touched is not null)
+            foreach (var (target, fids) in touched)
+                if ((foreignAddedFrom is null || !foreignAddedFrom.ContainsKey(target))
+                    && E._modules.TryGetValue(target, out var tm))
+                    shadow.Add(target, tm.Clauses.Count, null, null, fids);
 
         // ADR-038 — record the module this consult defined so an enclosing
         // use_module(library(X)) learns which module X.pl actually declared.
@@ -2754,6 +3110,20 @@ internal sealed class ConsultPipeline
             }
             // The auto-import into user ran before these predicates linked.
             E.LinkUserImportsLive(liveEng);
+            E.RefreshImportMapLive(liveEng);
+            if (E.OtherLiveEnginesByTable(liveEng) is { } importers)
+                foreach (var other in importers) E.RefreshImportMapLive(other);
+            // And what the load did to predicates outside its own clauses:
+            // what it gave another module or took from it (ADR-055), and what
+            // a module's new load no longer defines.
+            if (removedHeads is not null || touched is not null)
+            {
+                E.RelinkChangedDefinitionsLive(liveEng, moduleName, removedHeads, touched);
+                if (E.OtherLiveEnginesByTable(liveEng) is { } others)
+                    foreach (var other in others)
+                        E.RelinkChangedDefinitionsLive(other, moduleName, removedHeads, touched);
+            }
+            runningCodeError ??= shadow.LinkLive(liveEng);
         }
 
         // Evict any promoted Tier-1 IL for the predicates this consult just
@@ -2763,26 +3133,39 @@ internal sealed class ConsultPipeline
         // IL, so a later library's hook clauses (atts' `:- attribute`) were
         // silently invisible. Cheap for the common never-promoted functor.
         // HeadFunctorIdOf, not TryExtractHead: a grammar rule defines g/2, not '-->'/2.
+        // Under the bare name and the module's own: a caller compiled in the
+        // module looked it up by the one, an importer by the other.
         var changedHeads = new HashSet<int>();
+        void Evict(string module, int bare) => EvictLoaded(changedHeads, module, bare);
         foreach (var cl in clauses)
-        {
-            if (cl.Kind == ClauseKind.Directive || !changedHeads.Add(HeadFunctorIdOf(cl))) continue;
-            int fid = HeadFunctorIdOf(cl);
-            E.InvalidateIlForFunctor(fid);
-            // And the code that copied the old clauses in: a region it is a
-            // member of, a caller that inlined it.
-            E.IlPromotion.StaticClausesChanged(fid);
-        }
+            if (cl.Kind != ClauseKind.Directive) Evict(moduleName, HeadFunctorIdOf(cl));
+        // What the load removed, and what it gave or took from another module.
+        if (removedHeads is not null)
+            foreach (int bare in removedHeads) Evict(moduleName, bare);
+        if (touched is not null)
+            foreach (var (target, fids) in touched)
+                foreach (int bare in fids) Evict(target, bare);
+        // A name the module imports now: code compiled when it named nothing,
+        // or something else.
+        if (pendingImports is not null)
+            foreach (var (fid, _) in pendingImports) Evict(moduleName, fid);
+        if (importedIntoUser is not null)
+            foreach (int fid in importedIntoUser) Evict(PrologEngine.DefaultModuleName, fid);
+        // The callers of a name the load made local, and the dynamic ones.
+        shadow.Evict(Evict);
         // A predicate this consult turned dynamic: what was compiled from its
         // static clauses goes too, under the bare name and the module's own.
+        // Not among the heads the views are told of: its address still names
+        // the static code, which a view does not promote again.
         if (staticTurnedDynamic is not null)
             foreach (int bare in staticTurnedDynamic)
                 foreach (int fid in new[] { bare, PrologEngine.MangleFunctor(moduleName, bare) })
-                    if (changedHeads.Add(fid))
+                    if (!changedHeads.Contains(fid))
                     {
                         E.InvalidateIlForFunctor(fid);
                         E.IlPromotion.StaticClausesChanged(fid);
                     }
+        FinishLiveRelink(changedHeads, runningCodeError);
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them
         // before the initialization goals run — those goals are the program, and a breakpoint
@@ -3287,19 +3670,19 @@ internal sealed class ConsultPipeline
     /// <summary>Rewrites the clauses of every <c>:- table</c>d predicate
     /// for semi-naive evaluation. Each clause is classified:
     /// <list type="bullet">
-    /// <item>a <em>base</em> clause (no tabled body call) → <c>'$tbase$p'</c>;</item>
+    /// <item>a <em>base</em> clause (no tabled body call) → <c>'$shum_tbase$p'</c>;</item>
     /// <item>a <em>simple recursive</em> clause (exactly one tabled body
-    /// literal, as a direct conjunct) → <c>'$trec$p'</c> with that literal
+    /// literal, as a direct conjunct) → <c>'$shum_trec$p'</c> with that literal
     /// rewritten to a <c>'$tbl_consume'</c> call that reads the producer's
     /// delta;</item>
     /// <item>a <em>complex</em> clause (two-plus tabled literals, or a
     /// tabled call nested in a control construct) → kept verbatim in both
-    /// <c>'$tbase$p'</c> and <c>'$trec$p'</c>, so it is re-run every round
+    /// <c>'$shum_tbase$p'</c> and <c>'$shum_trec$p'</c>, so it is re-run every round
     /// (correct, just not differentiated).</item>
     /// </list>
-    /// A driver clause <c>p(..) :- '$table_call'(p(..), '$tbase$p'(..),
-    /// '$trec$p'(..))</c> is added. <c>p/N</c>, <c>'$tbase$p'/N</c> and
-    /// <c>'$trec$p'/N</c> are made public so module mangling — which does
+    /// A driver clause <c>p(..) :- '$table_call'(p(..), '$shum_tbase$p'(..),
+    /// '$shum_trec$p'(..))</c> is added. <c>p/N</c>, <c>'$shum_tbase$p'/N</c> and
+    /// <c>'$shum_trec$p'/N</c> are made public so module mangling — which does
     /// not reach the driver's data-position references — cannot desync
     /// them.</summary>
     internal static List<Clause> TransformTabledPredicates(
@@ -3338,16 +3721,16 @@ internal sealed class ConsultPipeline
             string name = AtomTable.GetById(atomId)!.Name;
             var bs = baseClauses[fid];
             var rs = recClauses[fid];
-            if (bs.Count == 0) bs.Add(MakeFailStub("$tbase$" + name, arity));
-            if (rs.Count == 0) rs.Add(MakeFailStub("$trec$" + name, arity));
+            if (bs.Count == 0) bs.Add(MakeFailStub(GeneratedNames.TableBase + name, arity));
+            if (rs.Count == 0) rs.Add(MakeFailStub(GeneratedNames.TableRec + name, arity));
             result.AddRange(bs);
             result.AddRange(rs);
             result.Add(MakeTableDriverClause(name, arity));
             publics.Add(fid);
             publics.Add(FunctorTable.Intern(
-                AtomTable.Intern("$tbase$" + name, permanent: true).Id, arity));
+                AtomTable.Intern(GeneratedNames.TableBase + name, permanent: true).Id, arity));
             publics.Add(FunctorTable.Intern(
-                AtomTable.Intern("$trec$" + name, permanent: true).Id, arity));
+                AtomTable.Intern(GeneratedNames.TableRec + name, permanent: true).Id, arity));
         }
 
         // If any clause body negates a tabled goal, mark the program for
@@ -3416,8 +3799,8 @@ internal sealed class ConsultPipeline
             }
         }
 
-        Term baseHead = Rehead(head, "$tbase$" + name);
-        Term recHead = Rehead(head, "$trec$" + name);
+        Term baseHead = Rehead(head, GeneratedNames.TableBase + name);
+        Term recHead = Rehead(head, GeneratedNames.TableRec + name);
 
         if (conjuncts.Count == 0)
         {
@@ -3512,20 +3895,20 @@ internal sealed class ConsultPipeline
     }
 
     /// <summary>Rewrites a tabled body literal <c>q(A..)</c> into
-    /// <c>'$tbl_consume'(q(A..), '$tbase$q'(A..), '$trec$q'(A..))</c>.</summary>
+    /// <c>'$tbl_consume'(q(A..), '$shum_tbase$q'(A..), '$shum_trec$q'(A..))</c>.</summary>
     private static Term MakeConsume(Term lit)
     {
         if (lit is CompoundTerm c)
             return new CompoundTerm("$tbl_consume", new[]
             {
                 lit,
-                new CompoundTerm("$tbase$" + c.Functor, c.Args),
-                new CompoundTerm("$trec$" + c.Functor, c.Args),
+                new CompoundTerm(GeneratedNames.TableBase + c.Functor, c.Args),
+                new CompoundTerm(GeneratedNames.TableRec + c.Functor, c.Args),
             });
         var at = (AtomTerm)lit;
         return new CompoundTerm("$tbl_consume", new Term[]
         {
-            lit, new AtomTerm("$tbase$" + at.Name), new AtomTerm("$trec$" + at.Name),
+            lit, new AtomTerm(GeneratedNames.TableBase + at.Name), new AtomTerm(GeneratedNames.TableRec + at.Name),
         });
     }
 
@@ -3536,7 +3919,7 @@ internal sealed class ConsultPipeline
     };
 
     /// <summary>A failing stub <c>name(_..) :- fail</c> — gives an empty
-    /// <c>'$tbase$p'</c> / <c>'$trec$p'</c> a defined bytecode home.</summary>
+    /// <c>'$shum_tbase$p'</c> / <c>'$shum_trec$p'</c> a defined bytecode home.</summary>
     private static Clause MakeFailStub(string name, int arity)
     {
         Term head;
@@ -3550,24 +3933,24 @@ internal sealed class ConsultPipeline
         return MakeRule(head, new AtomTerm("fail"));
     }
 
-    /// <summary>Builds <c>p(V..) :- '$table_call'(p(V..), '$tbase$p'(V..),
-    /// '$trec$p'(V..))</c> for a tabled predicate.</summary>
+    /// <summary>Builds <c>p(V..) :- '$table_call'(p(V..), '$shum_tbase$p'(V..),
+    /// '$shum_trec$p'(V..))</c> for a tabled predicate.</summary>
     private static Clause MakeTableDriverClause(string name, int arity)
     {
         Term head, baseRun, recRun;
         if (arity == 0)
         {
             head = new AtomTerm(name);
-            baseRun = new AtomTerm("$tbase$" + name);
-            recRun = new AtomTerm("$trec$" + name);
+            baseRun = new AtomTerm(GeneratedNames.TableBase + name);
+            recRun = new AtomTerm(GeneratedNames.TableRec + name);
         }
         else
         {
             var vars = new Term[arity];
             for (int i = 0; i < arity; i++) vars[i] = new VarTerm("_Tbl" + i);
             head = new CompoundTerm(name, vars);
-            baseRun = new CompoundTerm("$tbase$" + name, vars);
-            recRun = new CompoundTerm("$trec$" + name, vars);
+            baseRun = new CompoundTerm(GeneratedNames.TableBase + name, vars);
+            recRun = new CompoundTerm(GeneratedNames.TableRec + name, vars);
         }
         Term body = new CompoundTerm("$tbl_dispatch", new[] { head, baseRun, recRun });
         return MakeRule(head, body);

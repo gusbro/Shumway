@@ -29,6 +29,8 @@ public sealed partial class IlPredicateCompiler
         public required int BaseCursor { get; init; }
         public required IlLabel[] AltLabels { get; init; }      // length K-1, clauses 2..K
         public required IlLabel Continuation { get; init; }
+        /// <summary>The call's pc in the caller's bytecode.</summary>
+        public required int CallPc { get; init; }
     }
 
     /// <summary>Pre-scan a caller's body for inlinable multi-clause-fact Call
@@ -86,6 +88,7 @@ public sealed partial class IlPredicateCompiler
                     {
                         Fact = callee, ClauseRanges = ranges, BaseCursor = cursor,
                         AltLabels = alt, Continuation = emit.DefineLabel($"inl_{pc}_{seq}_cont"),
+                        CallPc = pc,
                     };
                     cursor += k - 1;
                 }
@@ -174,6 +177,57 @@ public sealed partial class IlPredicateCompiler
         }
     }
 
+    // ADR-049 (point 14): for each clause j > 0 of the fact, the instruction a
+    // choice point of Tier-0 names when a call with an unbound first argument
+    // comes to try it; null for a shape of bytecode not followed here.
+    private static int[]? FactAlternativePcs(CompiledPredicate fact, IReadOnlyList<(int Start, int End)> ranges)
+    {
+        byte[] code = fact.BytecodeUnfused;
+        int k = ranges.Count;
+        var byBody = new Dictionary<int, int>(k);   // clause body start -> its dispatch instruction
+        // The unbound argument's way through the switches: their var operands.
+        int pc = 0;
+        for (int hops = 0; hops < 8 && pc >= 0 && pc < code.Length; hops++)
+        {
+            var sw = (Opcode)code[pc];
+            if (sw == Opcode.SwitchOnTerm) pc = BytecodeIO.ReadInt32(code, pc + 1);
+            else if (sw == Opcode.SwitchOnArg) pc = BytecodeIO.ReadInt32(code, pc + 5);
+            else break;
+        }
+        for (int steps = 0; steps <= k && pc >= 0 && pc < code.Length; steps++)
+        {
+            var op = (Opcode)code[pc];
+            int size = OpcodeTable.Get(op).Size;
+            if (op is Opcode.TryMeElse or Opcode.RetryMeElse)
+            {
+                byBody[pc + size] = pc;
+                pc = BytecodeIO.ReadInt32(code, pc + 1);
+            }
+            else if (op == Opcode.TrustMe)
+            {
+                byBody[pc + size] = pc;
+                break;
+            }
+            else if (op is Opcode.Try or Opcode.Retry)
+            {
+                byBody[BytecodeIO.ReadInt32(code, pc + 1)] = pc;
+                pc += size;
+            }
+            else if (op == Opcode.Trust)
+            {
+                byBody[BytecodeIO.ReadInt32(code, pc + 1)] = pc;
+                break;
+            }
+            else return null;
+        }
+        var pcs = new int[k];
+        for (int j = 0; j < k; j++)
+            if (!byBody.TryGetValue(ranges[j].Start, out pcs[j])) return null;
+        for (int j = 1; j < k; j++)
+            if (pcs[j] <= pcs[j - 1]) return null;   // the clauses in their order
+        return pcs;
+    }
+
     /// <summary>A fact's per-clause head-match byte ranges (the
     /// <see cref="TryDescribeSwitchedChain"/> / try-me-else describers give them
     /// for the multi-clause dispatch shapes a compiled fact takes).</summary>
@@ -207,6 +261,13 @@ public sealed partial class IlPredicateCompiler
         int factArity = site.Fact.Arity;
         byte[] fcode = site.Fact.BytecodeUnfused;
         int k = site.ClauseRanges.Count;
+        // ADR-049 (point 14): cursor BaseCursor + c resumes clause c + 1, where
+        // Tier-0 holds the fact's choice point, which returns to the call's
+        // continuation in the caller.
+        if (FactAlternativePcs(site.Fact, site.ClauseRanges) is { } altPcs)
+            for (int c = 0; c < k - 1; c++)
+                NoteResumePoint(_emitOwnerFid, site.BaseCursor + c, altPcs[c + 1], site.Fact.FunctorId,
+                    alt: true, retFid: CodeFid, retPc: site.CallPc + OpcodeTable.Get(Opcode.Call).Size);
         if (factArity == 1 && k >= 2 && _persistPatches is null
             && TryGetFactFirstArgKeys(fcode, site.ClauseRanges, out bool enumAtom, out int[] enumKeys))
         {

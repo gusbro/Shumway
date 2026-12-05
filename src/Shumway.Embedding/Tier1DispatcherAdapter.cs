@@ -25,12 +25,39 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     // of one costs this probe and a count until its code is installed.
     private readonly Dictionary<int, IlPromotionStore.Offer> _offerCache = new();
 
-    // The store's static epoch when this query's program view was built.
-    private readonly int _viewEpoch;
+    // The store's static epoch when this query's program view was built, or
+    // was last given every change since (Relinked).
+    private int _viewEpoch;
+
+    // Predicates a load in this query linked into its view as they are now,
+    // changed after _viewEpoch.
+    private HashSet<int>? _relinked;
 
     // The activation this query runs on: a dynamic predicate's snapshot is
     // linked into its code space when it promotes (ADR-054).
     private readonly Activation? _engine;
+
+    /// <summary>A load in this query linked <paramref name="functorIds"/>
+    /// into its code as they are now (ADR-015, amendment 2026-12-03): what was
+    /// taken from the view goes, and the view counts as new once every
+    /// predicate changed since it was built is one of those. A predicate the
+    /// load removed keeps its old code mapped in the view, and never
+    /// promotes from it.</summary>
+    internal void Relinked(HashSet<int> functorIds)
+    {
+        (_relinked ??= new HashSet<int>()).UnionWith(functorIds);
+        _calleeMap = null;
+        _addressByFid = null;
+        _spanStarts = null;
+        _spanPreds = null;
+        _dispatchCache.Clear();
+        _offerCache.Clear();
+        if (_store.ChangedOnlyAmong(_viewEpoch, _relinked))
+        {
+            _viewEpoch = _store.StaticEpoch;
+            _relinked.Clear();
+        }
+    }
 
     public bool CompiledCodeWakesAt(int functorId)
         => !Shumway.Compiler.Il.IlPredicateCompiler.DebugMode
@@ -84,8 +111,9 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
             if (_calleeMap is null)
             {
                 _calleeMap = new Dictionary<int, CompiledPredicate>(_predicatesByAddress.Count);
-                foreach (var (_, pred) in _predicatesByAddress)
-                    _calleeMap[pred.FunctorId] = pred;
+                foreach (var (addr, pred) in _predicatesByAddress)
+                    if (_engine is null || !PrologEngine.IsUnlinkedEntry(_engine, addr))
+                        _calleeMap[pred.FunctorId] = pred;
                 if (BareAliases is { } aliases)
                     foreach (var (bare, target) in aliases)
                         if (_calleeMap.TryGetValue(target, out var pred)) _calleeMap.TryAdd(bare, pred);
@@ -191,8 +219,10 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
             _offerCache.Remove(targetAddress);
         }
 
-        // No predicate at this address (launcher stub, unindexed clause body).
-        if (!_predicatesByAddress.TryGetValue(targetAddress, out var pred))
+        // No predicate at this address (launcher stub, unindexed clause body),
+        // or one a load in this query removed.
+        if (!_predicatesByAddress.TryGetValue(targetAddress, out var pred)
+            || (_engine is not null && PrologEngine.IsUnlinkedEntry(_engine, targetAddress)))
         {
             _dispatchCache[targetAddress] = null!;
             return null;

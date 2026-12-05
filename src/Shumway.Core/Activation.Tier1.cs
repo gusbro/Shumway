@@ -939,7 +939,11 @@ public sealed partial class Activation
     /// and the unfused form.</summary>
     public int CodeAddressOf(int functorId, int pc)
     {
-        int start = PredicateAddressResolver?.Invoke(functorId) ?? -1;
+        // The code the running method was compiled from: after a load in the
+        // goal the functor's entry runs other code (ADR-049, point 13).
+        int start = _ilArtifact != 0 && ArtifactCodeResolver is { } artifactCode
+            ? artifactCode(_ilArtifact, functorId) : -1;
+        if (start < 0) start = PredicateAddressResolver?.Invoke(functorId) ?? -1;
         if (start < 0)
             throw new InvalidOperationException(
                 $"ADR-049: no bytecode for functor {functorId} to continue in.");
@@ -952,6 +956,94 @@ public sealed partial class Activation
     public void DeoptTo(int functorId, int pc)
     {
         SetPc(CodeAddressOf(functorId, pc));
+        IlTailCallPending = true;
+        _ilDeoptPending = true;
+    }
+
+    /// <summary>Where the bytecode that the compiled code
+    /// <c>(artifact, functor)</c> names was compiled from starts in the
+    /// running program, or -1. Set by the engine.</summary>
+    public Func<int, int, int>? ArtifactCodeResolver { get; set; }
+
+    /// <summary>ADR-049 (point 14): a load retired the compiled code that runs
+    /// the builtin in progress. The mark makes the queue's next test take its
+    /// cold path, which hands the activation to Tier-0 in the code the load
+    /// retired; the driver drops it, as it drops a wake whose binding is gone.</summary>
+    public void MarkCodeRetired()
+    {
+        _codeRetired = true;
+        _pendingWakeups.Add((LazyAttrModuleId, 0, 0, int.MaxValue));
+    }
+
+    private bool _codeRetired;
+
+    /// <summary>ADR-049 (point 14): what the activation does where it leaves
+    /// compiled code a load retired, for the choice points the code pushed
+    /// after the load. Set by the engine.</summary>
+    public Action<Activation>? RetiredCodeLeft { get; set; }
+
+    /// <summary>ADR-049 (point 13): the interpreter runs the rest of the
+    /// activation from <paramref name="address"/> of the buffer, the machine's
+    /// state being Tier-0's there: a resume of code a load retired.</summary>
+    /// <summary>ADR-049 (point 14): each choice point whose alternative
+    /// <paramref name="alternative"/> maps to an address of the bytecode
+    /// continues there, as a choice point of Tier-0 does; a compiled one leaves
+    /// the side stack. The map takes the BP and, for a compiled choice point,
+    /// its delegate and cursor, and gives the address, -1 to keep the choice
+    /// point, and the continuation the alternative returns to, -1 to keep the
+    /// saved one. Answers how many it changed.</summary>
+    public int RetargetChoicePoints(
+        Func<int, Func<Activation, int, bool>?, int, (int Bp, int Cp)> alternative)
+    {
+        int changed = 0;
+        bool removed = false;
+        int j = _ilCpTop - 1;
+        for (int b = _b; b >= 0; )
+        {
+            int arity = (int)_stack[b + CpArityOffset].Data;
+            int bpAt = b + CpBpOffset(arity);
+            int bp = (int)_stack[bpAt].Data;
+            int addr = -1, cp = -1;
+            if (bp == IlChoicePointSentinelBp)
+            {
+                while (j >= 0 && _ilCpStack[j].Key > b) j--;
+                if (j >= 0 && _ilCpStack[j].Key == b
+                    && _ilCpStack[j].OnPrune is null && _ilCpStack[j].CpsAlt is null)
+                {
+                    (addr, cp) = alternative(bp, _ilCpStack[j].Del, _ilCpStack[j].Cursor);
+                    if (addr >= 0)
+                    {
+                        System.Array.Copy(_ilCpStack, j + 1, _ilCpStack, j, _ilCpTop - j - 1);
+                        _ilCpStack[--_ilCpTop] = default;
+                        removed = true;
+                    }
+                }
+            }
+            else if (IsResumeMarker(bp))
+                (addr, cp) = alternative(bp, null, 0);
+            if (addr >= 0)
+            {
+                _stack[bpAt] = Cell.RawInt(addr);
+                if (cp >= 0) _stack[b + CpCpOffset(arity)] = Cell.RawInt(cp);
+                changed++;
+            }
+            b = (int)_stack[b + CpBOffset(arity)].Data;
+        }
+        if (removed) ResetCutQuickFloor();
+        return changed;
+    }
+
+    /// <summary>ADR-049 (point 14): the continuation the choice point at B
+    /// returns to, as Tier-0 saved it.</summary>
+    public void SetChoicePointContinuation(int cp)
+    {
+        int arity = (int)_stack[_b + CpArityOffset].Data;
+        _stack[_b + CpCpOffset(arity)] = Cell.RawInt(cp);
+    }
+
+    public void DeoptToAddress(int address)
+    {
+        SetPc(address);
         IlTailCallPending = true;
         _ilDeoptPending = true;
     }

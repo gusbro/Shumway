@@ -839,10 +839,15 @@ public sealed partial class IlPromotionStore
     /// actually present.</summary>
     public void EvictDelegate(int functorId) => EvictDelegate(functorId, mutation: true);
 
+    /// <summary>A load changed what <paramref name="functorId"/>'s code may
+    /// call (ADR-015, amendment of 2026-12-03): evicted as after a mutation,
+    /// and a resume into the code continues on Tier-0 (ADR-049, point 13).</summary>
+    internal void EvictForLoad(int functorId) => EvictDelegate(functorId, mutation: true, load: true);
+
     /// <summary>Evicts, counting toward the churn pin only when
     /// <paramref name="mutation"/>: a code space rebuilt under a snapshot is
     /// not the predicate changing.</summary>
-    internal void EvictDelegate(int functorId, bool mutation)
+    internal void EvictDelegate(int functorId, bool mutation, bool load = false)
     {
         EvictionStamp++;
         // A mutation breaks the churn-pinned mutation-free streak and invalidates
@@ -852,8 +857,9 @@ public sealed partial class IlPromotionStore
         _mutationStamp.TryGetValue(functorId, out int stamp);
         _mutationStamp[functorId] = stamp + 1;
         // Kept for resumes only: a call that began before the eviction
-        // finishes on the delegate it began with (ADR-054).
-        RetireInstalled(functorId);
+        // finishes on the delegate it began with (ADR-054), or on Tier-0
+        // when a load retired it (ADR-049, point 13).
+        RetireInstalled(functorId, load);
         _cpsCode.Remove(functorId);
         if (_offers.TryGetValue(functorId, out var withdrawn)) Withdraw(withdrawn);
         _bundleCode.Remove(functorId);
@@ -865,7 +871,7 @@ public sealed partial class IlPromotionStore
             foreach (int member in aliased)
             {
                 _aliasRoot.Remove(member);
-                EvictDelegate(member, mutation: false);
+                EvictDelegate(member, mutation: false, load);
             }
         if (!_delegates.Remove(functorId))
         {
@@ -1002,8 +1008,19 @@ public sealed partial class IlPromotionStore
     {
         _staticChangedAt[functorId] = ++_staticEpoch;
         if (_copiedBy.TryGetValue(functorId, out var holders))
-            foreach (int holder in holders.ToList()) EvictDelegate(holder, mutation: false);
+            foreach (int holder in holders.ToList()) EvictDelegate(holder, mutation: false, load: true);
         Wasm?.OnStaticChanged(functorId);
+    }
+
+    /// <summary>True when every predicate whose clauses a consult changed
+    /// after the program view of <paramref name="viewEpoch"/> was built is in
+    /// <paramref name="current"/>: the view holds each as it is now.</summary>
+    internal bool ChangedOnlyAmong(int viewEpoch, HashSet<int> current)
+    {
+        if (viewEpoch == _staticEpoch) return true;
+        foreach (var (fid, at) in _staticChangedAt)
+            if (at > viewEpoch && !current.Contains(fid)) return false;
+        return true;
     }
 
     /// <summary>True when a consult changed <paramref name="functorId"/>'s
@@ -1753,9 +1770,9 @@ public sealed partial class IlPromotionStore
     // of that arity.
     //
     // The same is true of the helpers a query stub synthesises for its `;`,
-    // `->` and `\+`. MetaTransform names those with the reserved "$q" prefix
+    // `->` and `\+`. MetaTransform names those with the query's prefix
     // precisely so they are "REUSED query-to-query" and stay bounded
-    // (MetaTransform.HelperPrefix) — which means '$q$disj_1'/5 is one functor
+    // (GeneratedNames.QueryPrefix) — which means '$shum_q_disj_1'/5 is one functor
     // id carrying a different body every time. Promoting it is the same
     // replay bug, and on the wasm tier it also rebuilds the whole group
     // module on every query that contains a disjunction (measured: 13
@@ -1768,7 +1785,7 @@ public sealed partial class IlPromotionStore
     }
 
     /// <summary>A helper synthesised for the current query's stub: named
-    /// <c>$q$kind_N</c>, module-mangled to <c>mod$$q$kind_N</c>.</summary>
+    /// <c>$shum_q_kind_N</c>, module-mangled to <c>mod$$shum_q_kind_N</c>.</summary>
     public static bool IsQueryStubHelper(string name)
         => IlPredicateCompiler.IsQueryStubHelper(name);
 
@@ -1958,7 +1975,7 @@ public sealed partial class IlPromotionStore
         return sb.ToString();
     }
 
-    private static string Indicator(int functorId)
+    internal static string Indicator(int functorId)
     {
         var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(functorId);
         return $"{Shumway.Core.AtomTable.GetById(atomId)?.Name ?? $"#{atomId}"}/{arity}";

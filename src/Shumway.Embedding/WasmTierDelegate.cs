@@ -919,7 +919,11 @@ public sealed class WasmTierDelegate
                     // closes here and the interpreter, whose every boundary
                     // checks live state, carries on at the return address.
                     // One exit per wakeup, same as the deopt it replaces.
-                    pendingPc = (int)cx.TranslatePcToLive(ret);
+                    // ADR-049 (point 16): a load in the builtin dropped the
+                    // build; it continues in the bytecode it was built from,
+                    // wherever the live map has the predicate now.
+                    pendingPc = engine.RetiredBuildResolver?.Invoke(engine, currentFid, ret) is int at and >= 0
+                        ? at : (int)cx.TranslatePcToLive(ret);
                     result = true;
                     break;
                 }

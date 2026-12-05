@@ -31,6 +31,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The cases of code running at a load in a goal: one source for the
+         battery of Tier-1 and the wasm tier's (ADR-049, point 16). -->
+    <Compile Include="..\Shumway.Tests.Embedding\LoadInAGoalRunningCases.cs" Link="LoadInAGoalRunningCases.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Shumway.Compiler.Wasm\Shumway.Compiler.Wasm.csproj" />
     <ProjectReference Include="..\..\src\Shumway.Core\Shumway.Core.csproj" />
     <!-- The engine, for the differential half: the same programs run on

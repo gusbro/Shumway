@@ -16,7 +16,7 @@ namespace Shumway.Tests.Embedding;
 /// <para>The covered shapes:</para>
 /// <list type="bullet">
 /// <item>Single dynamic pred + retractall (atoms + resume markers
-///   inside retractall's <c>$disj_N</c> helpers).</item>
+///   inside retractall's <c>$shum_disj_N</c> helpers).</item>
 /// <item>Two dynamic preds, one with a nested compound argument
 ///   (exercises functor-id patches for <c>pair/2</c> and
 ///   <c>fact/1</c> in a structure operand).</item>
@@ -34,7 +34,7 @@ namespace Shumway.Tests.Embedding;
 public class PePatchEndToEnd
 {
     /// <summary>Single dynamic pred + retractall — the canonical
-    /// $disj_N / retract / atom-id flow.</summary>
+    /// $shum_disj_N / retract / atom-id flow.</summary>
     [Fact]
     public void RetractallSingleDynamic_InProcess()
         => RunInProcess(SimpleRetractallSource);

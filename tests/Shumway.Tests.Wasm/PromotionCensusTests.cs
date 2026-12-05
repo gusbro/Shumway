@@ -22,7 +22,7 @@ public sealed class PromotionCensusTests
 
     // deep3's shape verbatim: the body is one `is` plus a catch, and the
     // catch rewrite plants the two $catch_begin/$catch_end crossings in a
-    // $catchgoal_N helper that the caller owns.
+    // $shum_catchgoal_N helper that the caller owns.
     private const string Deep = """
         :- public deep3/2.
         deep3(0, G) :- !, call(G).
@@ -34,11 +34,11 @@ public sealed class PromotionCensusTests
     {
         var (e, members, _) = TieredEngine.BuildWithWorld(Deep);
         Assert.True(e.Query("deep3(300, true).").Success);
-        // Neither deep3 nor its $catchgoal_ helper promoted: the helper
+        // Neither deep3 nor its $shum_catchgoal_ helper promoted: the helper
         // carries the crossings, and the caller inherits them (a call to a
-        // $catchgoal_ is the caller's catch).
+        // $shum_catchgoal_ is the caller's catch).
         Assert.DoesNotContain(members, m => NameOf(m).Contains("deep3"));
-        Assert.DoesNotContain(members, m => NameOf(m).Contains("$catchgoal_"));
+        Assert.DoesNotContain(members, m => NameOf(m).Contains("$shum_catchgoal_"));
         // And refusing changed no answer.
         Assert.False(e.Query("deep3(300, fail).").Success);
     }

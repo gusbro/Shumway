@@ -54,11 +54,13 @@ internal sealed class IlIndexedDispatchInfo
     public required int EntryAddress { get; init; }
 }
 
+/// <summary>A chain node; <see cref="Pc"/> is its try/retry/trust instruction,
+/// from the predicate's start, or -1 for a deterministic entry.</summary>
 /// <param name="Bridge">In a part of a predicate compiled in several methods
 /// (<c>IlPredicateCompiler.CompileIndexedInParts</c>): the cursor of the head
 /// this node hands the call to, a node of another part. Such a node has no
 /// clause. -1 for a node that runs one.</param>
-internal readonly record struct ChainNode(int ClauseIndex, int NextCursor, int Bridge = -1);
+internal readonly record struct ChainNode(int ClauseIndex, int NextCursor, int Pc = -1, int Bridge = -1);
 
 /// <summary>Recogniser + runtime resolver for <see cref="IlIndexedDispatchInfo"/>.
 /// Must be <c>public</c> so the persisted IL (loaded via
@@ -249,7 +251,7 @@ public static class IlIndexedDispatch
         foreach (int a in chainNodeAddrs)
         {
             addrToCursor[a] = nodes.Count;
-            nodes.Add(new ChainNode(bodyAddrToClause[nodeBodyAddr[a]], NextCursor: -1));
+            nodes.Add(new ChainNode(bodyAddrToClause[nodeBodyAddr[a]], NextCursor: -1, Pc: a - start));
         }
         // Second pass: wire NextCursor now that all node cursors exist.
         for (int i = 0; i < chainNodeAddrs.Count; i++)

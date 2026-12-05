@@ -409,7 +409,7 @@ public sealed class CompiledWakePointTests : IDisposable
 
     // A wake hands the activation to bytecode by functor: the compiled code of
     // a bundle's module is the code of the bytecode that module ships. The
-    // baked prelude's helpers ($prelude$$disj_N) are numbered by the compile
+    // baked prelude's helpers ($prelude$$shum_disj_N) are numbered by the compile
     // that made them.
     [Theory]
     [InlineData(true)]

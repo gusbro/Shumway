@@ -8,7 +8,7 @@ namespace Shumway.Tests.Embedding;
 /// Chunk 408 (Phase 29) — ISO 7.8.8 cut transparency in lowered control
 /// constructs. A <c>!</c> inside a <c>;</c> branch or an if-then-else
 /// then/else must commit the host clause; MetaTransform lowers those branches
-/// to synthesised <c>$disj</c> helpers, and the <c>!</c> used to cut only the
+/// to synthesised <c>$shum_disj</c> helpers, and the <c>!</c> used to cut only the
 /// HELPER's clause dispatch — leaving the host's later clauses reachable
 /// (extra backtracking = a soundness bug: their side effects ran). Found
 /// because the chunk-407 meta-wrapper unfold made Blint's <c>ifthen/2</c>

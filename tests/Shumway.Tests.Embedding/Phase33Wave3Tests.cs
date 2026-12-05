@@ -5,7 +5,7 @@ namespace Shumway.Tests.Embedding;
 
 /// <summary>
 /// Phase 33 wave 3 — WAM codegen items (docs/phase-33-backlog.md, W-series).
-/// W1: once/ignore compile to a synthesized '$once_N'/'$ign_N' helper (snips!).
+/// W1: once/ignore compile to a synthesized '$shum_once_N'/'$shum_ign_N' helper (snips!).
 /// W2: a `!` preceded only by inline guards is a frameless neck cut.
 /// </summary>
 public class Phase33Wave3Tests
