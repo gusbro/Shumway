@@ -120,8 +120,7 @@ public sealed partial class PrologEngine
         int at = TierZeroAddressOf(engine, artifact, cursor, out int ret);
         if (at < 0)
             throw new PrologRuntimeException("system_error",
-                $"the goal resumes code compiled into {BareIndicator(artifact.FunctorId)} "
-                + "at a point the interpreter cannot enter");
+                CannotContinue(artifact.FunctorId, "its compiled code cannot go on from where it stopped"));
         if (ret >= 0) engine.SetChoicePointContinuation(ret);
         engine.DeoptToAddress(at);
         return true;
@@ -172,8 +171,8 @@ public sealed partial class PrologEngine
             {
                 // The code's own resume runs the old code: no deopt reaches it.
                 if (del is not null)
-                    error ??= $"a choice point of the goal resumes code compiled into "
-                        + $"{BareIndicator(artifact.FunctorId)} that the interpreter cannot enter";
+                    error ??= CannotContinue(artifact.FunctorId,
+                        "its compiled code cannot be backtracked into");
                 return (-1, -1);
             }
             return (at, ret);
@@ -182,19 +181,32 @@ public sealed partial class PrologEngine
         {
             if (error is not null || cursor == 0 || IlPromotion.LoadRetiredOf(fid) is not { } artifact) return;
             if (TierZeroAddressOf(engine, artifact, cursor, out _) >= 0) return;
-            error = $"a frame of the goal waits in code compiled into {BareIndicator(fid)} "
-                + "at a point the interpreter cannot enter";
+            error = CannotContinue(fid, "its compiled code cannot go on from where it stopped");
         });
         // Code with no wake points that runs the load goes on in its old code
         // after the builtin (ADR-049, point 17).
         if (error is null && IlPromotion.RetiredRunningWithoutWakePoints(engine) is int running and not 0)
-            error = $"code compiled into {BareIndicator(running)} runs the load "
-                + "with no point after it where the interpreter can take over";
+            error = CannotContinue(running, "its compiled code cannot go on from where it stopped");
         return error;
     }
 
-    private static string BareIndicator(int fid)
-        => IlPromotionStore.Indicator(ModuleQualify.TryDemangle(fid, out _, out int bare) ? bare : fid);
+    // The error of code that ran at a load and cannot go on after it: who, in
+    // the program's terms (the engine's own names say nothing to its reader),
+    // why, and what to do. The load itself is done.
+    private static string CannotContinue(int fid, string why)
+    {
+        string who = "a clause added as the program ran";
+        if (fid >= 0)
+        {
+            int bare = ModuleQualify.TryDemangle(fid, out _, out int b) ? b : fid;
+            var (atomId, arity) = FunctorTable.Lookup(bare);
+            string name = AtomTable.GetById(atomId)?.Name ?? "?";
+            who = name == "__query__" || GeneratedNames.IsOfQuery(name) ? "this goal"
+                : GeneratedNames.Is(name) ? "a clause of the program"
+                : name + "/" + arity;
+        }
+        return $"{who} cannot continue after the load: {why}; run the goal again";
+    }
 
     // Where the interpreter continues for the cursor of artifact's code, a
     // wasm build's address or a compiled point, or -1; ret as below.
@@ -277,8 +289,7 @@ public sealed partial class PrologEngine
         if (codeId < 0)
             return fid == -codeId && IlPromotion.LoadRetiredOf(fid) is { BuildBase: < 0, Codes.Length: 0 }
                 ? throw new PrologRuntimeException("system_error",
-                    $"the goal continues in code compiled into {BareIndicator(fid)} "
-                    + "where the interpreter cannot take it over")
+                    CannotContinue(fid, "it runs precompiled code, which cannot change as it runs"))
                 : -1;
         return IlPromotion.ArtifactOfCode(codeId) is { Sources: { } sources } && sources.TryGetValue(fid, out var pred)
             ? VersionStartOf(engine, pred) : -1;
@@ -534,7 +545,7 @@ public sealed partial class PrologEngine
                     if (!hit[i]) continue;
                     if (sorted[i].Snapshot.TryGetTarget(out var snap)) reached.Add(snap);
                     else if (_changed.ContainsKey(E.DynamicContextModule(sorted[i].Fid)))
-                        Fail(sorted[i].Fid, "the snapshot it runs is no longer at hand");
+                        Fail(sorted[i].Fid, "the clauses it was running are gone");
                 }
             }
             if (sources is not null)
@@ -557,7 +568,7 @@ public sealed partial class PrologEngine
             if (names is null) return;
             if (source is null)
             {
-                Fail(fid, "the clauses of its snapshot are not at hand");
+                Fail(fid, "the clauses it was running are gone");
                 return;
             }
             int at = -1;
@@ -573,7 +584,8 @@ public sealed partial class PrologEngine
                 var laid = E.BuildShadowSnapshot(_engine, fid, snap);
                 if (laid.Snapshot is null)
                 {
-                    Fail(fid, laid.Refusal ?? "its snapshot cannot be laid in the buffer");
+                    Fail(fid, "its clauses cannot be compiled again"
+                        + (laid.Refusal is { } refusal ? " (" + refusal + ")" : ""));
                     return;
                 }
                 at = laid.Address;
@@ -615,7 +627,7 @@ public sealed partial class PrologEngine
             }
             if (own.Count == 0)
             {
-                Fail(fid, "its source is not at hand");
+                Fail(fid, "its source is not there to compile it again");
                 return;
             }
             AlignCompile(old, E.CompileInPresentContext(own, source!.Module),
@@ -672,7 +684,7 @@ public sealed partial class PrologEngine
                 if (o.ChunkAddr < 0 || o.ChunkLength <= 0
                     || !after.TryGetValue(o.Clause, out var n) || n.ChunkAddr < 0 || n.ChunkLength <= 0)
                 {
-                    if (Reached(oldEntry, o)) Fail(-1, "the code of a dynamic clause it runs is not at hand");
+                    if (Reached(oldEntry, o)) Fail(-1, "its code is gone");
                     continue;
                 }
                 if (!_done.Add(o.ChunkAddr)) continue;
@@ -708,7 +720,7 @@ public sealed partial class PrologEngine
             }
             catch (InvalidOperationException ex)
             {
-                Fail(old.Fid, ex.Message);
+                Fail(old.Fid, "it cannot be compiled again (" + ex.Message + ")");
                 return;
             }
             CompiledPredicate? main = null;
@@ -719,7 +731,7 @@ public sealed partial class PrologEngine
                     if (BareOf(pred.FunctorId) == BareOf(old.Fid)) { main = pred; break; }
             if (main is null || !link.Addresses.TryGetValue(main.FunctorId, out int mainAt))
             {
-                Fail(old.Fid, "it no longer compiles to the same predicate");
+                Fail(old.Fid, "it cannot be compiled again");
                 return;
             }
             Align(old, new Code(link.Bytecode, mainAt - origin, main.Bytecode.Length, origin, link, main.FunctorId));
@@ -740,13 +752,13 @@ public sealed partial class PrologEngine
             var olds = Goals(old);
             var news = Goals(neu);
             if (olds.Count != news.Count)
-                return Fail(old.Fid, "the load changes its calls in number");
+                return Fail(old.Fid, "it makes a different number of calls now");
             for (int i = 0; i < olds.Count; i++)
             {
                 if (olds[i].Shape == 'A' || news[i].Shape == 'A')
                 {
                     if (olds[i].Shape != news[i].Shape)
-                        return Fail(old.Fid, "the load changes where its code allocates a frame");
+                        return Fail(old.Fid, "its code is laid out differently now");
                     continue;
                 }
                 var o = Callee(old, olds[i]);
@@ -758,15 +770,15 @@ public sealed partial class PrologEngine
                     // whose code is aligned in turn.
                     if (o.Builtin || (o.Fid != n.Fid
                         && (HelperKind(o.Fid) is not { } kind || kind != HelperKind(n.Fid))))
-                        return Fail(old.Fid, "the load changes the helpers it calls");
+                        return Fail(old.Fid, "its control constructs are compiled differently now");
                     if (!TryCodeAt(o.Address, out var oldHelper))
-                        return Fail(old.Fid, "a helper of its old code is not at hand");
+                        return Fail(old.Fid, "part of its code is gone");
                     Code newHelper;
                     if (neu.Link is { } link && link.PredicatesByAddress.TryGetValue(n.Address, out var linked))
                         newHelper = new Code(neu.Bytes, n.Address - neu.Origin, linked.Bytecode.Length,
                             neu.Origin, link, linked.FunctorId);
                     else if (!TryCodeAt(n.Address, out newHelper))
-                        return Fail(old.Fid, "a helper of its new code is not at hand");
+                        return Fail(old.Fid, "part of its new code is missing");
                     if (_done.Add(oldHelper.At)) _work.Push((oldHelper, newHelper));
                     continue;
                 }
@@ -780,9 +792,9 @@ public sealed partial class PrologEngine
                 // code names, a predicate or a builtin. The call stays as it is.
                 if (!o.Builtin && o.Fid >= 0 && BareOf(o.Fid) == QualifiedCallFid) continue;
                 if (NameOf(o) != NameOf(n))
-                    return Fail(old.Fid, "the load changes which predicate one of its calls names");
+                    return Fail(old.Fid, "one of its goals calls a different predicate now");
                 if (!Rewrite(Prog, olds[i], n, news[i].Shape, out bool last))
-                    return Fail(old.Fid, "one of its calls changes kind");
+                    return Fail(old.Fid, "one of its goals changes between a builtin and a predicate");
                 Patched = true;
                 // 'd' is `deallocate; execute`: the call is the second instruction.
                 int callAt = olds[i].Shape == 'd' ? olds[i].At + 1 : olds[i].At;
@@ -1131,18 +1143,15 @@ public sealed partial class PrologEngine
         {
             if (Error is null)
             {
-                string name = "a dynamic clause";
-                if (fid >= 0)
-                {
-                    var (atomId, arity) = FunctorTable.Lookup(BareOf(fid));
-                    name = (AtomTable.GetById(atomId)?.Name ?? "?") + "/" + arity;
-                }
-                Error = $"the load changes the code {name} runs: {why}";
+                Error = CannotContinue(fid, why);
             }
             return false;
         }
 
         private static int BareOf(int fid) => ModuleQualify.TryDemangle(fid, out _, out int bare) ? bare : fid;
+
+        private static string CannotContinue(int fid, string why)
+            => PrologEngine.CannotContinue(fid, why);
 
         private static string ModuleOf(int fid)
             => ModuleQualify.TryDemangle(fid, out int moduleAtom, out _)
