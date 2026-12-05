@@ -418,6 +418,8 @@ public sealed partial class PrologEngine
         // a reason to see a predicate appear under it.
         var addresses = new Dictionary<int, int>(_persistentAddressesCache);
         var baseMap = new Dictionary<int, int>(_persistentAddressBaseCache);
+        var aliasBase = _persistentAliasBaseCache is null
+            ? new Dictionary<int, int>() : new Dictionary<int, int>(_persistentAliasBaseCache);
         var byAddress = new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache);
         AdoptionMapCopies++;
         var entries = publishes.Count == 1 ? publishes[0].Entries : new Dictionary<int, int>();
@@ -430,7 +432,7 @@ public sealed partial class PrologEngine
                 _adoptedAddresses[fid] = at;
                 if (publishes.Count > 1) entries[fid] = at;
             }
-            AddBareLocalAliases(baseMap, published.Entries);
+            AddBareLocalAliases(baseMap, aliasBase, published.Entries);
             foreach (var (at, pred) in published.Link.PredicatesByAddress)
             {
                 byAddress[at] = pred;
@@ -441,6 +443,7 @@ public sealed partial class PrologEngine
         }
         _persistentAddressesCache = addresses;
         _persistentAddressBaseCache = baseMap;
+        _persistentAliasBaseCache = aliasBase;
         _persistentPredsByAddressCache = byAddress;
 
         // The static region's calls to these predicates were linked before
@@ -1104,6 +1107,12 @@ public sealed partial class PrologEngine
     /// switch-table list is still rebuilt per query).</summary>
     internal Dictionary<int, int>? _persistentAddressesCache;
     internal Dictionary<int, int>? _persistentAddressBaseCache;
+
+    /// <summary>ADR-056: the bare names of <c>user</c>'s predicates in the
+    /// persistent regions, apart from <see cref="_persistentAddressBaseCache"/>:
+    /// a meta-call resolves them, a call compiled into a clause does not.
+    /// Replaced with the base, never changed in place.</summary>
+    internal Dictionary<int, int>? _persistentAliasBaseCache;
     internal Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? _persistentPredsByAddressCache;
 
 }

@@ -38,8 +38,10 @@ param(
     # Collect a crash dump when a test HOST dies (as opposed to a test
     # failing). The net48 lanes have done this intermittently and the logs say
     # only that the process went away — a dump is the one artifact that says
-    # where. Off by default: dumps are large and a working tree rarely needs
-    # them; CI turns it on so an intermittent crash is not wasted.
+    # where. Off by default, and off in CI: on .NET Framework the dump comes
+    # from procdump attached to the host as a debugger, which stops the host
+    # at every first-chance exception and starves on a saturated machine.
+    # For a crash that reproduces, on a machine with cores to spare.
     [switch] $CrashDumps
 )
 

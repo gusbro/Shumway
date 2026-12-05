@@ -412,8 +412,9 @@ public sealed partial class IlPredicateCompiler
             // (nor import) falls through to the builtin.
             if (resolutionModule >= 0 && addresses is not null)
             {
+                // A module's own name is a definition: no alias to read on a miss.
                 int mangledFid = ModuleQualify.Mangle(resolutionModule, atomId, totalArity);
-                if (addresses.TryGetValue(mangledFid, out int mangledAddr))
+                if (Shumway.Core.LayeredIntMap<int>.TryGetDefined(addresses, mangledFid, out int mangledAddr))
                 {
                     engine.SetB0(engine.B);
                     return mangledAddr;

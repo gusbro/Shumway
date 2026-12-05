@@ -1945,8 +1945,10 @@ public sealed partial class PrologEngine
             // persistent regions, so the _modules guard inside stays
             // consistent with this cache's lifetime.
             var baseMap = new Dictionary<int, int>(pa);
-            AddBareLocalAliases(baseMap, pa);
+            var aliasBase = new Dictionary<int, int>();
+            AddBareLocalAliases(baseMap, aliasBase, pa);
             _persistentAddressBaseCache = baseMap;
+            _persistentAliasBaseCache = aliasBase;
 
             var pba = CollectionsCompat.Copy(staticLink.PredicatesByAddress);
             foreach (var (a, p) in _dynamicLink.PredicatesByAddress) pba[a] = p;
@@ -1984,7 +1986,7 @@ public sealed partial class PrologEngine
         // colliding persistent alias).
         var queryAddrOverlay = CollectionsCompat.Copy(queryLink.Addresses);
         var mergedAddresses = new Shumway.Core.LayeredIntMap<int>(
-            queryAddrOverlay, _persistentAddressBaseCache!);
+            queryAddrOverlay, _persistentAddressBaseCache!, _persistentAliasBaseCache);
         // keep the functor→address map of the most recent
         // query so the profiler can resolve a recorded callee address
         // back to a Name/Arity. Only assembled when profiling is
@@ -2090,8 +2092,9 @@ public sealed partial class PrologEngine
             if (!KeepsBareAlias(name, dollar)) continue;
             int bareFid = FunctorTable.Intern(
                 AtomTable.Intern(name.Substring(dollar + 1), permanent: true).Id, arity);
-            if (!addressMap.ContainsKey(bareFid))
-                addressMap[bareFid] = marker;
+            if (addressMap.ContainsKey(bareFid)) continue;
+            if (IsUserLocalName(name, dollar)) addressMap.SetAlias(bareFid, marker);
+            else addressMap[bareFid] = marker;
         }
 
         // region member-entry aliases, lowest priority: an absorbed-only
@@ -2112,8 +2115,9 @@ public sealed partial class PrologEngine
             if (!KeepsBareAlias(name, dollar)) continue;
             int bareFid = FunctorTable.Intern(
                 AtomTable.Intern(name.Substring(dollar + 1), permanent: true).Id, arity);
-            if (!addressMap.ContainsKey(bareFid))
-                addressMap[bareFid] = marker;
+            if (addressMap.ContainsKey(bareFid)) continue;
+            if (IsUserLocalName(name, dollar)) addressMap.SetAlias(bareFid, marker);
+            else addressMap[bareFid] = marker;
         }
 
         if (LoadProfEnabled)
@@ -2692,14 +2696,25 @@ public sealed partial class PrologEngine
     }
 
     private void AddBareLocalAliases(
-        Dictionary<int, int> map, IReadOnlyDictionary<int, int> entries,
-        HashSet<int>? recordAdded = null)
-        => AddBareLocalAliasesCore(map.ContainsKey, (k, v) => map[k] = v, entries, recordAdded);
+        Dictionary<int, int> map, Dictionary<int, int> userAliases, IReadOnlyDictionary<int, int> entries)
+        => AddBareLocalAliasesCore(k => map.ContainsKey(k) || userAliases.ContainsKey(k),
+            (k, v) => map[k] = v, (k, v) => userAliases[k] = v, entries, null);
 
     private void AddBareLocalAliases(
         Shumway.Core.LayeredIntMap<int> map, IReadOnlyDictionary<int, int> entries,
         HashSet<int>? recordAdded = null)
-        => AddBareLocalAliasesCore(map.ContainsKey, (k, v) => map[k] = v, entries, recordAdded);
+        => AddBareLocalAliasesCore(map.ContainsKey, (k, v) => map[k] = v, map.SetAlias, entries, recordAdded);
+
+    /// <summary>ADR-056 (amendment of 2026-12-05): whether a mangled name is a
+    /// predicate of <c>user</c>'s that the program wrote. Its bare name is an
+    /// alias a meta-call resolves and a call compiled into a clause does not:
+    /// the link leaves such a call unresolved, whatever module makes it. A
+    /// helper's bare name, and that of a library whose predicates are
+    /// <c>user</c>'s, are names the link resolves.</summary>
+    private static bool IsUserLocalName(string mangledName, int dollar)
+        => dollar == DefaultModuleName.Length
+           && string.CompareOrdinal(mangledName, 0, DefaultModuleName, 0, dollar) == 0
+           && !(dollar + 1 < mangledName.Length && mangledName[dollar + 1] == '$');
 
     /// <summary>The index of the module/name separator '$' in a mangled
     /// functor name, or -1. Normally the first '$'; for a module whose own
@@ -2757,7 +2772,7 @@ public sealed partial class PrologEngine
     }
 
     private void AddBareLocalAliasesCore(
-        Func<int, bool> containsKey, Action<int, int> add,
+        Func<int, bool> containsKey, Action<int, int> add, Action<int, int> addUserAlias,
         IReadOnlyDictionary<int, int> entries, HashSet<int>? recordAdded)
     {
         foreach (var (mangledFunctorId, address) in entries)
@@ -2773,7 +2788,8 @@ public sealed partial class PrologEngine
                 arity);
             if (!containsKey(bareFunctorId))
             {
-                add(bareFunctorId, address);
+                if (IsUserLocalName(mangledName, dollar)) addUserAlias(bareFunctorId, address);
+                else add(bareFunctorId, address);
                 recordAdded?.Add(bareFunctorId);
             }
         }
