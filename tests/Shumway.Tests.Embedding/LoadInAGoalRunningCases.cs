@@ -102,6 +102,66 @@ load(no).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
+        // The goal's own body loads a module, calls a name it imports and
+        // calls the module by name: that call was compiled before the module
+        // existed, and resolves as it runs.
+        ["the_goal_itself_imports_and_calls_the_module_by_name"] = new(
+            new[] { "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"x." },
+            new[] { "base.pl" }, @"use_module('$/lib.pl')",
+            @"use_module('$/lib.pl'), lp(A), lib:lp(B), R = A-B", @"lp(A), lib:lp(B), R = A-B",
+            @"true", null),
+
+        // The same, the call by name in a helper of the goal.
+        ["the_goal_itself_imports_and_collects_from_the_module_by_name"] = new(
+            new[] { "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"x." },
+            new[] { "base.pl" }, @"use_module('$/lib.pl')",
+            @"use_module('$/lib.pl'), lp(_), findall(X, lib:lp(X), R)", @"lp(_), findall(X, lib:lp(X), R)",
+            @"true", null),
+
+        // The module's name qualifies goals no module defines: a control
+        // construct, a goal the compiler lowers in line, an ISO builtin.
+        // They compile the same before the module is loaded and after.
+        ["the_goal_itself_imports_and_qualifies_goals_no_module_defines"] = new(
+            new[] { "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"x." },
+            new[] { "base.pl" }, @"use_module('$/lib.pl')",
+            @"use_module('$/lib.pl'), lp(A), lib:true, lib:(X = A), lib:(N is 1 + 2), lib:atom_length(abc, L), lib:call(lp(B)), lib:call(lp, C), R = r(A, X, N, L, B, C)",
+            @"lp(A), lib:true, lib:(X = A), lib:(N is 1 + 2), lib:atom_length(abc, L), lib:call(lp(B)), lib:call(lp, C), R = r(A, X, N, L, B, C)",
+            @"true", null),
+
+        // The module's name qualifies a builtin a module may define its
+        // own of: the old call resolves it as it runs.
+        ["the_goal_itself_imports_and_qualifies_a_builtin_a_module_may_define"] = new(
+            new[] { "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"x." },
+            new[] { "base.pl" }, @"use_module('$/lib.pl')",
+            @"use_module('$/lib.pl'), lp(A), lib:between(1, 1, N), lib:length([a, b], L), R = r(A, N, L)",
+            @"lp(A), lib:between(1, 1, N), lib:length([a, b], L), R = r(A, N, L)",
+            @"true", null),
+
+        // A caller's frame waits in the use_module, and a helper of the
+        // caller makes the two calls.
+        ["a_caller_waiting_in_a_use_module_calls_the_module_by_name"] = new(
+            new[] { "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"
+run(R, Load) :- load(Load), catch((lp(A), lib:lp(B), R = A-B), error(E, _), R = err(E)).
+load(yes) :- use_module('$/lib.pl').
+load(no)." },
+            new[] { "base.pl" }, @"use_module('$/lib.pl')", @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
         // The goal's own body imports a name that named another module's
         // public predicate, then calls it.
         ["the_goal_itself_imports_over_a_global"] = new(
