@@ -436,7 +436,7 @@ public sealed partial class Activation
         // culprit stays what the program wrote.
         // The module's own predicate of that name is what the goal reaches.
         string? local = CurrentFunctorAddresses is { } addresses
-            && addresses.TryGetValue(ModuleQualify.Mangle(moduleAtomId, atomId, totalArity), out _)
+            && LayeredIntMap<int>.TryGetDefined(addresses, ModuleQualify.Mangle(moduleAtomId, atomId, totalArity), out _)
             ? AtomTable.GetById(moduleAtomId)?.Name
             : null;
         int[]? spec = specOf(FunctorTable.Intern(atomId, totalArity), local);

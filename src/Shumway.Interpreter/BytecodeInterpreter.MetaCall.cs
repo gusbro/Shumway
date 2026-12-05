@@ -770,8 +770,9 @@ public sealed partial class BytecodeInterpreter
         // defines no such local (nor imports one) falls through to the builtin.
         if (resolutionModule >= 0 && addresses is not null)
         {
+            // A module's own name is a definition: no alias to read on a miss.
             int mangledFid = ModuleQualify.Mangle(resolutionModule, atomId, totalArity);
-            if (addresses.TryGetValue(mangledFid, out int mangledAddr))
+            if (Shumway.Core.LayeredIntMap<int>.TryGetDefined(addresses, mangledFid, out int mangledAddr))
             {
                 _engine.PublishMetaResolution(
                     addresses, resolutionModule, observedGoalKey, extraCount,
@@ -861,10 +862,13 @@ public sealed partial class BytecodeInterpreter
             // send the module into the helper without a barrier and with the
             // wrong register layout, and $call_conj re-dispatches the
             // conjunction forever. That hang is how this was found.
-            if (resolutionModule >= 0 && userKind == Shumway.Core.MetaRouteKind.Jump)
+            // Only with a module to tell: naming the definition costs lookups.
+            if (resolutionModule >= 0 && userKind == Shumway.Core.MetaRouteKind.Jump
+                && _engine.MetaResolutionObserver is not null
+                && DefinedFunctor(addresses, functorId, address) is >= 0 and int defined)
                 _engine.PublishMetaResolution(
                     addresses, resolutionModule, observedGoalKey, extraCount,
-                    functorId, observedAtomGoal, -1);
+                    defined, observedAtomGoal, -1);
             if (routeCacheable)
                 cache[routeKey] = new Shumway.Core.MetaRoute(userKind, address);
             return JumpToUserGoal(code, pc, address);
@@ -880,6 +884,20 @@ public sealed partial class BytecodeInterpreter
         if (Shumway.Core.UnknownProcedure.Fails(_engine, functorId))
             return TryBacktrack();
         throw PrologRuntimeException.UndefinedProcedure(functorId);   // unreachable
+    }
+
+    /// <summary>ADR-056 (amendment of 2026-12-05): the functor a compiled
+    /// module is told a goal resolved to. The module calls it by functor id,
+    /// which finds a definition and no alias: for the bare name of a
+    /// predicate of user's, the predicate's own name. -1 when the entry is an
+    /// alias of something else, and the goal keeps going to the host.</summary>
+    private static int DefinedFunctor(
+        System.Collections.Generic.IReadOnlyDictionary<int, int> addresses, int functorId, int address)
+    {
+        if (Shumway.Core.LayeredIntMap<int>.TryGetDefined(addresses, functorId, out _)) return functorId;
+        var (atomId, arity) = FunctorTable.Lookup(functorId);
+        int own = ModuleQualify.Mangle(UserModuleAtomId, atomId, arity);
+        return addresses.TryGetValue(own, out int at) && at == address ? own : -1;
     }
 
     /// <summary>Invokes a builtin reached as a runtime meta-call goal

@@ -664,9 +664,12 @@ public sealed partial class BytecodeInterpreter
                     // where a missing delegate is a bug.
                     if (cursor == 0)
                     {
+                        // ADR-056: a call compiled into a clause takes a
+                        // definition, as the link does; the bare name of a
+                        // predicate of user's is an alias for meta-calls.
                         var addrMap = _engine.CurrentFunctorAddresses;
                         if (addrMap is not null
-                            && addrMap.TryGetValue(functorId, out int addr)
+                            && Shumway.Core.LayeredIntMap<int>.TryGetDefined(addrMap, functorId, out int addr)
                             && !Shumway.Core.CallTarget.IsUnresolved(addr))
                         {
                             // A forward call is a dispatch and must count as
