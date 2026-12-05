@@ -125,17 +125,21 @@ jobs:
         run: dotnet test tests/Shumway.Tests.Compiler -c Release -f net48 -p:ShumwayNetFx=true -- RunConfiguration.TargetPlatform=x86
       - name: IsoConformance
         run: dotnet test tests/Shumway.Tests.IsoConformance -c Release -f net48 -p:ShumwayNetFx=true -- RunConfiguration.TargetPlatform=x86
-      - name: Fetch procdump (net48 crash dumps need it)
-        # On .NET Framework vstest hands crash-dump collection to procdump; without
-        # it --blame-crash prints "procdump64.exe could not be found" and quietly
-        # collects nothing, which is worse than not asking.
+      - name: Fetch procdump (net48 hang dumps need it)
+        # On .NET Framework vstest hands dump collection to procdump, which it
+        # runs when a test hangs past --blame-hang-timeout. No crash dumps
+        # (--blame-crash, the script's -CrashDumps): for those procdump stays
+        # attached to the test host as a debugger, the host stops at every
+        # first-chance exception until procdump continues it, and on a
+        # saturated runner procdump starves. Tests with a time bound failed
+        # for it, and a host once froze for the whole job.
         run: |
           curl -sSL -o procdump.zip https://download.sysinternals.com/files/Procdump.zip
           Expand-Archive procdump.zip -DestinationPath procdump
           echo "PROCDUMP_PATH=$env:GITHUB_WORKSPACE\procdump" >> $env:GITHUB_ENV
         shell: pwsh
       - name: Embedding (parallel)
-        run: powershell -File tests/test-embedding-parallel.ps1 -Configuration Release -Framework net48 -Platform x86 -CrashDumps
+        run: powershell -File tests/test-embedding-parallel.ps1 -Configuration Release -Framework net48 -Platform x86
         env:
           # Debug-family flake forensics: the in-process DAP server and
           # session log attach/detach/read-loop-end lines to stderr, so a
@@ -146,9 +150,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: parallel-logs-net48-x86
-          # A host that CRASHES leaves a dump; without one the log says only
-          # that the process went away. (Inside `path: |` a # is literal, so
-          # the note lives out here.)
+          # A host that hangs leaves a dump. (Inside `path: |` a # is literal,
+          # so the note lives out here.)
           path: |
             TestResults/parallel/*.log
             **/*.dmp
@@ -186,17 +189,21 @@ jobs:
         run: dotnet test tests/Shumway.Tests.Compiler -c Release -f net48 -p:ShumwayNetFx=true -- RunConfiguration.TargetPlatform=x64
       - name: IsoConformance
         run: dotnet test tests/Shumway.Tests.IsoConformance -c Release -f net48 -p:ShumwayNetFx=true -- RunConfiguration.TargetPlatform=x64
-      - name: Fetch procdump (net48 crash dumps need it)
-        # On .NET Framework vstest hands crash-dump collection to procdump; without
-        # it --blame-crash prints "procdump64.exe could not be found" and quietly
-        # collects nothing, which is worse than not asking.
+      - name: Fetch procdump (net48 hang dumps need it)
+        # On .NET Framework vstest hands dump collection to procdump, which it
+        # runs when a test hangs past --blame-hang-timeout. No crash dumps
+        # (--blame-crash, the script's -CrashDumps): for those procdump stays
+        # attached to the test host as a debugger, the host stops at every
+        # first-chance exception until procdump continues it, and on a
+        # saturated runner procdump starves. Tests with a time bound failed
+        # for it, and a host once froze for the whole job.
         run: |
           curl -sSL -o procdump.zip https://download.sysinternals.com/files/Procdump.zip
           Expand-Archive procdump.zip -DestinationPath procdump
           echo "PROCDUMP_PATH=$env:GITHUB_WORKSPACE\procdump" >> $env:GITHUB_ENV
         shell: pwsh
       - name: Embedding (parallel)
-        run: powershell -File tests/test-embedding-parallel.ps1 -Configuration Release -Framework net48 -Platform x64 -CrashDumps
+        run: powershell -File tests/test-embedding-parallel.ps1 -Configuration Release -Framework net48 -Platform x64
         env:
           # Debug-family flake forensics: the in-process DAP server and
           # session log attach/detach/read-loop-end lines to stderr, so a
@@ -207,9 +214,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: parallel-logs-net48-x64
-          # A host that CRASHES leaves a dump; without one the log says only
-          # that the process went away. (Inside `path: |` a # is literal, so
-          # the note lives out here.)
+          # A host that hangs leaves a dump. (Inside `path: |` a # is literal,
+          # so the note lives out here.)
           path: |
             TestResults/parallel/*.log
             **/*.dmp

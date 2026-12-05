@@ -16,6 +16,9 @@ source (the amendment at the end).
 
 Amended 2026-11-26: an entry point names an export (the second amendment).
 
+Amended 2026-12-05: compiled code does not take the alias of a predicate
+of `user`'s (the third amendment).
+
 ## Context
 
 A predicate that a `:- module` file does not export is private to that
@@ -192,3 +195,88 @@ module's. Red counter-proof: without point 1, every call but the
 ### Tests
 
 `PrivateEntryTests`, `LibraryLoadGoalTests`, `LibraryGoalCliTests`.
+
+## Amendment (2026-12-05): compiled code does not take the alias of a predicate of `user`'s
+
+### Context
+
+```prolog
+% m.pl
+:- module(m).
+t(X) :- foo(X).
+```
+```prolog
+% user.pl
+foo(new).
+```
+
+`m:t(X)` raises `existence_error(procedure, foo/1)` on Tier-0: `foo/1` is a
+predicate of `user`'s, and the link does not resolve a module's call to it.
+Once `t/1` was compiled, in IL or in wasm, the same query answered `X = new`.
+
+By point 4 a predicate of `user`'s keeps an alias under its bare name in the
+address map, for the meta-calls. Compiled code calls by functor id. When no
+compiled code answers for the id, the host looks the id up in the address map
+and runs the bytecode it finds there, so a call the link had left unresolved
+found the alias.
+
+On Tier-0 no call site takes that alias, whatever module the call is in. A
+call of `user`'s to one of its own predicates is compiled under the
+predicate's own name (`user$foo`), and one written before the predicate
+existed is linked again when a load defines it (ADR-015, amendment of
+2026-12-03).
+
+### Decision
+
+1. The bare name of a predicate of `user`'s is an alias, and the address map
+   keeps the aliases apart from the definitions. A lookup finds a definition
+   first and an alias after it, so the meta-calls resolve as before.
+2. A call compiled into a clause reads the definitions only. There is one
+   place for it: where the host forwards a call by functor id to bytecode.
+   Both compiled tiers go through it.
+3. The bare name of a helper the compiler generates, and that of a predicate
+   of a library without a module directive loaded from its bundle (amendment
+   of 2026-11-23), stay among the definitions: the link resolves a call by
+   them.
+4. No predicate is kept off a tier for the names it calls. A call to a name
+   with no definition raises `existence_error` when it runs, or fails under
+   the `unknown` flag, and reaches the predicate once a load defines it.
+5. A wasm module that meta-calls a goal asks the host once and keeps the
+   answer, and from then on calls the predicate by functor id. For a goal
+   that names a predicate of `user`'s the host answers with the predicate's
+   own name (`user$foo`), which is a definition.
+
+### Not chosen
+
+Keeping off the tiers a predicate that calls a name the program does not
+hold. A name with no definition when its caller is compiled is ordinary: a
+predicate a later file defines, a dynamic predicate the program creates as it
+runs, a library module compiled apart from the one it calls. Each of those
+callers would have stayed on Tier-0.
+
+### Consequences
+
+- Tier-0, IL and wasm answer the same for a module's call to a name that only
+  `user` defines.
+- The call costs what it did. The forward reads the definitions as it read
+  the map before; the aliases are read after them, by a lookup that finds no
+  definition.
+- A meta-call of a predicate of `user`'s by its bare name reads the aliases
+  after the definitions, when its route is not cached.
+
+### Tests
+
+`LinkedCallTargetTests` (IL, on Tier-0, in regions and as one method per
+predicate) and `LinkedCallOnTierTests` (wasm), with Tier-0 as the oracle: the
+call as a last call and as one that is not, the predicate of `user`'s
+consulted before and after the module, a module with an export list, `user`'s
+own call, a module's own local, a public of another module, the clause of a
+dynamic predicate, a predicate a region takes in as a member. The caller is
+on the tier in each case that says so, and one compiled before its callee
+exists reaches it after a load defines it. `LayeredIntMapTests`: an alias is
+found by a lookup and not as a definition, a definition hides an alias of its
+key, each key is counted once. Red counter-proofs: with the forward reading
+the aliases, the eight cases of IL and the four of wasm that call a predicate
+of `user`'s answer `X = new`; with the host answering a module with the bare
+name, the three cases of `InlineMetaCallFrameTests` raise `existence_error`
+for a predicate of `user`'s that a module of a baked library meta-calls.
