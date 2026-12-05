@@ -67,6 +67,28 @@ run(R, Load) :- '$cutb_900000'(R, Load).
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:$cutb_900000/2"),
 
+        // A caller waits in two loads. The first defines a name its helper
+        // calls: the helper is linked again, its entry becomes a trampoline,
+        // and the asserts take the bytes of its old code. The second defines
+        // a name the caller calls, whose old code calls that entry.
+        ["a_second_load_after_the_callers_helper_moved"] = new(
+            new[] { "base.pl", @"
+:- dynamic(d/2).
+q(1).
+run(R, Load) :-
+    first(Load),
+    ( m1(X), q(X), q(_), q(_) ; X = none, q(_), q(_), q(_) ),
+    second(Load), m2(X), R = X.
+first(yes) :- consult('$/extra.pl'), fill.
+first(no).
+second(yes) :- consult('$/more.pl').
+second(no).
+fill :- forall(between(1, 60, I), assertz(d(I, I))).",
+                "extra.pl", @"m1(_).",
+                "more.pl", @"m2(_)." },
+            new[] { "base.pl" }, LoadExtra + @", fill, consult('$/more.pl')",
+            @"run(R, yes)", @"run(R, no)", @"true", null),
+
         // The same, the name imported by the load.
         ["a_caller_waiting_in_a_load_that_imports"] = new(
             new[] { "lib.pl", @"
