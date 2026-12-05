@@ -26,6 +26,12 @@ public static class ModuleRewrite
         public HashSet<int> LocalFunctors { get; }
         public ISet<int> DynamicFunctors { get; }
 
+        /// <summary>ADR-038 (sixth amendment): the dynamics only the consult's
+        /// scan of literal asserts marked, which nothing declared or asserted
+        /// into yet. Such a mark is not a definition: an import takes the name
+        /// over it in the legacy world.</summary>
+        public ISet<int>? ImplicitDynamics { get; init; }
+
         /// <summary>ADR-038 — this module's import table: bare functor id →
         /// the export-qualified source module that provides it. A call that
         /// misses <see cref="LocalFunctors"/> resolves through here to
@@ -260,7 +266,7 @@ public static class ModuleRewrite
             if (IsLocal(a.Name, 0, ctx) && !IsDynamic(a.Name, 0, ctx))
                 return new AtomTerm(MangledName(a.Name, ctx)) { Position = a.Position };
             // ADR-038 — imported name → Source$name (before the bare-global path).
-            if (!IsDynamic(a.Name, 0, ctx) && TryResolveImportedName(a.Name, 0, ctx, out string aName))
+            if (!HidesImport(a.Name, 0, ctx) && TryResolveImportedName(a.Name, 0, ctx, out string aName))
                 return new AtomTerm(aName) { Position = a.Position };
             if (IsBuiltin(a.Name, 0)) return goal;
             if (IsOwnUnknown(a.Name, 0, ctx))
@@ -376,7 +382,7 @@ public static class ModuleRewrite
                 return new CompoundTerm(MangledName(c.Functor, ctx), c.Args)
                     { Position = c.Position };
             // ADR-038 — imported name → Source$name (before the bare-global path).
-            if (!IsDynamic(c.Functor, c.Args.Length, ctx)
+            if (!HidesImport(c.Functor, c.Args.Length, ctx)
                 && TryResolveImportedName(c.Functor, c.Args.Length, ctx, out string cName))
                 return new CompoundTerm(cName, c.Args)
                     { Position = c.Position };
@@ -498,7 +504,7 @@ public static class ModuleRewrite
             case CompoundTerm k when k.Functor != ":": name = k.Functor; arity = k.Args.Length + extra; break;
             default: return arg;
         }
-        if (IsControlFlow(name, arity) || IsDynamic(name, arity, ctx)) return arg;
+        if (IsControlFlow(name, arity) || StaysDynamic(name, arity, ctx)) return arg;
         string? renamed = IsLocal(name, arity, ctx) ? MangledName(name, ctx)
             : TryResolveImportedName(name, arity, ctx, out string imported) ? imported
             : !IsBuiltin(name, arity) && IsOwnUnknown(name, arity, ctx) ? MangledName(name, ctx)
@@ -594,7 +600,7 @@ public static class ModuleRewrite
         if (IsControlFlow(name, arity)) return !inUser;
         if (MetaGoalPositions(name, arity) is not null)
             return true;
-        if (IsDynamic(name, arity, ctx)) return false;
+        if (StaysDynamic(name, arity, ctx)) return false;
         bool local = IsLocal(name, arity, ctx);
         if (local && ctx.ModuleName != PrologEngine.DefaultModuleName) return true;
         if (TryResolveImport(name, arity, ctx, out _)) return true;
@@ -756,6 +762,23 @@ public static class ModuleRewrite
             AtomTable.Intern(name, permanent: true).Id, arity);
         return ctx.DynamicFunctors.Contains(functorId);
     }
+
+    // A global dynamic hides an import in the legacy world; a scan's mark
+    // does not (ADR-038, sixth amendment).
+    private static bool HidesImport(string name, int arity, Context ctx)
+    {
+        if (!IsDynamic(name, arity, ctx)) return false;
+        if (ctx.ImplicitDynamics is not { Count: > 0 } marks) return true;
+        int functorId = FunctorTable.Intern(
+            AtomTable.Intern(name, permanent: true).Id, arity);
+        return !marks.Contains(functorId);
+    }
+
+    // A dynamic the call reaches as it is: one that hides an import, or a
+    // name nothing imports.
+    private static bool StaysDynamic(string name, int arity, Context ctx)
+        => IsDynamic(name, arity, ctx)
+           && (HidesImport(name, arity, ctx) || !TryResolveImport(name, arity, ctx, out _));
 
     private static Term? MangleIfLocal(string name, int arity, Context ctx, Func<Term> build)
     {

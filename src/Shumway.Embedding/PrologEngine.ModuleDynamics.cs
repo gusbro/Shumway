@@ -140,6 +140,7 @@ public sealed partial class PrologEngine
         => new ModuleRewrite.Context(module, locals, _dynStore.Functors, imports)
         {
             UserImports = SeesUserImports(module) ? UserImportTable() : null,
+            ImplicitDynamics = _dynStore.ImplicitOnly,
             BareCalls = BareCallsOf(module),
             ScopesOperators = scopesOperators ?? IsExportQualifiedModule(module),
             OwnsDynamics = ownsDynamics,
@@ -236,10 +237,11 @@ public sealed partial class PrologEngine
             return ctx;
         ctx = module == DefaultModuleName
             ? new ModuleRewrite.Context(DefaultModuleName, locals, _dynStore.Functors, imports)
-                { BareCalls = _userBareCalls }
+                { BareCalls = _userBareCalls, ImplicitDynamics = _dynStore.ImplicitOnly }
             : new ModuleRewrite.Context(module, locals, _dynStore.Functors, imports)
             {
                 UserImports = SeesUserImports(module) ? UserImportTable() : null,
+                ImplicitDynamics = _dynStore.ImplicitOnly,
                 MetaArgSpec = MetaArgSpec,
                 ScopesOperators = IsExportQualifiedModule(module),
             };

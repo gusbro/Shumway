@@ -1465,8 +1465,8 @@ public sealed partial class PrologEngine
     /// import table (first-import-wins), so an interactive query following a
     /// goal-form <c>use_module(library(X))</c> resolves the imported predicates.
     /// Invalidates the rewrite caches when it adds anything.</summary>
-    internal void ImportAllExportsIntoUser(string sourceModule)
-        => ImportExportsIntoUser(sourceModule, only: null);
+    internal List<int>? ImportAllExportsIntoUser(string sourceModule, bool relink = true)
+        => ImportExportsIntoUser(sourceModule, only: null, relink);
 
     /// <summary>A bundle consulted directly imports into <c>user</c>, as a
     /// module file consulted directly does: the exports of each of its
@@ -1493,14 +1493,15 @@ public sealed partial class PrologEngine
     /// export surface when it is null. The caller has checked that each one is
     /// exported. The module's exported operators come in either way, as in the
     /// directive.</summary>
-    internal void ImportExportsIntoUser(string sourceModule, IReadOnlyCollection<int>? only)
+    internal List<int>? ImportExportsIntoUser(string sourceModule, IReadOnlyCollection<int>? only,
+        bool relink = true)
     {
         // ADR-046 — the module's exported operators become part of the
         // top-level syntax too (a directly-consulted module or a goal-form
         // use_module is a user-level import).
         ApplyExportedOperators(sourceModule, _operators);
-        if (!_modules.TryGetValue(sourceModule, out ModuleManifest? srcManifest)) return;
-        if (!_modules.TryGetValue(DefaultModuleName, out ModuleManifest? userManifest)) return;
+        if (!_modules.TryGetValue(sourceModule, out ModuleManifest? srcManifest)) return null;
+        if (!_modules.TryGetValue(DefaultModuleName, out ModuleManifest? userManifest)) return null;
         bool changed = false;
         List<int>? added = null;
         List<(int Fid, string Provider)>? addedFrom = null;
@@ -1534,6 +1535,10 @@ public sealed partial class PrologEngine
         // Imported by a running goal: its code calls the bare names now.
         if (_liveConsultEngine is { } live && addedFrom is not null)
             LinkImportsLive(live, addedFrom);
+        // The code that named an imported name calls the import now. A
+        // consult that imports does this with its own callers.
+        if (relink && added is not null) Consults.RelinkImportsIntoUser(added);
+        return added;
     }
 
     // The prelude is exempt from shadow warnings — importing a name it also
@@ -1873,7 +1878,11 @@ public sealed partial class PrologEngine
             if (ModuleRewrite.IsMangledName(name) || IsVisibleGlobalFunctor(fid)) return name;
             return own;
         }
-        if (_dynStore.IsDynamic(fid)) return name;   // a legacy module's dynamics are global
+        // A legacy module's dynamics are global; a scan's mark is not a
+        // definition and leaves the name to an import (ADR-038, sixth amendment).
+        if (_dynStore.IsDynamic(fid)
+            && !(_dynStore.IsImplicitOnly(fid) && ViewImportSource(module, fid) is not null))
+            return name;
         if (GetModuleMangledSet(module, m).Contains(fid)) return module + "$" + name;
         if (ViewImportSource(module, fid) is { } src) return src + "$" + name;
         return name;

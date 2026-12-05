@@ -170,6 +170,50 @@ lp(lib).",
             new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
             @"[old(_), lp(_)]", @"[[old(lib)], [lp(lib)]]", "user:old/1"),
 
+        // The goal imports into user a name that named another module's
+        // public predicate: user's code linked before calls the import.
+        ["goal_imports_a_name_over_a_global"] = new(
+            new[] { "g.pl", @"
+:- module(g).
+:- public(lp/1).
+lp(global).",
+                "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"old(X) :- lp(X)." },
+            new[] { "g.pl", "base.pl" }, Array.Empty<string>(), @"use_module('$/lib.pl')",
+            @"[old(_), lp(_)]", @"[[old(lib)], [lp(lib)]]", "user:old/1"),
+
+        // The same through a module without module/2, which calls what user
+        // imports before the global name (ADR-038, fifth amendment).
+        ["goal_imports_a_name_over_a_global_for_a_module"] = new(
+            new[] { "g.pl", @"
+:- module(g).
+:- public(lp/1).
+lp(global).",
+                "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "m.pl", @"
+:- module(m).
+t(X) :- lp(X)." },
+            new[] { "g.pl", "m.pl" }, Array.Empty<string>(), @"use_module('$/lib.pl')",
+            @"[m:t(_), lp(_)]", @"[[m:t(lib)], [lp(lib)]]", "m:t/1"),
+
+        // A load imports it: a goal built at run time calls the import too.
+        ["load_imports_a_name_over_a_global"] = new(
+            new[] { "g.pl", @"
+:- module(g).
+:- public(lp/1).
+lp(global).",
+                "lib.pl", @"
+:- module(lib, [lp/1]).
+lp(lib).",
+                "base.pl", @"old(X) :- lp(X).",
+                "extra.pl", @":- use_module('$/lib.pl')." },
+            new[] { "g.pl", "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[old(_), lp(_)]", @"[[old(lib)], [lp(lib)]]", "user:old/1"),
+
         // A module reloaded with a new definition.
         ["module_reloaded"] = new(
             new[] { "m.pl", @"
@@ -395,7 +439,9 @@ c(X) :- p(X), !.",
         // there and then, from its own view of the program.
         if (tier1) e.IlPromotion.BackgroundCompilation = false;
         string warmAgain = tier1 ? $", warm({c.Probes})" : "";
-        string goal = Answer(e, $"{Expand(c.Load)}{warmAgain}, outcomes({c.Probes}, R)");
+        // The probes run before the load too, so the meta-calls the goal
+        // cached are there for the load to drop.
+        string goal = Answer(e, $"outcomes({c.Probes}, _), {Expand(c.Load)}{warmAgain}, outcomes({c.Probes}, R)");
         string next = Answer(e, $"outcomes({c.Probes}, R)");
         Assert.True(goal == expected && next == expected,
             $"\nexpected {expected}\ngoal     {goal}\nnext     {next}");
