@@ -403,6 +403,134 @@ c(X) :- p(X), !.",
                 "extra.pl", @"p(2)." },
             new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
             @"[c(_), p(_)]", @"[[c(1)], [p(1), p(2)]]", "user:c/1"),
+
+        // The file's clauses pass through a term_expansion/2 hook an earlier
+        // file defined.
+        ["term_expansion_of_an_earlier_file"] = new(
+            new[] { "base.pl", @"
+term_expansion(foo(X), bar(X)).
+old(X) :- bar(X).",
+                "extra.pl", @"
+foo(1).
+foo(2).
+q(X) :- bar(X)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[bar(_), q(_), old(_), foo(_)]",
+            @"[[bar(1), bar(2)], [q(1), q(2)], [old(1), old(2)], err(existence_error(procedure, foo/1))]",
+            "user:old/1"),
+
+        // Their bodies through a goal_expansion/2 hook an earlier file defined.
+        ["goal_expansion_of_an_earlier_file"] = new(
+            new[] { "base.pl", @"
+goal_expansion(oldg(X), X = 1).
+old(X) :- q(X).",
+                "extra.pl", @"
+q(X) :- oldg(X).
+r(2)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[q(_), r(_), old(_)]", @"[[q(1)], [r(2)], [old(1)]]", "user:old/1"),
+
+        // The hook is the file's own: it applies to the clauses after it.
+        ["term_expansion_of_the_file_itself"] = new(
+            new[] { "base.pl", @"old(X) :- bar(X).",
+                "extra.pl", @"
+term_expansion(foo(X), bar(X)).
+foo(1).
+foo(2).
+q(X) :- bar(X)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[bar(_), q(_), old(_), foo(_)]",
+            @"[[bar(1), bar(2)], [q(1), q(2)], [old(1), old(2)], err(existence_error(procedure, foo/1))]",
+            "user:old/1"),
+
+        // The file's own hook gives clauses to a predicate an earlier file
+        // defined.
+        ["term_expansion_of_the_file_extends_a_predicate"] = new(
+            new[] { "base.pl", @"
+bar(0).
+old(X) :- bar(X).",
+                "extra.pl", @"
+term_expansion(foo(X), bar(X)).
+foo(1)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[bar(_), old(_)]", @"[[bar(0), bar(1)], [old(0), old(1)]]", "user:old/1"),
+
+        // The file's own hook defines a name user's code called a library's
+        // predicate by.
+        ["term_expansion_of_the_file_defines_a_library_name"] = new(
+            new[] { "base.pl", @"old(L) :- last([a, b], L).",
+                "extra.pl", @"
+term_expansion(mylast(X), last(_, X)).
+mylast(mine)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[old(_)]", @"[[old(mine)]]", "user:old/1"),
+
+        // The file's own goal_expansion/2 hook.
+        ["goal_expansion_of_the_file_itself"] = new(
+            new[] { "base.pl", @"old(X) :- q(X).",
+                "extra.pl", @"
+goal_expansion(oldg(X), X = 1).
+q(X) :- oldg(X).
+r(2)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[q(_), r(_), old(_)]", @"[[q(1)], [r(2)], [old(1)]]", "user:old/1"),
+
+        // The file's own hook gives a dynamic predicate a clause, at the
+        // place its line holds.
+        ["term_expansion_of_the_file_gives_a_dynamic_predicate_a_clause"] = new(
+            new[] { "base.pl", @"old(X) :- d(X).",
+                "extra.pl", @"
+:- dynamic(d/1).
+term_expansion(foo(X), d(X)).
+d(0).
+foo(1).
+d(2)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[d(_), old(_)]", @"[[d(0), d(1), d(2)], [old(0), old(1), old(2)]]", "user:old/1"),
+
+        // The file's own goal_expansion/2 hook in a dynamic predicate's rule.
+        ["goal_expansion_of_the_file_in_a_dynamic_rule"] = new(
+            new[] { "base.pl", @"old(X) :- d(X).",
+                "extra.pl", @"
+:- dynamic(d/1).
+goal_expansion(oldg(X), X = 1).
+d(X) :- oldg(X)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[d(_), old(_)]", @"[[d(1)], [old(1)]]", "user:old/1"),
+
+        // A module file with its own hook, loaded again with other clauses.
+        ["module_with_its_own_term_expansion_reloaded"] = new(
+            new[] { "m.pl", @"
+:- module(m, [q/1]).
+term_expansion(foo(X), bar(X)).
+foo(1).
+q(X) :- bar(X).",
+                "base.pl", @"
+:- use_module('$/m.pl').
+old(X) :- q(X)." },
+            new[] { "base.pl" }, new[] { "m.pl", @"
+:- module(m, [q/1]).
+term_expansion(foo(X), bar(X)).
+foo(2).
+foo(3).
+q(X) :- bar(X)." }, @"consult('$/m.pl')",
+            @"[q(_), old(_), m:bar(_)]", @"[[q(2), q(3)], [old(2), old(3)], [m:bar(2), m:bar(3)]]",
+            "user:old/1"),
+
+        // A file of user with its own hook, reconsulted with other clauses.
+        ["reconsult_of_a_file_with_its_own_term_expansion"] = new(
+            new[] { "base.pl", @"old(X) :- bar(X).",
+                "f.pl", @"
+term_expansion(foo(X), bar(X)).
+foo(1).
+q(X) :- bar(X)." },
+            new[] { "base.pl", "f.pl" }, new[] { "f.pl", @"
+term_expansion(foo(X), bar(X)).
+foo(2).
+foo(3).
+q(X) :- bar(X)." }, @"reconsult('$/f.pl')",
+            @"[bar(_), q(_), old(_)]", @"[[bar(2), bar(3)], [q(2), q(3)], [old(2), old(3)]]",
+            "user:old/1"),
     };
 
     public static IEnumerable<object[]> All()
