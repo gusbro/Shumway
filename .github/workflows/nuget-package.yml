@@ -1,0 +1,58 @@
+# The NuGet package (build/Shumway.Package). Run by hand, from the commit to
+# release, and on a pull request that changes the package or its check: it
+# packs the engine, checks the files the package holds, and builds and runs
+# an application that takes the package from a feed, one for .NET 10 and one
+# for .NET 11 (tests/test-package.ps1). The package is left as an artifact
+# of the run; nothing is uploaded to an index from here.
+
+name: NuGet package
+
+on:
+  workflow_dispatch:
+    inputs:
+      suffix:
+        description: A prerelease suffix for the version, as preview.1. Empty for the version itself
+        type: string
+        default: ''
+  pull_request:
+    branches: [main]
+    paths:
+      - 'build/Shumway.Package/**'
+      - 'tests/Shumway.Smoke.Package/**'
+      - 'tests/test-package.ps1'
+      - '.github/workflows/nuget-package.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nuget-package
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # The repository's global.json keeps the pack on the .NET 10 SDK. The
+      # applications are built outside the repository, with the newest SDK.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+
+      - name: Pack, check, and run an application of each .NET
+        shell: pwsh
+        env:
+          SUFFIX: ${{ inputs.suffix }}
+        run: ./tests/test-package.ps1 -Suffix $env:SUFFIX -Frameworks net10.0,net11.0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: artifacts/package/*.nupkg
+          retention-days: 30
+          if-no-files-found: error

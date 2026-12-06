@@ -5,15 +5,17 @@
 #   powershell -File tests/gate.ps1 -Level engine   # + the wasm tests (Release, diagnostics) and the net48 build
 #   powershell -File tests/gate.ps1 -Level full     # + the web build: before a push or a merge
 #   powershell -File tests/gate.ps1 -Level aot      # Native AOT alone: every two weeks, or by hand
+#   powershell -File tests/gate.ps1 -Level package  # the NuGet package alone: by hand, before it is published
 #
 # `aot` is no part of the others, and nothing picks it: the engine does not
-# depend on Native AOT, and no other run pays for checking it.
+# depend on Native AOT, and no other run pays for checking it. Nor is
+# `package`: it packs the engine and runs an application on the package.
 #
 # Without -Level the gate compares the working tree and -Base (default HEAD)
 # and picks `engine` when a change touches the engine's core, the interpreter
 # or the wasm tier, `step` otherwise. A push or a merge to main runs `full`.
 param(
-    [ValidateSet('', 'step', 'engine', 'full', 'aot')] [string] $Level = '',
+    [ValidateSet('', 'step', 'engine', 'full', 'aot', 'package')] [string] $Level = '',
     [string] $Base = 'HEAD',
     # aot: the runtime to publish for.
     [string] $Rid = 'win-x64'
@@ -45,6 +47,12 @@ function Step([string] $name, [scriptblock] $body) {
 }
 
 "gate level: $Level"
+if ($Level -eq 'package') {
+    Step 'package' { powershell -NoProfile -File tests/test-package.ps1 }
+    "gate package in {0:N0} s: {1}" -f $sw.Elapsed.TotalSeconds, $(if ($failed) { 'FAILED' } else { 'PASSED' })
+    if ($failed) { exit 1 }
+    exit 0
+}
 if ($Level -eq 'aot') {
     # The native link finds MSVC through vswhere (docs/guide/native-aot.md).
     $env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"

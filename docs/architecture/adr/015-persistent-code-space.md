@@ -948,6 +948,38 @@ module, run on Tier-0 only (ADR-038, fifth amendment, pending);
 `BundleCodeAfterALoadTests` runs them from a bundle entry's text, bytecode
 and persisted IL, and `user`'s own callers on Tier-0 and on Tier-1.
 
+## Amendment (2026-12-06): a load whose clauses pass through expansion hooks
+
+A `term_expansion/2` or `goal_expansion/2` hook runs in a query of its own,
+and that query's setup lays the program out as it stands while the file is
+being read. A goal that loaded such a file and the query after it answered
+differently:
+
+- the layout the hook's query cached held the program without the file, and
+  in a goal nothing dropped it when the file's clauses landed. The goal
+  answered with the file and every later query answered without it;
+- a file's own hooks apply to its clauses once they are committed, after the
+  goal has linked them. The goal ran the clauses as they were read, and the
+  next query ran them as the hooks left them: a predicate a hook produced
+  was undefined in the goal, and one whose clauses a hook replaced was still
+  callable there.
+
+Both are the goal's to get right (amendment of 2026-12-03):
+
+- What a load changes drops the cached layout whoever loads, a goal
+  included: when the file's clauses land, and again when the file's own
+  hooks have rewritten them.
+- After a file's own hooks rewrite its clauses, a goal links the file's
+  predicates again from the clauses the module has now, as for a reload. A
+  predicate the rewrite left without clauses has its entry turned into
+  `execute` of the undefined predicate. The module's earlier code that names
+  a predicate the rewrite defined is linked again with the module's locals,
+  and the compiled code of the rewritten predicates and of that earlier code
+  goes.
+
+Tests: the `term_expansion` and `goal_expansion` cases of `LoadInAGoalTests`,
+with the hook in an earlier file and in the loaded file itself.
+
 ## Quick reference
 
 | Decision | See |

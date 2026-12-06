@@ -1203,7 +1203,9 @@ internal sealed class ConsultPipeline
         }
     }
 
-    private void ReExpandInFileHooks(ModuleManifest manifest, int baseOffset, int count,
+    /// <summary>Answers the heads of the static predicates whose clauses the
+    /// pass replaced, added or took, or null when it changed none.</summary>
+    private HashSet<int>? ReExpandInFileHooks(ModuleManifest manifest, int baseOffset, int count,
         HashSet<int>? pendingDiscontiguous, int firstHookIndex, bool inFileGoalHooks,
         string moduleName, HashSet<int>? pendingMultifile,
         Func<ModuleRewrite.Context> multifileCtx)
@@ -1211,7 +1213,7 @@ internal sealed class ConsultPipeline
         long profT0 = PrologEngine.LoadProfEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         try
         {
-            ReExpandInFileHooksCore(manifest, baseOffset, count, pendingDiscontiguous,
+            return ReExpandInFileHooksCore(manifest, baseOffset, count, pendingDiscontiguous,
                 firstHookIndex, inFileGoalHooks, moduleName, pendingMultifile, multifileCtx);
         }
         finally
@@ -1225,11 +1227,17 @@ internal sealed class ConsultPipeline
         }
     }
 
-    private void ReExpandInFileHooksCore(ModuleManifest manifest, int baseOffset, int count,
+    private HashSet<int>? ReExpandInFileHooksCore(ModuleManifest manifest, int baseOffset, int count,
         HashSet<int>? pendingDiscontiguous, int firstHookIndex, bool inFileGoalHooks,
         string moduleName, HashSet<int>? pendingMultifile,
         Func<ModuleRewrite.Context> multifileCtx)
     {
+        HashSet<int>? rewrittenHeads = null;
+        void Rewritten(Clause clause)
+        {
+            if (clause.Kind != ClauseKind.Directive)
+                (rewrittenHeads ??= new HashSet<int>()).Add(HeadFunctorIdOf(clause));
+        }
         bool hasTermExp = E.HasTermExpansions || E.HasPrologTermExpansion
             || E.HasPrologTermExpansion6;
         // Re-applying goal_expansion is only needed when this file defined
@@ -1238,7 +1246,7 @@ internal sealed class ConsultPipeline
         // means the re-apply is a no-op by construction — skip its QueryAlls.
         bool hasGoalExp = inFileGoalHooks
             && (E.HasGoalExpansions || E.HasPrologGoalExpansion);
-        if (!hasTermExp && !hasGoalExp) return;
+        if (!hasTermExp && !hasGoalExp) return null;
 
         var rebuilt = new List<Clause>(count);
         bool changed = false;
@@ -1266,7 +1274,11 @@ internal sealed class ConsultPipeline
                     {
                         E._consultExpandPos = local;
                         Clause dcgGe = ExpandDcgBraceGoals(c);
-                        if (!ReferenceEquals(dcgGe, c)) changed = true;
+                        if (!ReferenceEquals(dcgGe, c))
+                        {
+                            changed = true;
+                            Rewritten(c);
+                        }
                         rebuilt.Add(dcgGe);
                     }
                     else rebuilt.Add(c);
@@ -1278,6 +1290,7 @@ internal sealed class ConsultPipeline
                     // Newly expanded content — goal_expansion applies to it (as in
                     // the main loop). Its own goals have not been expanded yet.
                     changed = true;
+                    Rewritten(c);
                     foreach (var t in pexp)
                     {
                         var produced = hasGoalExp ? E.ExpandClauseGoals(Clause.From(t)) : Clause.From(t);
@@ -1288,6 +1301,7 @@ internal sealed class ConsultPipeline
                         if (TryStoreProducedDynamic(produced, local, moduleName,
                                 pendingMultifile, multifileCtx))
                             continue;
+                        Rewritten(produced);
                         rebuilt.Add(produced);
                     }
                 }
@@ -1304,7 +1318,11 @@ internal sealed class ConsultPipeline
                     // cis_leq -> cis_geq), so re-applying a clause the main loop
                     // already expanded (a pre-live hook) is a no-op.
                     Clause ge = E.ExpandClauseGoals(c);
-                    if (!ReferenceEquals(ge, c)) changed = true;
+                    if (!ReferenceEquals(ge, c))
+                    {
+                        changed = true;
+                        Rewritten(c);
+                    }
                     rebuilt.Add(ge);
                 }
                 else
@@ -1365,7 +1383,8 @@ internal sealed class ConsultPipeline
         E._staticLink = null;
         E.DropStaticClauseCaches();
         E._hookIndexValid = false;   // hook discriminator index reads the same clauses
-        if (E._liveConsultEngine is null) E.InvalidatePersistent();
+        E.InvalidatePersistent();
+        return rewrittenHeads;
     }
 
     /// <summary>ADR-035 — the functor ids of the predicates a
@@ -3070,10 +3089,9 @@ internal sealed class ConsultPipeline
         // and the next top-level query reuse that stale cache and see none of this
         // file's predicates (existence_error on a predicate that current_predicate
         // reports as defined). The start-of-consult InvalidatePersistent can't
-        // cover it: the clauses land only now. Skip the live-consult path, which
-        // links incrementally and owns its own generation.
-        if (E._liveConsultEngine is null)
-            E.InvalidatePersistent();
+        // cover it: the clauses land only now. In a goal too: a hook the goal's
+        // consult ran is such a setup, and the query after the goal reads it.
+        E.InvalidatePersistent();
 
         // Mid-query consult (consult/1 from a live query): live-link the
         // just-added predicates into the running query's code space so a
@@ -3183,13 +3201,40 @@ internal sealed class ConsultPipeline
         // library that defines and uses an in-file hook needs it applied to its
         // own clauses. The sub-queries this runs must not corrupt the outer
         // consult — see ReExpandInFileHooks for how it isolates that state.
-        if (inFileHooks)
-            ReExpandInFileHooks(committedManifest, consultBaseOffset, clauses.Count,
+        if (inFileHooks
+            && ReExpandInFileHooks(committedManifest, consultBaseOffset, clauses.Count,
                 pendingDiscontiguous, firstHookIndex, inFileGoalHooks,
                 moduleName, pendingMultifile,
                 () => E.NewRewriteContext(moduleName,
                     ComputeConsultLocalFunctors(clauses, publics),
-                    ConsultImports(), ownsDynamics, scopesOperators: isExportQualified));
+                    ConsultImports(), ownsDynamics, scopesOperators: isExportQualified))
+                is { } rewrittenHeads)
+        {
+            // The pass replaced clauses the load had linked and evicted
+            // compiled code for: a running goal links the predicates as they
+            // are now, and the code compiled from the old clauses goes.
+            string? rewriteError = null;
+            var rewriteShadow = new ShadowRelink(this);
+            rewriteShadow.Add(moduleName, consultBaseOffset, reloadedHeads, null, rewrittenHeads);
+            if (E._liveConsultEngine is { } rewriteEng)
+            {
+                // With the rest of the file's predicates: one that calls a
+                // name the pass defined calls the module's own.
+                var relinked = new HashSet<int>(rewrittenHeads);
+                for (int i = consultBaseOffset; i < committedManifest.Clauses.Count; i++)
+                    if (committedManifest.Clauses[i].Kind != ClauseKind.Directive)
+                        relinked.Add(HeadFunctorIdOf(committedManifest.Clauses[i]));
+                E.RelinkChangedDefinitionsLive(rewriteEng, moduleName, relinked, null);
+                if (E.OtherLiveEnginesByTable(rewriteEng) is { } others)
+                    foreach (var other in others)
+                        E.RelinkChangedDefinitionsLive(other, moduleName, relinked, null);
+                rewriteError = rewriteShadow.LinkLive(rewriteEng);
+            }
+            var rewriteEvicted = new HashSet<int>();
+            foreach (int bare in rewrittenHeads) EvictLoaded(rewriteEvicted, moduleName, bare);
+            rewriteShadow.Evict((module, bare) => EvictLoaded(rewriteEvicted, module, bare));
+            FinishLiveRelink(rewriteEvicted, rewriteError);
+        }
 
         // ISO §7.4.2 general goal directives run now, after the batch commit
         // and in source order — before initialization/1 (§7.4.2.7), which ISO
