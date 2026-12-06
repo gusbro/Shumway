@@ -1,8 +1,9 @@
 # The NuGet package (build/Shumway.Package). Run by hand, from the commit to
-# release: it packs the engine, checks the files the package holds, and
-# builds and runs an application that takes the package from a feed, one for
-# .NET 10 and one for .NET 11 (tests/test-package.ps1). The package is left
-# as an artifact of the run; nothing is uploaded to an index from here.
+# release, and on a pull request that changes the package or its check: it
+# packs the engine, checks the files the package holds, and builds and runs
+# an application that takes the package from a feed, one for .NET 10 and one
+# for .NET 11 (tests/test-package.ps1). The package is left as an artifact
+# of the run; nothing is uploaded to an index from here.
 
 name: NuGet package
 
@@ -13,6 +14,13 @@ on:
         description: A prerelease suffix for the version, as preview.1. Empty for the version itself
         type: string
         default: ''
+  pull_request:
+    branches: [main]
+    paths:
+      - 'build/Shumway.Package/**'
+      - 'tests/Shumway.Smoke.Package/**'
+      - 'tests/test-package.ps1'
+      - '.github/workflows/nuget-package.yml'
 
 permissions:
   contents: read
