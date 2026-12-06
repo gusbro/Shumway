@@ -19,6 +19,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if ($Output -eq '') { $Output = Join-Path $root 'artifacts/package' }
+# `powershell -File` hands a list over as one string.
+$Frameworks = @($Frameworks | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' })
 $failed = $false
 
 # What the package holds, besides what NuGet writes for itself.
@@ -80,7 +82,6 @@ $work = Join-Path ([System.IO.Path]::GetTempPath()) "shumway-package-smoke-$PID"
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force $work | Out-Null
 try {
-    Copy-Item (Join-Path $root 'tests/Shumway.Smoke.Package/*') $work -Recurse -Exclude 'bin', 'obj'
     # The package comes from the directory it was packed into and from nowhere
     # else; the rest (a targeting pack, for one) comes from nuget.org.
     @"
@@ -107,7 +108,11 @@ try {
 
     foreach ($framework in $Frameworks) {
         "[package] an application for $framework..."
-        Push-Location $work
+        # A directory to each: a restore for one framework is not one for another.
+        $app = Join-Path $work $framework
+        New-Item -ItemType Directory -Force $app | Out-Null
+        Copy-Item (Join-Path $root 'tests/Shumway.Smoke.Package/*') $app -Recurse -Exclude 'bin', 'obj'
+        Push-Location $app
         try {
             & dotnet build -c Release --nologo -v q "-p:TargetFramework=$framework" "-p:ShumwayPackageVersion=$version" |
                 ForEach-Object { "[package]   $_" }
