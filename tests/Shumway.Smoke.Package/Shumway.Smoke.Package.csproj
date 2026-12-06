@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The NuGet package as an application takes it: a package reference and
+       nothing else of the repository. Not in the solution, and not built
+       here: tests/test-package.ps1 copies this directory out of the
+       repository, where no Directory.Build.props and no global.json reach
+       it, and builds it against the package it has just packed. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- A property of its own: the restore drops a TargetFramework given on
+         the command line and restores for the one written here. -->
+    <TargetFramework Condition="'$(ShumwaySmokeFramework)' != ''">$(ShumwaySmokeFramework)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>shumway-smoke-package</AssemblyName>
+    <RootNamespace>Shumway.Smoke.Package</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- A warning the package brings to an application is a failure. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Shumway" Version="$(ShumwayPackageVersion)" />
+  </ItemGroup>
+
+</Project>
