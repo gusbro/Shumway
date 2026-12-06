@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The NuGet package: one package, `Shumway`, holding the engine as a library.
+
+      dotnet pack build/Shumway.Package -c Release -o artifacts/package
+      powershell -File tests/test-package.ps1      # packs, then checks it as an application takes it
+
+    The engine is seven assemblies that only make sense together (the IL the
+    libraries' assembly carries is tied to the build of the others), so they
+    travel in one package and not as seven that depend on each other. This
+    project compiles nothing: it references the engine, and the pack takes the
+    assemblies those references resolve to. A reference added to the engine
+    reaches the package by itself; tests/test-package.ps1 pins the list.
+
+    Not in the solution: no build pays for it, and `dotnet pack` builds what
+    it references.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IsPackable>true</IsPackable>
+
+    <PackageId>Shumway</PackageId>
+    <!-- ShumwayPackageSuffix=preview.1 packs 0.9.4-preview.1: the package of
+         a build on its way to the version. The assemblies say the version. -->
+    <PackageVersion Condition="'$(ShumwayPackageSuffix)' != ''">$(Version)-$(ShumwayPackageSuffix)</PackageVersion>
+    <Description>A Prolog engine for .NET, embedded in the application: ISO Prolog with modules, attributed variables, coroutining, CLP(FD), CLP(R) and tabling, compiled to IL as it runs, and typed interop with C#.</Description>
+    <PackageTags>prolog;logic-programming;rules-engine;constraint-programming;dcg</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/gusbro/Shumway</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/gusbro/Shumway</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);AddEngineAssembliesToPackage</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <!-- PrivateAssets: the assemblies go into the package; none is a package
+       of its own for this one to depend on. Shumway.Libraries is loaded by
+       name at first use (see its project), so nothing else brings it. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Shumway.Embedding\Shumway.Embedding.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\..\src\Shumway.Libraries\Shumway.Libraries.csproj" PrivateAssets="all" />
+    <!-- Built before the pack, and packed below as an analyzer. -->
+    <ProjectReference Include="..\..\src\Shumway.SourceGen\Shumway.SourceGen.csproj"
+                      ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <!-- The generator behind [PrologPredicate] and [PrologTerm]: the compiler
+         of the application loads it from here. -->
+    <None Include="..\..\src\Shumway.SourceGen\bin\$(Configuration)\netstandard2.0\Shumway.SourceGen.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+
+  <Target Name="AddEngineAssembliesToPackage" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(ReferenceCopyLocalPaths)"
+                              Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference'"
+                              PackagePath="lib/$(TargetFramework)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

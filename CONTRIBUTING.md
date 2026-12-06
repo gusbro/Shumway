@@ -55,6 +55,24 @@ build-time diagnostic constants (`-p:ShumwayDiag=true` and friends) are
 catalogued in [`docs/guide/configuration.md`](docs/guide/configuration.md) —
 the trace/dump/profile switches live there.
 
+### The NuGet package
+
+The engine is published as one package, `Shumway` (`build/Shumway.Package`):
+its seven assemblies and the source generator. The package is no part of the
+gate. Before it is published, check it as an application takes it:
+
+```
+powershell -File tests/gate.ps1 -Level package
+```
+
+That runs `tests/test-package.ps1`: it packs the engine into
+`artifacts/package`, checks the files the package holds, and builds and runs
+`tests/Shumway.Smoke.Package` against it from a directory outside the
+repository. With `-Suffix preview.1` the script packs a prerelease of the
+version. The `NuGet package` workflow runs the same script by hand on GitHub,
+with an application for each .NET the package is for, and leaves the package
+as an artifact of the run.
+
 ### Measuring the WebAssembly tier
 
 The wasm tier exists for the browser, so **its performance is measured in a

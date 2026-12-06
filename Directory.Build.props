@@ -27,6 +27,9 @@
       the two together.
     -->
     <Version>0.9.4</Version>
+    <!-- One project packs: build/Shumway.Package, the engine as a single
+         package. No assembly is a package of its own. -->
+    <IsPackable>false</IsPackable>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Copyright>Copyright (c) 2026 Gustavo Brown</Copyright>
     <LangVersion>latest</LangVersion>
