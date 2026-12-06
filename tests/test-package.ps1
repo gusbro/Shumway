@@ -114,7 +114,7 @@ try {
         Copy-Item (Join-Path $root 'tests/Shumway.Smoke.Package/*') $app -Recurse -Exclude 'bin', 'obj'
         Push-Location $app
         try {
-            & dotnet build -c Release --nologo -v q "-p:TargetFramework=$framework" "-p:ShumwayPackageVersion=$version" |
+            & dotnet build -c Release --nologo -v q "-p:ShumwaySmokeFramework=$framework" "-p:ShumwayPackageVersion=$version" |
                 ForEach-Object { "[package]   $_" }
             $code = $LASTEXITCODE
             if ($code -eq 0) {
