@@ -281,6 +281,14 @@ public sealed partial class PrologEngine
     /// that pin a mutation in place read it.</summary>
     internal long PersistentInvalidations;
 
+    /// <summary>A goal whose own load makes the layout stale keeps the buffer
+    /// it runs on, and the chain table with it: its mutations go on in place.
+    /// Stale is the dynamic link dropped, which lays the program out again at
+    /// the next setup, in a buffer of its own (ADR-015, amendment of
+    /// 2026-12-06).</summary>
+    private bool LoadingGoalKeepsBuffer
+        => _liveConsultEngine is { } goal && _persistentProgram is not null && EngineOwnsHostBuffer(goal);
+
     /// <summary>Marks the persistent program as stale so the next query
     /// setup rebuilds it. Called on every consult and on every change
     /// to the dynamic-functor set.</summary>
@@ -288,9 +296,12 @@ public sealed partial class PrologEngine
     {
         PersistentInvalidations++;
         if (LoadProfEnabled) ProfProductDrop("setup " + ProfSetupCalls + " persistent: " + caller);
-        bool dropped = _persistentProgram is null && _dynamicLink is null;
-        _persistentProgram = null;
-        _persistentLength = 0;
+        bool dropped = (_persistentProgram is null && _dynamicLink is null) || LoadingGoalKeepsBuffer;
+        if (!LoadingGoalKeepsBuffer)
+        {
+            _persistentProgram = null;
+            _persistentLength = 0;
+        }
         _dynamicLink = null;
         if (_adoptedStatics.Count > 0) _staticRelinkPending = true;
         // every mutation that can change the per-module
@@ -324,9 +335,12 @@ public sealed partial class PrologEngine
     {
         PersistentInvalidations++;
         if (LoadProfEnabled) ProfProductDrop("setup " + ProfSetupCalls + " layout: " + caller);
-        bool dropped = _persistentProgram is null && _dynamicLink is null;
-        _persistentProgram = null;
-        _persistentLength = 0;
+        bool dropped = (_persistentProgram is null && _dynamicLink is null) || LoadingGoalKeepsBuffer;
+        if (!LoadingGoalKeepsBuffer)
+        {
+            _persistentProgram = null;
+            _persistentLength = 0;
+        }
         _dynamicLink = null;
         // The product holds a mutated predicate's compile as it was, which a
         // link of the buffer must not use (DeferStaleDynamicPredicates).

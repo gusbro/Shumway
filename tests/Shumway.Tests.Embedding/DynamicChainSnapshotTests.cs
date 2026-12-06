@@ -133,6 +133,54 @@ public sealed class DynamicChainSnapshotTests : IDisposable
         Assert.True(run.Calls >= 2, "the goal did not go through the snapshot");
     }
 
+    // ADR-015, amendment of 2026-12-06: a goal that loads a file goes on
+    // owning the buffer it runs on, so the table it works on gets its index.
+    [Theory]
+    [InlineData(@"consult('$/small.pl'), fill, warm")]              // the load, then the table
+    [InlineData(@"fill, consult('$/small.pl'), warm")]              // the table, then the load
+    [InlineData(@"fill, warm, consult('$/small.pl'), warm")]        // the load after the index
+    public void AGoalThatLoadsAFile_GetsTheIndexOverItsTable(string setup)
+    {
+        File.WriteAllText(Path.Combine(_dir, "small.pl"), "small_fact(1).\nsmall_fact(2).\n");
+        setup = setup.Replace("$", _dir.Replace('\\', '/'));
+        var run = Same(@"findall(P, t(17, P, 2), L)", setup: setup);
+        Assert.True(run.Built >= 1, "no index over the chain");
+        Assert.True(run.Calls >= 2, "the goal did not go through the snapshot");
+    }
+
+    // The same when the table is the file's.
+    [Fact]
+    public void AGoalThatLoadsItsTable_GetsTheIndexOverIt()
+    {
+        var text = new System.Text.StringBuilder(":- dynamic(t/3).\n");
+        for (int e = 1; e <= 40; e++)
+            for (int p = 1; p <= 25; p++)
+                text.Append($"t({e}, p({p}), {p % 7}).\n");
+        File.WriteAllText(Path.Combine(_dir, "table.pl"), text.ToString());
+        const string program = @"
+        warm :- forall(between(1, 3, _), (\+ t(_, nope, _), \+ t(nope, nope, _), \+ t(_, nope, nope))).
+        ";
+        string setup = $"consult('{_dir.Replace('\\', '/')}/table.pl'), warm";
+        var run = Same(@"findall(P, t(17, P, 2), L)", program: program, setup: setup);
+        Assert.True(run.Built >= 1, "no index over the chain");
+        Assert.True(run.Calls >= 2, "the goal did not go through the snapshot");
+    }
+
+    // And its asserts stay in place: each one marked the layout stale.
+    [Fact]
+    public void AGoalThatLoadsAFile_AssertsInPlaceAfterIt()
+    {
+        File.WriteAllText(Path.Combine(_dir, "small.pl"), "small_fact(1).\nsmall_fact(2).\n");
+        string small = $"consult('{_dir.Replace('\\', '/')}/small.pl')";
+        var e = Engine();
+        Assert.True(e.Query($"{small}.").Success);
+        long before = e.PersistentInvalidations;
+        Assert.True(e.Query($"{small}, fill.").Success);
+        long drops = e.PersistentInvalidations - before;
+        Assert.True(drops < 10, $"the goal marked the layout stale {drops} times");
+        Assert.True(e.Query("findall(P, t(17, P, 2), L), length(L, 4).").Success);
+    }
+
     [Fact]
     public void TheIndexReadsTheFactsImages_AndLeavesNoTermOnThem()
     {

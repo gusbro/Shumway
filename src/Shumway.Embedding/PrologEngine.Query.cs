@@ -1879,6 +1879,9 @@ public sealed partial class PrologEngine
             if (product.DynamicPredsDeferred)
                 throw new InvalidOperationException(
                     "the persistent buffer is linked from a product that holds the compile of a mutated dynamic predicate as it was");
+            // A buffer a loading goal kept has its chain table still: the
+            // holes it lists are that buffer's, not places for this query's code.
+            if (_persistentProgram is not null) ResetDynChains();
             // The code appended after the dynamic region goes with the old
             // buffer, dynamic snapshots' shadow regions included (ADR-054).
             IlPromotion.Wasm?.OnPersistentRebuilt();

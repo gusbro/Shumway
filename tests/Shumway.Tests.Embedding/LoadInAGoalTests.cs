@@ -531,6 +531,34 @@ foo(3).
 q(X) :- bar(X)." }, @"reconsult('$/f.pl')",
             @"[bar(_), q(_), old(_)]", @"[[bar(2), bar(3)], [q(2), q(3)], [old(2), old(3)]]",
             "user:old/1"),
+
+        // The goal asserts after its load, on the buffer it kept: into a
+        // predicate the assert creates.
+        ["assert_after_the_load_creates_a_predicate"] = new(
+            new[] { "base.pl", @"old(X) :- n(X).", "extra.pl", @"q(X) :- n(X)." },
+            new[] { "base.pl" }, Array.Empty<string>(),
+            @"consult('$/extra.pl'), assertz(n(1)), assertz(n(2))",
+            @"[n(_), q(_), old(_)]", @"[[n(1), n(2)], [q(1), q(2)], [old(1), old(2)]]", "user:old/1"),
+
+        // Into a dynamic predicate the file declares.
+        ["assert_after_the_load_into_a_dynamic_predicate_of_the_file"] = new(
+            new[] { "base.pl", @"old(X) :- d(X).", "extra.pl", @"
+:- dynamic(d/1).
+d(0).
+q(X) :- d(X)." },
+            new[] { "base.pl" }, Array.Empty<string>(),
+            @"consult('$/extra.pl'), assertz(d(1)), retract(d(0)), assertz(d(2))",
+            @"[d(_), q(_), old(_)]", @"[[d(1), d(2)], [q(1), q(2)], [old(1), old(2)]]", "user:old/1"),
+
+        // Into a dynamic predicate an earlier file has.
+        ["assert_after_the_load_into_a_dynamic_predicate_of_an_earlier_file"] = new(
+            new[] { "base.pl", @"
+:- dynamic(d/1).
+d(0).
+old(X) :- d(X).", "extra.pl", @"q(X) :- d(X)." },
+            new[] { "base.pl" }, Array.Empty<string>(),
+            @"consult('$/extra.pl'), assertz(d(1)), retract(d(0)), assertz(d(2))",
+            @"[d(_), q(_), old(_)]", @"[[d(1), d(2)], [q(1), q(2)], [old(1), old(2)]]", "user:old/1"),
     };
 
     public static IEnumerable<object[]> All()

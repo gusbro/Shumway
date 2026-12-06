@@ -980,6 +980,45 @@ Both are the goal's to get right (amendment of 2026-12-03):
 Tests: the `term_expansion` and `goal_expansion` cases of `LoadInAGoalTests`,
 with the hook in an earlier file and in the loaded file itself.
 
+## Amendment (2026-12-06): a goal that loads code keeps the buffer it runs on
+
+A load marks the linked program stale: the next setup lays it out again from
+the clauses. The mark was the host letting go of the buffer, and the buffer
+is also what tells a running goal that it may change the program in place.
+So a goal that consulted a file stopped owning the buffer it ran on, for the
+rest of the goal:
+
+- each assert and retract after the load took the path of a goal on a
+  replaced buffer, and marked the layout stale again;
+- a dynamic predicate's chain never got its index (ADR-041, amendment of
+  2026-12-02: only the owner of the buffer builds it). A goal that loads a
+  file and then works on a table of 2,000 clauses walked 100 clauses for a
+  call that names a group's member, and 2,000 for one that leaves the first
+  argument free, where a goal that loads nothing walks none after its first
+  calls.
+
+A program that runs as one long goal and loads its files from it is the case.
+
+The two are told apart:
+
+- A load made by a goal that owns the buffer marks the layout stale and
+  leaves the buffer, and its chain table, with the host: the goal still owns
+  it. Its asserts and retracts stay in place, the buffer's growth is synced
+  as before, and its chains get their index.
+- Stale is the dynamic link dropped. The next setup, of the query after the
+  goal or of a query nested in it (a hook's, a directive's), lays the program
+  out from the clauses in a buffer of its own, with a chain table of its own,
+  as it did. From then on the goal runs on a replaced buffer, as it did from
+  the load on.
+
+Nothing else changes for the query after the goal: it lays the whole program
+out again. Keeping the goal's buffer for it, as for a module a goal brings in
+(amendment of 2026-11-24), is a later step.
+
+Tests: `DynamicChainSnapshotTests` (a goal that loads a file gets the index
+over its table and asserts in place), and the cases of `LoadInAGoalTests`
+that assert after the load.
+
 ## Quick reference
 
 | Decision | See |
