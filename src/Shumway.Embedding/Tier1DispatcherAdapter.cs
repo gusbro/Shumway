@@ -25,6 +25,13 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     // of one costs this probe and a count until its code is installed.
     private readonly Dictionary<int, IlPromotionStore.Offer> _offerCache = new();
 
+    // While a load suspends promotions the dispatch of a predicate with no
+    // compiled code has one answer, and counts nothing but a dynamic
+    // predicate's calls: by address, the functor to count or -1. Null is
+    // the bytecode at the address, right whatever the address holds; the
+    // answers go when the suspension ends, for the counts to go on.
+    private readonly Dictionary<int, int> _suspendedNulls = new();
+
     // The store's static epoch when this query's program view was built, or
     // was last given every change since (Relinked).
     private int _viewEpoch;
@@ -210,6 +217,16 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
             _offerCache.Clear();
             _evictionStampSeen = _store.EvictionStamp;
         }
+        if (_suspendedNulls.Count > 0)
+        {
+            if (!_store.PromotionsSuspended) _suspendedNulls.Clear();
+            else if (_suspendedNulls.TryGetValue(targetAddress, out int counted))
+            {
+                // The re-index counter of a dynamic predicate counts these too.
+                if (counted >= 0) _jitProfile.RecordCall(counted);
+                return null;
+            }
+        }
         if (_dispatchCache.TryGetValue(targetAddress, out var cached)) return cached;
         if (_offerCache.TryGetValue(targetAddress, out var waiting))
         {
@@ -306,10 +323,14 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
         // a parser asks its empty pushback predicate at every character).
         // Below the threshold or with a compile in flight the next call may
         // promote, so nothing is cached.
+        long suspendedBefore = _store.SuspendedRecords;
         var fresh = _store.RecordInvocation(functorId, pred, CalleeMapProvider, _viewEpoch, out bool settled);
         if (fresh is null)
         {
             if (settled) _dispatchCache[targetAddress] = null!;
+            else if (_store.SuspendedRecords != suspendedBefore)
+                _suspendedNulls[targetAddress] =
+                    pred.Bytecode.Length > 0 && pred.Bytecode[0] == (byte)Opcode.EnterDynamic ? functorId : -1;
             return null;
         }
         var wrappedFresh = _store.TryGetDispatchWrapper(functorId)!;

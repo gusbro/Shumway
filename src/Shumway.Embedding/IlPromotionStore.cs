@@ -815,6 +815,11 @@ public sealed partial class IlPromotionStore
     /// delegates keep serving.</summary>
     public bool PromotionsSuspended { get; set; }
 
+    /// <summary>Dispatches that came as far as the count and found promotions
+    /// suspended: the suspension decided their answer. Asked once by address
+    /// while it lasts (ADR-011, amendment of 2026-12-06).</summary>
+    internal long SuspendedRecords;
+
     /// <summary>True while a tracer is attached (ADR-035): a call is
     /// dispatched to its bytecode whatever compiled code the predicate has,
     /// and counts toward no promotion. Nothing is dropped, so the compiled
@@ -1394,7 +1399,7 @@ public sealed partial class IlPromotionStore
         // a later file in the same load extends. Already-promoted delegates
         // keep serving (consult-commit eviction drops any this load extends);
         // counting resumes when the outermost consult finishes.
-        if (PromotionsSuspended) return null;
+        if (PromotionsSuspended) { SuspendedRecords++; return null; }
         if (_unpromotable.Contains(functorId)) { settled = true; return null; }
         if (_pendingCompiles.Contains(functorId)) return null;   // compile in flight
         if (IsExcludedFromPromotion(functorId)) { MarkUnpromotable(functorId, "query"); settled = true; return null; }

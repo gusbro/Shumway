@@ -481,6 +481,31 @@ worker count rule), and `RegionInstalledRootsTests`, unchanged, which pin what
 one worker emits: red with free emission, and with turns but completions in
 any order.
 
+## Amendment (2026-12-06): a dispatch while a load suspends promotions
+
+No predicate is promoted while program text is loading: a predicate the load
+is still extending must not be compiled from the clauses it has so far. A
+goal the load runs, an initialization goal among them, runs under that
+suspension, and a program whose entry point is one runs all of it there.
+
+A call of a predicate with compiled code is answered from the dispatch cache,
+by address. A call of one without it was asked again at every call: whether
+it has an offer, whether it stays on bytecode, whether it is unpromotable,
+and then the count, which the suspension refuses. Nothing of that changes
+while the suspension lasts, so the answer is kept by address while it does:
+
+- the answer is "run the bytecode at this address", which is right whatever
+  the address holds;
+- a dynamic predicate's calls are still counted for its index, as a waiting
+  offer's are;
+- the answers are dropped when the suspension ends, and the counts go on from
+  where they were.
+
+A loop of 20,000 calls an initialization goal runs came to the count 40,000
+times, and comes to it twice.
+
+Tests: `SuspendedPromotionDispatchTests`.
+
 ## Related ADRs
 
 - ADR-006 (Bytecode Encoding): the IL compiler consumes bytecode.
