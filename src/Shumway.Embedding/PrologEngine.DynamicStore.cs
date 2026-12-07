@@ -2914,13 +2914,20 @@ public sealed partial class PrologEngine
     /// fast path is gated on <c>!Modes.AllModesDeterministic</c>. Returns
     /// <c>null</c> when the transform produced nothing (the pre-427
     /// <c>rewritten.Count == 0</c> guard).</summary>
+    // The emitter of an asserted clause's chunk, and
+    private BytecodeEmitter? _chunkEmitter;
+
+    // The scratch of an asserted fact's compile: asserts run one at a time.
+    private Shumway.Compiler.Wam.FactImageCompiler.Scratch? _factImageScratch;
+
     internal Shumway.Compiler.Wam.CompiledClause? CompileRuntimeAssertClause(
         Activation engine, int functorId, Clause newClause)
     {
         // ADR-063: a fact kept as the image of its head compiles from the
         // image, without the clause compiler.
         if (newClause.HeadImage is { } image)
-            return Shumway.Compiler.Wam.FactImageCompiler.Compile(image, functorId, _literalPools);
+            return Shumway.Compiler.Wam.FactImageCompiler.Compile(image, functorId, _literalPools,
+                _factImageScratch ??= new Shumway.Compiler.Wam.FactImageCompiler.Scratch());
         Clause toCompile;
         if (newClause.Kind == Shumway.Compiler.Ast.ClauseKind.Fact
             && !Modes.AllModesDeterministic(functorId))
@@ -3651,7 +3658,8 @@ public sealed partial class PrologEngine
         //   retry_me_else <fail-stub>   (5 bytes — chain op, <next>=fail-stub)
         //   check_visible <born> <died> (17 bytes)
         //   <body bytes>
-        var emitter = new BytecodeEmitter();
+        var emitter = _chunkEmitter ??= new BytecodeEmitter();
+        emitter.Reset();
         emitter.EmitRetryMeElse(engine.DynamicFailStubAddr);
         const int NextOperandLocal = 1;        // position of <next> operand
         emitter.EmitCheckVisible(born: _dbGeneration.Value, died: long.MaxValue);

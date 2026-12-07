@@ -20,11 +20,20 @@ namespace Shumway.Compiler.Wam;
 /// the stream.</summary>
 public static class FactImageCompiler
 {
-    public static CompiledClause Compile(TermImage head, int functorId, LiteralPools pools)
+    /// <summary>What a compile works with and leaves nothing in: a caller
+    /// that compiles fact after fact, one at a time, keeps one.</summary>
+    public sealed class Scratch
     {
+        internal readonly Streams Streams = new();
+        internal readonly Stack<(int First, int Count)> Blocks = new();
+    }
+
+    public static CompiledClause Compile(TermImage head, int functorId, LiteralPools pools, Scratch? reuse = null)
+    {
+        reuse ??= new Scratch();
         var cells = head.Cells;
         int arity = FunctorTable.Lookup(cells[0].AsFunctorId).Arity;
-        if (!StreamsCanMatch(head, arity))
+        if (!StreamsCanMatch(head, arity, reuse.Blocks))
         {
             var em = new BytecodeEmitter();
             int scratch = arity;
@@ -35,7 +44,8 @@ public static class FactImageCompiler
             return new CompiledClause(em.ToBytes(), functorId, arity, registerCount: arity + 1,
                 permanentCount: 0, callSites: System.Array.Empty<CallSite>());
         }
-        var s = new Streams(head, pools, arity);
+        var s = reuse.Streams;
+        s.Begin(head, pools, arity);
         s.RegisterPlainArguments();
         for (int i = 0; i < arity; i++)
         {
@@ -48,13 +58,13 @@ public static class FactImageCompiler
         s.Emitter.EmitProceed();
         return new CompiledClause(s.Emitter.ToBytes(), functorId, arity, registerCount: s.NextRegister,
             permanentCount: 0, callSites: System.Array.Empty<CallSite>(),
-            dispatchSites: s.DispatchSites.Count == 0 ? null : s.DispatchSites);
+            dispatchSites: s.DispatchSites.Count == 0 ? null : s.DispatchSites.ToArray());
     }
 
-    private sealed class Streams
+    internal sealed class Streams
     {
-        private readonly TermImage _image;
-        private readonly LiteralPools _pools;
+        private TermImage _image = null!;
+        private LiteralPools _pools = null!;
         // The register a variable was given, by the offset of its home cell.
         private readonly Dictionary<int, int> _registers = new();
         // What a stream deferred to a temporary: the cell to match the
@@ -62,20 +72,31 @@ public static class FactImageCompiler
         private readonly Queue<(int Register, Cell Cell)> _pending = new();
         public readonly BytecodeEmitter Emitter = new();
         public int NextRegister;
-        private readonly int _arity;
+        private int _arity;
         // The homes with a register before the argument under an image ran
         // its stream: the copy reads those registers and writes the rest.
-        private HashSet<int>? _knownBefore;
+        private readonly HashSet<int> _knownBefore = new();
+        // ReachableCells' own.
+        private readonly HashSet<int> _seen = new();
+        private readonly Stack<(int At, bool List)> _blocks = new();
+        private readonly Stack<int> _visits = new();
+        private readonly List<ImageHole> _holes = new();
         /// <summary>The address operands of the <c>get_blit</c>s, relative to the
         /// clause: the code's placement relocates them.</summary>
         public readonly List<int> DispatchSites = new();
 
-        public Streams(TermImage image, LiteralPools pools, int arity)
+        /// <summary>Starts the streams of another head.</summary>
+        public void Begin(TermImage image, LiteralPools pools, int arity)
         {
             _image = image;
             _pools = pools;
             _arity = arity;
             NextRegister = arity;
+            _registers.Clear();
+            _pending.Clear();
+            _knownBefore.Clear();
+            DispatchSites.Clear();
+            Emitter.Reset();
         }
 
         /// <summary>A variable that is a plain argument has its register from
@@ -126,7 +147,8 @@ public static class FactImageCompiler
             // a literal laid elsewhere, or another argument's laid in the run,
             // would be copied for nothing or counted toward the threshold.
             if (ReachableCells(offset, c.Tag == Tag.Lis) != end - offset) return -1;
-            _knownBefore = new HashSet<int>(_registers.Keys);
+            _knownBefore.Clear();
+            foreach (int home in _registers.Keys) _knownBefore.Add(home);
             return Emitter.EmitGetBlit(0, reg);
         }
 
@@ -135,9 +157,10 @@ public static class FactImageCompiler
         private int ReachableCells(int at, bool list)
         {
             var cells = _image.Cells;
-            var seen = new HashSet<int>();
-            var blocks = new Stack<(int At, bool List)>();
-            var visits = new Stack<int>();
+            var seen = _seen;
+            var blocks = _blocks;
+            var visits = _visits;
+            seen.Clear();
             blocks.Push((at, list));
             int count = 0;
             while (blocks.Count > 0)
@@ -186,7 +209,8 @@ public static class FactImageCompiler
             int offset = c.AsHeapIndex, end = _image.BlockEnd(offset);
             var image = new Cell[end - offset];
             _image.CopyBlockTo(image, 0, offset, end);
-            var holes = new List<ImageHole>();
+            var holes = _holes;
+            holes.Clear();
             for (int i = offset; i < end; i++)
             {
                 Cell x = cells[i];
@@ -194,7 +218,7 @@ public static class FactImageCompiler
                 int t = x.AsHeapIndex;
                 if (t == i)
                     holes.Add(new ImageHole(i - offset,
-                        _knownBefore!.Contains(i) ? ImageHole.In : ImageHole.Out, _registers[i]));
+                        _knownBefore.Contains(i) ? ImageHole.In : ImageHole.Out, _registers[i]));
                 else if (t < offset || t >= end)
                 {
                     // Relocated, the reference is no cell of the image: an
@@ -207,7 +231,6 @@ public static class FactImageCompiler
             Emitter.PatchInt32(at + 1, id);
             Emitter.PatchInt32(at + 9, Emitter.Position);
             DispatchSites.Add(at + 9);
-            _knownBefore = null;
         }
 
         /// <summary>The instructions that match register <paramref name="reg"/>
@@ -317,10 +340,10 @@ public static class FactImageCompiler
 
     // Whether every argument, at any depth, is one the streams express: an
     // integer the operand holds, packed text that ends in [].
-    private static bool StreamsCanMatch(TermImage image, int arity)
+    private static bool StreamsCanMatch(TermImage image, int arity, Stack<(int First, int Count)> blocks)
     {
         var cells = image.Cells;
-        var blocks = new Stack<(int First, int Count)>();
+        blocks.Clear();
         blocks.Push((1, arity));
         while (blocks.Count > 0)
         {

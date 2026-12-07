@@ -2368,8 +2368,10 @@ internal sealed partial class DynamicCodePatcher
     internal List<Activation>? OtherLiveEnginesByTable(Activation except)
     {
         List<Activation>? result = null;
-        var seen = new HashSet<DynChainTable>();
-        if (GetChainTable(except) is { } exceptTable) seen.Add(exceptTable);
+        // Made for the second table: every mutation asks, and a query alone
+        // on its buffer finds none.
+        HashSet<DynChainTable>? seen = null;
+        var exceptTable = GetChainTable(except);
         for (int i = _liveEngines.Count - 1; i >= 0; i--)
         {
             if (!_liveEngines[i].TryGetTarget(out var e))
@@ -2378,7 +2380,9 @@ internal sealed partial class DynamicCodePatcher
                 continue;
             }
             if (ReferenceEquals(e, except)) continue;
-            if (GetChainTable(e) is not { } t || !seen.Add(t)) continue;
+            if (GetChainTable(e) is not { } t || ReferenceEquals(t, exceptTable)
+                || !(seen ??= new HashSet<DynChainTable>()).Add(t))
+                continue;
             (result ??= new List<Activation>()).Add(e);
             BroadcastTargets++;
         }
