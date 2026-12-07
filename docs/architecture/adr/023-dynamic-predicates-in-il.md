@@ -155,3 +155,33 @@ only ever be correct-for-its-snapshot or absent.
   an IL method on every `assert`/`retract` is far costlier than dropping a
   cache entry, and would stall the mutating call; eviction + lazy re-promotion
   pays only when the predicate is both hot and stable.
+
+## Amendment (2026-12-07): the eviction stamp moves when code goes
+
+A dispatcher keeps what it decided for a call by the address called: the
+compiled code to run, or that the bytecode runs. An eviction cannot reach
+those, so the store keeps a stamp (`EvictionStamp`), and a dispatcher that
+finds it moved drops all it holds. The query's call sites are linked by the
+same stamp: a query that finds it where the last one left it reuses that
+link.
+
+The stamp moved at every call of `EvictDelegate`, and every `assertz` and
+`retract` of a program comes through it, whether the predicate has compiled
+code or not. A program that asserts as it runs dropped the whole cache at
+each assert and asked again for every predicate it called; each query after
+a mutation linked its call sites again.
+
+The stamp moves when the eviction takes something away: a delegate, an
+offer of a bundle's code, continuation methods. A predicate with none of
+them leaves it where it was, and nothing a dispatcher holds for it is stale:
+"run the bytecode" is right whatever its clauses are.
+
+- A load that asserts and retracts as it compiles, run with promotions on,
+  moved the stamp 55,717 times and came to the store 590,000 times for
+  predicates it had already asked about; it moves it three times.
+- 4,000 queries that each assert and retract a fact, over a program of 6,000
+  predicates: 120 s, and 94 s with the stamp left alone.
+
+Tests: `DynamicIlPromotionTests`
+(`Mutation_OfAPredicateWithNoCompiledCode_LeavesTheEvictionStamp`,
+`Mutation_OfAPromotedPredicate_MovesTheEvictionStamp`).

@@ -802,7 +802,8 @@ public sealed partial class IlPromotionStore
 
     private readonly Dictionary<int, int> _churnQuietCalls = new();
 
-    /// <summary>Rises on every eviction. Address-keyed dispatch caches outside the
+    /// <summary>Rises when an eviction takes compiled code away, and stays when
+    /// the predicate had none. Address-keyed dispatch caches outside the
     /// store (Tier1DispatcherAdapter) hold wrappers eviction cannot reach; they
     /// compare this stamp per dispatch and self-clear when it moved — a stale
     /// wrapper serving an evicted dynamic snapshot violates the logical update
@@ -854,7 +855,6 @@ public sealed partial class IlPromotionStore
     /// not the predicate changing.</summary>
     internal void EvictDelegate(int functorId, bool mutation, bool load = false)
     {
-        EvictionStamp++;
         // A mutation breaks the churn-pinned mutation-free streak and invalidates
         // any background compile in flight (its snapshot predates the mutation;
         // the drain discards a stale stamp) — with or without a live delegate.
@@ -865,10 +865,17 @@ public sealed partial class IlPromotionStore
         // finishes on the delegate it began with (ADR-054), or on Tier-0
         // when a load retired it (ADR-049, point 13).
         RetireInstalled(functorId, load);
-        _cpsCode.Remove(functorId);
-        if (_offers.TryGetValue(functorId, out var withdrawn)) Withdraw(withdrawn);
-        _bundleCode.Remove(functorId);
-        _boundCps.Remove(functorId);
+        // What a dispatcher holds by address is stale only when code went:
+        // the stamp stays for a predicate that had none, which every assert
+        // and retract of a program comes through.
+        bool went = _cpsCode.Remove(functorId);
+        if (_offers.TryGetValue(functorId, out var withdrawn))
+        {
+            Withdraw(withdrawn);
+            went = true;
+        }
+        went |= _bundleCode.Remove(functorId);
+        went |= _boundCps.Remove(functorId);
         ForgetCopies(functorId);
         if (_aliasRoot.Remove(functorId, out int root) && _aliasesOf.TryGetValue(root, out var siblings))
             siblings.Remove(functorId);
@@ -880,9 +887,11 @@ public sealed partial class IlPromotionStore
             }
         if (!_delegates.Remove(functorId))
         {
+            if (went) EvictionStamp++;
             ReleaseRetiredUnreached();
             return;
         }
+        EvictionStamp++;
         ForgetCode(functorId, CodeInstalled);
         OnDelegateEvicted?.Invoke(functorId);
         _dispatchWrappers.Remove(functorId);
