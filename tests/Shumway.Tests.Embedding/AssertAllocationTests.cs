@@ -10,7 +10,8 @@ namespace Shumway.Tests.Embedding;
 public sealed class AssertAllocationTests
 {
     private const string Program = """
-        :- dynamic(small/2). :- dynamic(row/5).
+        :- dynamic(small/2). :- dynamic(row/5). :- dynamic(big/1).
+        big(N) :- numlist(1, N, L), assertz(big(L)).
         small(0) :- !.
         small(N) :- assertz(small(N, a)), M is N - 1, small(M).
         row(0) :- !.
@@ -56,6 +57,30 @@ public sealed class AssertAllocationTests
     {
         long each = PerAssert(fill);
         Assert.True(each < bound, $"asserting a fact of {fill} allocated {each} bytes, bound {bound}");
+    }
+
+    private static double Seconds(PrologEngine e, string goal)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.True(e.Query(goal).Success, goal);
+        return watch.Elapsed.TotalSeconds;
+    }
+
+    // What the compile keeps for the next fact is emptied at no cost that
+    // grows with the largest fact it has seen: a set or a dictionary kept
+    // that way is cleared at the cost of its capacity, at every compile.
+    [Fact]
+    public void AfterAVeryLargeFact_AFactCompilesAsFastAsBefore()
+    {
+        var e = new PrologEngine();
+        e.IlPromotion.Threshold = 0;
+        e.ConsultString(Program);
+        for (int i = 0; i < 3; i++) Seconds(e, "row(2000), clear.");
+        double before = System.Math.Min(Seconds(e, "row(4000), clear."), Seconds(e, "row(4000), clear."));
+        Assert.True(e.Query("big(300000).").Success);
+        double after = System.Math.Min(Seconds(e, "row(4000), clear."), Seconds(e, "row(4000), clear."));
+        Assert.True(after < before * 4 + 0.05,
+            $"4,000 facts took {before * 1000:F0} ms, and {after * 1000:F0} ms after a fact of 300,000 elements");
     }
 }
 #endif

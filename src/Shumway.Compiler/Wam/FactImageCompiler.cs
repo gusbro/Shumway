@@ -66,7 +66,19 @@ public static class FactImageCompiler
         private TermImage _image = null!;
         private LiteralPools _pools = null!;
         // The register a variable was given, by the offset of its home cell.
-        private readonly Dictionary<int, int> _registers = new();
+        // By cell offset, and current when its stamp is this compile's: a map
+        // kept for the next compile is emptied by a new stamp, where a
+        // dictionary's or a set's Clear costs what it once grew to.
+        private int[] _regOf = System.Array.Empty<int>();
+        private int[] _regStamp = System.Array.Empty<int>();
+        // The order the registers were given in, and how many had been when
+        // the argument under an image began.
+        private int[] _regSeq = System.Array.Empty<int>();
+        private int _stamp, _given, _knownBefore;
+        // ReachableCells' visited marks: a block by its offset, a boxed
+        // literal by its offset past the image's length.
+        private int[] _seenStamp = System.Array.Empty<int>();
+        private int _seenNow;
         // What a stream deferred to a temporary: the cell to match the
         // register against, after the stream.
         private readonly Queue<(int Register, Cell Cell)> _pending = new();
@@ -75,9 +87,7 @@ public static class FactImageCompiler
         private int _arity;
         // The homes with a register before the argument under an image ran
         // its stream: the copy reads those registers and writes the rest.
-        private readonly HashSet<int> _knownBefore = new();
         // ReachableCells' own.
-        private readonly HashSet<int> _seen = new();
         private readonly Stack<(int At, bool List)> _blocks = new();
         private readonly Stack<int> _visits = new();
         private readonly List<ImageHole> _holes = new();
@@ -92,11 +102,51 @@ public static class FactImageCompiler
             _pools = pools;
             _arity = arity;
             NextRegister = arity;
-            _registers.Clear();
+            int n = image.Length;
+            if (_regOf.Length < n)
+            {
+                int size = System.Math.Max(n, _regOf.Length * 2);
+                _regOf = new int[size];
+                _regStamp = new int[size];
+                _regSeq = new int[size];
+                _seenStamp = new int[size * 2];
+                _stamp = 0;
+                _seenNow = 0;
+            }
+            if (++_stamp == int.MaxValue)
+            {
+                System.Array.Clear(_regStamp, 0, _regStamp.Length);
+                _stamp = 1;
+            }
+            _given = 0;
+            _knownBefore = 0;
             _pending.Clear();
-            _knownBefore.Clear();
             DispatchSites.Clear();
             Emitter.Reset();
+        }
+
+        private bool HasRegister(int home) => _regStamp[home] == _stamp;
+
+        private bool TryRegister(int home, out int reg)
+        {
+            if (_regStamp[home] == _stamp) { reg = _regOf[home]; return true; }
+            reg = -1;
+            return false;
+        }
+
+        private void GiveRegister(int home, int reg)
+        {
+            _regStamp[home] = _stamp;
+            _regOf[home] = reg;
+            _regSeq[home] = _given++;
+        }
+
+        // True the first time for a mark of this walk.
+        private bool Mark(int index)
+        {
+            if (_seenStamp[index] == _seenNow) return false;
+            _seenStamp[index] = _seenNow;
+            return true;
         }
 
         /// <summary>A variable that is a plain argument has its register from
@@ -109,7 +159,7 @@ public static class FactImageCompiler
                 Cell c = cells[1 + i];
                 if (c.Tag != Tag.Ref) continue;
                 int home = c.AsHeapIndex;
-                if (cells[home].Tag == Tag.Ref && !_registers.ContainsKey(home)) _registers[home] = i;
+                if (cells[home].Tag == Tag.Ref && !HasRegister(home)) GiveRegister(home, i);
             }
         }
 
@@ -137,7 +187,7 @@ public static class FactImageCompiler
                 {
                     // A variable from outside, with its register already: a
                     // plain argument's, or one an earlier stream gave it.
-                    if (cells[t].Tag != Tag.Ref || !_registers.ContainsKey(t)) return -1;
+                    if (cells[t].Tag != Tag.Ref || !HasRegister(t)) return -1;
                     holes++;
                 }
             }
@@ -147,8 +197,7 @@ public static class FactImageCompiler
             // a literal laid elsewhere, or another argument's laid in the run,
             // would be copied for nothing or counted toward the threshold.
             if (ReachableCells(offset, c.Tag == Tag.Lis) != end - offset) return -1;
-            _knownBefore.Clear();
-            foreach (int home in _registers.Keys) _knownBefore.Add(home);
+            _knownBefore = _given;
             return Emitter.EmitGetBlit(0, reg);
         }
 
@@ -157,16 +206,20 @@ public static class FactImageCompiler
         private int ReachableCells(int at, bool list)
         {
             var cells = _image.Cells;
-            var seen = _seen;
             var blocks = _blocks;
             var visits = _visits;
-            seen.Clear();
+            int literals = _image.Length;
+            if (++_seenNow == int.MaxValue)
+            {
+                System.Array.Clear(_seenStamp, 0, _seenStamp.Length);
+                _seenNow = 1;
+            }
             blocks.Push((at, list));
             int count = 0;
             while (blocks.Count > 0)
             {
                 var (b, isList) = blocks.Pop();
-                if (!seen.Add(b)) continue;
+                if (!Mark(b)) continue;
                 int first = isList ? b : b + 1;
                 int k = isList ? 2 : FunctorTable.Lookup(cells[b].AsFunctorId).Arity;
                 count += isList ? 2 : 1 + k;
@@ -185,9 +238,9 @@ public static class FactImageCompiler
                     Cell target = cells[t];
                     if (target.Tag == Tag.Float)
                     {
-                        if (seen.Add(~t)) count += 2;
+                        if (Mark(literals + t)) count += 2;
                     }
-                    else if (target.Tag == Tag.Pstr && seen.Add(~t))
+                    else if (target.Tag == Tag.Pstr && Mark(literals + t))
                     {
                         int end = TermImage.PstrBlockEnd(t, target);
                         count += end - t;
@@ -218,13 +271,13 @@ public static class FactImageCompiler
                 int t = x.AsHeapIndex;
                 if (t == i)
                     holes.Add(new ImageHole(i - offset,
-                        _knownBefore.Contains(i) ? ImageHole.In : ImageHole.Out, _registers[i]));
+                        _regSeq[i] < _knownBefore ? ImageHole.In : ImageHole.Out, _regOf[i]));
                 else if (t < offset || t >= end)
                 {
                     // Relocated, the reference is no cell of the image: an
                     // unbound cell until the copy fills it.
                     image[i - offset] = Cell.Ref(i - offset);
-                    holes.Add(new ImageHole(i - offset, ImageHole.In, _registers[t]));
+                    holes.Add(new ImageHole(i - offset, ImageHole.In, _regOf[t]));
                 }
             }
             int id = _pools.Images.Intern(new TermImage(image, c.Tag, holes.Count == 0 ? null : holes.ToArray()));
@@ -266,7 +319,7 @@ public static class FactImageCompiler
                     else if (v.Tag == Tag.Pstr) Emitter.EmitGetPstr(TextId(at), reg);
                     // A variable: its first occurrence is the register itself; a
                     // later one unifies with the first's.
-                    else if (!_registers.TryGetValue(at, out int seen)) _registers[at] = reg;
+                    else if (!TryRegister(at, out int seen)) GiveRegister(at, reg);
                     else if (seen != reg) Emitter.EmitGetValueX(seen, reg);
                     break;
                 }
@@ -300,11 +353,11 @@ public static class FactImageCompiler
                         int at = c.AsHeapIndex;
                         Cell v = cells[at];
                         if (v.Tag is Tag.Float or Tag.Pstr) Defer(c);
-                        else if (_registers.TryGetValue(at, out int seen)) Emitter.EmitUnifyValueX(seen);
+                        else if (TryRegister(at, out int seen)) Emitter.EmitUnifyValueX(seen);
                         else
                         {
                             int t = NextRegister++;
-                            _registers[at] = t;
+                            GiveRegister(at, t);
                             Emitter.EmitUnifyVariableX(t);
                         }
                         break;
