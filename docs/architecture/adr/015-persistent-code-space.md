@@ -1019,6 +1019,41 @@ Tests: `DynamicChainSnapshotTests` (a goal that loads a file gets the index
 over its table and asserts in place), and the cases of `LoadInAGoalTests`
 that assert after the load.
 
+## Amendment (2026-12-07): a release pass waits for the dropped code to double
+
+Code dropped from a buffer (a clause chunk the chain bypasses, a version a
+load replaces) is released once no activation on the buffer reaches it. The
+check ran at every drop, over all the code still held: every fourth retract
+of a predicate, for its chain.
+
+What a pass keeps, the next one finds again. Two things keep code for long:
+
+- a clause that goes on running while it retracts the others: its
+  continuation reaches its own chunk, and a dead chunk's `<next>` reaches
+  the dead chunk after it, so every one of them is held until the clause
+  returns;
+- the check reads every raw word of the control stack as a possible
+  address, so a saved heap or trail top that falls in a dropped chunk holds
+  it, and the dead chunks after it.
+
+With either, a goal that retracts n clauses ran n/4 passes over a list that
+grew to n: `retractall/1` over 10,000 facts with a compound argument took
+10 s, and over 50,000 did not end in minutes.
+
+A pass now runs when the list is twice what the last pass kept, so all the
+passes of a goal cost what the list grew to. When an activation leaves the
+buffer, at the end of its query, the pass runs whatever the last one kept:
+the stack that held the code is gone. What is held meanwhile costs its
+bytes, at most as many again as were held at the last pass.
+
+The 50,000 facts are retracted in half a second. Reading only the words
+that are code addresses would hold less; it is not done here.
+
+Tests: `DroppedCodeTests` (a clause that retracts the rest while it runs
+pays for the passes once; what a query kept is freed when it ends), and
+`EngineCodeAtomTests` (a clause that retracts itself gives its atoms up once
+its query ends).
+
 ## Quick reference
 
 | Decision | See |

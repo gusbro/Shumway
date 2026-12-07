@@ -66,7 +66,12 @@ internal sealed partial class DynamicCodePatcher
     private void Detach(DynChainTable table)
     {
         if (--table.Attached == 0 && !table.Current) ReleaseTableUnits(table);
-        else ReleaseUnreached(table);
+        else
+        {
+            // What its control stack held is free now, whatever the last pass kept.
+            table.ReleaseAt = 0;
+            ReleaseUnreached(table);
+        }
     }
 
     private void ReleaseTableUnits(DynChainTable table)
@@ -132,8 +137,15 @@ internal sealed partial class DynamicCodePatcher
         // A wasm module bakes pcs of the code it was compiled from and may return
         // into it; until the tier says which, dropped code stays.
         if (E.IlPromotion.Wasm is not null) return;
+        // What a pass keeps it finds again at the next: a clause that goes on
+        // running while it retracts the others keeps every one of them, and
+        // so does any word of a control stack that reads as an address of
+        // one. The next pass waits for the list to double, so the passes
+        // cost in all what the list grew to.
+        if (dropped.Count < table.ReleaseAt) return;
         dropped.Sort(static (a, b) => a.Start.CompareTo(b.Start));
         int n = dropped.Count;
+        ReleasePassEntries += n;
         if (_reachStarts.Length < n)
         {
             int size = System.Math.Max(n, _reachStarts.Length * 2);
@@ -175,6 +187,7 @@ internal sealed partial class DynamicCodePatcher
             else Release(table, dropped[i], recycle: true, program ?? E._persistentProgram);
         }
         dropped.RemoveRange(kept, n - kept);
+        table.ReleaseAt = kept * 2;
     }
 
     // Dropped code an activation reaches reaches what it points into: a dead
@@ -230,6 +243,10 @@ internal sealed partial class DynamicCodePatcher
         }
         return hi;
     }
+
+    /// <summary>The dropped ranges the release passes looked at, summed: what
+    /// the passes cost.</summary>
+    internal long ReleasePassEntries;
 
     // Reused across checks: a chain reclaim checks every few retracts.
     private int[] _reachStarts = System.Array.Empty<int>();
@@ -3085,6 +3102,10 @@ internal sealed class DynChainTable
     /// <summary>Code dropped from this buffer that an activation on it may still
     /// run (DynamicCodePatcher.ReleaseUnreached).</summary>
     public List<DroppedCode>? Dropped;
+
+    /// <summary>How long <see cref="Dropped"/> must be for the next release
+    /// pass: twice what the last one kept.</summary>
+    public int ReleaseAt;
 
     /// <summary>Activations running on this buffer, and whether the host
     /// still starts queries on it: with neither, the buffer is dead.</summary>

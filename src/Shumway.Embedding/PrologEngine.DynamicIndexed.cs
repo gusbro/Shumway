@@ -12,6 +12,7 @@ public sealed partial class PrologEngine
     private DynamicCodePatcher ChainPatcher => _chainPatcher ??= new DynamicCodePatcher(this);
 
     internal DynChainTable? GetChainTable(Activation engine) => ChainPatcher.GetChainTable(engine);
+    internal long ReleasePassEntries => ChainPatcher.ReleasePassEntries;
     internal DynChainTable GetOrCreateChainTable(Activation engine) => ChainPatcher.GetOrCreateChainTable(engine);
     internal void RegisterLiveEngine(Activation engine) => ChainPatcher.RegisterLiveEngine(engine);
     internal void UnregisterLiveEngine(Activation engine) => ChainPatcher.UnregisterLiveEngine(engine);
