@@ -506,6 +506,7 @@ internal sealed class BundleLoader
             .Distinct().ToList();
         foreach (string module in LastLoadedModules)
             if (module != PrologEngine.DefaultModuleName) E._modulesFromBundles.Add(module);
+        E.KeepProgramNamesFromArityLibrary();
         // Before the live link and the initialization goals, which resolve
         // through the bare aliases this gives (ADR-056, amendment).
         if (E._libraryBundleLoadDepth > 0)

@@ -524,7 +524,10 @@ public static class ShmoCompiler
                 }
                 try
                 {
-                    ProcessDirective(d.Args[0], ref moduleName,
+                    ProcessDirective(
+                        readerFlags.ArityCompat && InterpExtrnAsDynamic(d.Args[0]) is { } interp
+                            ? interp : d.Args[0],
+                        ref moduleName,
                         publicSet, dynamicSet, multifileSet, ensureLinked,
                         tabledSet, nativeSet);
                 }
@@ -574,6 +577,25 @@ public static class ShmoCompiler
             return new ShmoCompileResult(null, errors, warnings);
         if (errors.Count > 0)
             return new ShmoCompileResult(null, errors, warnings) { GoalsLeftOut = goalsLeftOut };
+
+        // ADR-040 (amendment of 2026-12-07): a module compiled under
+        // arity_compat imports library(arity_compat). The engine has the library, so
+        // the import is resolved here and the linker has nothing to compile
+        // again; a name the module imported itself stays that import.
+        if (arityEverOn && moduleName != LibraryBundles.Arity)
+        {
+            var arityExports = LibraryBundles.ExportsOf(LibraryBundles.Arity);
+            foreach (var export in arityExports)
+            {
+                // What the module defines public or dynamic is the program's.
+                if (publicSet.Contains(export) || dynamicSet.Contains(export)) continue;
+                bool imported = false;
+                foreach (var entry in importEntries)
+                    if (entry.Pred == export) { imported = true; break; }
+                if (!imported) importEntries.Add(new ShmoImportEntry(export, LibraryBundles.Arity));
+            }
+            libraryDeps.Add(new ShmoLibraryDep(LibraryBundles.Arity, arityExports, Baked: true));
+        }
 
         var compiled = CompileFromParts(
             moduleName,
@@ -1373,6 +1395,38 @@ public static class ShmoCompiler
         if (cursor is AtomTerm { Name: "[]" }) return true;
         output.RemoveRange(start, output.Count - start);
         return false;
+    }
+
+    /// <summary>arity_compat: <c>:- extrn p/N:interp</c> names a predicate
+    /// whose clauses exist only at run time, asserted or consulted, which is
+    /// a dynamic one. Returns the <c>dynamic</c> directive for the indicators
+    /// so annotated, or null when the directive has none.</summary>
+    internal static Term? InterpExtrnAsDynamic(Term directive)
+    {
+        if (directive is not CompoundTerm { Functor: "extrn", Args.Length: 1 } extrn) return null;
+        var specs = new List<Term>();
+        var pending = new Stack<Term>();
+        pending.Push(extrn.Args[0]);
+        while (pending.Count > 0)
+        {
+            Term t = pending.Pop();
+            if (t is CompoundTerm { Functor: "," or ".", Args.Length: 2 } pair)
+            {
+                pending.Push(pair.Args[1]);
+                pending.Push(pair.Args[0]);
+            }
+            // `:` is looser than `/` in the standard table; a table that puts
+            // it below groups the annotation with the arity.
+            else if (t is CompoundTerm { Functor: ":", Args: [CompoundTerm { Functor: "/", Args: [AtomTerm, IntTerm] } indicator, AtomTerm { Name: "interp" }] })
+                specs.Add(indicator);
+            else if (t is CompoundTerm { Functor: "/", Args: [AtomTerm name, CompoundTerm { Functor: ":", Args: [IntTerm arity, AtomTerm { Name: "interp" }] }] })
+                specs.Add(new CompoundTerm("/", new Term[] { name, arity }));
+        }
+        if (specs.Count == 0) return null;
+        Term list = new AtomTerm("[]");
+        for (int i = specs.Count - 1; i >= 0; i--)
+            list = new CompoundTerm(".", new Term[] { specs[i], list });
+        return new CompoundTerm("dynamic", new Term[] { list });
     }
 
     private static bool TryReadFunctorSpec(Term term, out PredicateRef spec)

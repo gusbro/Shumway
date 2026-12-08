@@ -85,6 +85,40 @@ public sealed partial class PrologEngine
         UseLibrary(name);
         if (_modules.TryGetValue(name, out var manifest) && manifest.IsExportQualified)
             ImportAllExportsIntoUser(name);
+        if (name == LibraryBundles.Arity) KeepProgramNamesFromArityLibrary();
+    }
+
+    /// <summary>ADR-040 (amendment of 2026-12-07): a name the program defines
+    /// public or dynamic is the program's, so <c>user</c> stops importing
+    /// library(arity_compat)'s predicate of that name. An import comes before
+    /// a public, which is how the library hides a builtin and why its hold on
+    /// a program's name has to be let go. <paramref name="publics"/> are those
+    /// of text being consulted, not in a manifest yet.</summary>
+    internal void KeepProgramNamesFromArityLibrary(ICollection<int>? publics = null)
+    {
+        if (!_loadedEngineLibraries.Contains(LibraryBundles.Arity)) return;
+        if (!_modules.TryGetValue(DefaultModuleName, out ModuleManifest? user)
+            || !_modules.TryGetValue(LibraryBundles.Arity, out ModuleManifest? library))
+            return;
+        List<int>? taken = null;
+        foreach (int fid in library.ExportFunctors)
+            if (user.Imports.TryGetValue(fid, out string? source) && source == LibraryBundles.Arity
+                && ProgramKeepsArityName(fid, publics))
+                (taken ??= new List<int>()).Add(fid);
+        if (taken is null) return;
+        foreach (int fid in taken) user.Imports.Remove(fid);
+        InvalidatePersistent();
+    }
+
+    internal bool ProgramKeepsArityName(int fid, ICollection<int>? publics)
+    {
+        if (publics is not null && publics.Contains(fid)) return true;
+        if (_dynStore.IsDynamic(fid)) return true;
+        foreach (var (name, manifest) in _modules)
+            if (name != Prelude.ModuleName && !LibraryBundles.IsEngineLibrary(name)
+                && manifest.PublicFunctors.Contains(fid))
+                return true;
+        return false;
     }
 
     /// <summary>The engine libraries loaded so far, in a fixed order.</summary>

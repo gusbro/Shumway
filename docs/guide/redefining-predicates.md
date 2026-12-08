@@ -97,6 +97,17 @@ program's:
 A program that defines a predicate exactly as the engine does can leave its
 definition out of the build.
 
+The predicates of the dialect that mean something else outside it come from
+`library(arity_compat)`, which a program under the flag imports without asking.
+Its `string/1` is true of an atom, which is what `$text$` reads as there;
+the engine's own, true of a list of characters or codes, is what every
+other program calls. It also has the counters (`ctr_set/2`, `ctr_inc/2`,
+`ctr_dec/2`, `ctr_is/2`), `chmod/2` and `read_line/2`. See the
+[predicate reference](predicates.md#arity-compatibility).
+
+A program that defines one of those names public or dynamic runs its own
+definition, in every module and at the top level, and the linker notes it.
+
 ## Introspection after a redefinition
 
 | query | result |

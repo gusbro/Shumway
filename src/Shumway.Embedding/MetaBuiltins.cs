@@ -790,6 +790,7 @@ public static partial class MetaBuiltins
             Io, "rename(+From, +To)",
             "Renames / moves a file from From to To. Raises existence_error "
             + "if From doesn't exist or permission_error if To already exists.");
+        RegisterArityLibrary();
         BuiltinsRegistry.Register("directory", 6, Directory6,
             Io, "directory(+Path, -Name, -Mode, -Time, -Date, -Size)",
             "Backtracks over the entries in Path, binding Name (atom), "

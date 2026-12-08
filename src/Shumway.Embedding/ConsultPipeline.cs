@@ -2122,6 +2122,8 @@ internal sealed class ConsultPipeline
             // Strip the leading `:- /1` wrapper to get the directive body.
             if (clause.Term is not CompoundTerm dWrap || dWrap.Args.Length != 1) continue;
             Term body = dWrap.Args[0];
+            if (E._flags.ArityCompat && ShmoCompiler.InterpExtrnAsDynamic(body) is { } interp)
+                body = interp;
 
             // ADR-035 — the positional debug switches. Handled here, before every
             // other directive, because they carry no argument and mean nothing to
@@ -2453,6 +2455,26 @@ internal sealed class ConsultPipeline
         // program defining one of these names is unaffected.
         if (E._flags.ArityCompat)
         {
+            // ADR-040 (amendment of 2026-12-07): the predicates of the dialect
+            // come with the flag, as if the text had asked for the library.
+            if (!preludeSource && !librarySource)
+            {
+                Term arityLibrary = new CompoundTerm("library", new Term[] { new AtomTerm(LibraryBundles.Arity) });
+                RecordLibraryLoad(arityLibrary, E.ExecuteUseModuleDirective(arityLibrary), filter: null);
+                // A name the program defines public or dynamic is the program's:
+                // neither what user imports already nor what this text is
+                // about to import holds it.
+                E.KeepProgramNamesFromArityLibrary(publics);
+                if (pendingImports is not null)
+                {
+                    List<int>? programs = null;
+                    foreach (var (fid, provider) in pendingImports)
+                        if (provider == LibraryBundles.Arity && E.ProgramKeepsArityName(fid, publics))
+                            (programs ??= new List<int>()).Add(fid);
+                    if (programs is not null)
+                        foreach (int fid in programs) pendingImports.Remove(fid);
+                }
+            }
             var droppedBuiltins = new List<(string Name, int Arity)>();
             clauses = ReftypeInterface.DropInterfaceClauses(clauses,
                 (name, arity) =>

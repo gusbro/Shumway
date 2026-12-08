@@ -1279,7 +1279,7 @@ public sealed partial class PrologEngine
     private static readonly string[] LibraryModules =
     {
         Prelude.ModuleName, LibraryBundles.Clpfd, LibraryBundles.Clpr, LibraryBundles.Coroutining,
-        LibraryBundles.Reif,
+        LibraryBundles.Reif, LibraryBundles.Arity,
     };
 
     internal static bool IsLibraryModule(string moduleName)

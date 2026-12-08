@@ -207,6 +207,7 @@ public static class ShmoLinker
         // bare calls mangle to Source$pred. Two-arg filtered imports were already
         // resolved from source at compile time and pass through untouched.
         linkInput = ResolveImportAllDeps(linkInput, dynlib.ExportsByModule, Emit);
+        linkInput = KeepProgramNamesFromArityLibrary(linkInput, Emit);
 
         // ----- 0. cross-module meta-wrapper unfold (the LTO pass) -----
         // V4 .shmo objects carry their raw static clauses (ClauseTerms). Detect
@@ -2282,6 +2283,68 @@ public static class ShmoLinker
             result.Add(recompiled ?? obj);
         }
         return result;
+    }
+
+    /// <summary>ADR-040 (amendment of 2026-12-07): a name the program defines
+    /// public or dynamic is the program's in every module. A module compiled
+    /// under arity_compat imported library(arity_compat)'s predicate of that
+    /// name without seeing the other modules: the import is taken out and
+    /// the module compiled again.</summary>
+    private static IReadOnlyList<ShmoObject> KeepProgramNamesFromArityLibrary(
+        IReadOnlyList<ShmoObject> input, Action<LinkSeverity, string, string, string?> emit)
+    {
+        bool anyImport = false;
+        foreach (var o in input)
+        {
+            foreach (var e in o.Imports)
+                if (e.Source == LibraryBundles.Arity) { anyImport = true; break; }
+            if (anyImport) break;
+        }
+        if (!anyImport) return input;
+        var definedIn = new Dictionary<PredicateRef, string>();
+        foreach (var o in input)
+            foreach (var d in o.Defined)
+                if (d.Visibility is PredicateVisibility.Public or PredicateVisibility.Dynamic)
+                    definedIn.TryAdd(d.Indicator, o.ModuleName);
+
+        var result = new List<ShmoObject>(input.Count);
+        var noted = new HashSet<PredicateRef>();
+        bool changed = false;
+        foreach (var obj in input)
+        {
+            List<ShmoImportEntry>? kept = null;
+            for (int i = 0; i < obj.Imports.Count; i++)
+            {
+                ShmoImportEntry entry = obj.Imports[i];
+                if (entry.Source == LibraryBundles.Arity
+                    && definedIn.TryGetValue(entry.Pred, out string? owner))
+                {
+                    if (kept is null)
+                    {
+                        kept = new List<ShmoImportEntry>(obj.Imports.Count);
+                        for (int j = 0; j < i; j++) kept.Add(obj.Imports[j]);
+                    }
+                    if (noted.Add(entry.Pred))
+                        emit(LinkSeverity.Info, "program_keeps_library_name",
+                            $"{entry.Pred}: the program runs the definition in module '{owner}', "
+                            + "not the one of library(arity_compat).", owner);
+                }
+                else kept?.Add(entry);
+            }
+            if (kept is null) { result.Add(obj); continue; }
+            if (obj.ClauseTerms.Count == 0)
+            {
+                emit(LinkSeverity.Warning, "library_name_kept_by_module",
+                    $"module {obj.ModuleName} was compiled without its clause terms and cannot be "
+                    + "compiled again: its calls to names the program defines and "
+                    + "library(arity_compat) exports run the library's.", obj.ModuleName);
+                result.Add(obj);
+                continue;
+            }
+            result.Add(RecompileWithImports(obj, kept, emit) ?? obj);
+            changed = true;
+        }
+        return changed ? result : input;
     }
 
     /// <summary>The exports of an engine library baked as an export-qualified

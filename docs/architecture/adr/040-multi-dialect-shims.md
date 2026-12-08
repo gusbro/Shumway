@@ -251,3 +251,82 @@ working explicit mechanism, not as the sole one).
   name collisions (`lists`, `apply`, `pairs`, `assoc` differ between Scryer and
   SWI) and semantic divergence (atts API, `double_quotes`, `format`) have nowhere
   to go without per-dialect namespacing.
+
+## Amendment (2026-12-07): the predicates of Arity are a library the mode imports
+
+### Context
+
+The predicates of Arity/Prolog32 the engine has so far are builtins, there
+for every program. One could not be: `string/1` is a builtin already, true
+of a list of characters or codes, and to a program under `arity_compat` a
+string is what `$text$` reads as, an atom. A flag read by the builtin would
+change it for the engine's own code too, and a program cannot define it for
+itself (ADR-059: a public builtin stays the engine's).
+
+### Decision
+
+`library(arity_compat)` is one of the engine's libraries, a module baked like the
+others, and the home of what the dialect needs and the rest of the world
+does not. What it exports hides a builtin of the same name for its importers
+alone: an import is resolved before a builtin, in a call and in a meta-call
+(ADR-038), and the engine and the other libraries keep the builtin.
+
+A program under `arity_compat` imports it without asking:
+
+- `shumway-compile --arity` resolves the import in each object, the engine
+  having the library, and records the dependency: the linker has nothing to
+  compile again, and the bundle loads the library with its exports imported
+  into `user`, so the top level of a loaded program means the same;
+- a consult under the flag loads it into `user`, as if the text had
+  `:- use_module(library(arity_compat))`.
+
+A module's own predicate comes before what it imports, as everywhere. A
+program without the flag gets the library by asking for it. Loading a
+bundle still does not turn the flag on: the flag is how text is read.
+
+It exports `string/1`, true of an atom and of nothing else; the counters
+`ctr_set/2`, `ctr_inc/2`, `ctr_dec/2` and `ctr_is/2`, integers kept by number
+that belong to the engine and keep a change on backtracking; `chmod/2`, which
+reads and sets the attributes `directory/6` reports; and `read_line/2`, a
+line of a stream as an atom, failing at its end. The counters, the
+attributes and the line are builtins with names of the engine's own
+(`'$arity_ctr'/3` and its like) that the library alone calls. The Arity
+predicates that are builtins already stay where they are; a new one goes
+here.
+
+The module is named after the flag and not after the dialect: the file a
+program keeps its own compatibility predicates in is likely to be called
+`arity`, and two modules cannot share a name.
+
+### A name the program defines is the program's
+
+A name the library exports that the program defines public or dynamic is the
+program's (ADR-059, amendment of 2026-12-07), in the module that defines it,
+in the others, in a meta-call and at the top level. An import comes before a
+public, which is how the library hides a builtin, so its hold on a
+program's name is let go:
+
+- the module that defines the name does not import it;
+- the linker, which sees every module, takes the import out of the others
+  and compiles them again, with a note of which definition runs
+  (`program_keeps_library_name`). An object without its clause terms cannot
+  be compiled again and gets a warning;
+- `user` stops importing the name when the bundle has loaded, and when text
+  consulted under the flag declares it.
+
+Text consulted before the program's definition was called the library's and
+keeps calling it: a consult binds a call when it reads it.
+
+Tests: `ArityLibraryTests`, `ArityLibraryPredicatesTests`,
+`ArityLibraryProgramNamesTests`.
+
+### A predicate that exists only at run time
+
+Under `arity_compat`, `:- extrn p/N:interp` declares `p/N` dynamic. The
+annotation says the predicate's clauses are asserted or consulted while the
+program runs, and no source file has them: without a declaration a strict
+link has nothing to resolve the calls to. A dynamic predicate under the flag
+is global, so the modules that name it share one. Any other annotation
+(`:far`) leaves the directive what it was, a note the linker has no use for.
+
+Tests: `ArityInterpExtrnTests`.

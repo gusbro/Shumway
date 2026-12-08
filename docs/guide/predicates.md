@@ -9,7 +9,7 @@ Each template names its parameters and their mode: `+` bound at call, `-` an out
 
 Kind says whether a program may define a predicate of the same name: never for control and ISO, inside a module for engine, anywhere for library. See [redefining-predicates.md](redefining-predicates.md).
 
-Sections: [Unification & comparison](#unification--comparison) · [Type checking](#type-checking) · [Arithmetic](#arithmetic) · [Term ordering](#term-ordering) · [Term inspection & construction](#term-inspection--construction) · [Control](#control) · [Findall & aggregation](#findall--aggregation) · [Database](#database) · [Lists](#lists) · [Atoms & strings](#atoms--strings) · [Attributed variables](#attributed-variables) · [Coroutining](#coroutining) · [Reified conditions](#reified-conditions) · [Input / output](#input--output) · [Flags, operators & reflection](#flags-operators--reflection) · [Grammar](#grammar) · [Global variables](#global-variables) · [Messages](#messages) · [Time](#time) · [Quad tests](#quad-tests) · [Sockets](#sockets) · [TLS](#tls) · [Processes](#processes) · [CLP(FD): domains](#clpfd-domains) · [CLP(FD): arithmetic constraints](#clpfd-arithmetic-constraints) · [CLP(FD): global constraints](#clpfd-global-constraints) · [CLP(FD): labeling](#clpfd-labeling) · [CLP(FD): reification](#clpfd-reification) · [CLP(FD): reflection](#clpfd-reflection) · [CLP(R)](#clpr)
+Sections: [Unification & comparison](#unification--comparison) · [Type checking](#type-checking) · [Arithmetic](#arithmetic) · [Term ordering](#term-ordering) · [Term inspection & construction](#term-inspection--construction) · [Control](#control) · [Findall & aggregation](#findall--aggregation) · [Database](#database) · [Lists](#lists) · [Atoms & strings](#atoms--strings) · [Attributed variables](#attributed-variables) · [Coroutining](#coroutining) · [Reified conditions](#reified-conditions) · [Input / output](#input--output) · [Flags, operators & reflection](#flags-operators--reflection) · [Grammar](#grammar) · [Global variables](#global-variables) · [Messages](#messages) · [Time](#time) · [Quad tests](#quad-tests) · [Sockets](#sockets) · [TLS](#tls) · [Processes](#processes) · [Arity compatibility](#arity-compatibility) · [CLP(FD): domains](#clpfd-domains) · [CLP(FD): arithmetic constraints](#clpfd-arithmetic-constraints) · [CLP(FD): global constraints](#clpfd-global-constraints) · [CLP(FD): labeling](#clpfd-labeling) · [CLP(FD): reification](#clpfd-reification) · [CLP(FD): reflection](#clpfd-reflection) · [CLP(R)](#clpr)
 
 ## Unification & comparison
 
@@ -602,6 +602,20 @@ Load with `:- use_module(library(process)).`
 | `process_wait(+Process, -Status)` | library | Waits for a process to end. Status is exit(Code) or killed(Signal). |
 | `process_wait(+Process, -Status, +Options)` | library | As process_wait/2. Options: timeout(Seconds), which can give Status = timeout, and release(Boolean). |
 | `process_which(+Executable, -File)` | library | The file an executable name stands for. Fails if there is none. |
+
+## Arity compatibility
+
+Load with `:- use_module(library(arity_compat)).`
+
+| Predicate | Kind | Description |
+| --- | --- | --- |
+| `chmod(+Path, ?Attributes)` | library | With Attributes unbound, gives the attributes of the file or directory Path as the sum directory/6 gives: 1 read-only, 2 hidden, 4 system, 16 directory, 32 archive. With an integer, sets the read-only, hidden, system and archive attributes to it. Fails when Path names nothing. |
+| `ctr_dec(+Counter, ?Value)` | library | Unifies Value with the counter's value, then subtracts 1 from the counter. |
+| `ctr_inc(+Counter, ?Value)` | library | Unifies Value with the counter's value, then adds 1 to the counter. A counter never set is 0. |
+| `ctr_is(+Counter, ?Value)` | library | Unifies Value with the counter's value. |
+| `ctr_set(+Counter, +Value)` | library | Sets the counter numbered Counter to the integer Value. Counters are numbered from 0, belong to the engine, and keep a change on backtracking. |
+| `read_line(+Stream, -Line)` | library | Reads the text up to the next line end of the input stream Stream and unifies Line with it as an atom, without the line end. An empty line gives ''. Fails at the end of the stream. A Stream of 0 is the standard input. |
+| `string(@Term)` | library | True if Term is a string of the program. Under arity_compat a `$text$` is read as an atom, so it is true of an atom and of nothing else: a list of characters or codes is not one. |
 
 ## CLP(FD): domains
 

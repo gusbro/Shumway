@@ -1545,6 +1545,37 @@ public static class StreamBuiltins
         else h.BinaryStream?.Flush();
     }
 
+    /// <summary><c>'$arity_read_line'(+Stream, -Line)</c>, under
+    /// library(arity_compat)'s read_line/2: the text up to the next line end as an
+    /// atom, the line end read and left out. Fails at the end of the stream,
+    /// where there is no line to give.</summary>
+    public static bool ArityReadLine(Activation engine)
+    {
+        var h = ResolveReader(engine, engine.GetRegister(0));
+        if (h.IsBinary)
+            throw new PrologRuntimeException("permission_error", "input,binary_stream");
+        if (h.PastEof) return false;
+        var line = new System.Text.StringBuilder();
+        bool readAny = false;
+        while (true)
+        {
+            int c = h.Reader!.ReadCodePoint();
+            if (c < 0) { h.PastEof = true; break; }
+            readAny = true;
+            if (c == '\n') break;
+            // A stream read without line-end translation (ADR-045).
+            if (c == '\r')
+            {
+                if (h.Reader.PeekCodePoint() == '\n') h.Reader.ReadCodePoint();
+                break;
+            }
+            Utf16Text.AppendCodePoint(line, c);
+        }
+        if (!readAny) return false;
+        return engine.UnifyRegisterWithCell(
+            1, Cell.Atom(AtomTable.Intern(line.ToString(), permanent: false).Id));
+    }
+
     // ---------- at_end_of_stream ----------
 
     /// <summary><c>at_end_of_stream(Stream)</c> — ISO §8.11.8. An output

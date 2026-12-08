@@ -2,7 +2,7 @@ using System.Reflection;
 
 namespace Shumway.Embedding;
 
-/// <summary>The engine's own Prolog libraries (clpfd, clpr, coroutining, reif)
+/// <summary>The engine's own Prolog libraries (clpfd, clpr, coroutining, reif, arity_compat)
 /// and its prelude, baked at build time into bundles by the Shumway.Libraries
 /// assembly. That assembly cannot be referenced from here (its bake runs the
 /// compiler and linker defined in this one), so it is loaded by name at first
@@ -14,9 +14,22 @@ internal static class LibraryBundles
     public const string Clpr = "clpr";
     public const string Coroutining = "coroutining";
     public const string Reif = "reif";
+    /// <summary>ADR-040 (amendment of 2026-12-07): the predicates a program
+    /// under arity_compat imports without asking.</summary>
+    public const string Arity = "arity_compat";
 
     /// <summary>The library names; each is also its module name.</summary>
-    public static readonly string[] Names = { Clpfd, Clpr, Coroutining, Reif };
+    public static readonly string[] Names = { Clpfd, Clpr, Coroutining, Reif, Arity };
+
+    /// <summary>What an engine library that is an export-qualified module
+    /// exports; empty for a legacy one.</summary>
+    public static IReadOnlyList<PredicateRef> ExportsOf(string name)
+    {
+        foreach (var entry in Get(name).Entries)
+            if (entry.IsExportQualified && entry.ModuleName == name)
+                return entry.Exports;
+        return Array.Empty<PredicateRef>();
+    }
 
     public static bool IsEngineLibrary(string name)
         => Array.IndexOf(Names, name) >= 0;
