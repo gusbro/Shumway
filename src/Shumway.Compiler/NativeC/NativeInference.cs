@@ -80,7 +80,8 @@ public static class NativeInference
             if (d is CGlobalVar g)
             {
                 var rt = ResolveTypedef(g.Type, typedefs);
-                if ((rt.Name == "char" && (rt.PointerDepth >= 1 || g.ArrayLength is not null))
+                // An array with or without its size (`extern char buf[];`).
+                if ((rt.Name == "char" && (rt.PointerDepth >= 1 || g.ArrayLength is not null || g.IsArray))
                     || rt.Name is "reftype" or "preftype" or "t_reftype")
                     holderGlobals.Add(g.Name);
             }

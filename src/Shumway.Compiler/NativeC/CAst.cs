@@ -33,7 +33,10 @@ public abstract record CDecl;
 /// <summary>A global variable / buffer: <c>char lbuf[255];</c>,
 /// <c>reftype pTranslateRef1;</c>. <see cref="ArrayLength"/> is the bracket size
 /// for an array form, else null.</summary>
-public sealed record CGlobalVar(string Name, CType Type, int? ArrayLength) : CDecl;
+/// <c>IsArray</c>: declared with brackets, sized or not (<c>char buf[];</c>).
+/// <c>IsExtern</c>: declared <c>extern</c>, defined elsewhere.
+public sealed record CGlobalVar(string Name, CType Type, int? ArrayLength,
+    bool IsArray = false, bool IsExtern = false) : CDecl;
 
 /// <summary>A function prototype: <c>int strcmp(const char*, const char*);</c>.
 /// Parameter names are optional in C and usually absent here.</summary>

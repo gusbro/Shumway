@@ -84,6 +84,27 @@ typedef char *pchar;                       % a typedef
 A declared global is global to the whole program (C linkage): a region in one
 module may `extern`-declare it and reference it.
 
+An `extern` char array or char pointer is memory the C code shares:
+
+```prolog
+:- c.
+extern char pathbuf[];         % a buffer the C side writes into
+extern char *last_name;        % a string the C side sets
+int get_path(char*);
+:- prolog.
+path(P) :- { 'get_path'(pathbuf); 'MakePrologString'(pathbuf, &P) }.
+```
+
+- When a registered native library exports the name, the global is that data:
+  export it from the library (its `.def` file, or `__declspec(dllexport)`) as
+  you export its functions. A char pointer is the pointer the library keeps
+  there.
+- An array no library exports is a buffer of the engine's, of its declared
+  size or 64 KiB, kept for the engine's life.
+- `MakeCString` writes into it, a native function you pass it to writes in
+  place, and `MakePrologString` reads what is there.
+- A block that uses one runs in the interpreter of blocks, not compiled.
+
 ---
 
 ## 3. The `{ … }` block: native goals

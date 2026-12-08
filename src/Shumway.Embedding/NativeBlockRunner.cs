@@ -263,6 +263,7 @@ public static class NativeBlockRunner
             case CIdentExpr id:
                 if (env.TryGetValue(id.Name, out var val)) return val;
                 if (outputs.TryGetValue(id.Name, out var ov)) return ov;
+                if (host.ExternTextOf(id.Name) is { } xt) return host.ReadExternText(xt);
                 if (host.ReftypeSlot(id.Name) is { } s2) return s2;   // a reftype global
                 return null;
             case CCallExpr { Name: "MakeCString" } mk:
@@ -270,6 +271,15 @@ public static class NativeBlockRunner
                 {
                     string? buf = mk.Args.OfType<CIdentExpr>().FirstOrDefault()?.Name;
                     string? str = StrArg(mk);
+                    if (buf is not null && str is not null && host.ExternTextOf(buf) is { } target)
+                    {
+                        // ADR-022 (amendment of 2026-12-07): the text goes to the
+                        // global's memory, where C reads it.
+                        long length = mk.Args.Count >= 2 && mk.Args[1] is not CAddrOfExpr
+                            ? System.Convert.ToInt64(Eval(mk.Args[1], host, env, outputs, resolve) ?? 0L) : 0L;
+                        host.WriteExternText(target, AsNativeString(env.GetValueOrDefault(str), host), length);
+                        return null;
+                    }
                     if (buf is not null && str is not null) env[buf] = env.GetValueOrDefault(str);
                     return null;
                 }
@@ -408,6 +418,13 @@ public static class NativeBlockRunner
                     (outStrings ??= new()).Add((slocal, cell));
                     System.Runtime.InteropServices.Marshal.WriteIntPtr(cell, System.IntPtr.Zero);
                     args[i] = cell;
+                    continue;
+                }
+                if (kind == NativeCall.Kind.StringIn
+                    && c.Args[i] is CIdentExpr { Name: var xname } && host.ExternTextOf(xname) is { } xtext)
+                {
+                    // The global's own memory: what the function writes there stays.
+                    args[i] = NativeRuntime.TextPointer(xtext);
                     continue;
                 }
                 if (kind == NativeCall.Kind.StringIn)

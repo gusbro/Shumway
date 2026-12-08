@@ -231,6 +231,7 @@ public sealed class CParser
         if (IsKw("typedef")) return TryParseTypedef();
 
         int start = _i;
+        bool isExtern = IsKw("extern");
         try
         {
             CType type = ParseType();
@@ -249,12 +250,12 @@ public sealed class CParser
                 int? len = Is(CTokenKind.Int) ? (int)Next().IntValue : null;
                 if (Is(CTokenKind.RBracket)) Next();
                 SkipDecl();
-                return new CGlobalVar(name, type, len);
+                return new CGlobalVar(name, type, len, IsArray: true, IsExtern: isExtern);
             }
             if (Is(CTokenKind.Semicolon)) // global scalar  `reftype p;`
             {
                 Next();
-                return new CGlobalVar(name, type, null);
+                return new CGlobalVar(name, type, null, IsExtern: isExtern);
             }
             SkipDecl();                  // multiple declarators / initialiser / etc.
             return null;

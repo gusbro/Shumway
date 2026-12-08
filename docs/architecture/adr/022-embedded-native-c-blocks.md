@@ -207,6 +207,41 @@ only *references* the class.
   resolution path this design reuses and extends.
 - ADR-011 (IL compiler architecture) — where the block-routine emit lives.
 
+## Amendment (2026-12-07): an extern char global is native memory
+
+A char buffer or char pointer global of a `:- c` region was a value the
+block kept: `MakeCString` assigned it text, and a native function it was
+passed to received a copy. What the C code wrote went nowhere, whether into
+the buffer it was handed or into a global of its own the program then read.
+
+An `extern` char array (`extern char buf[];`, sized or not) or char pointer
+(`extern char *name;`) is native memory, shared with the C code:
+
+- the data a registered native library exports under the name, when one
+  does; a char pointer is the pointer stored there. The library has to
+  export it (its `.def` file, or `__declspec(dllexport)`), as it exports its
+  functions;
+- else, for an array, a buffer of the engine's, of the declared size or 64 KiB,
+  kept for the engine's life. A char pointer no library exports stays as it
+  was.
+
+`MakeCString` writes the encoded text and a NUL there, within the length it
+is given and the array's size; a native function given the global receives
+its address and writes in place; `MakePrologString` and any other read take
+the C string there. The encoding is the engine's for `char*` arguments.
+
+A block that names such a global runs in the interpreter of blocks, on every
+tier: it is neither compiled to a delegate nor inlined into a predicate's
+IL, which keep text as values. A global declared without `extern` is the
+program's own and is unchanged.
+
+An array declared without its size (`char buf[];`) is a buffer, as one with
+its size is: it was taken for a `char` scalar.
+
+Tests: `ExternTextGlobalsTests` (a buffer of the engine's that a system
+library function writes into; the globals of a library compiled for the
+test, when a C compiler is at hand).
+
 ## Amendment (2026-12-07): a module compiled again keeps its blocks
 
 The linker compiles a module again from the clauses its object carries (a
