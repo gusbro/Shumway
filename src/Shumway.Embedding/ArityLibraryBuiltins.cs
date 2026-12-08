@@ -1,4 +1,5 @@
 using Shumway.Builtins;
+using Shumway.Compiler.Ast;
 using Shumway.Core;
 
 namespace Shumway.Embedding;
@@ -22,6 +23,35 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$arity_ctr_set", 2, ArityCounterSet);
         BuiltinsRegistry.Register("$arity_chmod", 2, ArityChmod);
         BuiltinsRegistry.Register("$arity_read_line", 2, StreamBuiltins.ArityReadLine);
+        BuiltinsRegistry.Register("$assert_at", 2, AssertAt);
+        // The engine's recorded database, under a name the library's own
+        // recorded/3 does not hide.
+        BuiltinsRegistry.Register("$arity_recorded", 3, Recorded3);
+    }
+
+    /// <summary><c>'$assert_at'(+Clause, +Position)</c>: adds Clause to its
+    /// dynamic predicate as clause number Position, counted from 1 (ADR-015,
+    /// amendment of 2026-12-07). Read as assertz/1 reads its clause.</summary>
+    public static bool AssertAt(Activation engine)
+    {
+        if (engine.Host is not PrologEngine host) return false;
+        long position = RequireArityInteger(engine, 1);
+        Term clauseTerm = MaterializeClauseRegister(engine, 0);
+        clauseTerm = SplitAssertQualifiers(clauseTerm, out string? context, out string? headModule);
+        ValidateAssertClause(clauseTerm, engine);
+        int fid = host.DatabaseFunctorFor(headModule, HeadFunctorIdOfTerm(clauseTerm));
+        string bodyContext = context ?? PrologEngine.DefaultModuleName;
+        if (bodyContext != (headModule ?? PrologEngine.DefaultModuleName)
+            && clauseTerm is CompoundTerm { Functor: ":-", Args: [var h, var b] } rule)
+            clauseTerm = new CompoundTerm(":-", new[] { h, host.QualifyBodyIn(b, bodyContext) })
+                { Position = rule.Position };
+        // Before the database changes, as assertz: a clause whose code cannot
+        // be placed must leave nothing behind.
+        if (engine.CodeRoom < PrologEngine.AssertCodeHeadroom
+            && !host.HasFreeCodeChunk(engine, PrologEngine.AssertCodeHeadroom))
+            throw new PrologRuntimeException("resource_error", "code_space");
+        host.AssertDynamicClauseAt(engine, fid, Clause.From(clauseTerm), position);
+        return true;
     }
 
     private static long RequireArityInteger(Activation engine, int register)

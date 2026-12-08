@@ -405,11 +405,19 @@ internal static class Prelude
 
         %! clause(?Head, ?Body, ?Ref) | Database | clause/2 with a clause reference: fetches by Ref when bound, else enumerates Head's clauses binding Ref (de facto standard).
         clause(Head, Body, Ref) :-
-            (   nonvar(Ref) -> '$clause_ref_fetch'(Ref, Head, Body)
+            '$clause_plain_head'(Head, Plain),
+            (   nonvar(Ref) -> '$clause_ref_fetch'(Ref, Plain, Body)
             ;   '$clause_refs_of'(Head, Refs),
                 member(Ref, Refs),
-                '$clause_ref_fetch'(Ref, Head, Body)
+                '$clause_ref_fetch'(Ref, Plain, Body)
             ).
+
+        % The module qualifies the predicate, not the clause's head: what a
+        % clause is unified with is the head without it.
+        '$clause_plain_head'(Head, Plain) :-
+            nonvar(Head), Head = _:Inner, !,
+            '$clause_plain_head'(Inner, Plain).
+        '$clause_plain_head'(Head, Head).
 
         %! evaluable_property(+Callable, ?Property) | Arithmetic | Properties of an arithmetic function: built_in, static, template(Callable, ReturnType).
         evaluable_property(E, P) :-

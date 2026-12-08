@@ -294,6 +294,21 @@ attributes and the line are builtins with names of the engine's own
 predicates that are builtins already stay where they are; a new one goes
 here.
 
+In Arity/Prolog32 the clauses of a predicate are a chain of the database
+too, under the predicate's name and arity. The library has that database:
+
+- `assert/2` adds a clause, a fact or a rule, as clause number N of its
+  predicate, counted from 1; N of 1 or less puts it first, one past the last
+  or more puts it last. Elsewhere `assert/2` returns a clause reference, so
+  the positional one is the library's. The engine does the insertion
+  (`'$assert_at'/2`, ADR-015, amendment of 2026-12-07).
+- `recorded/3` and `recorded_tro/3` walk the terms recorded under the key,
+  when it is ground, and then the clauses of the dynamic predicate with the
+  key's name and arity, in the caller's module: a fact as itself, a rule as
+  `Head :- Body`. A clause's reference goes to `replace/2` and `erase/1`,
+  which take clause references for every program.
+- `hard_erase/1` is `erase/1`.
+
 The module is named after the flag and not after the dialect: the file a
 program keeps its own compatibility predicates in is likely to be called
 `arity`, and two modules cannot share a name.

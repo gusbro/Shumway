@@ -290,8 +290,24 @@ public static partial class MetaBuiltins
     public static bool Replace2(Activation engine)
     {
         PrologEngine host = RequireHost(engine, "replace/2");
+        // A '$clause_ref'(Id) names a dynamic clause (assertz/2, clause/3),
+        // as for erase/1; an integer names a recorded-database entry.
+        if (MaterializeRegister(engine, 0) is CompoundTerm { Functor: "$clause_ref", Args: [IntTerm id] })
+            return ReplaceClause(engine, host, id.Value);
         long @ref = RequireIntRef(engine, register: 0, builtin: "replace/2");
         return host.Records.Replace(@ref, RecordValue(engine, 1));
+    }
+
+    // ADR-015 (amendment of 2026-12-07): the clause takes the old one's place.
+    private static bool ReplaceClause(Activation engine, PrologEngine host, long id)
+    {
+        Term clauseTerm = MaterializeClauseRegister(engine, 1);
+        clauseTerm = SplitAssertQualifiers(clauseTerm, out _, out _);
+        ValidateAssertClause(clauseTerm, engine);
+        if (engine.CodeRoom < PrologEngine.AssertCodeHeadroom
+            && !host.HasFreeCodeChunk(engine, PrologEngine.AssertCodeHeadroom))
+            throw new Shumway.Core.PrologRuntimeException("resource_error", "code_space");
+        return host.ReplaceDynamicClause(engine, id, Clause.From(clauseTerm));
     }
 
     public static bool Nref2(Activation engine)

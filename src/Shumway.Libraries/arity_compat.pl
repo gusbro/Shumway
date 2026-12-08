@@ -10,7 +10,12 @@
 % builtin.
 
 :- module(arity_compat, [string/1, ctr_set/2, ctr_inc/2, ctr_dec/2, ctr_is/2,
-                         chmod/2, read_line/2]).
+                         chmod/2, read_line/2, assert/2, recorded/3,
+                         recorded_tro/3, hard_erase/1]).
+
+:- meta_predicate(assert(:, *)).
+:- meta_predicate(recorded(:, *, *)).
+:- meta_predicate(recorded_tro(:, *, *)).
 
 %! string(@Term) | Arity compatibility | True if Term is a string of the program. Under arity_compat a `$text$` is read as an atom, so it is true of an atom and of nothing else: a list of characters or codes is not one.
 string(Term) :- atom(Term).
@@ -37,3 +42,54 @@ chmod(Path, Attributes) :- '$arity_chmod'(Path, Attributes).
 %! read_line(+Stream, -Line) | Arity compatibility | Reads the text up to the next line end of the input stream Stream and unifies Line with it as an atom, without the line end. An empty line gives ''. Fails at the end of the stream. A Stream of 0 is the standard input.
 read_line(Stream, Line) :- Stream == 0, !, '$arity_read_line'(user_input, Line).
 read_line(Stream, Line) :- '$arity_read_line'(Stream, Line).
+
+% The database. In Arity/Prolog32 the clauses of a predicate are a chain of
+% the database too, under the predicate's name and arity: recorded/3 walks
+% them and its references go to replace/2 and erase/1 as any other.
+
+%! assert(+Clause, +Position) | Arity compatibility | Adds Clause, a fact or a rule, to its dynamic predicate as clause number Position, counted from 1. A Position of 1 or less puts it first; one past the last clause or more puts it last. A goal already running the predicate does not see it.
+assert(Clause, Position) :- '$assert_at'(Clause, Position).
+
+%! recorded(+Key, ?Term, -Ref) | Arity compatibility | Enumerates on backtracking the terms recorded under Key, when it is ground, with their references, then the clauses of the dynamic predicate with Key's name and arity: a fact as itself, a rule as Head :- Body. A clause's reference goes to replace/2 and erase/1. The clauses are those of the predicate when the call began.
+recorded(Qualified, Term, Ref) :-
+    arity_key(Qualified, _, Key),
+    var(Key), !,
+    '$arity_recorded'(Key, Term, Ref).
+recorded(Qualified, Term, Ref) :-
+    arity_key(Qualified, _, Key),
+    ground(Key),
+    '$arity_recorded'(Key, Term, Ref).
+recorded(Qualified, Term, Ref) :-
+    arity_key(Qualified, Module, Key),
+    arity_clause(Module, Key, Term, Ref).
+
+%! recorded_tro(+Key, ?Term, -Ref) | Arity compatibility | As recorded/3.
+recorded_tro(Key, Term, Ref) :- recorded(Key, Term, Ref).
+
+%! hard_erase(+Ref) | Arity compatibility | As erase/1: removes the recorded term or the clause Ref names.
+hard_erase(Ref) :- erase(Ref).
+
+% The key comes qualified with the caller's module, whose database holds
+% the predicate.
+arity_key(Qualified, Module, Key) :-
+    (   nonvar(Qualified), Qualified = Module:Key
+    ->  true
+    ;   Module = user, Key = Qualified
+    ).
+
+% Unifying a fact pattern with the head first lets clause/3 select by the
+% arguments.
+arity_clause(Module, Key, Term, Ref) :-
+    callable(Key),
+    functor(Key, Name, Arity),
+    functor(Head, Name, Arity),
+    predicate_property(Module:Head, dynamic),
+    (   var(Term)
+    ->  clause(Module:Head, Body, Ref),
+        ( Body == true -> Term = Head ; Term = (Head :- Body) )
+    ;   Term = (H :- B)
+    ->  Head = H,
+        clause(Module:Head, B, Ref)
+    ;   Head = Term,
+        clause(Module:Head, true, Ref)
+    ).

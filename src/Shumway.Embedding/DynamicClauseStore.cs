@@ -451,9 +451,10 @@ internal sealed class DynamicClauseStore
     }
 
     /// <summary>Inserts at a dense position: a consult placing a clause that
-    /// term_expansion produced where its source line stood. The index is
-    /// dropped rather than patched, as for <see cref="ReplaceClauseAt"/>;
-    /// this runs at consult time only.</summary>
+    /// term_expansion produced where its source line stood, a clause asserted
+    /// at a position, or one replaced where it stood. The index is dropped
+    /// rather than patched, as for <see cref="ReplaceClauseAt"/>: none of them
+    /// runs often.</summary>
     public void InsertClauseAt(int fid, int index, Clause c)
     {
         var slot = Slot(fid);

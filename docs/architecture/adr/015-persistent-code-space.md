@@ -949,6 +949,34 @@ Both are the goal's to get right (amendment of 2026-12-03):
 Tests: the `term_expansion` and `goal_expansion` cases of `LoadInAGoalTests`,
 with the hook in an earlier file and in the loaded file itself.
 
+## Amendment (2026-12-07): a clause between two others
+
+A running query changed a dynamic predicate at its ends only: `assertz` links
+a chunk behind the tail, `asserta` in front of the head. Two operations put
+a clause between two others: `replace/2` with a clause reference, which puts
+a clause of the same predicate where the referenced one stood, and the
+positional assert of `library(arity_compat)` (`'$assert_at'/2`, ADR-040).
+
+Both are removals and insertions under the logical update view. The store
+takes the clause at its position and the code links a chunk for it in place:
+
+- The chunk goes right before the live entry that is to follow it, behind
+  the last link that leads there. Between that entry and its live
+  predecessor there can be retired entries whose bypass is still pending
+  (addendum "unlinking dead entries"); the sweep re-makes those links by
+  reading the `next` of the last one, which then names the new chunk. Linked
+  from the live predecessor, the chunk would be bypassed by that sweep.
+- The chunk's born generation is the current one. A goal that entered the
+  predicate before skips it, and a choice point already past the patched
+  link never reaches it.
+- A replacement retires the old clause as `retract` does and inserts the
+  new one where it stood. The reference names the replacement from then on.
+- A clause at either end goes through `asserta` or `assertz`. Code that is not
+  a chain this can follow (the indexed layout, a stale chain) is rebuilt from
+  the store, once: the rebuilt code is a chain.
+
+Tests: `ReplaceClauseTests`, `ArityDatabaseTests`.
+
 ## Quick reference
 
 | Decision | See |

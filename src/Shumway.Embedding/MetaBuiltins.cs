@@ -659,7 +659,11 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("replace", 2, Replace2,
             Database, "replace(+Ref, +Term)",
             "Replaces the term in the entry with reference Ref. The chain "
-            + "position and the reference itself are preserved.");
+            + "position and the reference itself are preserved. A clause "
+            + "reference (assertz/2, clause/3) is replaced by Term, a clause of "
+            + "the same predicate, where it stands; a goal already running the "
+            + "predicate goes on seeing the old clause. Fails when Ref no "
+            + "longer names a clause, or Term is a clause of another predicate.");
         BuiltinsRegistry.Register("nref", 2, Nref2,
             Database, "nref(+Ref, -Next)",
             "Unifies Next with the reference of the entry immediately after Ref "

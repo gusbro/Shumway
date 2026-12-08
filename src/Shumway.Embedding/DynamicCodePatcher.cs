@@ -2338,8 +2338,8 @@ internal sealed class DynChainState
 {
     /// <summary>The chain in order. Read everywhere and indexed positionally
     /// (a clause index is a position here), so it stays a plain list; the
-    /// buckets beside it are maintained by the four mutators below and must
-    /// be the only way it changes.</summary>
+    /// buckets beside it are maintained by the mutators below and must be
+    /// the only way it changes.</summary>
     public readonly List<DynChainEntry> Entries = new();
 
     // Dispatch-time selection asks "which clauses could match this first
@@ -2550,6 +2550,38 @@ internal sealed class DynChainState
         // The new entry is at 0, so "the first N are verified" no longer
         // describes anything; re-verify from scratch.
         VerifiedCount = 0;
+    }
+
+    /// <summary>A clause linked in between two live entries (ADR-015,
+    /// amendment of 2026-12-07). <paramref name="position"/> is right after
+    /// the entry whose <c>next</c> now names it. Entries at and above it were
+    /// verified at other positions, so verification restarts there.</summary>
+    public void InsertEntry(int position, DynChainEntry e, DynChainEntry prevLive, DynChainEntry nextLive)
+    {
+        Entries.Insert(position, e); Index(e); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
+        if (e.ChunkAddr < 0) SourceBlockEntries++;
+        if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
+        e.PrevLive = prevLive;
+        e.NextLive = nextLive;
+        prevLive.NextLive = e;
+        nextLive.PrevLive = e;
+        LiveCount++;
+        if (VerifiedCount > position) VerifiedCount = position;
+    }
+
+    /// <summary>The live entry holding <paramref name="c"/>; null when it has
+    /// none, or more than one.</summary>
+    public DynChainEntry? LiveEntryOf(Clause c)
+    {
+        if (TryGetSoleEntry(c, out var sole)) return sole;
+        DynChainEntry? found = null;
+        for (var e = FirstLive; e is not null; e = e.NextLive)
+            if (ReferenceEquals(e.Clause, c))
+            {
+                if (found is not null) return null;
+                found = e;
+            }
+        return found;
     }
 
     public void ClearEntries()
