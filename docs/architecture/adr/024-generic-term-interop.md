@@ -261,3 +261,31 @@ well beyond removing the dispatch hops alone.
 - **A single accessor API.** Rejected: the requirement is BOTH the `*_c`
   compatibility layer, so existing C# runs unchanged, AND the option to write
   against the native API for new code. Both over one `TermSlot` cost nothing (the `*_c` layer is thin).
+
+## Amendment (2026-12-07): a prototype makes a function native
+
+A function a block calls is resolved in this order: a string intrinsic, a
+public static method of the interop class, an export of a registered native
+library. The last step was open only to a function declared `:- native`: any
+other was an error when the interop class did not provide it. The
+declaration repeated what the prototype in a `:- c` region already says.
+
+A function with a prototype in a `:- c` region is a native function, with
+or without the declaration. The order does not change, so a function the
+interop class provides resolves to that method as before, and one can be
+moved from a native library to the interop class without touching a
+declaration.
+
+- The string intrinsics (`MakeCString`, `MakePrologString`,
+  `MakePrologStringEx`) stay the engine's whatever prototype a header gives
+  them.
+- The prototypes are the engine's, not a module's: a block may call a
+  function whose prototype another module's region declares.
+- A call that nothing provides is still an error when the source is
+  consulted: the interop class does not have it, and no registered library
+  exports it. A linked bundle, whose blocks were compiled without an
+  interop class in sight, finds out at the first call, as before.
+- A managed method of such a function that takes a `Reftype` receives the
+  snapshot, as a declared one does.
+
+Tests: `NativePrototypeTests`.

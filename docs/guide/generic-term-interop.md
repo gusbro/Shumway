@@ -334,7 +334,8 @@ and `crep` stays at +24: one declaration serves both bitnesses.
 
 ### 10a. Declaring a native function
 
-Mark the function `:- native` and give it a `:- c` prototype:
+Give the function a `:- c` prototype. The prototype is what makes it a native
+function; the `:- native` declaration says the same and is optional:
 
 ```prolog
 :- native star_label/2.
@@ -343,10 +344,12 @@ char* star_label(short, short);   % a real native export
 :- prolog.
 ```
 
-`:- native fn/N` says *fn is a materializer-protocol function*, at the call site
+A function with a prototype is a *materializer-protocol function*: at the call site
 Shumway decides, **once and caches**, whether it resolves to a registered C# interop
 method (→ managed `Reftype` snapshot) or to an export of a native library (→
-P/Invoke). Register the library with `engine.UseNativeLibrary("mylib.dll")`, or at
+P/Invoke), in that order. The string intrinsics are neither, whatever prototype a
+header gives them, and a prototype in one module's `:- c` region serves a block
+of any module. Register the library with `engine.UseNativeLibrary("mylib.dll")`, or at
 link time with `shumway-link --native-dll mylib.dll` (recorded in the bundle and
 auto-loaded by `LoadBundle`). The native library is copied next to the output for
 both `--exe` (the published executable) and `--dll` (the generated class library, so

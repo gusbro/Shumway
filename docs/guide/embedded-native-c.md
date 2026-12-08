@@ -237,9 +237,11 @@ the problem. This happens when:
 - it **references an undeclared native global**: a scalar name that is not a Prolog
   variable, a block-local, or a `:- c`-declared global (declare it, or `extern` it if
   it lives in another module); or
-- it **calls a native function your interop class does not provide** (the message
-  names the function; register the class with `UseNativeInterop` and implement the
-  method).
+- it **calls a native function nothing provides**: your interop class has no
+  such method, and no registered native library exports it (the message names
+  the function; register the class with `UseNativeInterop` and implement the
+  method, or register the library first; see
+  [generic-term interop](generic-term-interop.md), §10).
 
 So set up your interop class **before** consulting, and make sure every native
 function a block calls exists. If a source uses a native construct Shumway does not

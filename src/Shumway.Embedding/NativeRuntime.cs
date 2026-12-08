@@ -214,16 +214,37 @@ internal sealed class NativeRuntime
     private readonly HashSet<int> _nativeFunctions = new();
     private readonly HashSet<string> _nativeFunctionNames = new();
 
-    /// <summary>True if <paramref name="name"/>/<paramref name="arity"/> was declared
-    /// <c>:- native</c>.</summary>
+    /// <summary>True if <paramref name="name"/>/<paramref name="arity"/> is a
+    /// native function: declared <c>:- native</c>, or given a prototype in a
+    /// <c>:- c</c> region, which names one function whatever a call passes
+    /// (ADR-024, amendment of 2026-12-07).</summary>
     internal bool IsNativeFunction(string name, int arity)
-        => _nativeFunctions.Count > 0
-           && _nativeFunctions.Contains(FunctorTable.Intern(AtomTable.Intern(name).Id, arity));
+        => (_nativeFunctions.Count > 0
+            && _nativeFunctions.Contains(FunctorTable.Intern(AtomTable.Intern(name).Id, arity)))
+           || PrototypeOf(name) is not null;
 
-    /// <summary>True if any <c>:- native</c> declaration uses <paramref name="name"/>
-    /// (at any arity) — so the consult-time block validation does not require it to
-    /// be a C# interop method (a native function resolves at run time).</summary>
-    internal bool IsNativeFunctionName(string name) => _nativeFunctionNames.Contains(name);
+    /// <summary>True if any <c>:- native</c> declaration uses
+    /// <paramref name="name"/> (at any arity), or a <c>:- c</c> prototype does
+    /// and a registered native library exports it — so the consult-time block
+    /// validation does not require it to be a C# interop method. A function
+    /// with a prototype that nothing provides yet is still refused there.</summary>
+    internal bool IsNativeFunctionName(string name)
+        => _nativeFunctionNames.Contains(name) || (PrototypeOf(name) is not null && IsExported(name));
+
+    private bool IsExported(string name)
+    {
+        foreach (var lib in _nativeLibraries)
+            if (System.Runtime.InteropServices.NativeLibrary.TryGetExport(lib, name, out _)) return true;
+        return false;
+    }
+
+    // The prototype that makes a function native by itself. Not one of the
+    // string intrinsics: a header may give those a prototype too, and they
+    // are the engine's, never an export to look for.
+    private Shumway.Compiler.NativeC.CPrototype? PrototypeOf(string name)
+        => _nativePrototypes is not null && _nativePrototypes.TryGetValue(name, out var proto)
+            && !Shumway.Compiler.NativeC.NativeBlockTyping.IsIntrinsic(name)
+            ? proto : null;
 
     /// <summary>Marks <c>name/arity</c> as a `:- native` function (both the
     /// functor-id set and the name set the consult validation reads).</summary>
@@ -356,8 +377,8 @@ internal sealed class NativeRuntime
             return new NativeResolution { NativeFn = fn, Signature = sig };
         }
         throw new System.InvalidOperationException(
-            $":- native '{name}/{arity}': not a public static method of the interop class and not exported "
-            + "by any registered native library (UseNativeLibrary).");
+            $"native function '{name}/{arity}' is not a public static method of the interop class and is "
+            + "not exported by any registered native library (UseNativeLibrary).");
     }
 
     // ADR-022 — per-engine persistent storage for scalar `:- c` globals (a plain
