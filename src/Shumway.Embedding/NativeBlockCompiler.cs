@@ -255,6 +255,15 @@ public static class NativeBlockCompiler
             }
             switch (call.Name)
             {
+                case NativeBlockTyping.BlockResult:
+                {
+                    // ADR-022 (amendment of 2026-12-07): zero fails the block there.
+                    if (call.Args.Count != 1) throw new NativeBlockBailException();
+                    body.Add(Expression.IfThen(
+                        Expression.Equal(Coerce(EmitExpr(call.Args[0]), typeof(long)), Expression.Constant(0L)),
+                        Expression.Return(_ret, Expression.Constant(false))));
+                    break;
+                }
                 case "MakeCString":
                 {
                     string buf = call.Args.OfType<CIdentExpr>().FirstOrDefault()?.Name

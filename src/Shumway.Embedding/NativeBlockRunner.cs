@@ -124,8 +124,17 @@ public static class NativeBlockRunner
         }
 
         var outputs = new Dictionary<string, object?>();
-        foreach (var st in stmts)
-            ExecStmt(st, host, env, outputs, index, kindOf, scalarFloat, resolveInterop);
+        // ADR-022 (amendment of 2026-12-07): 'APC$SUCCFAIL'(0) fails the block
+        // where it stands, from any depth of its statements.
+        try
+        {
+            foreach (var st in stmts)
+                ExecStmt(st, host, env, outputs, index, kindOf, scalarFloat, resolveInterop);
+        }
+        catch (BlockFailed)
+        {
+            return false;
+        }
 
         foreach (var (name, value) in outputs)
         {
@@ -179,6 +188,12 @@ public static class NativeBlockRunner
             _ => throw new System.NotSupportedException($"native output kind {kind}"),
         };
 
+    // One instance: where it was thrown from tells nobody anything.
+    private sealed class BlockFailed : System.Exception
+    {
+        public static readonly BlockFailed Instance = new();
+    }
+
     private static void ExecStmt(CStmt st, PrologEngine host, Dictionary<string, object?> env,
         Dictionary<string, object?> outputs, Dictionary<string, int> prologVars,
         Dictionary<string, NativeKind> kindOf, Dictionary<string, bool> scalarFloat,
@@ -212,6 +227,12 @@ public static class NativeBlockRunner
                     if (isFloat) host.SetNativeGlobalFloat(id.Name, System.Convert.ToDouble(env[id.Name]));
                     else host.SetNativeGlobalInt(id.Name, System.Convert.ToInt64(env[id.Name]));
                 }
+                break;
+            case CCallStmt { Call: CCallExpr { Name: NativeBlockTyping.BlockResult } result }:
+                if (result.Args.Count != 1)
+                    throw new System.NotSupportedException("'APC$SUCCFAIL' takes one argument");
+                if (System.Convert.ToInt64(Eval(result.Args[0], host, env, outputs, resolve)) == 0)
+                    throw BlockFailed.Instance;
                 break;
             case CCallStmt c:
                 Eval(c.Call, host, env, outputs, resolve);   // side effect (an interop call / intrinsic)

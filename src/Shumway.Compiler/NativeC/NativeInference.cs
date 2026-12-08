@@ -297,6 +297,12 @@ public static class NativeInference
                     hint[len.Name] = NativeKind.Int;
                 foreach (var arg in c.Args) CollectLengthHints(arg, prologVars, hint);
                 break;
+            // What a block fails on is an integer too.
+            case CCallExpr { Name: NativeBlockTyping.BlockResult } result:
+                if (result.Args.Count == 1 && result.Args[0] is CIdentExpr flag && prologVars.Contains(flag.Name))
+                    hint[flag.Name] = NativeKind.Int;
+                foreach (var arg in result.Args) CollectLengthHints(arg, prologVars, hint);
+                break;
             case CCallExpr c2:
                 foreach (var arg in c2.Args) CollectLengthHints(arg, prologVars, hint);
                 break;

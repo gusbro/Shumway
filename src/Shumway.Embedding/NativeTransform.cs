@@ -214,7 +214,8 @@ internal static class NativeTransform
         switch (e)
         {
             case CCallExpr c:
-                if (c.Name is not ("MakeCString" or "MakePrologString" or "MakePrologStringEx"))
+                if (c.Name is not ("MakeCString" or "MakePrologString" or "MakePrologStringEx"
+                    or NativeBlockTyping.BlockResult))
                     names.Add(c.Name);
                 foreach (var a in c.Args) WalkCalls(a, names);
                 break;

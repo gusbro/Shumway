@@ -23,6 +23,10 @@ internal static class NativeBlockInliner
 {
     private static int _localSeq;
 
+    /// <summary>Blocks emitted inline so far, for a test to tell this path
+    /// from the delegate's.</summary>
+    internal static int InlinedCount;
+
     public static bool TryEmit(IlEmit emit, NativeInlineContext ctx,
         int regZeroAtom, IlLabel failLabel)
     {
@@ -46,6 +50,7 @@ internal static class NativeBlockInliner
 
         int salt = System.Threading.Interlocked.Increment(ref _localSeq);
         new Emitter(emit, ctx, typing, block, failLabel, salt).Run();    // emit for real
+        System.Threading.Interlocked.Increment(ref InlinedCount);
         return true;
     }
 
@@ -293,6 +298,19 @@ internal static class NativeBlockInliner
         {
             switch (call.Name)
             {
+                case NativeBlockTyping.BlockResult:
+                {
+                    // ADR-022 (amendment of 2026-12-07): zero fails the block there.
+                    if (call.Args.Count != 1) throw new NativeBlockBailException();
+                    Coerce(EmitExpr(call.Args[0]), typeof(long));
+                    if (_emit is not null)
+                    {
+                        _emit.LoadConstant(0L);
+                        _emit.CompareEqual();
+                        _emit.BranchIfTrue(_fail);
+                    }
+                    break;
+                }
                 case "MakeCString":
                 {
                     string buf = call.Args.OfType<CIdentExpr>().FirstOrDefault()?.Name

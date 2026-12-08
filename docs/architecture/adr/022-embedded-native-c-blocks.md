@@ -206,3 +206,24 @@ only *references* the class.
 - ADR-010 (embedding API) and the chunk-247/248 `--foreign-dll` mechanism — the
   resolution path this design reuses and extends.
 - ADR-011 (IL compiler architecture) — where the block-routine emit lives.
+
+## Amendment (2026-12-07): a block can fail
+
+A block succeeded unless a variable it bound failed to unify. Arity gives a
+block a statement to fail with, `'APC$SUCCFAIL'(Expr)`, which programs use
+after a native call that returns a status: the goal fails when the call did.
+
+`'APC$SUCCFAIL'(Expr)` is an intrinsic statement of a block. `Expr` is an
+integer. Zero fails the block there: the statements after it do not run,
+none of its variables is unified, and nothing later in the block takes the
+failure back. What follows the statement usually reads what the call
+produced, which a call that failed did not produce. Any other value goes on
+to the next statement.
+
+The three ways a block runs agree on it: the interpreter of blocks, the
+delegate a block compiles to, and the block inlined in its predicate's IL.
+Its argument types a Prolog variable as an integer, as the length of
+`MakeCString` does, and the name is not a function to look for in the
+interop class.
+
+Tests: `NativeBlockResultTests`.

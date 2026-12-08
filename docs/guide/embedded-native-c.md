@@ -154,6 +154,23 @@ In Arity these copy strings to/from C `char` buffers. In .NET a Prolog atom alre
 
 They are recognised by name; do not put them in your interop class.
 
+### The block's result
+
+A block succeeds unless a variable it binds fails to unify. A block can also
+fail itself:
+
+- `'APC$SUCCFAIL'(Expr)`: when `Expr` is zero the block fails there. The
+  statements after it do not run and the block binds nothing. Any other
+  value goes on to the next statement.
+
+```prolog
+in_range(X) :-
+    integer(X),
+    { Ok : int; Ok is 'check_range'(X); 'APC$SUCCFAIL'(Ok) }.
+```
+
+It is an intrinsic too: recognised by name, not a method of your interop class.
+
 ---
 
 ## 5. The interop class: your `public static` methods

@@ -138,6 +138,11 @@ public sealed class NativeBlockTyping
     public static bool IsIntrinsic(string name) =>
         name is "MakeCString" or "MakePrologString" or "MakePrologStringEx";
 
+    /// <summary>ADR-022 (amendment of 2026-12-07): the statement a block
+    /// fails with. Its argument is an integer: zero fails the block there,
+    /// and the statements after it do not run; anything else goes on.</summary>
+    public const string BlockResult = "APC$SUCCFAIL";
+
     /// <summary>ADR-024 — true for the Arity generic-term struct type in any
     /// pointer form (reftype / preftype / t_reftype), a TermSlot cursor.</summary>
     public static bool IsReftypeCType(CType t) =>
