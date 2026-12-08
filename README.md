@@ -216,7 +216,12 @@ that does nothing.
 
 ### Embed
 
-Embedding Shumway in a .NET application:
+Embedding Shumway in a .NET application. The engine is the `Shumway` package
+on NuGet, a prerelease until version 1.0:
+
+```
+dotnet add package Shumway --prerelease
+```
 
 ```csharp
 using Shumway.Embedding;

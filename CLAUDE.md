@@ -98,8 +98,8 @@ docs/
 └── history/                # Phase closures, audits, past comparisons
 ```
 
-The NuGet package id is `Shumway` for the main embedding library (not yet
-published; the first tagged release will).
+The NuGet package id is `Shumway` for the main embedding library. A version
+before 1.0 is published as a prerelease.
 
 ---
 

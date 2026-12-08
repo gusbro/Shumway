@@ -261,9 +261,16 @@ The REPL is also AOT-publishable: see
 
 ## Embedding Shumway in a .NET application
 
-Add a project reference to `Shumway.Embedding` and to `Shumway.Libraries`,
-which carries the engine's prelude and its constraint libraries already
-compiled. The public surface is small.
+Add the `Shumway` package from NuGet, a prerelease until version 1.0:
+
+```
+dotnet add package Shumway --prerelease
+```
+
+An application built with the repository adds a project reference to
+`Shumway.Embedding` and to `Shumway.Libraries`, which carries the engine's
+prelude and its constraint libraries already compiled. The public surface is
+small.
 
 ### Spinning up an engine and running a query
 
