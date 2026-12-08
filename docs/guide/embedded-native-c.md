@@ -104,6 +104,9 @@ path(P) :- { 'get_path'(pathbuf); 'MakePrologString'(pathbuf, &P) }.
 - `MakeCString` writes into it, a native function you pass it to writes in
   place, and `MakePrologString` reads what is there.
 - A block that uses one runs in the interpreter of blocks, not compiled.
+- `shumway-link --native-exports exports.txt` lists the globals the linked
+  program uses, marked `DATA`, with the functions its blocks call: the body
+  of the library's `.def` `EXPORTS` section.
 
 ---
 

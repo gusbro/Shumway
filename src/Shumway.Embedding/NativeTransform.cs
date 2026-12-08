@@ -209,6 +209,38 @@ internal static class NativeTransform
         return names;
     }
 
+    /// <summary>The C functions a block calls, the string intrinsics aside,
+    /// and every identifier it names.</summary>
+    internal static void CollectNames(IReadOnlyList<CStmt> stmts, HashSet<string> calls, HashSet<string> identifiers)
+    {
+        var pending = new Stack<CExpr>();
+        foreach (var st in stmts)
+        {
+            switch (st)
+            {
+                case CBindStmt b: identifiers.Add(b.Var); pending.Push(b.Value); break;
+                case CAssignStmt a: pending.Push(a.Target); pending.Push(a.Value); break;
+                case CCallStmt c: pending.Push(c.Call); break;
+            }
+            while (pending.Count > 0)
+            {
+                switch (pending.Pop())
+                {
+                    case CCallExpr c:
+                        if (c.Name is not ("MakeCString" or "MakePrologString" or "MakePrologStringEx"
+                            or NativeBlockTyping.BlockResult))
+                            calls.Add(c.Name);
+                        foreach (var a in c.Args) pending.Push(a);
+                        break;
+                    case CIdentExpr id: identifiers.Add(id.Name); break;
+                    case CAddrOfExpr a: pending.Push(a.Operand); break;
+                    case CDerefExpr d: pending.Push(d.Operand); break;
+                    case CBinaryExpr bin: pending.Push(bin.Left); pending.Push(bin.Right); break;
+                }
+            }
+        }
+    }
+
     private static void WalkCalls(CExpr e, HashSet<string> names)
     {
         switch (e)

@@ -78,6 +78,7 @@ internal static class LinkCli
             WarnShadow = opts.WarnShadow,
             RegionPruneReport = opts.RegionPruneReport,
             DumpWamPath = opts.DumpWamPath,
+            NativeExportsPath = opts.NativeExportsPath,
             DumpIlPath = opts.DumpIlPath,
             VerboseOut = opts.Verbose ? Console.Error : null,
 #if !NETFRAMEWORK
@@ -276,6 +277,7 @@ internal static class LinkCli
         public bool PrunePrelude { get; set; }
         public bool Library { get; set; }
         public string? DumpWamPath { get; set; }
+        public string? NativeExportsPath { get; set; }
         public string? DumpIlPath { get; set; }
         public string MapPath { get; set; } = "";
         public string ExePath { get; set; } = "";
@@ -426,6 +428,11 @@ internal static class LinkCli
                 case "--dump-wam":
                     if (++i >= args.Length) { ReportMissing(arg); return null; }
                     opts.DumpWamPath = args[i];
+                    break;
+
+                case "--native-exports":
+                    if (++i >= args.Length) { ReportMissing(arg); return null; }
+                    opts.NativeExportsPath = args[i];
                     break;
 
                 case "--dump-il":
@@ -840,6 +847,12 @@ internal static class LinkCli
             + "      --prune-report       Report (with --verbose) how much standalone\n"
             + "                           compiled code the shared-method layout can prune.\n"
             + "                           Analysis only; the bundle is unchanged.\n"
+            + "      --native-exports <path>\n"
+            + "                           Write what the native library must export for\n"
+            + "                           the blocks of the linked program: each C function\n"
+            + "                           they call and each extern char global they use\n"
+            + "                           (marked DATA), one per line, the body of a .def\n"
+            + "                           file's EXPORTS section.\n"
             + "      --dump-wam <path>    Append a disassembly of the bytecode the bundle\n"
             + "                           ships to <path>, for inspection. Appends across\n"
             + "                           runs; delete the file between runs.\n"

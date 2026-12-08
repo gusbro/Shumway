@@ -1324,6 +1324,17 @@ public static class ShmoLinker
             }
         }
 
+        if (success && config.NativeExportsPath is not null)
+        {
+            var exports = NativeExportsOf(linkInput, reached);
+            var text = new System.Text.StringBuilder();
+            text.Append("; what the native library exports for the linked program's blocks").Append('\n');
+            foreach (string line in exports) text.Append(line).Append('\n');
+            System.IO.File.WriteAllText(config.NativeExportsPath, text.ToString());
+            Emit(LinkSeverity.Info, "native_exports",
+                $"{exports.Count} native export(s) -> {config.NativeExportsPath}.");
+        }
+
         var reachedList = reached.Select(r => r.Item2).Distinct().ToList();
         var seedList = stage9Seeds
             .Select(s => new QualifiedPredicateRef(s.Module, s.Pred.Name, s.Pred.Arity))
@@ -2345,6 +2356,80 @@ public static class ShmoLinker
             changed = true;
         }
         return changed ? result : input;
+    }
+
+    /// <summary>What a native library exports for the blocks of the reached
+    /// predicates: the C functions they call, and the <c>extern</c> char arrays
+    /// and char pointers they name, as <c>name DATA</c> (ADR-022). Sorted.</summary>
+    internal static List<string> NativeExportsOf(
+        IReadOnlyList<ShmoObject> objects, HashSet<(string, PredicateRef)> reached)
+    {
+        // The :- c declarations of the whole program: a typedef or an extern
+        // can come from another module's region.
+        var decls = new List<Shumway.Compiler.NativeC.CDecl>();
+        foreach (var obj in objects)
+            if (!string.IsNullOrEmpty(obj.NativeDecls))
+                decls.AddRange(Shumway.Compiler.NativeC.CParser.ParseDeclarations(obj.NativeDecls!));
+        var typedefs = new Dictionary<string, Shumway.Compiler.NativeC.CType>();
+        var externText = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var d in decls)
+            if (d is Shumway.Compiler.NativeC.CTypedef td) typedefs[td.Alias] = td.Underlying;
+        foreach (var d in decls)
+            if (d is Shumway.Compiler.NativeC.CGlobalVar { IsExtern: true } g)
+            {
+                var t = Shumway.Compiler.NativeC.NativeBlockTyping.ResolveTypedef(g.Type, typedefs);
+                if (t.Name is "char" or "uchar" or "schar"
+                    && (g.IsArray ? t.PointerDepth == 0 : t.PointerDepth == 1))
+                    externText.Add(g.Name);
+            }
+
+        var functions = new SortedSet<string>(StringComparer.Ordinal);
+        var data = new SortedSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<Shumway.Compiler.Ast.Term>();
+        foreach (var obj in objects)
+        {
+            if (obj.NativeBlocks.Count == 0) continue;
+            var blocks = new Dictionary<string, ShmoNativeBlock>(StringComparer.Ordinal);
+            foreach (var b in obj.NativeBlocks) blocks[b.Name] = b;
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            var encoded = new List<byte[]>(obj.ClauseTerms);
+            foreach (var seed in obj.DynamicSeeds) encoded.AddRange(seed.EncodedClauses);
+            foreach (var enc in encoded)
+            {
+                Shumway.Compiler.Ast.Term clause = TermCodec.DecodeClause(enc).Term;
+                Shumway.Compiler.Ast.Term head = clause is Shumway.Compiler.Ast.CompoundTerm { Functor: ":-", Args.Length: 2 } rule ? rule.Args[0] : clause;
+                var indicator = head switch
+                {
+                    Shumway.Compiler.Ast.AtomTerm a => new PredicateRef(a.Name, 0),
+                    Shumway.Compiler.Ast.CompoundTerm c => new PredicateRef(c.Functor, c.Args.Length),
+                    _ => default,
+                };
+                if (indicator.Name is null || !reached.Contains((obj.ModuleName, indicator))) continue;
+                pending.Clear();
+                pending.Push(clause);
+                while (pending.Count > 0)
+                {
+                    if (pending.Pop() is not Shumway.Compiler.Ast.CompoundTerm t) continue;
+                    if (t.Functor == "$native_run" && t.Args.Length >= 1 && t.Args[0] is Shumway.Compiler.Ast.AtomTerm block)
+                        used.Add(block.Name);
+                    foreach (var arg in t.Args) pending.Push(arg);
+                }
+            }
+            foreach (string name in used)
+            {
+                if (!blocks.TryGetValue(name, out var block)) continue;
+                var calls = new HashSet<string>(StringComparer.Ordinal);
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                NativeTransform.CollectNames(Shumway.Compiler.NativeC.CParser.ParseStatements(block.RawText), calls, names);
+                foreach (string f in calls) functions.Add(f);
+                foreach (string n in names)
+                    if (externText.Contains(n)) data.Add(n + " DATA");
+            }
+        }
+        var result = new List<string>(functions.Count + data.Count);
+        result.AddRange(functions);
+        result.AddRange(data);
+        return result;
     }
 
     /// <summary>The exports of an engine library baked as an export-qualified

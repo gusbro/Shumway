@@ -159,6 +159,14 @@ public sealed class LinkConfig
     /// (which dumps a single .shmo before linking). Appends; delete between runs.</summary>
     public string? DumpWamPath { get; init; }
 
+    /// <summary>When non-null, write to this path what a native library has to
+    /// export for the blocks of the reached predicates: each C function they
+    /// call (the string intrinsics aside) and, marked <c>DATA</c>, each
+    /// <c>extern</c> char array or char pointer they name (ADR-022). One per
+    /// line, sorted: the body of a <c>.def</c> file's <c>EXPORTS</c> section.
+    /// A function the interop class provides is listed too.</summary>
+    public string? NativeExportsPath { get; init; }
+
     /// <summary>Stage 10 — when non-null, append the Tier-1 IL the bundle ships to this
     /// path. Implies <see cref="IncludeCompiledIl"/> (there is no IL to dump otherwise); the
     /// dump fires from inside the persisted-IL build, so it reflects exactly what runs —

@@ -41,6 +41,7 @@ public sealed class LinkPlan
     public bool WarnShadow { get; init; }
     public bool RegionPruneReport { get; init; }
     public string? DumpWamPath { get; init; }
+    public string? NativeExportsPath { get; init; }
     public string? DumpIlPath { get; init; }
     public TextWriter? VerboseOut { get; init; }
     public Func<Bundle, IReadOnlyList<byte[]>>? WasmBaker { get; init; }
@@ -306,6 +307,7 @@ public sealed class LinkPlan
             RegionPruneReport = RegionPruneReport,
             RegionPrune = RegionPrune,
             DumpWamPath = DumpWamPath,
+            NativeExportsPath = NativeExportsPath,
             DumpIlPath = DumpIlPath,
             ForeignAssemblies = ForeignAssemblies.ToList(),
             NativeLibraries = NativeLibraries.ToList(),
