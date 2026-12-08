@@ -73,6 +73,7 @@
     <Compile Remove="ToolchainStaleOutputTests.cs" />
     <Compile Remove="LibraryGoalCliTests.cs" />
     <Compile Remove="RecipeCliTests.cs" />
+    <Compile Remove="SourceEncodingCliTests.cs" />
   </ItemGroup>
 
 </Project>

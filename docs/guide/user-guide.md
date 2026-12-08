@@ -958,6 +958,7 @@ Flags:
 | `--regions` | With `--dump-il`, enable **region compilation** so the IL dump shows region methods (flat local code space) instead of one method per predicate. |
 | `-c, --consult` | Compile by **consulting** the file(s) in an ephemeral engine (directives execute, `term_expansion` / `goal_expansion` hooks run, `use_module` dependencies load) and emit one `.shmo` per module the load brought in. Required for libraries that *generate clauses at load time* or need operators defined by their dependencies: the file-at-a-time compile above cannot run those hooks. All inputs are consulted into **one** engine, so a module several inputs share (a library and its dependencies) compiles **once**; and a dragged-in dependency's `.shmo` is **reused when up to date** (it exists, is at least as new as the module's source, and was built with the same mode and the same `--with-source` setting), so compiling `a.pl` then `b.pl` in separate runs produces the same object set as one batch. Each object is self-contained (it carries its own clauses, dynamic seeds, and operators) so any reachability-complete subset links correctly. See [Packaging a third-party library](#packaging-a-third-party-library-into-a-bundle---consult). |
 | `-L, --library-dir <dir>` | An extra folder to look for libraries in. With `--consult`, `use_module(library(X))` finds a library there when it is not next to the compiled file. Without `--consult`, `exists_source(library(X))` looks there, and so does the hint about `--consult`. Can be given more than once; `SHUMWAY_LIBRARY_PATH` is read too. (The compiled file's *own* folder is always searched, so libraries next to it are found with no flag.) |
+| `--encoding <name>` | Read the sources, and the files they include, in this encoding (for example `ISO-8859-1`) where no byte order mark or leading `:- encoding/1` directive says otherwise; with `--consult`, every file the consult reads. UTF-8 by default. The `.shmo` records it, and a rebuild reads the sources the same way. The names are those of [Text encodings](#text-encodings). |
 | `-h, --help` | Usage summary. |
 
 **Error handling**: the compiler is C-style, on a parse or directive
@@ -1709,6 +1710,9 @@ mark says otherwise, and so does a leading directive with any name from
 ```prolog
 :- encoding('ISO-8859-1').
 ```
+
+`shumway-compile --encoding ISO-8859-1` reads the files it compiles that
+way, where nothing in them says otherwise.
 
 Bytes that are not valid in the file's encoding are a syntax error, reported
 with their line, and the clause they are in is skipped. In a comment they do

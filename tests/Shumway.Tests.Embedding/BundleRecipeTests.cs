@@ -44,7 +44,7 @@ public sealed class BundleRecipeTests : IDisposable
         Wasm = true, Stdlib = true, PrunePrelude = true, RegionPrune = false,
         DynamicLibraries = new[] { "lib" }, ForeignAssemblies = new[] { "f.dll" },
         NativeLibraries = new[] { "n.dll" }, Debug = true, WithSource = true, ArityCompat = true,
-        Dialect = "scryer",
+        Dialect = "scryer", Encoding = "iso_latin_1",
     };
 
     [Fact]

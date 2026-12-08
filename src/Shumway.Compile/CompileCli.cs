@@ -118,7 +118,7 @@ internal static class CompileCli
         try
         {
             objects = ShmoViaConsult.CompileMany(inputs, opts.LibraryDirs, opts.BuildMode, errors,
-                withSource: opts.WithSource);
+                withSource: opts.WithSource, sourceEncoding: opts.SourceEncoding);
         }
         catch (Exception ex)
         {
@@ -232,6 +232,7 @@ internal static class CompileCli
             Debug = opts.BuildMode == ShmoBuildMode.Debuggable,
             WithSource = opts.WithSource,
             ArityCompat = opts.ArityCompat,
+            Encoding = opts.SourceEncoding,
         };
 
     private static int CompileOne(string input, string output, Options opts)
@@ -251,7 +252,8 @@ internal static class CompileCli
         {
             var libraryDirs = LibrarySearchPath.Of(opts.LibraryDirs);
             var result = ShmoCompiler.TryCompileFile(input, buildMode, maxErrors: 100,
-                arityCompat: opts.ArityCompat, withSource: opts.WithSource, libraryDirs: libraryDirs);
+                arityCompat: opts.ArityCompat, withSource: opts.WithSource, libraryDirs: libraryDirs,
+                sourceEncoding: opts.SourceEncoding);
             // Warnings (e.g. unknown directives under --arity) are
             // reported but never fail the compile.
             foreach (var warn in result.Warnings)
@@ -651,6 +653,7 @@ internal static class CompileCli
         public bool PruneReport { get; set; }
         public bool ArityCompat { get; set; }
         public bool Consult { get; set; }
+        public string? SourceEncoding { get; set; }
         public List<string> LibraryDirs { get; } = new();
     }
 
@@ -713,6 +716,18 @@ internal static class CompileCli
 
                 case "--arity":
                     opts.ArityCompat = true;
+                    break;
+
+                case "--encoding":
+                    if (++i >= args.Length) { ReportMissing(arg); return null; }
+                    opts.SourceEncoding = Shumway.Core.TextEncodings.NameToEngineName(args[i]);
+                    if (opts.SourceEncoding is null)
+                    {
+                        Console.Error.WriteLine(
+                            $"shumway-compile: '{args[i]}' is not an encoding Shumway reads. "
+                            + "Use a name such as UTF-8 or ISO-8859-1.");
+                        return null;
+                    }
                     break;
 
                 case "--regions":
@@ -849,6 +864,10 @@ internal static class CompileCli
             + "                       instead of failing the compile. The flag can\n"
             + "                       also be set per file with\n"
             + "                       :- set_prolog_flag(arity_compat, true).\n"
+            + "      --encoding <name>  Read the sources in this encoding (for example\n"
+            + "                       ISO-8859-1) when no byte order mark or leading\n"
+            + "                       :- encoding/1 directive says otherwise. UTF-8 by\n"
+            + "                       default.\n"
             + "      --regions        With --dump-il, show the shared-method (region)\n"
             + "                       layout instead of one method per predicate.\n"
             + "      --prune-report   Report which of this module's predicates would need\n"

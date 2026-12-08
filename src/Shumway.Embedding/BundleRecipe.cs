@@ -104,6 +104,10 @@ public sealed class BundleRecipe
     /// Shumway's own.</summary>
     public string? Dialect { get; init; }
 
+    /// <summary>The engine name of the encoding the sources were read in
+    /// where nothing in them said (<c>--encoding</c>), or null for UTF-8.</summary>
+    public string? Encoding { get; init; }
+
     private enum Field : byte
     {
         Tool = 1,
@@ -129,6 +133,7 @@ public sealed class BundleRecipe
         WithSource = 21,
         ArityCompat = 22,
         Dialect = 23,
+        Encoding = 24,
     }
 
     internal byte[] ToBytes()
@@ -157,6 +162,7 @@ public sealed class BundleRecipe
         if (WithSource) w.Flag((byte)Field.WithSource);
         if (ArityCompat) w.Flag((byte)Field.ArityCompat);
         if (Dialect is not null) w.Text((byte)Field.Dialect, Dialect);
+        if (Encoding is not null) w.Text((byte)Field.Encoding, Encoding);
         return w.ToArray();
     }
 
@@ -164,7 +170,7 @@ public sealed class BundleRecipe
     internal static BundleRecipe FromBytes(ReadOnlySpan<byte> bytes)
     {
         string tool = "host";
-        string? module = null, goal = null, dialect = null;
+        string? module = null, goal = null, dialect = null, encoding = null;
         var inputs = new List<RecipeInput>();
         var sources = new List<RecipeSource>();
         var entries = new List<PredicateRef>();
@@ -201,6 +207,7 @@ public sealed class BundleRecipe
                 case Field.WithSource: withSource = true; break;
                 case Field.ArityCompat: arityCompat = true; break;
                 case Field.Dialect: dialect = FieldReader.Text(value); break;
+                case Field.Encoding: encoding = FieldReader.Text(value); break;
                 // A field of a later engine under rules 1: skipped.
             }
         }
@@ -212,7 +219,7 @@ public sealed class BundleRecipe
             StripWam = stripWam, Wasm = wasm, Stdlib = stdlib, PrunePrelude = prunePrelude,
             RegionPrune = regionPrune, DynamicLibraries = dynlibs, ForeignAssemblies = foreign,
             NativeLibraries = native, Debug = debug, WithSource = withSource,
-            ArityCompat = arityCompat, Dialect = dialect,
+            ArityCompat = arityCompat, Dialect = dialect, Encoding = encoding,
         };
     }
 

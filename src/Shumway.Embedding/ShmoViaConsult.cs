@@ -83,7 +83,8 @@ public static class ShmoViaConsult
         bool withSource = false,
         IDictionary<string, string>? attachedLibraries = null,
         List<string>? roots = null,
-        IReadOnlyDictionary<string, string>? rootTexts = null)
+        IReadOnlyDictionary<string, string>? rootTexts = null,
+        string? sourceEncoding = null)
     {
         // Strict: consult mode is how the toolchain compiles sources, so a
         // clause that does not parse fails the build (the object it would
@@ -95,6 +96,8 @@ public static class ShmoViaConsult
             _clausesFromBundles = new HashSet<Clause>(ReferenceEqualityComparer.Instance),
         };
         if (warnings is not null) e.Warnings = warnings;
+        // What every file the consult reads is in, when nothing in it says.
+        if (sourceEncoding is not null) e._flags.DefaultTextEncoding = sourceEncoding;
         // ADR-076: a rebuild's roots in memory, by full path.
         if (rootTexts is not null)
             e._sourcesInMemory = rootTexts.ToDictionary(
@@ -134,7 +137,7 @@ public static class ShmoViaConsult
                 : e.DialectForResolvedPath(System.IO.Path.GetFullPath(rp));
             string text = e._sourcesInMemory is { } inMemory
                 && inMemory.TryGetValue(System.IO.Path.GetFullPath(rp), out string? held)
-                ? held : Shumway.Core.TextFile.ReadAllText(rp);
+                ? held : Shumway.Core.TextFile.ReadAllText(rp, e._flags.DefaultTextEncoding);
             var m = System.Text.RegularExpressions.Regex.Match(
                 text, @"^\s*:-\s*module\(\s*'?([^,)'\s]+)",
                 System.Text.RegularExpressions.RegexOptions.Multiline);
@@ -286,7 +289,7 @@ public static class ShmoViaConsult
             if (withSource && buildMode == ShmoBuildMode.Release
                 && e._moduleSourceFile.TryGetValue(name, out string? file)
                 && file is not null && System.IO.File.Exists(file))
-                kept = Shumway.Core.TextFile.ReadAllText(file);
+                kept = Shumway.Core.TextFile.ReadAllText(file, e._flags.DefaultTextEncoding);
             var res = ShmoCompiler.CompileFromParts(
                 name,
                 source: kept,

@@ -209,6 +209,9 @@ public static class ShmoCompiler
     /// <param name="libraryDirs">The library search path an
     /// <c>exists_source(library(X))</c> condition is answered from, before the
     /// source's own directory, as the consult compile answers it.</param>
+    /// <param name="sourceEncoding">The engine name of the encoding a file this
+    /// source includes is read in when no byte order mark or leading
+    /// <c>:- encoding/1</c> says otherwise; null for UTF-8.</param>
     public static ShmoCompileResult TryCompileSource(string source,
         string moduleNameFallback = "user",
         ShmoBuildMode buildMode = ShmoBuildMode.Release,
@@ -218,7 +221,8 @@ public static class ShmoCompiler
         string? includeBaseDir = null,
         bool withSource = false,
         IReadOnlyList<string>? libraryDirs = null,
-        string? sourceFile = null)
+        string? sourceFile = null,
+        string? sourceEncoding = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         Shumway.Builtins.StandardBuiltins.EnsureRegistered();
@@ -239,6 +243,7 @@ public static class ShmoCompiler
         // set_prolog_flag(arity_compat, _) directive can still flip it).
         var readerFlags = new Shumway.Compiler.Parsing.PrologFlags
         { ArityCompat = arityCompat };
+        if (sourceEncoding is not null) readerFlags.DefaultTextEncoding = sourceEncoding;
         // record whether Arity mode was ever on during the
         // compile (the --arity pre-enable, or an in-file
         // set_prolog_flag(arity_compat, true) flip at any point). The
@@ -1227,19 +1232,24 @@ public static class ShmoCompiler
         return false;
     }
 
+    /// <summary>Compiles the file at <paramref name="path"/>, read in
+    /// <paramref name="sourceEncoding"/> (an engine encoding name; null for
+    /// UTF-8) when no byte order mark or leading <c>:- encoding/1</c> says
+    /// otherwise, as are the files it includes.</summary>
     public static ShmoCompileResult TryCompileFile(string path,
         ShmoBuildMode buildMode = ShmoBuildMode.Release,
         int maxErrors = 100,
         bool arityCompat = false,
         bool withSource = false,
-        IReadOnlyList<string>? libraryDirs = null)
+        IReadOnlyList<string>? libraryDirs = null,
+        string? sourceEncoding = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        string source = Shumway.Core.TextFile.ReadAllText(path);
+        string source = Shumway.Core.TextFile.ReadAllText(path, sourceEncoding ?? "utf8");
         string fallback = Path.GetFileNameWithoutExtension(path);
         return TryCompileSource(source, fallback, buildMode, maxErrors, arityCompat,
             includeBaseDir: Path.GetDirectoryName(Path.GetFullPath(path)), withSource: withSource,
-            libraryDirs: libraryDirs, sourceFile: Path.GetFullPath(path));
+            libraryDirs: libraryDirs, sourceFile: Path.GetFullPath(path), sourceEncoding: sourceEncoding);
     }
 
     // ------------------------------------------------------------------------

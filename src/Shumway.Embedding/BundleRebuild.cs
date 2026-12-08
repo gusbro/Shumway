@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Shumway.Embedding;
 
 /// <summary>ADR-076, decision 4: a compiled file of another format built
@@ -136,7 +134,7 @@ public static class BundleRebuild
             var texts = sources.Where(s => s.Text is not null).ToDictionary(s => s.Path, s => s.Text!);
             var compiled = ShmoViaConsult.CompileMany(sources.Select(s => s.Path).ToList(), c.LibraryDirs,
                 mode, errors, dialect: r.Dialect, withSource: r.WithSource,
-                rootTexts: texts.Count > 0 ? texts : null);
+                rootTexts: texts.Count > 0 ? texts : null, sourceEncoding: r.Encoding);
             if (errors.Count > 0) throw Failed(what, errors[0].Message);
             obj = compiled.Find(x => x.ModuleName == r.Module).Object
                 ?? throw Failed(what, $"consulting its sources brought in no module {r.Module}");
@@ -148,9 +146,10 @@ public static class BundleRebuild
                 ? ShmoCompiler.TryCompileSource(source.Text, Path.GetFileNameWithoutExtension(source.Path),
                     mode, arityCompat: r.ArityCompat,
                     includeBaseDir: Path.GetDirectoryName(Path.GetFullPath(source.Path)), withSource: r.WithSource,
-                    libraryDirs: c.LibraryDirs, sourceFile: Path.GetFullPath(source.Path))
+                    libraryDirs: c.LibraryDirs, sourceFile: Path.GetFullPath(source.Path),
+                    sourceEncoding: r.Encoding)
                 : ShmoCompiler.TryCompileFile(source.Path, mode, arityCompat: r.ArityCompat, withSource: r.WithSource,
-                    libraryDirs: c.LibraryDirs);
+                    libraryDirs: c.LibraryDirs, sourceEncoding: r.Encoding);
             obj = res.Object ?? throw Failed(what, res.Errors.FirstOrDefault()?.Message ?? "the compile failed");
         }
         // The recipe of what was compiled: the sources as they were taken.
@@ -160,15 +159,19 @@ public static class BundleRebuild
             Module = r.Module,
             Inputs = r.Inputs,
             Sources = sources.Select(s => RecipeSource.Of(Path.GetFileName(s.Path),
-                s.Text is not null ? Encoding.UTF8.GetBytes(s.Text) : File.ReadAllBytes(s.Path),
+                s.Text is not null ? CarriedBytes(r, Path.GetFileName(s.Path)) : File.ReadAllBytes(s.Path),
                 s.WrittenUtc ?? File.GetLastWriteTimeUtc(s.Path), carry: r.WithSource)).ToList(),
             Consult = r.Consult,
             Debug = r.Debug,
             WithSource = r.WithSource,
             ArityCompat = r.ArityCompat,
             Dialect = r.Dialect,
+            Encoding = r.Encoding,
         });
     }
+
+    private static byte[] CarriedBytes(BundleRecipe r, string name)
+        => r.Sources.First(s => s.Name == name).Contents!;
 
     // A source: the file found by its name, or the copy the recipe carries.
     // Whether they differ is the digest's to say; when they do, the newer is
@@ -194,7 +197,8 @@ public static class BundleRebuild
             return new LinkInput
             {
                 Path = Path.Combine(c.BaseDirectory, input.Name),
-                Text = Encoding.UTF8.GetString(carried),
+                Text = Shumway.Core.TextFile.NormalizeNewlines(
+                    Shumway.Core.TextFile.DecodeSource(carried, r.Encoding ?? "utf8")),
                 WrittenUtc = recorded!.WrittenUtc,
             };
         throw new RebuildRefusedException(
