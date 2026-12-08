@@ -49,10 +49,10 @@ public sealed class ArityLibraryPredicatesTests
     }
 
     [Theory]
-    [InlineData(@"catch(ctr_inc(_, _), error(instantiation_error, _), true).")]
-    [InlineData(@"catch(ctr_set(a, 1), error(type_error(integer, a), _), true).")]
-    [InlineData(@"catch(ctr_set(1, b), error(type_error(integer, b), _), true).")]
-    [InlineData(@"catch(ctr_is(-1, _), error(domain_error(counter, -1), _), true).")]
+    [InlineData(@"catch((ctr_inc(_, _), fail), error(instantiation_error, _), true).")]
+    [InlineData(@"catch((ctr_set(a, 1), fail), error(type_error(integer, a), _), true).")]
+    [InlineData(@"catch((ctr_set(1, b), fail), error(type_error(integer, b), _), true).")]
+    [InlineData(@"catch((ctr_is(-1, _), fail), error(domain_error(counter, -1), _), true).")]
     public void ACounterThatIsNoCounter_IsAnError(string goal) => Holds(Engine(), goal);
 
     [Fact]
@@ -132,7 +132,7 @@ public sealed class ArityLibraryPredicatesTests
     [InlineData("string_upper('aBc1', U), U == 'ABC1', string_lower('aBc1', L), L == 'abc1'.")]
     [InlineData(@"inc(4, N), N == 5, dec(4, M), M == 3, \+ inc(a, _).")]
     [InlineData("date(date(Y, M, D)), integer(Y), Y > 2000, between(1, 12, M), between(1, 31, D).")]
-    [InlineData("fileerrors(O, on), O == off, syntaxerrors(P, on), P == off, errcode(E, 1), E == 0, gc, expunge.")]
+    [InlineData("fileerrors(O, on), O == on, syntaxerrors(P, on), P == on, errcode(E, 0), E == 0, gc, expunge.")]
     public void TheDialectsBuiltins(string goal) => Holds(Engine(), goal);
 
     [Fact]

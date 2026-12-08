@@ -3306,9 +3306,12 @@ internal sealed class ConsultPipeline
                         ? new Shumway.Core.PrologRuntimeException("resource_error", culprit)
                         : new Shumway.Core.PrologRuntimeException(
                             "syntax_error", $"{where}{entry.ErrorMessage}");
-                E.Warn(entry.IsResourceLimit
-                    ? $"error: {where}clause skipped: {entry.ErrorMessage}"
-                    : $"syntax error: {where}{entry.ErrorMessage}");
+                if (entry.IsResourceLimit)
+                    E.Warn($"error: {where}clause skipped: {entry.ErrorMessage}");
+                // Under Arity's syntaxerrors off the clause is skipped without
+                // a word, its code kept for errcode/2.
+                else if (!E.Streams.SyntaxErrorFails())
+                    E.Warn($"syntax error: {where}{entry.ErrorMessage}");
             }
             else if (entry.Clause is not null)
                 yield return entry.Clause;

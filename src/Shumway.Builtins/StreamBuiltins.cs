@@ -363,10 +363,12 @@ public static class StreamBuiltins
         }
         catch (FileNotFoundException)
         {
+            if (registry.FileErrorFails(StreamRegistry.FileNotFoundCode)) return false;
             throw new PrologRuntimeException("existence_error", "source_sink", engine, pathCell);
         }
         catch (DirectoryNotFoundException)
         {
+            if (registry.FileErrorFails(StreamRegistry.PathNotFoundCode)) return false;
             throw new PrologRuntimeException("existence_error", "source_sink", engine, pathCell);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
@@ -374,6 +376,7 @@ public static class StreamBuiltins
             // §8.11.5.3: a source/sink that exists and cannot be opened is a
             // permission error, whatever the host's reason (a directory, a
             // read-only file or file system, a file another handle holds).
+            if (registry.FileErrorFails(StreamRegistry.AccessDeniedCode)) return false;
             throw new PrologRuntimeException("permission_error", "open,source_sink",
                                              engine, pathCell);
         }
@@ -632,10 +635,12 @@ public static class StreamBuiltins
         }
         catch (FileNotFoundException)
         {
+            if (registry.FileErrorFails(StreamRegistry.FileNotFoundCode)) return false;
             throw new PrologRuntimeException("existence_error", "source_sink", engine, pathCell);
         }
         catch (DirectoryNotFoundException)
         {
+            if (registry.FileErrorFails(StreamRegistry.PathNotFoundCode)) return false;
             throw new PrologRuntimeException("existence_error", "source_sink", engine, pathCell);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
@@ -643,6 +648,7 @@ public static class StreamBuiltins
             // §8.11.5.3: a source/sink that exists and cannot be opened is a
             // permission error, whatever the host's reason (a directory, a
             // read-only file or file system, a file another handle holds).
+            if (registry.FileErrorFails(StreamRegistry.AccessDeniedCode)) return false;
             throw new PrologRuntimeException("permission_error", "open,source_sink",
                                              engine, pathCell);
         }

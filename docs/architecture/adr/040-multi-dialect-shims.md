@@ -317,9 +317,18 @@ The rest of the builtins of the dialect the engine lacked are the library's
 too: `concat/2,3`, `int_text/2`, `float_text/3`, `list_text/2`,
 `substring/4`, `nth_char/3`, `string_upper/2`, `string_lower/2`, `inc/2`,
 `dec/2`, `date/1`, the hash tables (`recordh/3`, `retrieveh/3`, `replaceh/4`,
-`removeallh/1`), `create/2`, and `fileerrors/2`, `syntaxerrors/2`,
-`errcode/2`, `gc/0` and `expunge/0`, which the engine has nothing to set or
-do for. A program's own helpers keep living in the program.
+`removeallh/1`), `create/2`, and `gc/0` and `expunge/0`, which the engine
+has nothing to do for. A program's own helpers keep living in the program.
+
+The error settings are the engine's, kept with its streams. `fileerrors/2`
+and `syntaxerrors/2` turn file and syntax errors on, as everywhere, or off,
+as Arity's manual says: off, a file that `open/3,4`, `see/1`, `tell/1`,
+`consult/1`, `reconsult/1`, `delete/1` or `rename/2` cannot find, open or
+change fails the call, and a term that does not parse fails its read and is
+skipped by a consult without a report. Either way the error leaves Arity's
+code, which `errcode/2` reads and sets: 1 for a syntax error, 1001 file not
+found, 1002 path not found, 1004 access denied. The library sets them
+through `'$arity_errors'/3` and `'$arity_errcode'/2`.
 
 The library is a module that owns its dynamic predicates, as its code,
 compiled without the flag, expects (the hash tables are one). A bundle's
@@ -352,7 +361,7 @@ Text consulted before the program's definition was called the library's and
 keeps calling it: a consult binds a call when it reads it.
 
 Tests: `ArityLibraryTests`, `ArityLibraryPredicatesTests`,
-`ArityLibraryProgramNamesTests`.
+`ArityLibraryProgramNamesTests`, `ArityErrorSettingsTests`.
 
 ### A predicate that exists only at run time
 

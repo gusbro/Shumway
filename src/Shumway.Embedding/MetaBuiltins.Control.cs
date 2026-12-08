@@ -312,8 +312,7 @@ public static partial class MetaBuiltins
         if (engine.Host is not PrologEngine host)
             throw new InvalidOperationException(
                 "consult/1 requires the engine to be hosted by a PrologEngine.");
-        ConsultSpec(host, engine, MaterializeRegister(engine, 0));
-        return true;
+        return ConsultSpec(host, engine, MaterializeRegister(engine, 0));
     }
 
     /// <summary><c>'$consult_goal_outcome'(+Outcome)</c>: the prelude's
@@ -330,8 +329,9 @@ public static partial class MetaBuiltins
     /// <summary>One consult specification: an atom path, the atom <c>user</c>
     /// (read clauses from current input until end_of_file), or a list of
     /// specifications — the Edinburgh <c>[file1, file2]</c> shape, which the
-    /// prelude also makes callable as a goal.</summary>
-    private static void ConsultSpec(PrologEngine host, Activation engine, Term spec,
+    /// prelude also makes callable as a goal. False for a file that is not
+    /// there under Arity's fileerrors off.</summary>
+    private static bool ConsultSpec(PrologEngine host, Activation engine, Term spec,
         string? intoModule = null)
     {
         switch (spec)
@@ -341,33 +341,35 @@ public static partial class MetaBuiltins
             // M:File loads a file without a module directive into M
             // (ADR-038 amendment point 8); the innermost module wins.
             case Shumway.Compiler.Ast.CompoundTerm { Functor: ":", Args: [Shumway.Compiler.Ast.AtomTerm m, var inner] }:
-                ConsultSpec(host, engine, inner, m.Name == PrologEngine.DefaultModuleName ? null : m.Name);
-                return;
+                return ConsultSpec(host, engine, inner, m.Name == PrologEngine.DefaultModuleName ? null : m.Name);
             case Shumway.Compiler.Ast.CompoundTerm { Functor: ":", Args: [Shumway.Compiler.Ast.VarTerm, _] }:
                 throw new Shumway.Core.PrologRuntimeException("instantiation_error");
             case Shumway.Compiler.Ast.CompoundTerm { Functor: ":", Args: [var badModule, _] }:
                 throw new Shumway.Core.PrologRuntimeException("type_error", "atom", (object)badModule);
             case Shumway.Compiler.Ast.AtomTerm { Name: "[]" }:
-                return;   // the end of a file list
+                return true;   // the end of a file list
             case Shumway.Compiler.Ast.AtomTerm { Name: "user" }:
                 ConsultUserInput(host, engine);
-                return;
+                return true;
             case Shumway.Compiler.Ast.AtomTerm a:
             {
                 string path = ConsultPipeline.ResolveSourcePath(engine.OsPath(a.Name));   // SWI-style: consult(algo) → algo.pl
                 if (!System.IO.File.Exists(path))
+                {
+                    if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(path)) == true)
+                        return false;
                     throw new Shumway.Core.PrologRuntimeException(
                         "existence_error", "source_sink",
                         (object)new Shumway.Compiler.Ast.AtomTerm(a.Name));
+                }
                 // Runtime consult: thread the live engine so source-declared dynamic
                 // clauses become visible to a later call in the same query.
                 LoadForGoal(host, engine, () => host.ConsultFileLive(path, engine, intoModule));
-                return;
+                return true;
             }
             case Shumway.Compiler.Ast.CompoundTerm { Functor: ".", Args: [var f, var fs] }:
-                ConsultSpec(host, engine, f, intoModule);
-                ConsultSpec(host, engine, fs, intoModule);
-                return;
+                return ConsultSpec(host, engine, f, intoModule)
+                    && ConsultSpec(host, engine, fs, intoModule);
             default:
                 throw new Shumway.Core.PrologRuntimeException("type_error", "atom",
                                                               (object)spec);
@@ -755,9 +757,13 @@ public static partial class MetaBuiltins
         string given = FileSpecAtom(engine, MaterializeRegister(engine, 0), out string? intoModule);
         string path = ConsultPipeline.ResolveSourcePath(engine.OsPath(given));   // SWI-style: reconsult(algo) → algo.pl
         if (!System.IO.File.Exists(path))
+        {
+            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(path)) == true)
+                return false;
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(given));
+        }
 
         // Runtime reconsult: the rest of this query sees the file, as with consult/1.
         LoadForGoal(host, engine, () => host.ReconsultFileLive(path, engine, intoModule));

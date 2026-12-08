@@ -43,18 +43,21 @@ public static partial class MetaBuiltins
         }
         catch (FileNotFoundException)
         {
+            if (streams.FileErrorFails(StreamRegistry.FileNotFoundCode)) return false;
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         }
         catch (DirectoryNotFoundException)
         {
+            if (streams.FileErrorFails(StreamRegistry.PathNotFoundCode)) return false;
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
         {
+            if (streams.FileErrorFails(StreamRegistry.AccessDeniedCode)) return false;
             throw OpenFailed(path);
         }
         streams.Add(h);
@@ -110,12 +113,14 @@ public static partial class MetaBuiltins
         }
         catch (DirectoryNotFoundException)
         {
+            if (streams.FileErrorFails(StreamRegistry.PathNotFoundCode)) return false;
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
         {
+            if (streams.FileErrorFails(StreamRegistry.AccessDeniedCode)) return false;
             throw OpenFailed(path);
         }
         streams.Add(h);

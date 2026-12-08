@@ -50,6 +50,49 @@ public sealed class StreamRegistry
     /// (user_input opens with <c>reset</c> regardless).</summary>
     public string DefaultEofAction { get; set; } = "error";
 
+    /// <summary>Arity's <c>fileerrors</c> off: a file that cannot be opened,
+    /// deleted or renamed fails the call where it would raise its error.</summary>
+    public bool FileErrorsOff { get; set; }
+
+    /// <summary>Arity's <c>syntaxerrors</c> off: a term that does not parse
+    /// fails its read where it would raise, and a consult skips it without
+    /// reporting it.</summary>
+    public bool SyntaxErrorsOff { get; set; }
+
+    /// <summary>Arity's error code, which <c>errcode/2</c> reads and sets: that
+    /// of the most recent file or syntax error, 0 for none.</summary>
+    public long ErrorCode { get; set; }
+
+    // Arity/Prolog32's numbers for the errors ErrorCode records.
+    public const int SyntaxErrorCode = 1;
+    public const int FileNotFoundCode = 1001;
+    public const int PathNotFoundCode = 1002;
+    public const int AccessDeniedCode = 1004;
+
+    /// <summary>Records a file error's code; true when the call is to fail
+    /// where it would raise.</summary>
+    public bool FileErrorFails(int code)
+    {
+        ErrorCode = code;
+        return FileErrorsOff;
+    }
+
+    /// <summary>Records a syntax error's code; true when the read is to fail
+    /// where it would raise.</summary>
+    public bool SyntaxErrorFails()
+    {
+        ErrorCode = SyntaxErrorCode;
+        return SyntaxErrorsOff;
+    }
+
+    /// <summary>The code for a file that is not there: path not found when
+    /// its directory is missing too.</summary>
+    public static int MissingFileCode(string osPath)
+    {
+        string? dir = Path.GetDirectoryName(Path.GetFullPath(osPath));
+        return dir is null || Directory.Exists(dir) ? FileNotFoundCode : PathNotFoundCode;
+    }
+
     /// <summary>The activation running a query now. A read that waits on a pipe or a
     /// socket does not know it otherwise, and it answers for cancellation and for the
     /// time limit.</summary>

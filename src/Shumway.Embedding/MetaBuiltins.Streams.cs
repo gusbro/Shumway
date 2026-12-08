@@ -476,7 +476,13 @@ public static partial class MetaBuiltins
     private static bool ReadOneTermInto(Activation engine, System.IO.TextReader reader, int regOut)
     {
         CheckPastEofByReader(engine, reader);
-        Term? parsed = ParseOneTerm(engine, reader);
+        Term? parsed;
+        try { parsed = ParseOneTerm(engine, reader); }
+        catch (Shumway.Core.PrologRuntimeException ex) when (ex.Kind == "syntax_error")
+        {
+            if (engine.Streams?.SyntaxErrorFails() == true) return false;
+            throw;
+        }
         if (parsed is null)
         {
             MarkPastEof(engine, reader);
@@ -608,7 +614,15 @@ public static partial class MetaBuiltins
     {
         bool wantsLines = ValidateReadOptions(engine, optReg);
         CheckPastEofByReader(engine, reader);
-        Term? parsed = ParseOneTerm(engine, reader, wantsLines, out long beginLine, out long endLine);
+        Term? parsed;
+        long beginLine, endLine;
+        try { parsed = ParseOneTerm(engine, reader, wantsLines, out beginLine, out endLine); }
+        catch (Shumway.Core.PrologRuntimeException ex) when (ex.Kind == "syntax_error")
+        {
+            // Arity's syntaxerrors off: the read fails, its code kept.
+            if (engine.Streams?.SyntaxErrorFails() == true) return false;
+            throw;
+        }
         if (parsed is null)
         {
             MarkPastEof(engine, reader);

@@ -620,9 +620,9 @@ Load with `:- use_module(library(arity_compat)).`
 | `ctr_set(+Counter, +Value)` | library | Sets the counter numbered Counter to the integer Value. Counters are numbered from 0, belong to the engine, and keep a change on backtracking. |
 | `date(?Date)` | library | Date is date(Year, Month, Day), today's local date. |
 | `dec(+Number, ?Previous)` | library | Previous is Number minus 1. |
-| `errcode(?Old, +New)` | library | Old is 0. |
+| `errcode(?Old, +New)` | library | Old is the code of the most recent file or syntax error, and New, an integer, the code to leave; 0 says there is no error. The codes are Arity's: 1 a syntax error, 1001 file not found, 1002 path not found, 1004 access denied. 0 until an error happens. |
 | `expunge` | library | Succeeds: the engine reclaims the space of erased clauses by itself. |
-| `fileerrors(?Old, +New)` | library | Old is off. A file error raises its exception whatever New says. |
+| `fileerrors(?Old, +New)` | library | Turns file input/output error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a file that open/3, open/4, see/1, tell/1, consult/1, reconsult/1, delete/1 or rename/2 cannot find, open or change raises its error. Off: that call fails, and errcode/2 gives the reason. `fileerrors(X, X)` checks the setting. |
 | `float_text(?Number, ?Text, +Format)` | library | Relates a number to its text. From a number: with Format fixed(Decimals), a float written with that many decimals (none rounds it to an integer); otherwise its usual form. From an atom, the number it reads as. |
 | `gc` | library | Succeeds: the engine collects its memory by itself. |
 | `hard_erase(+Ref)` | library | As erase/1: removes the recorded term or the clause Ref names. |
@@ -641,7 +641,7 @@ Load with `:- use_module(library(arity_compat)).`
 | `string_lower(+Text, ?Lower)` | library | Lower is Text with its letters in lower case. |
 | `string_upper(+Text, ?Upper)` | library | Upper is Text with its letters in upper case. |
 | `substring(+Text, +From, +Length, ?Sub)` | library | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there. |
-| `syntaxerrors(?Old, +New)` | library | Old is off. A syntax error raises its exception whatever New says. |
+| `syntaxerrors(?Old, +New)` | library | Turns syntax error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a consult reports a clause that does not parse and goes on with the next one, and read/1, read/2, read_term/2 and read_term/3 raise syntax_error. Off: the consult goes on without reporting it, the read fails, and errcode/2 gives the reason. `syntaxerrors(X, X)` checks the setting. |
 
 ## CLP(FD): domains
 

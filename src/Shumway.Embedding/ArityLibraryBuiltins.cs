@@ -24,6 +24,8 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$arity_chmod", 2, ArityChmod);
         BuiltinsRegistry.Register("$arity_read_line", 2, StreamBuiltins.ArityReadLine);
         BuiltinsRegistry.Register("$assert_at", 2, AssertAt);
+        BuiltinsRegistry.Register("$arity_errors", 3, ArityErrors);
+        BuiltinsRegistry.Register("$arity_errcode", 2, ArityErrcode);
         // The engine's recorded database, under a name the library's own
         // recorded/3 does not hide.
         BuiltinsRegistry.Register("$arity_recorded", 3, Recorded3);
@@ -51,6 +53,47 @@ public static partial class MetaBuiltins
             && !host.HasFreeCodeChunk(engine, PrologEngine.AssertCodeHeadroom))
             throw new PrologRuntimeException("resource_error", "code_space");
         host.AssertDynamicClauseAt(engine, fid, Clause.From(clauseTerm), position);
+        return true;
+    }
+
+    /// <summary><c>'$arity_errors'(+Kind, ?Old, +New)</c>, for fileerrors/2
+    /// (Kind <c>file</c>) and syntaxerrors/2 (Kind <c>syntax</c>): unifies Old
+    /// with the setting, <c>on</c> or <c>off</c>, then sets it to New. New is
+    /// read after Old is unified, so <c>fileerrors(X, X)</c> checks it.</summary>
+    public static bool ArityErrors(Activation engine)
+    {
+        var streams = engine.Streams
+            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        Cell kind = MaterializeRegisterAsCell(engine, 0);
+        bool file = kind.Tag == Tag.Atom && AtomTable.GetById(kind.AsAtomId)?.Name == "file";
+        bool off = file ? streams.FileErrorsOff : streams.SyntaxErrorsOff;
+        if (!engine.UnifyRegisterWithCell(1, Cell.Atom(AtomTable.Intern(off ? "off" : "on", permanent: true).Id)))
+            return false;
+        Cell wanted = MaterializeRegisterAsCell(engine, 2);
+        if (wanted.Tag is Tag.Ref or Tag.AttVar)
+            throw new PrologRuntimeException("instantiation_error");
+        if (wanted.Tag != Tag.Atom)
+            throw new PrologRuntimeException("type_error", "atom", engine, wanted);
+        bool nextOff = AtomTable.GetById(wanted.AsAtomId)?.Name switch
+        {
+            "on" => false,
+            "off" => true,
+            _ => throw new PrologRuntimeException("domain_error", "flag_value", engine, wanted),
+        };
+        if (file) streams.FileErrorsOff = nextOff;
+        else streams.SyntaxErrorsOff = nextOff;
+        return true;
+    }
+
+    /// <summary><c>'$arity_errcode'(?Old, +New)</c>, for errcode/2: unifies Old
+    /// with the code of the most recent file or syntax error, then sets the
+    /// code to New.</summary>
+    public static bool ArityErrcode(Activation engine)
+    {
+        var streams = engine.Streams
+            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        if (!engine.UnifyRegisterWithCell(0, Cell.Int(streams.ErrorCode))) return false;
+        streams.ErrorCode = RequireArityInteger(engine, 1);
         return true;
     }
 
