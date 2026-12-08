@@ -114,4 +114,51 @@ public sealed class ArityLibraryPredicatesTests
             File.Delete(file);
         }
     }
+
+    // The text, hash table and setting builtins of the dialect.
+    [Theory]
+    [InlineData("concat([abc, 32, def, 0, 33], T), T == 'abc def!'.")]
+    [InlineData(@"concat([ab, cd], abcd), \+ concat([ab, cd], abc).")]
+    [InlineData("concat(ab, cd, T), T == abcd.")]
+    [InlineData(@"\+ concat([ab, 300], _), \+ concat([ab, f(x)], _).")]
+    [InlineData("int_text(42, T), T == '42', int_text(N, '17'), N == 17, int_text(-3, M), M == '-3'.")]
+    [InlineData("int_text(2.0, T), T == '2', int_text(2.5, U), U == '2.5'.")]
+    [InlineData(@"\+ int_text(_, abc), \+ int_text(_, '0x1F').")]
+    [InlineData("float_text(3.14159, T, fixed(2)), T == '3.14', float_text(2.6, U, fixed(0)), U == '3'.")]
+    [InlineData("float_text(7, T, general), T == '7', float_text(N, '1.5', general), N =:= 1.5.")]
+    [InlineData("list_text([0'a, 0'b], T), T == ab, list_text(L, cd), L == [0'c, 0'd].")]
+    [InlineData(@"substring(abcdef, 1, 3, S), S == bcd, \+ substring(abc, 2, 5, _), \+ substring(abc, -1, 1, _).")]
+    [InlineData(@"nth_char(0, abc, C), C == 0'a, nth_char(2, abc, D), D == 0'c, \+ nth_char(3, abc, _).")]
+    [InlineData("string_upper('aBc1', U), U == 'ABC1', string_lower('aBc1', L), L == 'abc1'.")]
+    [InlineData(@"inc(4, N), N == 5, dec(4, M), M == 3, \+ inc(a, _).")]
+    [InlineData("date(date(Y, M, D)), integer(Y), Y > 2000, between(1, 12, M), between(1, 31, D).")]
+    [InlineData("fileerrors(O, on), O == off, syntaxerrors(P, on), P == off, errcode(E, 1), E == 0, gc, expunge.")]
+    public void TheDialectsBuiltins(string goal) => Holds(Engine(), goal);
+
+    [Fact]
+    public void AHashTable_KeepsItsTermsByTableAndKey()
+    {
+        var engine = Engine();
+        Holds(engine, "recordh(t, k1, a), recordh(t, k2, b), recordh(t, k1, c), recordh(u, k1, z).");
+        Holds(engine, "findall(K-V, retrieveh(t, K, V), L), L == [k1-a, k2-b, k1-c].");
+        Holds(engine, "findall(V, retrieveh(t, k1, V), L), L == [a, c].");
+        Holds(engine, "replaceh(t, k1, c, d), findall(K-V, retrieveh(t, K, V), L), L == [k1-a, k2-b, k1-d].");
+        Holds(engine, @"\+ replaceh(t, k3, _, x).");
+        Holds(engine, @"removeallh(t), \+ retrieveh(t, _, _), retrieveh(u, k1, z).");
+    }
+
+    [Fact]
+    public void Create_OpensTheFileForWriting()
+    {
+        string file = Path.Combine(Path.GetTempPath(), "shumway-arity-" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            Holds(Engine(), $"create(S, '{file.Replace('\\', '/')}'), write(S, hello), close(S).");
+            Assert.Equal("hello", File.ReadAllText(file));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
 }

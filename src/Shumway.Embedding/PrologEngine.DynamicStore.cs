@@ -848,21 +848,31 @@ public sealed partial class PrologEngine
 
     /// <summary><c>save/0</c> — snapshots the user dynamic database (clause
     /// lists) in memory, replacing any previous snapshot.</summary>
-    internal void SaveDb()
+    internal void SaveDb() => _dbSnapshot = SnapshotDb();
+
+    private Dictionary<int, List<Clause>> SnapshotDb()
     {
         InstallAllPendingClauses(null);
         var snap = new Dictionary<int, List<Clause>>();
         foreach (var (fid, list) in _dynStore.Slots)
             if (list.Count > 0 && IsUserDynamicFid(fid))
                 snap[fid] = new List<Clause>(list);
-        _dbSnapshot = snap;
+        return snap;
     }
+
+    /// <summary>The dynamic database as a bundle compiled under arity_compat
+    /// left it, before its initialization goals: what restore/0 goes back
+    /// to when no save/0 was made, as in Arity/Prolog32, where it is the
+    /// program's initial state.</summary>
+    private Dictionary<int, List<Clause>>? _dbInitial;
+
+    internal void NoteInitialDb() => _dbInitial = SnapshotDb();
 
     /// <summary><c>restore/0</c> — destructive replace: wipes every user
     /// dynamic predicate's clauses (declarations survive) and re-installs the
     /// last <c>save/0</c> snapshot. No snapshot = the empty snapshot: the
     /// wipe alone. Statics are never touched.</summary>
-    internal void RestoreDb(Activation engine) => RestoreDbFrom(engine, _dbSnapshot);
+    internal void RestoreDb(Activation engine) => RestoreDbFrom(engine, _dbSnapshot ?? _dbInitial);
 
     private void RestoreDbFrom(Activation engine, Dictionary<int, List<Clause>>? snapshot)
     {

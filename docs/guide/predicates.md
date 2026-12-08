@@ -226,7 +226,7 @@ Sections: [Unification & comparison](#unification--comparison) · [Type checking
 | `recordz(+Key, ?Term, -Ref)` | engine | Like recorda/3 but appends Term at the end of the chain under Key. |
 | `ref(?X)` | engine | Succeeds when X is a live recorded-database reference (an integer previously returned by recorda/3 or recordz/3 and not yet erased). |
 | `replace(+Ref, +Term)` | engine | Replaces the term in the entry with reference Ref. The chain position and the reference itself are preserved. A clause reference (assertz/2, clause/3) is replaced by Term, a clause of the same predicate, where it stands; a goal already running the predicate goes on seeing the old clause. Fails when Ref no longer names a clause, or Term is a clause of another predicate. |
-| `restore` | engine | Destructively resets the user dynamic database to the last save/0 snapshot: every user dynamic predicate's clauses are removed (declarations survive, so calls fail rather than raise) and the snapshot's clauses re-installed. Without a prior save/0 the snapshot is empty, so restore/0 just clears all user dynamics. Static predicates are never touched. Effects are permanent (not undone by backtracking) and visible to later goals of the same query. Arity-Prolog compatible. |
+| `restore` | engine | Destructively resets the user dynamic database to the last save/0 snapshot: every user dynamic predicate's clauses are removed (declarations survive, so calls fail rather than raise) and the snapshot's clauses re-installed. Without a prior save/0 the snapshot is the database a bundle compiled under arity_compat loaded with, before its initialization goals, and empty otherwise, when restore/0 just clears all user dynamics. Static predicates are never touched. Effects are permanent (not undone by backtracking) and visible to later goals of the same query. Arity-Prolog compatible. |
 | `restore(+File)` | engine | restore/0 semantics with the snapshot read from File (written by save/1). Raises existence_error if File does not exist. Arity-Prolog compatible builtin. |
 | `restore_state(+File)` | engine | Restores a snapshot produced by save_state/1,2. Full-mode snapshots reset the engine first and replay the saved consults; dynamic-only snapshots merge their clauses into the engine via assertz. Throws existence_error if File doesn't exist, or type_error if it isn't a save_state snapshot. |
 | `retract(+Clause)` | iso | Removes the first clause that unifies with the argument. |
@@ -611,15 +611,37 @@ Load with `:- use_module(library(arity_compat)).`
 | --- | --- | --- |
 | `assert(+Clause, +Position)` | library | Adds Clause, a fact or a rule, to its dynamic predicate as clause number Position, counted from 1. A Position of 1 or less puts it first; one past the last clause or more puts it last. A goal already running the predicate does not see it. |
 | `chmod(+Path, ?Attributes)` | library | With Attributes unbound, gives the attributes of the file or directory Path as the sum directory/6 gives: 1 read-only, 2 hidden, 4 system, 16 directory, 32 archive. With an integer, sets the read-only, hidden, system and archive attributes to it. Fails when Path names nothing. |
+| `concat(+Parts, ?Text)` | library | Text is the atom made of the parts in the list Parts, in order: an atom stands for its characters, an integer from 1 to 255 for the character with that code, and 0 for nothing. |
+| `concat(+Text1, +Text2, ?Text)` | library | As concat([Text1, Text2], Text). |
+| `create(-Stream, +File)` | library | Creates File, or empties it, and opens it for writing as Stream. |
 | `ctr_dec(+Counter, ?Value)` | library | Unifies Value with the counter's value, then subtracts 1 from the counter. |
 | `ctr_inc(+Counter, ?Value)` | library | Unifies Value with the counter's value, then adds 1 to the counter. A counter never set is 0. |
 | `ctr_is(+Counter, ?Value)` | library | Unifies Value with the counter's value. |
 | `ctr_set(+Counter, +Value)` | library | Sets the counter numbered Counter to the integer Value. Counters are numbered from 0, belong to the engine, and keep a change on backtracking. |
+| `date(?Date)` | library | Date is date(Year, Month, Day), today's local date. |
+| `dec(+Number, ?Previous)` | library | Previous is Number minus 1. |
+| `errcode(?Old, +New)` | library | Old is 0. |
+| `expunge` | library | Succeeds: the engine reclaims the space of erased clauses by itself. |
+| `fileerrors(?Old, +New)` | library | Old is off. A file error raises its exception whatever New says. |
+| `float_text(?Number, ?Text, +Format)` | library | Relates a number to its text. From a number: with Format fixed(Decimals), a float written with that many decimals (none rounds it to an integer); otherwise its usual form. From an atom, the number it reads as. |
+| `gc` | library | Succeeds: the engine collects its memory by itself. |
 | `hard_erase(+Ref)` | library | As erase/1: removes the recorded term or the clause Ref names. |
+| `inc(+Number, ?Next)` | library | Next is Number plus 1. |
+| `int_text(?Number, ?Text)` | library | Relates a number to its text. From a number, its decimal form, without the `.0` of a float with no fraction. From an atom, the number it reads as; fails for one that does not read as a number, and for a hexadecimal one (`0x...`). |
+| `list_text(?Codes, ?Text)` | library | Relates a list of character codes to the atom of those characters. |
+| `nth_char(+N, +Text, ?Code)` | library | Code is the code of the character at position N of Text, counted from 0. |
 | `read_line(+Stream, -Line)` | library | Reads the text up to the next line end of the input stream Stream and unifies Line with it as an atom, without the line end. An empty line gives ''. Fails at the end of the stream. A Stream of 0 is the standard input. |
 | `recorded(+Key, ?Term, -Ref)` | library | Enumerates on backtracking the terms recorded under Key, when it is ground, with their references, then the clauses of the dynamic predicate with Key's name and arity: a fact as itself, a rule as Head :- Body. A clause's reference goes to replace/2 and erase/1. The clauses are those of the predicate when the call began. |
 | `recorded_tro(+Key, ?Term, -Ref)` | library | As recorded/3. |
+| `recordh(+Table, +Key, +Term)` | library | Records Term in the hash table Table under Key, after the terms recorded there before. |
+| `removeallh(+Table)` | library | Removes every term of the hash table Table. |
+| `replaceh(+Table, +Key, ?Old, +New)` | library | Replaces the first term of the hash table Table under Key that unifies with Old by New, where it stands. Fails when there is none. |
+| `retrieveh(+Table, ?Key, ?Term)` | library | Enumerates on backtracking the terms of the hash table Table with their keys, in the order they were recorded. |
 | `string(@Term)` | library | True if Term is a string of the program. Under arity_compat a `$text$` is read as an atom, so it is true of an atom and of nothing else: a list of characters or codes is not one. |
+| `string_lower(+Text, ?Lower)` | library | Lower is Text with its letters in lower case. |
+| `string_upper(+Text, ?Upper)` | library | Upper is Text with its letters in upper case. |
+| `substring(+Text, +From, +Length, ?Sub)` | library | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there. |
+| `syntaxerrors(?Old, +New)` | library | Old is off. A syntax error raises its exception whatever New says. |
 
 ## CLP(FD): domains
 

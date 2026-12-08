@@ -102,10 +102,12 @@ The predicates of the dialect that mean something else outside it come from
 Its `string/1` is true of an atom, which is what `$text$` reads as there;
 the engine's own, true of a list of characters or codes, is what every
 other program calls. It also has the counters (`ctr_set/2`, `ctr_inc/2`,
-`ctr_dec/2`, `ctr_is/2`), `chmod/2`, `read_line/2`, and the database of the
-dialect: `assert/2`, which adds a clause at a position, and `recorded/3` and
+`ctr_dec/2`, `ctr_is/2`), `chmod/2`, `read_line/2`, the database of the
+dialect (`assert/2`, which adds a clause at a position, and `recorded/3` and
 `recorded_tro/3`, which walk a dynamic predicate's clauses too and give
-references that `replace/2` and `erase/1` take. See the
+references that `replace/2` and `erase/1` take), and its text, hash table
+and file builtins (`concat/3`, `int_text/2`, `substring/4`, `recordh/3`,
+`create/2` and the rest). See the
 [predicate reference](predicates.md#arity-compatibility).
 
 A program that defines one of those names public or dynamic runs its own

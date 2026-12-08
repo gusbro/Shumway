@@ -308,6 +308,25 @@ too, under the predicate's name and arity. The library has that database:
   `Head :- Body`. A clause's reference goes to `replace/2` and `erase/1`,
   which take clause references for every program.
 - `hard_erase/1` is `erase/1`.
+- `restore/0` with no `save/0` before it goes back to the dynamic database a
+  bundle compiled under `arity_compat` loaded with, before its
+  initialization goals: the program's initial state. Without such a bundle it
+  clears the database, as before.
+
+The rest of the builtins of the dialect the engine lacked are the library's
+too: `concat/2,3`, `int_text/2`, `float_text/3`, `list_text/2`,
+`substring/4`, `nth_char/3`, `string_upper/2`, `string_lower/2`, `inc/2`,
+`dec/2`, `date/1`, the hash tables (`recordh/3`, `retrieveh/3`, `replaceh/4`,
+`removeallh/1`), `create/2`, and `fileerrors/2`, `syntaxerrors/2`,
+`errcode/2`, `gc/0` and `expunge/0`, which the engine has nothing to set or
+do for. A program's own helpers keep living in the program.
+
+The library is a module that owns its dynamic predicates, as its code,
+compiled without the flag, expects (the hash tables are one). A bundle's
+module owns them or not by how the bundle was compiled, not by the flag the
+engine has when it loads: an engine library loaded by text read under the
+flag was taken for one that does not, and its code did not see what it
+asserted.
 
 The module is named after the flag and not after the dialect: the file a
 program keeps its own compatibility predicates in is likely to be called

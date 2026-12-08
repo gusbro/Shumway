@@ -253,6 +253,9 @@ internal sealed class BundleLoader
         // flags before any entry loads; an explicit later
         // set_prolog_flag(unknown, _) still overrides.
         if (bundle.ArityCompat) ApplyArityRuntimeFlags();
+        // Whether the code was compiled under arity_compat: the bundle says,
+        // and an archive member says for itself.
+        bool arityCode = bundle.ArityCompat;
         // auto-register every foreign DLL the linker
         // recorded into the bundle. Each entry is a filename only;
         // we look for it adjacent to the bundle file first, then
@@ -308,7 +311,7 @@ internal sealed class BundleLoader
                 members.Add(shmo);
                 // librarian archives keep the per-object flag — any Arity
                 // member switches the runtime to Arity call semantics.
-                if (shmo.ArityCompat) ApplyArityRuntimeFlags();
+                if (shmo.ArityCompat) { ApplyArityRuntimeFlags(); arityCode = true; }
                 combined.Add(new BundleEntry(
                     shmo.ModuleName, shmo.Source,
                     compiledBytecode: shmo.Bytecode,
@@ -410,11 +413,11 @@ internal sealed class BundleLoader
                 if (E._attachingLibrary is not null && entry.ModuleName != Prelude.ModuleName)
                 {
                     var declare = PrologEngine.ProfMark.Now();
-                    E.NoteAttachedModule(entry, LoadEntryFromBytecode(entry, deferCode: true));
+                    E.NoteAttachedModule(entry, LoadEntryFromBytecode(entry, arityCode, deferCode: true));
                     declare.AddTo(ref PrologEngine.ProfAttachDeclareTicks, ref PrologEngine.ProfAttachDeclareBytes);
                 }
                 else
-                    LoadEntryFromBytecode(entry);
+                    LoadEntryFromBytecode(entry, arityCode);
                 continue;
             }
 
@@ -522,6 +525,9 @@ internal sealed class BundleLoader
         // not read, and one consulted from its text made its own calls.
         foreach (var entry in effectiveEntries)
             foreach (var fs in entry.Flags) E.ApplyBundleFlag(fs);
+
+        // restore/0 with no save/0 goes back to this (Arity/Prolog32).
+        if (bundle.ArityCompat) E.NoteInitialDb();
 
         // The initialization/1 goals of the modules compiled from the file
         // alone, once the whole program is in (ISO 7.4.2.8), each in its
@@ -1794,7 +1800,7 @@ internal sealed class BundleLoader
     /// (ADR-075: a module of an attached library), and
     /// <see cref="LoadEntryCode"/> runs the second when the module is brought
     /// in. Answers whether the entry's shipped clauses were read.</summary>
-    private bool LoadEntryFromBytecode(BundleEntry entry, bool deferCode = false)
+    private bool LoadEntryFromBytecode(BundleEntry entry, bool compiledUnderArity, bool deferCode = false)
     {
         if (entry.CompiledBytecode is null)
             throw new InvalidOperationException(
@@ -1830,9 +1836,11 @@ internal sealed class BundleLoader
         if (entry.IsExportQualified)
         {
             manifest.IsExportQualified = true;
-            // ADR-038 (amendment): the world the module was compiled in. An
-            // Arity bundle set the flag before any entry loaded.
-            manifest.OwnsDynamics = !E._flags.ArityCompat;
+            // ADR-038 (amendment): the world the module was compiled in, the
+            // bundle's, not the flag the engine has now: an engine library
+            // loaded by text read under arity_compat owns its dynamics, as
+            // its code, compiled without the flag, expects.
+            manifest.OwnsDynamics = !compiledUnderArity;
         }
         foreach (var ex in entry.Exports)
             manifest.ExportFunctors.Add(Shumway.Core.FunctorTable.Intern(

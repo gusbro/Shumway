@@ -613,8 +613,10 @@ public static partial class MetaBuiltins
             + "save/0 snapshot: every user dynamic predicate's clauses are "
             + "removed (declarations survive, so calls fail rather than raise) "
             + "and the snapshot's clauses re-installed. Without a prior "
-            + "save/0 the snapshot is empty, so restore/0 just clears all "
-            + "user dynamics. Static predicates are never touched. Effects "
+            + "save/0 the snapshot is the database a bundle compiled under "
+            + "arity_compat loaded with, before its initialization goals, and "
+            + "empty otherwise, when restore/0 just clears all user dynamics. "
+            + "Static predicates are never touched. Effects "
             + "are permanent (not undone by backtracking) and visible to "
             + "later goals of the same query. Arity-Prolog compatible.");
         BuiltinsRegistry.Register("restore", 1, Restore1,

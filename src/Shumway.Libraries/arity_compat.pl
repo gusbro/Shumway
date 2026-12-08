@@ -11,7 +11,13 @@
 
 :- module(arity_compat, [string/1, ctr_set/2, ctr_inc/2, ctr_dec/2, ctr_is/2,
                          chmod/2, read_line/2, assert/2, recorded/3,
-                         recorded_tro/3, hard_erase/1]).
+                         recorded_tro/3, hard_erase/1,
+                         concat/2, concat/3, int_text/2, float_text/3, list_text/2,
+                         substring/4, nth_char/3, string_upper/2, string_lower/2,
+                         inc/2, dec/2, date/1,
+                         recordh/3, retrieveh/3, replaceh/4, removeallh/1,
+                         create/2, fileerrors/2, syntaxerrors/2, errcode/2,
+                         gc/0, expunge/0]).
 
 :- meta_predicate(assert(:, *)).
 :- meta_predicate(recorded(:, *, *)).
@@ -93,3 +99,133 @@ arity_clause(Module, Key, Term, Ref) :-
     ;   Head = Term,
         clause(Module:Head, true, Ref)
     ).
+
+% Text. A string of the dialect is an atom (see string/1); a character is
+% its code.
+
+%! concat(+Parts, ?Text) | Arity compatibility | Text is the atom made of the parts in the list Parts, in order: an atom stands for its characters, an integer from 1 to 255 for the character with that code, and 0 for nothing.
+concat(Parts, Text) :-
+    arity_concat_codes(Parts, Codes),
+    (   var(Text) -> atom_codes(Text, Codes)
+    ;   atom(Text), atom_codes(Text, Codes)
+    ).
+
+%! concat(+Text1, +Text2, ?Text) | Arity compatibility | As concat([Text1, Text2], Text).
+concat(Text1, Text2, Text) :- concat([Text1, Text2], Text).
+
+arity_concat_codes(Parts, Codes) :-
+    is_list(Parts),
+    arity_concat_codes(Parts, Codes, []).
+
+arity_concat_codes([], Codes, Codes).
+arity_concat_codes([Part|Parts], Codes, Tail) :-
+    (   atom(Part) -> atom_codes(Part, PartCodes), append(PartCodes, Rest, Codes)
+    ;   Part == 0 -> Rest = Codes
+    ;   integer(Part), Part > 0, Part =< 255 -> Codes = [Part|Rest]
+    ),
+    arity_concat_codes(Parts, Rest, Tail).
+
+%! int_text(?Number, ?Text) | Arity compatibility | Relates a number to its text. From a number, its decimal form, without the `.0` of a float with no fraction. From an atom, the number it reads as; fails for one that does not read as a number, and for a hexadecimal one (`0x...`).
+int_text(Number, Text) :-
+    number(Number), !,
+    number_codes(Number, Codes),
+    (   append(Whole, [0'., 0'0], Codes) -> atom_codes(Text, Whole)
+    ;   atom_codes(Text, Codes)
+    ).
+int_text(Number, Text) :-
+    atom(Text),
+    atom_codes(Text, Codes),
+    Codes \= [_, 0'x|_],
+    catch(number_codes(Number, Codes), _, fail).
+
+%! float_text(?Number, ?Text, +Format) | Arity compatibility | Relates a number to its text. From a number: with Format fixed(Decimals), a float written with that many decimals (none rounds it to an integer); otherwise its usual form. From an atom, the number it reads as.
+float_text(Number, Text, Format) :-
+    number(Number), !,
+    (   float(Number), nonvar(Format), Format = fixed(0)
+    ->  Rounded is round(Number), int_text(Rounded, Text)
+    ;   float(Number), nonvar(Format), Format = fixed(Decimals), integer(Decimals), Decimals > 0
+    ->  atomic_list_concat(['~', Decimals, 'f'], Control),
+        with_output_to(atom(Text), format(Control, [Number]))
+    ;   with_output_to(atom(Text), write(Number))
+    ).
+float_text(Number, Text, _) :-
+    atom(Text),
+    atom_codes(Text, Codes),
+    catch(number_codes(Number, Codes), _, fail).
+
+%! list_text(?Codes, ?Text) | Arity compatibility | Relates a list of character codes to the atom of those characters.
+list_text(Codes, Text) :- atom_codes(Text, Codes).
+
+%! substring(+Text, +From, +Length, ?Sub) | Arity compatibility | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there.
+substring(Text, From, Length, Sub) :-
+    integer(From), From >= 0,
+    integer(Length), Length >= 0,
+    catch(sub_atom(Text, From, Length, _, Sub), _, fail).
+
+%! nth_char(+N, +Text, ?Code) | Arity compatibility | Code is the code of the character at position N of Text, counted from 0.
+nth_char(N, Text, Code) :-
+    integer(N), N >= 0,
+    catch(atom_codes(Text, Codes), _, fail),
+    N1 is N + 1,
+    nth1(N1, Codes, Code).
+
+%! string_upper(+Text, ?Upper) | Arity compatibility | Upper is Text with its letters in upper case.
+string_upper(Text, Upper) :- catch(upcase_atom(Text, Upper), _, fail).
+
+%! string_lower(+Text, ?Lower) | Arity compatibility | Lower is Text with its letters in lower case.
+string_lower(Text, Lower) :- catch(downcase_atom(Text, Lower), _, fail).
+
+%! inc(+Number, ?Next) | Arity compatibility | Next is Number plus 1.
+inc(Number, Next) :- number(Number), Next is Number + 1.
+
+%! dec(+Number, ?Previous) | Arity compatibility | Previous is Number minus 1.
+dec(Number, Previous) :- number(Number), Previous is Number - 1.
+
+%! date(?Date) | Arity compatibility | Date is date(Year, Month, Day), today's local date.
+date(date(Year, Month, Day)) :-
+    get_time(Now),
+    stamp_date_time(Now, date(Year, Month, Day, _, _, _, _, _, _), local).
+
+% Hash tables: terms kept under a table and a key. Global to the engine, as
+% the dynamic database is.
+
+:- dynamic(arity_hash/3).
+
+%! recordh(+Table, +Key, +Term) | Arity compatibility | Records Term in the hash table Table under Key, after the terms recorded there before.
+recordh(Table, Key, Term) :-
+    nonvar(Table), nonvar(Key), nonvar(Term),
+    assertz(arity_hash(Table, Key, Term)).
+
+%! retrieveh(+Table, ?Key, ?Term) | Arity compatibility | Enumerates on backtracking the terms of the hash table Table with their keys, in the order they were recorded.
+retrieveh(Table, Key, Term) :-
+    nonvar(Table),
+    arity_hash(Table, Key, Term).
+
+%! replaceh(+Table, +Key, ?Old, +New) | Arity compatibility | Replaces the first term of the hash table Table under Key that unifies with Old by New, where it stands. Fails when there is none.
+replaceh(Table, Key, Old, New) :-
+    nonvar(Table), nonvar(Key), nonvar(New),
+    clause(arity_hash(Table, Key, Old), true, Ref), !,
+    replace(Ref, arity_hash(Table, Key, New)).
+
+%! removeallh(+Table) | Arity compatibility | Removes every term of the hash table Table.
+removeallh(Table) :- retractall(arity_hash(Table, _, _)).
+
+% Files and settings.
+
+%! create(-Stream, +File) | Arity compatibility | Creates File, or empties it, and opens it for writing as Stream.
+create(Stream, File) :- open(File, write, Stream).
+
+%! fileerrors(?Old, +New) | Arity compatibility | Old is off. A file error raises its exception whatever New says.
+fileerrors(off, _).
+
+%! syntaxerrors(?Old, +New) | Arity compatibility | Old is off. A syntax error raises its exception whatever New says.
+syntaxerrors(off, _).
+
+%! errcode(?Old, +New) | Arity compatibility | Old is 0.
+errcode(0, New) :- nonvar(New).
+
+%! gc | Arity compatibility | Succeeds: the engine collects its memory by itself.
+gc.
+
+%! expunge | Arity compatibility | Succeeds: the engine reclaims the space of erased clauses by itself.
+expunge.
