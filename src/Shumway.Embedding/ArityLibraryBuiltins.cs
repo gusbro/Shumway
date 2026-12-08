@@ -26,6 +26,9 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$assert_at", 2, AssertAt);
         BuiltinsRegistry.Register("$arity_errors", 3, ArityErrors);
         BuiltinsRegistry.Register("$arity_errcode", 2, ArityErrcode);
+        BuiltinsRegistry.Register("$arity_world_keep", 1, ArityWorldKeep);
+        BuiltinsRegistry.Register("$arity_world_take", 1, ArityWorldTake);
+        BuiltinsRegistry.Register("$arity_world_drop", 1, ArityWorldDrop);
         // The engine's recorded database, under a name the library's own
         // recorded/3 does not hide.
         BuiltinsRegistry.Register("$arity_recorded", 3, Recorded3);
@@ -95,6 +98,40 @@ public static partial class MetaBuiltins
         if (!engine.UnifyRegisterWithCell(0, Cell.Int(streams.ErrorCode))) return false;
         streams.ErrorCode = RequireArityInteger(engine, 1);
         return true;
+    }
+
+    /// <summary><c>'$arity_world_keep'(+World)</c>: keeps the program's
+    /// dynamic database as World's.</summary>
+    public static bool ArityWorldKeep(Activation engine)
+    {
+        if (engine.Host is not PrologEngine host) return false;
+        host.KeepWorld(ArityWorldName(engine));
+        return true;
+    }
+
+    /// <summary><c>'$arity_world_take'(+World)</c>: makes the program's dynamic
+    /// database the one kept for World, empty when none was.</summary>
+    public static bool ArityWorldTake(Activation engine)
+    {
+        if (engine.Host is not PrologEngine host) return false;
+        host.TakeWorld(engine, ArityWorldName(engine));
+        return true;
+    }
+
+    /// <summary><c>'$arity_world_drop'(+World)</c>: forgets what was kept for World.</summary>
+    public static bool ArityWorldDrop(Activation engine)
+    {
+        if (engine.Host is not PrologEngine host) return false;
+        host.DropWorld(ArityWorldName(engine));
+        return true;
+    }
+
+    private static string ArityWorldName(Activation engine)
+    {
+        Cell cell = MaterializeRegisterAsCell(engine, 0);
+        if (cell.Tag != Tag.Atom)
+            throw new PrologRuntimeException("type_error", "atom", engine, cell);
+        return AtomTable.GetById(cell.AsAtomId)?.Name ?? "";
     }
 
     private static long RequireArityInteger(Activation engine, int register)

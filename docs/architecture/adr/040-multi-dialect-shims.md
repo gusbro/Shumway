@@ -330,6 +330,16 @@ code, which `errcode/2` reads and sets: 1 for a syntax error, 1001 file not
 found, 1002 path not found, 1004 access denied. The library sets them
 through `'$arity_errors'/3` and `'$arity_errcode'/2`.
 
+Code worlds (`create_world/1`, `code_world/2`, `delete_world/1`,
+`what_worlds/1`) are snapshots of the dynamic database, as `save/0` takes
+one. The current world's clauses are the database; the engine keeps those
+of every other world (`'$arity_world_keep'/1`, `'$arity_world_take'/1`,
+`'$arity_world_drop'/1`), and a change of world puts back the clauses the
+world had when it was left, or none in a world just created. Static
+predicates, the recorded database and the library's own dynamic predicates
+(the hash tables) are the same in every world. Arity's data worlds are not
+there.
+
 The library is a module that owns its dynamic predicates, as its code,
 compiled without the flag, expects (the hash tables are one). A bundle's
 module owns them or not by how the bundle was compiled, not by the flag the
@@ -361,7 +371,8 @@ Text consulted before the program's definition was called the library's and
 keeps calling it: a consult binds a call when it reads it.
 
 Tests: `ArityLibraryTests`, `ArityLibraryPredicatesTests`,
-`ArityLibraryProgramNamesTests`, `ArityErrorSettingsTests`.
+`ArityLibraryProgramNamesTests`, `ArityErrorSettingsTests`,
+`ArityCodeWorldTests`.
 
 ### A predicate that exists only at run time
 

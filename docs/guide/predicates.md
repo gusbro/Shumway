@@ -611,15 +611,18 @@ Load with `:- use_module(library(arity_compat)).`
 | --- | --- | --- |
 | `assert(+Clause, +Position)` | library | Adds Clause, a fact or a rule, to its dynamic predicate as clause number Position, counted from 1. A Position of 1 or less puts it first; one past the last clause or more puts it last. A goal already running the predicate does not see it. |
 | `chmod(+Path, ?Attributes)` | library | With Attributes unbound, gives the attributes of the file or directory Path as the sum directory/6 gives: 1 read-only, 2 hidden, 4 system, 16 directory, 32 archive. With an integer, sets the read-only, hidden, system and archive attributes to it. Fails when Path names nothing. |
+| `code_world(?Old, +New)` | library | Old is the current code world, main at the start, and New the one to make current. The dynamic predicates of the program then have the clauses they had when New was last left, or none in a world just created; those of the world left are kept for it. |
 | `concat(+Parts, ?Text)` | library | Text is the atom made of the parts in the list Parts, in order: an atom stands for its characters, an integer from 1 to 255 for the character with that code, and 0 for nothing. |
 | `concat(+Text1, +Text2, ?Text)` | library | As concat([Text1, Text2], Text). |
 | `create(-Stream, +File)` | library | Creates File, or empties it, and opens it for writing as Stream. |
+| `create_world(+World)` | library | Creates the code world World, where no dynamic predicate has clauses until the program adds them. |
 | `ctr_dec(+Counter, ?Value)` | library | Unifies Value with the counter's value, then subtracts 1 from the counter. |
 | `ctr_inc(+Counter, ?Value)` | library | Unifies Value with the counter's value, then adds 1 to the counter. A counter never set is 0. |
 | `ctr_is(+Counter, ?Value)` | library | Unifies Value with the counter's value. |
 | `ctr_set(+Counter, +Value)` | library | Sets the counter numbered Counter to the integer Value. Counters are numbered from 0, belong to the engine, and keep a change on backtracking. |
 | `date(?Date)` | library | Date is date(Year, Month, Day), today's local date. |
 | `dec(+Number, ?Previous)` | library | Previous is Number minus 1. |
+| `delete_world(+World)` | library | Deletes the code world World and the clauses kept for it. The current world cannot be deleted. |
 | `errcode(?Old, +New)` | library | Old is the code of the most recent file or syntax error, and New, an integer, the code to leave; 0 says there is no error. The codes are Arity's: 1 a syntax error, 1001 file not found, 1002 path not found, 1004 access denied. 0 until an error happens. |
 | `expunge` | library | Succeeds: the engine reclaims the space of erased clauses by itself. |
 | `fileerrors(?Old, +New)` | library | Turns file input/output error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a file that open/3, open/4, see/1, tell/1, consult/1, reconsult/1, delete/1 or rename/2 cannot find, open or change raises its error. Off: that call fails, and errcode/2 gives the reason. `fileerrors(X, X)` checks the setting. |
@@ -642,6 +645,7 @@ Load with `:- use_module(library(arity_compat)).`
 | `string_upper(+Text, ?Upper)` | library | Upper is Text with its letters in upper case. |
 | `substring(+Text, +From, +Length, ?Sub)` | library | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there. |
 | `syntaxerrors(?Old, +New)` | library | Turns syntax error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a consult reports a clause that does not parse and goes on with the next one, and read/1, read/2, read_term/2 and read_term/3 raise syntax_error. Off: the consult goes on without reporting it, the read fails, and errcode/2 gives the reason. `syntaxerrors(X, X)` checks the setting. |
+| `what_worlds(?World)` | library | Enumerates the code worlds on backtracking, main first and then the others in the order they were created. |
 
 ## CLP(FD): domains
 

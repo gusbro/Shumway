@@ -850,15 +850,49 @@ public sealed partial class PrologEngine
     /// lists) in memory, replacing any previous snapshot.</summary>
     internal void SaveDb() => _dbSnapshot = SnapshotDb();
 
-    private Dictionary<int, List<Clause>> SnapshotDb()
+    private Dictionary<int, List<Clause>> SnapshotDb(Func<int, bool>? held = null)
     {
+        held ??= IsUserDynamicFid;
         InstallAllPendingClauses(null);
         var snap = new Dictionary<int, List<Clause>>();
         foreach (var (fid, list) in _dynStore.Slots)
-            if (list.Count > 0 && IsUserDynamicFid(fid))
+            if (list.Count > 0 && held(fid))
                 snap[fid] = new List<Clause>(list);
         return snap;
     }
+
+    // library(arity_compat)'s code worlds: the program's dynamic database of
+    // each world but the current one, kept as save/0 keeps its snapshot. The
+    // current world's is the database itself.
+    private readonly Dictionary<string, Dictionary<int, List<Clause>>> _arityWorlds =
+        new(StringComparer.Ordinal);
+
+    /// <summary>A dynamic predicate of the program, not of an engine library:
+    /// what a code world holds. A library's (the hash tables of
+    /// arity_compat) is data, and stays as it is when the world changes.</summary>
+    private static bool IsProgramDynamicFid(int fid)
+    {
+        if (!IsUserDynamicFid(fid)) return false;
+        var (atomId, _) = Shumway.Core.FunctorTable.Lookup(fid);
+        string name = Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "";
+        int sep = name.IndexOf('$');
+        return sep <= 0 || !LibraryBundles.IsEngineLibrary(name.Substring(0, sep));
+    }
+
+    /// <summary>Keeps the program's dynamic database as the world
+    /// <paramref name="world"/>'s.</summary>
+    internal void KeepWorld(string world) => _arityWorlds[world] = SnapshotDb(IsProgramDynamicFid);
+
+    /// <summary>Makes the program's dynamic database the one kept for
+    /// <paramref name="world"/>, empty when none was, and forgets the kept one.</summary>
+    internal void TakeWorld(Activation engine, string world)
+    {
+        _arityWorlds.TryGetValue(world, out var kept);
+        _arityWorlds.Remove(world);
+        RestoreDbFrom(engine, kept, IsProgramDynamicFid);
+    }
+
+    internal void DropWorld(string world) => _arityWorlds.Remove(world);
 
     /// <summary>The dynamic database as a bundle compiled under arity_compat
     /// left it, before its initialization goals: what restore/0 goes back
@@ -874,13 +908,15 @@ public sealed partial class PrologEngine
     /// wipe alone. Statics are never touched.</summary>
     internal void RestoreDb(Activation engine) => RestoreDbFrom(engine, _dbSnapshot ?? _dbInitial);
 
-    private void RestoreDbFrom(Activation engine, Dictionary<int, List<Clause>>? snapshot)
+    private void RestoreDbFrom(Activation engine, Dictionary<int, List<Clause>>? snapshot,
+        Func<int, bool>? held = null)
     {
+        held ??= IsUserDynamicFid;
         InstallAllPendingClauses(engine);
         // Wipe first — every user dynamic that currently has clauses.
         var toClear = new List<int>();
         foreach (var (fid, list) in _dynStore.Slots)
-            if (list.Count > 0 && IsUserDynamicFid(fid))
+            if (list.Count > 0 && held(fid))
                 toClear.Add(fid);
         foreach (int fid in toClear)
             ClearDynamicClauses(engine, fid);

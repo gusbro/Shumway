@@ -17,6 +17,7 @@
                          inc/2, dec/2, date/1,
                          recordh/3, retrieveh/3, replaceh/4, removeallh/1,
                          create/2, fileerrors/2, syntaxerrors/2, errcode/2,
+                         create_world/1, code_world/2, delete_world/1, what_worlds/1,
                          gc/0, expunge/0]).
 
 :- meta_predicate(assert(:, *)).
@@ -226,6 +227,66 @@ syntaxerrors(Old, New) :- '$arity_errors'(syntax, Old, New).
 
 %! errcode(?Old, +New) | Arity compatibility | Old is the code of the most recent file or syntax error, and New, an integer, the code to leave; 0 says there is no error. The codes are Arity's: 1 a syntax error, 1001 file not found, 1002 path not found, 1004 access denied. 0 until an error happens.
 errcode(Old, New) :- '$arity_errcode'(Old, New).
+
+% Code worlds. The current world's clauses are the dynamic database itself;
+% the engine keeps those of every other world, as save/0 keeps its snapshot.
+% Static predicates are the same in every world, and so are the recorded
+% database and the hash tables, which are data.
+
+%! create_world(+World) | Arity compatibility | Creates the code world World, where no dynamic predicate has clauses until the program adds them.
+create_world(World) :-
+    must_be(atom, World),
+    arity_worlds(Worlds),
+    (   memberchk(World, Worlds)
+    ->  throw(error(permission_error(create, world, World), create_world/1))
+    ;   append(Worlds, [World], Next),
+        nb_setval('$arity_worlds', Next)
+    ).
+
+%! code_world(?Old, +New) | Arity compatibility | Old is the current code world, main at the start, and New the one to make current. The dynamic predicates of the program then have the clauses they had when New was last left, or none in a world just created; those of the world left are kept for it.
+code_world(Old, New) :-
+    arity_code_world(Current),
+    Old = Current,
+    must_be(atom, New),
+    (   New == Current
+    ->  true
+    ;   arity_worlds(Worlds),
+        (   memberchk(New, Worlds)
+        ->  true
+        ;   throw(error(existence_error(world, New), code_world/2))
+        ),
+        '$arity_world_keep'(Current),
+        '$arity_world_take'(New),
+        nb_setval('$arity_code_world', New)
+    ).
+
+%! delete_world(+World) | Arity compatibility | Deletes the code world World and the clauses kept for it. The current world cannot be deleted.
+delete_world(World) :-
+    must_be(atom, World),
+    arity_code_world(Current),
+    (   World == Current
+    ->  throw(error(permission_error(delete, world, World), delete_world/1))
+    ;   arity_worlds(Worlds),
+        (   arity_world_without(Worlds, World, Rest)
+        ->  true
+        ;   throw(error(existence_error(world, World), delete_world/1))
+        ),
+        '$arity_world_drop'(World),
+        nb_setval('$arity_worlds', Rest)
+    ).
+
+%! what_worlds(?World) | Arity compatibility | Enumerates the code worlds on backtracking, main first and then the others in the order they were created.
+what_worlds(World) :- arity_worlds(Worlds), member(World, Worlds).
+
+arity_worlds(Worlds) :-
+    (   nb_current('$arity_worlds', Known) -> Worlds = Known ; Worlds = [main] ).
+
+arity_code_world(World) :-
+    (   nb_current('$arity_code_world', Current) -> World = Current ; World = main ).
+
+arity_world_without([World|Rest], World, Rest) :- !.
+arity_world_without([Other|Worlds], World, [Other|Rest]) :-
+    arity_world_without(Worlds, World, Rest).
 
 %! gc | Arity compatibility | Succeeds: the engine collects its memory by itself.
 gc.
