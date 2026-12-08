@@ -262,6 +262,19 @@ well beyond removing the dispatch hops alone.
   compatibility layer, so existing C# runs unchanged, AND the option to write
   against the native API for new code. Both over one `TermSlot` cost nothing (the `*_c` layer is thin).
 
+## Amendment (2026-12-07): the text of a returned char*
+
+A native library function that returns a `char*` hands the block its
+address, a pointer the block can compare with 0 or pass on. Where the block
+makes text of it (a `pchar` local it reaches a Prolog variable through,
+`MakePrologString`, a Prolog variable assigned from it) the text is the C
+string at that address, decoded as a `char*` argument is encoded; it was a
+cast of the address to text, which failed. `MakePrologString` given a call
+in place, as in `'MakePrologString'('f'(X), &S)`, passes the call its
+arguments: they were not read, and the call received nothing.
+
+Tests: `NativeCharPointerReturnTests`.
+
 ## Amendment (2026-12-07): a prototype makes a function native
 
 A function a block calls is resolved in this order: a string intrinsic, a

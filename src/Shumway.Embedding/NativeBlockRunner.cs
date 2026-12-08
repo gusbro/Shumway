@@ -184,7 +184,11 @@ public static class NativeBlockRunner
             NativeKind.Float or NativeKind.Double => host.ToTerm<double>(System.Convert.ToDouble(value)),
             // Arity "string" is an atom — emit an AtomTerm so it unifies with an
             // atom literal (and round-trips with the FromTerm<string> input read).
-            NativeKind.String => new Shumway.Compiler.Ast.AtomTerm((string)value!),
+            // A char* a native function returned is its address (PInvokeCall):
+            // the text is the C string there.
+            NativeKind.String => new Shumway.Compiler.Ast.AtomTerm(value is long address
+                ? NativeReftype.ReadString(new System.IntPtr(address), host.NativeTextEncoding)
+                : (string)value!),
             _ => throw new System.NotSupportedException($"native output kind {kind}"),
         };
 

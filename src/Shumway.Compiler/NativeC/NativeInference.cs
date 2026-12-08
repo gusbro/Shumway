@@ -273,6 +273,10 @@ public static class NativeInference
                             (inStr ? intrinsicIn : intrinsicOut).Add(av.Name);
                         else if (arg is CIdentExpr g && globalNames.Contains(g.Name))
                             globalsUsed.Add(g.Name);
+                        // MakePrologString's source computed in place, as in
+                        // 'MakePrologString'('f'(X), &S): what it reads is read.
+                        else if (outStr && arg is CCallExpr or CBinaryExpr or CDerefExpr)
+                            WalkExpr(arg, prologVars, referenced, globalNames, globalsUsed, intrinsicIn, intrinsicOut, unknownNames);
                     }
                     return;
                 }
