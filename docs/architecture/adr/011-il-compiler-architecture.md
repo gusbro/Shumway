@@ -484,9 +484,10 @@ any order.
 ## Amendment (2026-12-06): a dispatch while a load suspends promotions
 
 No predicate is promoted while program text is loading: a predicate the load
-is still extending must not be compiled from the clauses it has so far. A
-goal the load runs, an initialization goal among them, runs under that
-suspension, and a program whose entry point is one runs all of it there.
+is still extending must not be compiled from the clauses it has so far. An
+expansion hook runs under that suspension. (A goal the load runs, an
+initialization goal among them, ran under it too until the amendment of
+2026-12-08.)
 
 A call of a predicate with compiled code is answered from the dispatch cache,
 by address. A call of one without it was asked again at every call: whether
@@ -501,8 +502,32 @@ while the suspension lasts, so the answer is kept by address while it does:
 - the answers are dropped when the suspension ends, and the counts go on from
   where they were.
 
-A loop of 20,000 calls an initialization goal runs came to the count 40,000
-times, and comes to it twice.
+A loop of 20,000 calls an expansion hook runs came to the count 40,000 times,
+and comes to it twice.
+
+Tests: `SuspendedPromotionDispatchTests`.
+
+## Amendment (2026-12-08): the goals of a load promote
+
+The suspension covered every goal a load runs: its directives and its
+initialization goals. A program whose entry point is an initialization goal,
+or whose loader files load everything from theirs, ran all of it on
+bytecode: a static call from an initialization goal took 0.60 microseconds
+where it takes 0.02 compiled.
+
+Those goals run once the file's clauses are in place, after the load has
+committed them; what they call is the program as it is, which is what a
+promotion compiles. So a goal of a load runs with promotions on. The load
+puts the suspension back as it found it when it ends: a load that one of
+those goals makes leaves the outer load's next expansion hook suspended,
+and leaves the goal that made it promoting.
+
+It waited for a predicate promoted at run time to have to earn its code
+(ADR-061, A predicate promoted at run time pays for its code). Without that
+rule the load of a large program from the goals of its loader files
+compiled about 700 predicates, and its thread took some 40% longer than
+with the goals suspended. With it the same load takes 3% longer, and the
+work that follows it takes the same.
 
 Tests: `SuspendedPromotionDispatchTests`.
 

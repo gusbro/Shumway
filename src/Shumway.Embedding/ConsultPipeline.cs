@@ -1775,10 +1775,12 @@ internal sealed class ConsultPipeline
             long prevLoadSerial = E._currentLoadSerial;
             E._currentLoadSerial = E.NextLoadSerial();
             E._consultDepth++;
-            // No new Tier-1 promotions while program text is loading — a
+            // No new Tier-1 promotions while program text is loading: a
             // predicate the load is still extending (the expansion hooks above
-            // all) must not be snapshotted mid-consult. Nested consults keep it
-            // suspended until the outermost one finishes.
+            // all) must not be compiled from the clauses it has so far. The
+            // goals the load runs once its clauses are in place lift it
+            // (RunConsultGoal), and a load one of them makes leaves it lifted.
+            bool wasSuspended = E.IlPromotion.PromotionsSuspended;
             E.IlPromotion.PromotionsSuspended = true;
             // One operator-collection frame per consult: a `:- op` applied
             // during this source's parse is attributed to the module it
@@ -1795,8 +1797,8 @@ internal sealed class ConsultPipeline
                 E.PopOpCollection();
                 E._currentLoadModule = prevLoadModule;
                 E._currentLoadSerial = prevLoadSerial;
-                if (--E._consultDepth == 0)
-                    E.IlPromotion.PromotionsSuspended = false;
+                E._consultDepth--;
+                E.IlPromotion.PromotionsSuspended = wasSuspended;
             }
         }
     }
@@ -3477,6 +3479,10 @@ internal sealed class ConsultPipeline
 
     private void RunConsultGoal(Term goal, string what, string described)
     {
+        // The file's clauses are in place: its goal is the program running,
+        // and promotes as any other (ADR-011, amendment of 2026-12-08). The
+        // load puts the suspension back as it found it when it ends.
+        E.IlPromotion.PromotionsSuspended = false;
         bool ok;
         Term? ball = null;
         string? message = null;
