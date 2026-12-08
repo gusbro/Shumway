@@ -41,6 +41,12 @@ public static class ShmoLinker
         System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
     internal static ShmoObject PreludeObject => _preludeObject.Value;
 
+    // A recompile of an object starts from its clauses: what its directives
+    // declared is the object's to hand over. The :- native functions here;
+    // the prototypes of its :- c regions go with them (NativeDecls).
+    private static HashSet<PredicateRef>? NativeSet(ShmoObject obj)
+        => obj.NativeFunctions.Count == 0 ? null : new HashSet<PredicateRef>(obj.NativeFunctions);
+
     public static LinkResult Link(LinkConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -1020,7 +1026,7 @@ public static class ShmoLinker
                         obj.ModuleName, "", rawAll, rPublic, rDynamic,
                         new List<PredicateRef>(obj.EnsureLinked),
                         new List<QualifiedPredicateRef>(), ShmoBuildMode.Release, perrs,
-                        arityCompat: obj.ArityCompat,
+                        arityCompat: obj.ArityCompat, nativeDecls: obj.NativeDecls, nativeSet: NativeSet(obj),
                         operatorDefs: obj.Operators,   // preserve op/3 defs
                         flagSettings: obj.Flags,
                         initializationGoals: obj.InitializationGoals,
@@ -1500,7 +1506,7 @@ public static class ShmoLinker
                 new List<PredicateRef>(obj.EnsureLinked),
                 new List<QualifiedPredicateRef>(), obj.BuildMode, errors,
                 keepSource: !string.IsNullOrEmpty(obj.Source),
-                arityCompat: obj.ArityCompat,
+                arityCompat: obj.ArityCompat, nativeDecls: obj.NativeDecls, nativeSet: NativeSet(obj),
                 operatorDefs: obj.Operators,   // preserve op/3 defs
                 flagSettings: obj.Flags,
                 initializationGoals: obj.InitializationGoals,
@@ -1630,7 +1636,7 @@ public static class ShmoLinker
                 new List<PredicateRef>(obj.EnsureLinked),
                 new List<QualifiedPredicateRef>(), obj.BuildMode, errors,
                 keepSource: !string.IsNullOrEmpty(obj.Source),
-                arityCompat: obj.ArityCompat,
+                arityCompat: obj.ArityCompat, nativeDecls: obj.NativeDecls, nativeSet: NativeSet(obj),
                 operatorDefs: obj.Operators,
                 flagSettings: obj.Flags,
                 initializationGoals: obj.InitializationGoals,
@@ -2315,7 +2321,7 @@ public static class ShmoLinker
             new List<PredicateRef>(obj.EnsureLinked),
             new List<QualifiedPredicateRef>(), obj.BuildMode, errors,
                 keepSource: !string.IsNullOrEmpty(obj.Source),
-            arityCompat: obj.ArityCompat,
+            arityCompat: obj.ArityCompat, nativeDecls: obj.NativeDecls, nativeSet: NativeSet(obj),
             operatorDefs: obj.Operators,
             flagSettings: obj.Flags,
             initializationGoals: obj.InitializationGoals,
