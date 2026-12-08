@@ -417,6 +417,14 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// wrapped for the calling context.</summary>
     internal readonly Dictionary<int, Term> _metaPredicateTemplates = new();
 
+    private bool DeclaredMetaOutsidePrelude(int fid)
+    {
+        if (!_metaPredicateDeclarers.TryGetValue(fid, out var declarers)) return false;
+        foreach (string module in declarers)
+            if (module != Prelude.ModuleName) return true;
+        return false;
+    }
+
     /// <summary>ADR-056: the meta-argument positions of the predicate a call
     /// resolves to, by its bare functor id. <paramref name="localModule"/>
     /// names the calling module when the call resolves to that module's own
@@ -445,6 +453,9 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
                    && declarers.Contains(localModule)
                 ? ModuleRewrite.MetaArgSpecOfTemplate(template, system)
                 : null;
+        // A predicate an arity program replaced is described by a program's
+        // declaration, never by the one the prelude made for its own.
+        else if (_replacedPreludeFunctors.Contains(fid) && !DeclaredMetaOutsidePrelude(fid)) spec = null;
         else spec = template is not null ? ModuleRewrite.MetaArgSpecOfTemplate(template, system) : null;
         _metaArgSpecCache[key] = (template, spec);
         return spec;
@@ -694,6 +705,121 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// <summary>ADR-059 — the predicates a library loaded into the global
     /// module defined; a subset of <see cref="_preludeFunctors"/>.</summary>
     internal readonly HashSet<int> _libraryFunctors = new();
+
+    /// <summary>ADR-059 (amendment of 2026-12-07): a program linked from
+    /// modules compiled under arity_compat is loaded. Not the flag itself,
+    /// which is how text is read.</summary>
+    internal bool _arityProgramLoaded;
+
+    /// <summary>ADR-059 (amendment of 2026-12-07): prelude predicates a
+    /// module of an arity program defines public or dynamic. The bare name is
+    /// the program's, for every caller.</summary>
+    internal readonly HashSet<int> _replacedPreludeFunctors = new();
+
+    /// <summary>Records that a loaded arity program defines the prelude's
+    /// <paramref name="functorId"/> for itself.</summary>
+    internal void NoteReplacedByProgram(int functorId)
+    {
+        if (!_replacedPreludeFunctors.Add(functorId)) return;
+        _redefinedFunctors.Add(functorId);
+        _metaArgSpecCache.Clear();
+        // The engine's compiled code for the name is the engine's predicate.
+        IlPromotion.ForgetOfferedCode(functorId);
+        InvalidateIlForFunctor(functorId);
+        IlPromotion.StaticClausesChanged(functorId);
+        KeepThePreludesOwn(functorId);
+    }
+
+    /// <summary>The prelude's own predicate of each name an arity program
+    /// replaced: the bare functor, and the prelude's private name for it.</summary>
+    internal readonly Dictionary<int, int> _preludeOwnNames = new();
+
+    /// <summary>The prelude's predicates that were linked again for
+    /// <see cref="_preludeOwnNames"/>: as loaded, and as they are now.</summary>
+    internal readonly Dictionary<Shumway.Compiler.Wam.CompiledPredicate, Shumway.Compiler.Wam.CompiledPredicate>
+        _preludeRelinked = new();
+
+    /// <summary>Compiled code that came with the prelude is not used: it
+    /// calls by the bare name a predicate that is no longer the prelude's.</summary>
+    internal bool _preludeCodeWithheld;
+
+    // ADR-059 (amendment of 2026-12-07): the prelude goes on calling its
+    // own. Its predicate of the name moves to the prelude's private name for
+    // it, as a module's local has, and the prelude's predicates that call
+    // the bare name call that one. Only a prelude loaded from its compiled
+    // code can be linked again; one consulted from source keeps the bare name.
+    private void KeepThePreludesOwn(int functorId)
+    {
+        if (!_precompiledModules.TryGetValue(Prelude.ModuleName, out var prelude)) return;
+        bool defined = false;
+        foreach (var p in prelude.Predicates)
+            if (p.FunctorId == functorId) { defined = true; break; }
+        if (!defined) return;
+        int ownName = MangleFunctor(Prelude.ModuleName, functorId);
+        _preludeOwnNames[functorId] = ownName;
+        _preludeFunctors.Add(ownName);
+        if (!_precompiledModuleLocals.TryGetValue(Prelude.ModuleName, out var locals))
+            _precompiledModuleLocals[Prelude.ModuleName] = locals = new HashSet<int>();
+        locals.Add(functorId);
+
+        bool calledByThePrelude = false;
+        foreach (var p in prelude.Predicates)
+        {
+            bool calls = false;
+            foreach (var site in p.CallSites)
+            {
+                if (!_preludeOwnNames.ContainsKey(site.CalleeFunctorId)) continue;
+                calls = true;
+                if (site.CalleeFunctorId == functorId && p.FunctorId != functorId) calledByThePrelude = true;
+            }
+            bool moved = _preludeOwnNames.TryGetValue(p.FunctorId, out int movedTo);
+            if (!calls && !moved) continue;
+            var sites = new Shumway.Compiler.Wam.CallSite[p.CallSites.Count];
+            for (int i = 0; i < sites.Length; i++)
+            {
+                var site = p.CallSites[i];
+                sites[i] = _preludeOwnNames.TryGetValue(site.CalleeFunctorId, out int callee)
+                    ? site with { CalleeFunctorId = callee } : site;
+            }
+            var relinked = new Shumway.Compiler.Wam.CompiledPredicate(
+                p.Bytecode, moved ? movedTo : p.FunctorId, p.Arity, p.ClauseCount, sites,
+                p.DispatchSites, p.SwitchTables, p.SwitchTableIdSites,
+                p.SourcePosition, p.ClauseSourcePositions)
+            { PoolsRef = p.PoolsRef, LiteralView = p.LiteralView, DebugStops = p.DebugStops, DebugFrames = p.DebugFrames };
+            // The bare name stays registered only while it is the prelude's.
+            if (moved && _precompiledStaticPredicates.TryGetValue(p.FunctorId, out var bare)
+                && (ReferenceEquals(bare, p)
+                    || (_preludeRelinked.TryGetValue(p, out var earlier) && ReferenceEquals(bare, earlier))))
+                _precompiledStaticPredicates.Remove(p.FunctorId);
+            _preludeRelinked[p] = relinked;
+            _precompiledStaticPredicates[relinked.FunctorId] = relinked;
+        }
+        if (calledByThePrelude) WithholdPreludeCode();
+        _staticLink = null;
+        _staticPredicateCache.Clear();
+        _skipCompileMergedCache = null;
+        InvalidatePersistent();
+    }
+
+    // Compiled ahead, the prelude's code calls by the bare name what it
+    // called when it was compiled: none of it is served or offered again,
+    // and the prelude promotes from its bytecode like any program.
+    private void WithholdPreludeCode()
+    {
+        if (_preludeCodeWithheld) return;
+        _preludeCodeWithheld = true;
+        // Every predicate of the prelude, the helpers its clauses were
+        // compiled into among them: those are known by their own names only.
+        var all = new HashSet<int>(_preludeFunctors);
+        if (_precompiledModules.TryGetValue(Prelude.ModuleName, out var prelude))
+            foreach (var p in prelude.Predicates) all.Add(p.FunctorId);
+        foreach (int fid in all)
+        {
+            IlPromotion.ForgetOfferedCode(fid);
+            _regionMemberAliases.Remove(fid);
+            ClearLiveIlSlots(fid);
+        }
+    }
 
     /// <summary>ADR-059 — the kind of a system predicate, or null for a
     /// predicate the system does not provide. The compiler lowers the control

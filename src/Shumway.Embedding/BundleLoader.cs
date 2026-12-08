@@ -228,6 +228,7 @@ internal sealed class BundleLoader
     private void ApplyArityRuntimeFlags()
     {
         E._flags.Unknown = "fail";
+        E._arityProgramLoaded = true;
     }
 
     // The RequiresUnreferencedCode call below (RegisterForeignAssembly) is reached
@@ -1595,6 +1596,8 @@ internal sealed class BundleLoader
         if (entry.CompiledIl is null || entry.CompiledIl.Length == 0
             || !Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
             return;
+        // ADR-059 (amendment of 2026-12-07): the prelude was linked again.
+        if (E._preludeCodeWithheld && entry.ModuleName == Prelude.ModuleName) return;
         if (entry.CompiledIlEntries is not { Length: > 0 } table)
         {
             // No table (an old or a hand-built bundle): nothing says which
@@ -1866,6 +1869,12 @@ internal sealed class BundleLoader
             // seeds loop below adds the ones that ship initial clauses.
             if (isPrelude && d.Visibility != PredicateVisibility.Dynamic)
                 E._preludeFunctors.Add(fid);
+            // ADR-059 (amendment of 2026-12-07): an arity program's public or
+            // dynamic predicate of a prelude name is the program's.
+            if (!isPrelude && E._arityProgramLoaded
+                && d.Visibility is PredicateVisibility.Public or PredicateVisibility.Dynamic
+                && E._preludeFunctors.Contains(fid))
+                E.NoteReplacedByProgram(fid);
             if (d.Visibility == PredicateVisibility.Public)
                 manifest.PublicFunctors.Add(fid);
             else if (d.Visibility == PredicateVisibility.Dynamic)

@@ -231,8 +231,9 @@ internal sealed class ConsultPipeline
                         {
                             string where = E._currentLoadFile is { } f
                                 ? System.IO.Path.GetFileName(f) : "this source";
-                            E.Warn($"% {spec.Name}/{spec.Arity}: the definition in {where} "
-                                 + "overrides the library predicate");
+                            E.Warn($"% {spec.Name}/{spec.Arity}: the definition in {where} overrides "
+                                 + (E.SystemKindOf(fid) is Shumway.Builtins.PredicateKind.Library
+                                     ? "the library predicate" : "the engine's predicate"));
                         }
                         break;
                 }
@@ -254,7 +255,11 @@ internal sealed class ConsultPipeline
         if (kind is null) return HeadRule.Allow;
         // ISO makes control constructs and its builtins static: no module,
         // no library, no hook may add clauses to them.
-        if (kind is Shumway.Builtins.PredicateKind.Control or Shumway.Builtins.PredicateKind.Iso)
+        // ADR-059 (amendment of 2026-12-07): under arity_compat the program's
+        // definition of anything but a control construct is the program's.
+        bool arityProgram = E._flags.ArityCompat && context == HeadContext.GlobalProgram;
+        if (kind is Shumway.Builtins.PredicateKind.Control
+            || (kind is Shumway.Builtins.PredicateKind.Iso && !arityProgram))
             return E.ActiveLibraryDialect is null ? HeadRule.Refuse : HeadRule.Drop;
         if (context != HeadContext.GlobalProgram) return HeadRule.Allow;
         // The global hooks are designed to be defined by user code.
@@ -262,7 +267,8 @@ internal sealed class ConsultPipeline
         // A predicate the user already made dynamic is theirs (a preceding
         // `:- dynamic` on a protected name raised its own error).
         if (E._dynStore.IsDynamic(fid)) return HeadRule.Allow;
-        return kind == Shumway.Builtins.PredicateKind.Library ? HeadRule.Redefine : HeadRule.Refuse;
+        return kind == Shumway.Builtins.PredicateKind.Library || arityProgram
+            ? HeadRule.Redefine : HeadRule.Refuse;
     }
 
     // ---- ADR-055: clauses for another module ------------------------------
@@ -436,16 +442,20 @@ internal sealed class ConsultPipeline
         }
     }
 
+    /// <summary>A goal the compiler lowers where it is written: no clause for
+    /// its name is ever what a call of it runs.</summary>
+    internal static bool IsLoweredGoal(string name, int arity)
+        => (name, arity) is ("true", 0) or ("fail", 0) or ("false", 0) or ("\\+", 1)
+            or ("call", >= 1 and <= 8) or ("findall", 3) or ("findall", 4) or ("bagof", 3)
+            or ("setof", 3) or ("forall", 2) or ("catch", 3) or ("once", 1) or ("ignore", 1)
+            or ("not", 1) or ("aggregate_all", 3);
+
     /// <summary>A goal whose name means the same in every module: a builtin, a
     /// control construct, one of the ISO meta-predicates the compiler lowers
     /// itself. Qualifying it would only hide it from those lowerings.</summary>
     private static bool IsGlobalGoal(string name, int arity)
     {
-        if ((name, arity) is ("true", 0) or ("fail", 0) or ("false", 0) or ("\\+", 1)
-            or ("call", >= 1 and <= 8) or ("findall", 3) or ("findall", 4) or ("bagof", 3)
-            or ("setof", 3) or ("forall", 2) or ("catch", 3) or ("once", 1) or ("ignore", 1)
-            or ("not", 1) or ("aggregate_all", 3))
-            return true;
+        if (IsLoweredGoal(name, arity)) return true;
         int fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
         return Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _);
     }
@@ -2438,16 +2448,26 @@ internal sealed class ConsultPipeline
         // builtins; their prlg_ifce.pl source clauses (which use the reftype-struct
         // tier — `->`, `..`, getargp, newreftype — that we deliberately do not
         // compile) are dropped here, before the native transform sees their blocks.
-        // Also drops any redefinition of a Shumway builtin (e.g. make_c_string/4),
-        // with a warning. Gated on arity_compat so a non-Arity program defining one
-        // of these names is unaffected.
+        // Also drops a public or dynamic definition of a builtin, with a warning
+        // (ADR-059, amendment of 2026-12-07). Gated on arity_compat so a non-Arity
+        // program defining one of these names is unaffected.
         if (E._flags.ArityCompat)
         {
             var droppedBuiltins = new List<(string Name, int Arity)>();
-            clauses = ReftypeInterface.DropInterfaceClauses(clauses, droppedBuiltins);
+            clauses = ReftypeInterface.DropInterfaceClauses(clauses,
+                (name, arity) =>
+                {
+                    int fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+                    return !publics.Contains(fid) && !E._dynStore.IsDynamic(fid);
+                },
+                droppedBuiltins);
             foreach (var (name, arity) in droppedBuiltins)
+            {
                 E.Warn(
                     $"warning: redefinition of builtin {name}/{arity} ignored (arity_compat)");
+                // Nothing of the file's is left under the name.
+                publics.Remove(FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity));
+            }
         }
 
         // A clause whose head is a procedure of the processor: a control
@@ -2466,6 +2486,19 @@ internal sealed class ConsultPipeline
             : moduleName != PrologEngine.DefaultModuleName ? HeadContext.Module
             : librarySource ? HeadContext.GlobalLibrary
             : HeadContext.GlobalProgram);
+
+        // ADR-059 (amendment of 2026-12-07): what a program under
+        // arity_compat defines public or dynamic under a name of the prelude
+        // is the program's, for every caller.
+        if (E._flags.ArityCompat && !preludeSource && !librarySource)
+            foreach (var c in clauses)
+            {
+                if (c.Kind == ClauseKind.Directive) continue;
+                int headFid = HeadFunctorIdOf(c);
+                if (E._preludeFunctors.Contains(headFid)
+                    && (publics.Contains(headFid) || E._dynStore.IsDynamic(headFid)))
+                    E.NoteReplacedByProgram(headFid);
+            }
 
         // In-file term_expansion hooks defined this consult: their unexpanded
         // clauses (a grammar operator like clpz's `++>`, all sharing one head

@@ -682,6 +682,20 @@ public static class ShmoLinker
             }
         }
 
+        // ADR-059 (amendment of 2026-12-07): what an arity program defines
+        // public or dynamic under a name of the prelude is the program's.
+        // Said once for each: a name either side gains later shows here.
+        foreach (var obj in objects)
+        {
+            if (!obj.ArityCompat) continue;
+            foreach (var d in obj.Defined)
+                if (d.Visibility is PredicateVisibility.Public or PredicateVisibility.Dynamic
+                    && preludePublics.Contains(d.Indicator))
+                    Emit(LinkSeverity.Info, "replaces_engine_predicate",
+                        $"{d.Indicator}: the program runs the definition in module '{obj.ModuleName}', "
+                        + "the engine its own.", obj.ModuleName);
+        }
+
         // ----- 6a-arity. implicit empty dynamics -----
         // Decide each deferred meta-only target now that every
         // unresolved reference has been seen. A target also referenced

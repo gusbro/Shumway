@@ -25,20 +25,26 @@ internal static class ReftypeInterface
         // (ppchar / malloc / *deref — the unsupported tier). The builtin does the
         // quoting directly (render X writeq-style → XR). Used only inside prlg_ifce.
         ["quote_str"] = new() { 2 },
+        // The strings of the C interface: their sources are embedded C too.
+        ["make_c_string"] = new() { 4 },
+        ["make_prolog_string"] = new() { 2 },
+        ["make_prolog_string_c"] = new() { 2 },
     };
 
     public static bool IsInterfacePredicate(string name, int arity)
         => Predicates.TryGetValue(name, out var arities) && arities.Contains(arity);
 
-    /// <summary>Returns the clauses with every term-interface predicate's clauses
-    /// removed (the builtins replace them), plus — under arity_compat — any
-    /// predicate that redefines a registered C# builtin (Arity programs supply
-    /// their own definitions of predicates Shumway predefines as intrinsics, e.g.
-    /// make_c_string/4). A directive or an ordinary clause passes through unchanged.
-    /// Each dropped builtin redefinition is reported in
-    /// <paramref name="droppedBuiltins"/> so the caller can warn.</summary>
+    /// <summary>ADR-059 (amendment of 2026-12-07): the clauses a program under
+    /// arity_compat may not define. The predicates of the C interface are the
+    /// engine's, and so is a builtin written in C# that the module declares
+    /// public or dynamic: a call to it is bound where it is compiled, and the
+    /// other modules would run the engine's. A builtin's name the module
+    /// keeps to itself (<paramref name="isPrivate"/>) is the module's own,
+    /// unless the compiler lowers its calls where they are written.
+    /// Each dropped builtin is reported in <paramref name="droppedBuiltins"/>
+    /// so the caller can warn.</summary>
     public static List<Clause> DropInterfaceClauses(IReadOnlyList<Clause> clauses,
-        List<(string Name, int Arity)>? droppedBuiltins = null)
+        Func<string, int, bool> isPrivate, List<(string Name, int Arity)>? droppedBuiltins = null)
     {
         var reportedBuiltins = new HashSet<(string, int)>();
         var kept = new List<Clause>(clauses.Count);
@@ -48,9 +54,10 @@ internal static class ReftypeInterface
             {
                 if (IsInterfacePredicate(name, arity))
                     continue;   // curated drop (some are not builtins) — no warning
-                if (IsBuiltin(name, arity))
+                if (ConsultPipeline.IsLoweredGoal(name, arity)
+                    || (IsBuiltin(name, arity) && !isPrivate(name, arity)))
                 {
-                    // Redefinition of a Shumway builtin — drop it, warn once.
+                    // The engine's stays — drop it, warn once.
                     if (droppedBuiltins is not null && reportedBuiltins.Add((name, arity)))
                         droppedBuiltins.Add((name, arity));
                     continue;

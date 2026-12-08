@@ -2919,6 +2919,15 @@ public sealed partial class PrologEngine
             {
                 if (owner.TryGetValue(fid, out var other))
                 {
+                    // ADR-059: a prelude predicate the program redefined is
+                    // the program's, and the prelude's declaration of it is
+                    // not a second one.
+                    if (_redefinedFunctors.Contains(fid)
+                        && (other == Prelude.ModuleName || name == Prelude.ModuleName))
+                    {
+                        if (other == Prelude.ModuleName) owner[fid] = name;
+                        continue;
+                    }
                     // Multifile escape hatch: if both the
                     // already-owning module and the current one declare
                     // the functor :- multifile, the duplicate is

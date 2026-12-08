@@ -69,6 +69,34 @@ definitions. See [Loading third-party Prolog libraries](user-guide.md#loading-th
 Library predicates call the library's versions of each other. With `member/2`
 redefined as above, `nonmember/2`, which uses `member/2`, is unaffected.
 
+## Programs under `arity_compat`
+
+With the `arity_compat` flag on (a file compiled with `shumway-compile
+--arity`, or consulted after `set_prolog_flag(arity_compat, true)`), the
+table above is not applied to the program. What a file defines is the
+program's:
+
+- A predicate the file does not declare `:- public` is the file's own,
+  whatever the engine provides under that name. The file's calls run the
+  file's clauses; every other file, and the engine, keep the engine's
+  predicate.
+- A predicate declared `:- public` (or `:- visible`) that the engine's
+  library defines in Prolog, such as `select/3` or `maplist/3`, is the
+  program's in every file of the program, in a call and in a meta-call.
+  The engine's own predicates go on calling the engine's: `permutation/2`
+  gives the same answers whatever the program's `select/3` does.
+  `shumway-link` prints a note for each such predicate.
+- A public predicate with the name of a builtin, such as `append/3`, stays
+  the engine's. The compiler drops the file's clauses and warns.
+- So does a predicate the compiler expands where it is written (`call/N`,
+  `not/1`, `once/1`, `ignore/1`, `forall/2`, `findall/3`, `bagof/3`,
+  `setof/3`, `aggregate_all/3`, `catch/3`), with the same warning, and so
+  do the predicates of the C interface (see
+  [Generic term interop](generic-term-interop.md)).
+
+A program that defines a predicate exactly as the engine does can leave its
+definition out of the build.
+
 ## Introspection after a redefinition
 
 | query | result |

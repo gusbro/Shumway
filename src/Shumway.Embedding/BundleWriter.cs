@@ -65,7 +65,7 @@ public static class BundleWriter
             HashSet<int>? bytecodeShipped = null;
             if (includeCompiledIl && effective.Any(en => en.CompiledIl is null))
             {
-                warmEngine = BuildWarmEngine(effective, bundle.EngineLibraries);
+                warmEngine = BuildWarmEngine(effective, bundle.EngineLibraries, bundle.ArityCompat);
                 bytecodeShipped = BytecodeAtRunTime(effective, warmEngine);
                 // Stable-dynamic census — the link-time calleeMap only ever
                 // sees a dynamic predicate's hollow trampoline (the compiler
@@ -344,7 +344,7 @@ public static class BundleWriter
     /// every cross-module <c>Call</c> rejected its caller as
     /// call-&gt;unresolved.</summary>
     private static Shumway.Embedding.PrologEngine BuildWarmEngine(BundleEntry[] entries,
-        IReadOnlyList<string> engineLibraries)
+        IReadOnlyList<string> engineLibraries, bool arityCompat)
     {
         Shumway.Builtins.StandardBuiltins.EnsureRegistered();
         var bare = new List<BundleEntry>();
@@ -378,8 +378,10 @@ public static class BundleWriter
         // by the compile that made them, and compiled code names them.
         Shumway.Embedding.PrologEngine engine;
         // The engine libraries the code calls load first, as at run time.
+        // An arity program loads as one: what it replaces of the prelude is
+        // its own here too (ADR-059, amendment of 2026-12-07).
         var warm = new Bundle(bare, foreignAssemblies: null, snapshot: null,
-            engineLibraries: engineLibraries);
+            engineLibraries: engineLibraries, arityCompat: arityCompat);
         if (bare.Any(e => e.ModuleName == Prelude.ModuleName))
             engine = Shumway.Embedding.PrologEngine.FromBundle(warm);
         else

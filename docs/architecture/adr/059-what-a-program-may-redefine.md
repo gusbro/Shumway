@@ -7,7 +7,8 @@ no longer shadow an ISO builtin) and replaces the rule in
 `ConsultPipeline.IsProtectedHead`.
 
 Amended 2026-12-04: the predicates the engine generates for a program are
-named `$shum_...` (the amendment at the end).
+named `$shum_...`. Amended 2026-12-07: a program under `arity_compat` keeps
+what it defines (the amendments at the end).
 
 ## Context
 
@@ -199,3 +200,101 @@ the names it does not take for its own (`$lgt_load_files`, `$disj_12`).
 `a_caller_named_as_a_helper_was_...`: a program's predicates with a leading
 `$` run through a load in a goal. Red counter-proof: with the leading `$` as
 the test, both raise the error of #316.
+
+## Amendment (2026-12-07): a program under `arity_compat` keeps what it defines
+
+### Context
+
+A program written for Arity/Prolog32 was written for a system that has none
+of the list library, none of the predicates ISO added later and none of the
+prelude's helpers. It defines the ones it needs, some with the meaning the
+engine gives the name and some with another. Its modules are files without
+`:- module/2`: what a file declares `:- public` is one flat namespace for
+the whole program, and the rest is the file's own.
+
+Two rules stood in its way:
+
+- Under `arity_compat` every clause whose head is a builtin written in C# was
+  dropped, with a warning. The rule was made for the predicates of the C
+  interface (point 2 below), whose sources are embedded C the engine does not
+  compile, and it took every other builtin with them: a file's own
+  predicate of such a name was dropped, and its calls ran the engine's.
+- A public definition of a predicate the prelude defines loaded, linked, and
+  stopped the first query: the functor was public in two modules.
+
+### Decision
+
+Under `arity_compat` the table of the decision's point 2 is not applied to
+the program. What a module of the program defines is the program's:
+
+1. **A predicate the module does not declare public is the module's own**,
+   whatever the engine provides under that name: its clauses load, and the
+   module's calls run them (ADR-008's order, local before builtin). Every
+   other module, and the engine, keep the engine's. The exception is what
+   the compiler lowers where it is written: the control constructs, and
+   `call/N`, `\+/1`, `not/1`, `once/1`, `ignore/1`, `forall/2`, `findall/3,4`,
+   `bagof/3`, `setof/3`, `aggregate_all/3` and `catch/3`. Clauses for one of
+   those names would run for a meta-call alone, so they are dropped with
+   the warning of point 4 and the module does not declare the name.
+
+2. **The predicates of the C interface are the engine's**: `reftype_term/2,3`,
+   `reftype_functor/4`, `fill_par/2`, `fill_reftype/3`, `fill_args/4`,
+   `preftype/1`, `quote_str/2`, `make_c_string/4`, `make_prolog_string/2` and
+   `make_prolog_string_c/2`. A program's clauses for them are dropped, as
+   before.
+
+3. **A public predicate the engine defines in Prolog is the program's**, for
+   the whole program: every module's call of the name, and a meta-call of
+   it, runs the program's definition, and `$prelude` no longer counts as a
+   second module declaring it. A predicate declared `:- visible` as well,
+   which is dynamic here, is the same.
+
+   **The prelude goes on calling its own.** Its predicate of the name moves
+   to the prelude's private name for it, as a module's local has one, and
+   the prelude's predicates that call the bare name are linked to that one:
+   a program with a `select/3` of its own still gets the permutations
+   `permutation/2` always gave. What follows from the move:
+
+   - the `meta_predicate` declaration the prelude made for the name
+     describes the prelude's predicate, and no longer qualifies the
+     arguments of a meta-call of the program's;
+   - compiled code that comes with the prelude names its callees as they
+     were when it was compiled. The replaced predicate's is not offered for
+     the program's; and once a predicate the prelude itself calls has moved,
+     none of the code that came with the prelude is used in that engine: the
+     prelude promotes from its bytecode, as a program does;
+   - an engine that had to consult its prelude from source, having no
+     compiled one, has nothing to link again and is not covered.
+
+4. **A public predicate that is a builtin written in C# stays the engine's**,
+   and the program's clauses for it are dropped with the warning, as before.
+   A call to a builtin is bound when its module is compiled, and a module is
+   compiled without the others. What will decide it is the calling module's
+   own declaration: a module that names the predicate in `:- extrn` says it
+   is the program's, and its calls are then left for the link. Not built yet.
+
+5. **The linker says which those are**, once per predicate: the predicate,
+   and the module whose definition the program runs. A name the engine
+   gains later, or a program gains later, shows there.
+
+6. The introspection of point 4 holds: a replaced predicate reports as the
+   program's, with the property `redefined`.
+
+A program that defines a predicate exactly as the engine does is better off
+without its definition, which its sources already exclude for the other
+systems that provide it; this amendment is for the ones that differ.
+
+The same holds for sources consulted under the flag. They load into one
+module, `user`, so every definition is that module's own (point 1); a
+`:- public` declaration there for a predicate of the prelude is point 3.
+
+### Tests
+
+- `ArityProgramDefinitionsTests`: a local definition of an engine builtin and
+  of a library predicate runs in its module and nowhere else; a public
+  definition of a prelude predicate runs for every module of the program, in
+  a call and in a meta-call, in a bundle an engine loads and in one it starts
+  from, with and without compiled code, and consulted; the prelude's
+  predicate that calls the replaced one answers as before; the predicates of
+  the C interface, a public builtin and what the compiler lowers keep the
+  engine's; the linker's note.

@@ -87,14 +87,17 @@ public sealed class NativeStringConvTests
     }
 
     [Fact]
-    public void BuiltinRedefinition_DroppedUnderArityCompat()
+    public void PublicBuiltinRedefinition_DroppedUnderArityCompat()
     {
-        // A program that redefines a Shumway builtin (atom_length/2) under
-        // arity_compat keeps the builtin — the user clause is dropped (with a
-        // warning), so the builtin's behaviour wins.
+        // A program that declares a Shumway builtin (atom_length/2) public
+        // and defines it under arity_compat keeps the builtin: the clause is
+        // dropped (with a warning), so the builtin's behaviour wins. One the
+        // program keeps to itself is its own (ADR-059, amendment of
+        // 2026-12-07; ArityProgramDefinitionsTests).
         var e = new PrologEngine();
         e.ConsultString("""
             :- set_prolog_flag(arity_compat, true).
+            :- public atom_length/2.
             atom_length(_, _) :- throw(user_clause_should_be_dropped).
             """);
         Assert.True(e.Query("atom_length(hello, 5).").Success);   // builtin ran, no throw

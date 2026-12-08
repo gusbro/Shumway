@@ -781,8 +781,13 @@ public sealed partial class PrologEngine
         // compiled predicates to warm — those promote lazily on first use.
         foreach (var module in _precompiledModules.Values)
             foreach (var pred in module.Predicates)
-                if (!_regionMemberAliases.ContainsKey(pred.FunctorId))
-                    IlPromotion.Warm(pred.FunctorId, pred);
+            {
+                // The prelude's predicate as it is linked now, under its own
+                // name when an arity program took the bare one (ADR-059).
+                var linked = _preludeRelinked.TryGetValue(pred, out var relinked) ? relinked : pred;
+                if (!_regionMemberAliases.ContainsKey(linked.FunctorId))
+                    IlPromotion.Warm(linked.FunctorId, linked);
+            }
         foreach (var (fid, pred) in StaticPredicateCache)
             if (!_regionMemberAliases.ContainsKey(fid))
                 IlPromotion.Warm(fid, pred);

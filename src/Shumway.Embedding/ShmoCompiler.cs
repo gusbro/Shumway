@@ -652,16 +652,26 @@ public static class ShmoCompiler
         // a separate `$shum_catchgoal_N/M` clause, etc.) end up in the
         // static set — they're synthetic, never dynamic.
         // ADR-024 — drop the Arity term-interface predicates' source clauses (the
-        // builtins provide them) and any redefinition of a Shumway builtin (e.g.
-        // make_c_string/4); their native blocks are never compiled. Must run before
-        // the native transform below. Gated on arity_compat.
+        // builtins provide them), whose native blocks are never compiled, and a
+        // public or dynamic definition of a builtin (ADR-059, amendment of
+        // 2026-12-07). Must run before the native transform below. Gated on
+        // arity_compat.
         if (arityCompat)
         {
             var droppedBuiltins = new List<(string Name, int Arity)>();
-            rawClauses = ReftypeInterface.DropInterfaceClauses(rawClauses, droppedBuiltins);
+            rawClauses = ReftypeInterface.DropInterfaceClauses(rawClauses,
+                (name, arity) => !publicSet.Contains(new PredicateRef(name, arity))
+                    && !dynamicSet.Contains(new PredicateRef(name, arity)),
+                droppedBuiltins);
             foreach (var (name, arity) in droppedBuiltins)
+            {
                 (warnings ??= new List<ShmoCompileError>()).Add(new ShmoCompileError(
                     $"redefinition of builtin {name}/{arity} ignored (arity_compat)", 0, 0));
+                // Nothing of the module's is left under the name: it is not
+                // the module's to declare.
+                publicSet.Remove(new PredicateRef(name, arity));
+                dynamicSet.Remove(new PredicateRef(name, arity));
+            }
         }
 
         // ADR-022 — embedded native blocks. Rewrite each `$native_goal(Text)` to

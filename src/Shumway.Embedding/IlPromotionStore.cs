@@ -262,6 +262,14 @@ public sealed partial class IlPromotionStore
         }
     }
 
+    /// <summary>The functor is another predicate's from here on: compiled
+    /// code a bundle brought for it is neither served nor offered again.</summary>
+    internal void ForgetOfferedCode(int functorId)
+    {
+        _heldForTier.Remove(functorId);
+        EvictDelegate(functorId, mutation: false);
+    }
+
     /// <summary>Offers the continuation methods of a delegate bound at load.</summary>
     public void OfferBoundCps(int functorId, PredicateDelegate del, Func<IlPredicateCompiler.CpsCode?> bind,
         int cost = 0)
