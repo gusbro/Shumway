@@ -257,7 +257,22 @@ public sealed class CParser
                 Next();
                 return new CGlobalVar(name, type, null, IsExtern: isExtern);
             }
-            SkipDecl();                  // multiple declarators / initialiser / etc.
+            if (Is(CTokenKind.Equals))   // global with an initialiser  `int n = 41;`
+            {
+                Next();
+                bool negative = Is(CTokenKind.Minus);
+                if (negative) Next();
+                long? initial = null;
+                if (Is(CTokenKind.Int))
+                {
+                    long value = Next().IntValue;
+                    if (Is(CTokenKind.Semicolon)) initial = negative ? -value : value;
+                }
+                // Another initialiser declares the global all the same, at zero.
+                SkipDecl();
+                return new CGlobalVar(name, type, null, IsExtern: isExtern, Initial: initial);
+            }
+            SkipDecl();                  // multiple declarators / etc.
             return null;
         }
         catch (CParseException)

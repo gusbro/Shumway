@@ -35,8 +35,9 @@ public abstract record CDecl;
 /// for an array form, else null.</summary>
 /// <c>IsArray</c>: declared with brackets, sized or not (<c>char buf[];</c>).
 /// <c>IsExtern</c>: declared <c>extern</c>, defined elsewhere.
+/// <c>Initial</c>: the integer a scalar is initialised with (<c>int n = 41;</c>).
 public sealed record CGlobalVar(string Name, CType Type, int? ArrayLength,
-    bool IsArray = false, bool IsExtern = false) : CDecl;
+    bool IsArray = false, bool IsExtern = false, long? Initial = null) : CDecl;
 
 /// <summary>A function prototype: <c>int strcmp(const char*, const char*);</c>.
 /// Parameter names are optional in C and usually absent here.</summary>

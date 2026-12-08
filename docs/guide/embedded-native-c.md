@@ -69,7 +69,8 @@ typedef char *pchar;                       % a typedef
     **static-storage** semantics: it is per-engine **persistent**. A block seeds it
     from storage on entry and writes it through on every assignment, so
     `{ counter = counter + 1 }` accumulates across calls (1, 2, 3, …) and the value
-    is visible to other blocks. It is zero-initialised until first written, integer
+    is visible to other blocks. It starts at its integer initialiser
+    (`int counter = 10;`), or at zero until first written; integer
     and floating kinds are both supported, and the persistence survives a
     source-stripped Release bundle / `--exe` (the scalar-global metadata travels in
     the bundle even though the `:- c` declarations themselves do not). Writes are

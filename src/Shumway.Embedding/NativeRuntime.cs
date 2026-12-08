@@ -338,6 +338,15 @@ internal sealed class NativeRuntime
                     // registers first.
                     if (!g.IsExtern || _nativeGlobalDecls is null || !_nativeGlobalDecls.ContainsKey(g.Name))
                         (_nativeGlobalDecls ??= new())[g.Name] = g;
+                    // ADR-022: a scalar starts at the value it is initialised
+                    // with; one a block already wrote keeps what it has.
+                    if (g.Initial is long initial && !g.IsArray)
+                    {
+                        if (ResolveTypedef(g.Type).Name is "float" or "double")
+                            { if (!_nativeGlobalFloat.ContainsKey(g.Name)) _nativeGlobalFloat[g.Name] = initial; }
+                        else
+                            { if (!_nativeGlobalInt.ContainsKey(g.Name)) _nativeGlobalInt[g.Name] = initial; }
+                    }
                     break;
             }
         _nativeCallCache.Clear();

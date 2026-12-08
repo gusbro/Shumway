@@ -245,6 +245,18 @@ Tests: `ExternTextGlobalsTests` (a buffer of the engine's that a system
 library function writes into; the globals of a library compiled for the
 test, when a C compiler is at hand).
 
+## Amendment (2026-12-08): a scalar global starts at its initialiser
+
+`int n = 41;` in a `:- c` region was skipped as a declaration with an
+initialiser, and a block that named `n` was refused: an undeclared global. A
+scalar global declared with an integer initialiser, negative or not, is
+declared and starts at that value: a block reads it, `GetNativeGlobalInt`
+gives it to the host, and a block that writes it changes it, as before. A
+value a block already wrote stays when the region is read again. Another
+initialiser declares the global at zero.
+
+Tests: `NativeGlobalInitializerTests`.
+
 ## Amendment (2026-12-07): a module compiled again keeps its blocks
 
 The linker compiles a module again from the clauses its object carries (a
