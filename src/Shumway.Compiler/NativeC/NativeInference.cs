@@ -209,10 +209,14 @@ public static class NativeInference
         // into a normal global), so a cross-module global is referenced by declaring
         // it `extern`; its per-engine storage is shared by name with the module that
         // defines it.
+        // Reported first: a variable read from an undeclared global has no type
+        // either, and the declaration is what to fix.
+        var undeclared = new List<string>();
         foreach (var name in unknownNames.OrderBy(s => s))
             if (!localType.ContainsKey(name) && !bindIntermediates.Contains(name))
-                diags.Add($"references undeclared native global '{name}' — declare it in a "
+                undeclared.Add($"references undeclared native global '{name}' — declare it in a "
                     + "':- c' region (or as 'extern' if it is defined in another module)");
+        diags.InsertRange(0, undeclared);
 
         // Scalar globals: a referenced `:- c` global that is not a holder
         // (char*/char[]/reftype) — a plain int/float scalar. Mapped to persistent

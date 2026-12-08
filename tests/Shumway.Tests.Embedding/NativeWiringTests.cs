@@ -103,6 +103,20 @@ public sealed class NativeWiringTests
         Assert.Contains("counter", ex.Message);
     }
 
+    // The variable read from it has no type either; the error names the
+    // global, which is what to declare.
+    [Fact]
+    public void UndeclaredGlobal_IsReported_BeforeTheTypeItLeavesUnknown()
+    {
+        var e = new PrologEngine();
+        var ex = Assert.ThrowsAny<InvalidOperationException>(() => e.ConsultString("""
+            :- set_prolog_flag(arity_compat, true).
+            level(X) :- { X is level_now }.
+            """));
+        Assert.Contains("undeclared native global 'level_now'", ex.Message);
+        Assert.DoesNotContain("cannot infer", ex.Message);
+    }
+
     [Fact]
     public void ExternScalarGlobal_IsDeclared_AndPersists()
     {
