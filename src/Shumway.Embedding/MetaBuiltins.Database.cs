@@ -143,7 +143,7 @@ public static partial class MetaBuiltins
             props.Add(new CompoundTerm("imported_from",
                 new Term[] { new AtomTerm(importedFrom) }));
         // The declared meta-template, when one was recorded (`:- meta_predicate`).
-        if (host._metaPredicateTemplates.TryGetValue(fid, out Term? template))
+        if (host._metaPredicateTemplates.TryGetValue(fid, out Term? template) && host.MetaTemplateDescribes(fid))
             props.Add(new CompoundTerm("meta_predicate", new[] { template }));
         // A bound Property narrows the list, so the cursor enumerates
         // solutions rather than every property this predicate has —

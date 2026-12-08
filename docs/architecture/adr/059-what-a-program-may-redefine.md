@@ -256,8 +256,13 @@ the program. What a module of the program defines is the program's:
    `permutation/2` always gave. What follows from the move:
 
    - the `meta_predicate` declaration the prelude made for the name
-     describes the prelude's predicate, and no longer qualifies the
-     arguments of a meta-call of the program's;
+     describes the prelude's predicate: it no longer qualifies the
+     arguments of a meta-call of the program's, and `predicate_property/2`
+     does not report it for the program's predicate. A call a module
+     compiles to a predicate the module itself defines, public or not,
+     passes its closures as written: the clauses that receive them run in
+     that module. A call from another module qualifies a closure local to
+     its module, as before, which the program's predicate does not expect;
    - compiled code that comes with the prelude names its callees as they
      were when it was compiled. The replaced predicate's is not offered for
      the program's; and once a predicate the prelude itself calls has moved,

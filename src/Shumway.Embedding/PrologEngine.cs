@@ -417,6 +417,12 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// wrapped for the calling context.</summary>
     internal readonly Dictionary<int, Term> _metaPredicateTemplates = new();
 
+    /// <summary>Whether the recorded <c>meta_predicate</c> template describes
+    /// the predicate: not the prelude's, for a predicate an arity program
+    /// replaced.</summary>
+    internal bool MetaTemplateDescribes(int fid)
+        => !_replacedPreludeFunctors.Contains(fid) || DeclaredMetaOutsidePrelude(fid);
+
     private bool DeclaredMetaOutsidePrelude(int fid)
     {
         if (!_metaPredicateDeclarers.TryGetValue(fid, out var declarers)) return false;

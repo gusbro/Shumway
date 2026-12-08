@@ -997,11 +997,29 @@ public static class ShmoCompiler
         // arity_compat off owns its dynamics, named Module$p in the bytecode
         // and keyed so in the store when the object loads; the object itself
         // names them bare, as it names the module's locals.
+        Func<int, string?, int[]?> metaSpec = metaArgSpec ?? ModuleRewrite.DefaultMetaArgSpec;
+        if (arityCompat)
+        {
+            // ADR-059 (amendment of 2026-12-07): a call to a predicate the
+            // module defines passes its closures as written, public ones too:
+            // the clauses that receive them run in this module, and a
+            // template the prelude declared for its own predicate of the name
+            // does not describe the program's.
+            var own = new HashSet<int>();
+            foreach (var p in publicSet)
+                own.Add(Shumway.Core.FunctorTable.Intern(
+                    Shumway.Core.AtomTable.Intern(p.Name, permanent: true).Id, p.Arity));
+            foreach (var p in dynamicSet)
+                own.Add(Shumway.Core.FunctorTable.Intern(
+                    Shumway.Core.AtomTable.Intern(p.Name, permanent: true).Id, p.Arity));
+            var inner = metaSpec;
+            metaSpec = (fid, local) => own.Contains(fid) ? null : inner(fid, local);
+        }
         var rewriteCtx = new ModuleRewrite.Context(
             moduleName, localFids, dynamicFids, importFidMap)
         {
             ScopesOperators = isExportQualified,
-            MetaArgSpec = metaArgSpec ?? ModuleRewrite.DefaultMetaArgSpec,
+            MetaArgSpec = metaSpec,
             QualifiedStaticResolver = qualifiedResolver,
             OwnsDynamics = isExportQualified && !arityCompat,
             IsOwnDynamic = dynamicFids.Contains,
