@@ -21,9 +21,10 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     // engine-lifetime wrappers, not per-query closures.
     private readonly Dictionary<int, Func<Activation, bool>> _dispatchCache = new();
 
-    // The predicates a bundle offers compiled code for, by address: a dispatch
-    // of one costs this probe and a count until its code is installed.
-    private readonly Dictionary<int, IlPromotionStore.Offer> _offerCache = new();
+    // The predicates that wait for compiled code, a bundle's or one their
+    // calls have not paid for yet, by address: a dispatch of one costs this
+    // probe and a count until its code is installed.
+    private readonly Dictionary<int, IlPromotionStore.Waiting> _offerCache = new();
 
     // While a load suspends promotions the dispatch of a predicate with no
     // compiled code has one answer, and counts nothing but a dynamic
@@ -144,15 +145,30 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
 
     // Call site -> the predicate whose code holds it (null: none), filled on
     // first use; the predicates' spans, sorted by address, for the lookup.
-    private readonly Dictionary<int, CompiledPredicate?> _callerBySite = new();
+    // While that predicate waits for its code a credit is this probe and a
+    // count.
+    private readonly Dictionary<int, SiteCaller?> _callerBySite = new();
+
+    private sealed class SiteCaller
+    {
+        public required CompiledPredicate Caller;
+        public IlPromotionStore.Waiting? Waits;
+    }
     private int[]? _spanStarts;
     private CompiledPredicate[]? _spanPreds;
 
     public void CreditCaller(int sitePc)
     {
-        if (!_callerBySite.TryGetValue(sitePc, out var caller))
-            _callerBySite[sitePc] = caller = PredicateContaining(sitePc);
-        if (caller is null) return;
+        if (!_callerBySite.TryGetValue(sitePc, out var site))
+            _callerBySite[sitePc] = site =
+                PredicateContaining(sitePc) is { } holder ? new SiteCaller { Caller = holder } : null;
+        if (site is null) return;
+        if (site.Waits is { } waiting)
+        {
+            if (!_store.Tick(waiting)) return;
+            site.Waits = null;
+        }
+        var caller = site.Caller;
         int functorId = caller.FunctorId;
         if (_store.TryGet(functorId) is not null || _store.IsUnpromotable(functorId)) return;
         if (SuspendsWasm(functorId)) return;
@@ -167,7 +183,8 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
             return;
         }
         if (_store.HasOffers && _store.HasOffer(functorId)) return;
-        _store.RecordInvocation(functorId, caller, CalleeMapProvider, _viewEpoch, out _);
+        _store.RecordInvocation(functorId, caller, CalleeMapProvider, _viewEpoch, out _, out var waits);
+        site.Waits = waits;
     }
 
     private CompiledPredicate? PredicateContaining(int pc)
@@ -324,10 +341,12 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
         // Below the threshold or with a compile in flight the next call may
         // promote, so nothing is cached.
         long suspendedBefore = _store.SuspendedRecords;
-        var fresh = _store.RecordInvocation(functorId, pred, CalleeMapProvider, _viewEpoch, out bool settled);
+        var fresh = _store.RecordInvocation(functorId, pred, CalleeMapProvider, _viewEpoch, out bool settled,
+            out var waits);
         if (fresh is null)
         {
             if (settled) _dispatchCache[targetAddress] = null!;
+            else if (waits is not null) _offerCache[targetAddress] = waits;
             else if (_store.SuspendedRecords != suspendedBefore)
                 _suspendedNulls[targetAddress] =
                     pred.Bytecode.Length > 0 && pred.Bytecode[0] == (byte)Opcode.EnterDynamic ? functorId : -1;

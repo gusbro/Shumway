@@ -445,6 +445,63 @@ not counted, and a table of facts still costs 188 bytes of IL a fact for
 code that gains little over its bytecode. Facts as data in the compiled
 form, and not code per fact, is the lever there.
 
+### A predicate promoted at run time pays for its code
+
+Amendment, 2026-12-08. A predicate the engine compiles while it runs was
+compiled when it reached `Threshold` (32 calls), whatever its code costs.
+On a program that calls many predicates a few dozen times each, the
+compiler worker spends more than the program: a load of a large program
+from the goals of its loader files would compile about 700 predicates,
+7.35 MB of IL for 422 KB of bytecode, and the engine's thread ran 1.4 times
+slower beside it (the compiler's allocations and the shared machine, as in
+When a bundle's code is taken). Half of those predicates were called fewer
+than 50 times in the whole run.
+
+A predicate promoted at run time now earns its code as a bundle's does, at
+the threshold and then:
+
+1. the IL taken so far, a bundle's and the engine's together, stays within
+   `PersistedFreeBytes` (64,000) with its own, or
+2. its calls are at least `PromotionCallsPerByte` (4) times its own bytes.
+
+The bytes are estimated before the compile from the bytecode of the
+predicate, at `IlBytesPerBytecodeByte` (16) IL bytes a byte: what was
+measured over those 700 compiles was 17.4 in aggregate, 30 at the median.
+What is compiled spends the free bytes.
+
+A predicate that has not earned its code waits, and its calls are counted
+without going through the whole dispatch. The adapter keeps the waiting
+predicate by its address, and a call from the bytecode of a waiting
+predicate to code that is compiled counts for the caller by the site it
+is made from. A waiting predicate that gets its code some other way
+(`compile_all`, an offer) stops waiting.
+`SHUMWAY_IL_PROMOTE=threshold[,callsPerByte]` sets both; `32,0` compiles
+every predicate at the threshold, as before.
+
+Programs consulted from their source, each configuration in its own
+process, interleaved, processor capped at 99%, median of six, seconds of
+wall clock and of processor:
+
+| | every predicate at 32 calls | earned |
+|---|---:|---:|
+| boyer, 40 runs | 0.83, 0.91 | 0.81, 0.88 |
+| chat_parser, 60 runs | 0.87, 1.00 | 0.86, 0.98 |
+| queens, 30 runs | 1.93, 2.84 | 1.93, 2.79 |
+| nrev, 15 runs | 1.81, 2.29 | 1.80, 2.30 |
+| browse, 15 runs | 2.22, 3.48 | 2.20, 3.46 |
+| crypt, 25 runs | 0.90, 1.23 | 0.90, 1.17 |
+| tak, 25 runs | 1.02, 1.30 | 0.99, 1.24 |
+| Blint over its own source, 1 pass | 3.56, 10.00 | 3.01, 5.19 |
+| the same, 4 passes | 6.29, 15.14 | 5.98, 10.45 |
+
+The small programs fit in the free bytes and do not change. Blint compiles
+half the IL it did, and its first pass, where the compiles are, takes 16%
+less.
+
+Still open: a dynamic predicate primed for its snapshot (ADR-023) is
+compiled at its first call and does not wait; the wasm tier keeps its
+threshold, since its costs can only be measured in a browser.
+
 ### What a bundle's methods cost to compile
 
 Blint's bundle with every predicate's code taken at once (`PromoteOffers`),

@@ -217,10 +217,10 @@ internal static class ReplTopLevel
         _session = new TopLevelSession(engine);
         engine.Flags.Argv = programArgs;
         engine.Flags.Verbose = _quiet ? "silent" : "normal";
-        // SHUMWAY_IL_PROMOTE=N overrides the engine's promotion threshold; N <= 0
-        // keeps every dispatch on the Tier-0 interpreter.
-        string? promoteEnv = Environment.GetEnvironmentVariable("SHUMWAY_IL_PROMOTE");
-        if (int.TryParse(promoteEnv, out int promoteN))
+        // SHUMWAY_IL_PROMOTE=N[,callsPerByte] overrides the engine's promotion
+        // threshold; N <= 0 keeps every dispatch on the Tier-0 interpreter.
+        if (IlPromotionStore.ReadPromotionThreshold(Environment.GetEnvironmentVariable("SHUMWAY_IL_PROMOTE"))
+                is int promoteN)
             engine.IlPromotion.Threshold = promoteN;
         if (stopwatch is not null)
             setupMsAtConsultStart = stopwatch.ElapsedMilliseconds;
@@ -1176,8 +1176,10 @@ internal static class ReplTopLevel
             + "Environment:\n"
             + "  SHUMWAY_GOAL=<goal>.     Run one goal at startup, then exit (scripted runs,\n"
             + "                           profilers that cannot forward stdin).\n"
-            + "  SHUMWAY_IL_PROMOTE=<N>   Promote predicates to Tier-1 IL after N calls\n"
-            + "                           (default: interpreter only).\n"
+            + "  SHUMWAY_IL_PROMOTE=<N>[,<C>]\n"
+            + "                           Compile a predicate to Tier-1 IL after N calls\n"
+            + "                           (default 32; 0: interpreter only), once it has\n"
+            + "                           C calls per byte of its code (default 4).\n"
             + "  SHUMWAY_TIMING=1         Print a startup-vs-goal wall-clock breakdown to\n"
             + "                           stderr.\n"
             + "  SHUMWAY_DEBUG_LCO=on|off Pin last-call optimisation under --debug.\n"
