@@ -2374,8 +2374,12 @@ public static class ShmoLinker
         var externText = new HashSet<string>(StringComparer.Ordinal);
         foreach (var d in decls)
             if (d is Shumway.Compiler.NativeC.CTypedef td) typedefs[td.Alias] = td.Underlying;
+        // A global a module of the program defines is the program's.
+        var defined = new HashSet<string>(StringComparer.Ordinal);
         foreach (var d in decls)
-            if (d is Shumway.Compiler.NativeC.CGlobalVar { IsExtern: true } g)
+            if (d is Shumway.Compiler.NativeC.CGlobalVar { IsExtern: false } own) defined.Add(own.Name);
+        foreach (var d in decls)
+            if (d is Shumway.Compiler.NativeC.CGlobalVar { IsExtern: true } g && !defined.Contains(g.Name))
             {
                 var t = Shumway.Compiler.NativeC.NativeBlockTyping.ResolveTypedef(g.Type, typedefs);
                 if (t.Name is "char" or "uchar" or "schar"

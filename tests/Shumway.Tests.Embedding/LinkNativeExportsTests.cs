@@ -19,6 +19,7 @@ public sealed class LinkNativeExportsTests
         extern char shared_buf[];
         extern char *shared_name;
         extern char unused_buf[];
+        extern char program_buf[];
         char own_buf[16];
         int fill_buf(char*);
         int name_len(char*);
@@ -26,12 +27,15 @@ public sealed class LinkNativeExportsTests
         :- prolog.
         :- public go/2.
         go(In, Out) :- atom(In), { 'MakeCString'(shared_buf, 64, &In); 'fill_buf'(shared_buf); 'MakePrologString'(shared_buf, &Out) }, step(Out).
-        step(X) :- atom(X), { n: int; n = 'name_len'(shared_name); 'MakeCString'(own_buf, 16, &X) }.
+        step(X) :- atom(X), { n: int; n = 'name_len'(shared_name); 'MakeCString'(own_buf, 16, &X); 'MakeCString'(program_buf, 16, &X) }.
         unreached(X) :- integer(X), { 'MakeCString'(unused_buf, 8, &X); 'never_called'(1) }.
         ";
 
+    // Defines program_buf, which the other module names extern: the
+    // program's, not the library's.
     private const string Unreached = @"
         :- c.
+        char program_buf[32];
         int other_module_fn(int);
         :- prolog.
         :- public lone/1.

@@ -233,7 +233,10 @@ the C string there. The encoding is the engine's for `char*` arguments.
 A block that names such a global runs in the interpreter of blocks, on every
 tier: it is neither compiled to a delegate nor inlined into a predicate's
 IL, which keep text as values. A global declared without `extern` is the
-program's own and is unchanged.
+program's own and is unchanged, and so is an `extern` the program defines in
+another module's region: the extern names that definition, whichever loads
+first, and `--native-exports` does not list it. A region of a file with no
+block declares too, as a bundle's always did.
 
 An array declared without its size (`char buf[];`) is a buffer, as one with
 its size is: it was taken for a `char` scalar.

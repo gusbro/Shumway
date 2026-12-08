@@ -122,4 +122,33 @@ public sealed class ExternTextGlobalsTests
         Holds(e, path, "read_globals(T, P), T == 'written by C', P == 'pointed to'.");
         Holds(e, path, "up(abc, Out), Out == 'ABC'.");
     }
+
+    // One module names it extern, another defines it: the program's own, as
+    // a global defined in a :- c region is, whichever loads first.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnExternTheProgramDefines_IsTheProgramsOwn(bool definitionFirst)
+    {
+        const string Names = @"
+            :- set_prolog_flag(arity_compat, true).
+            :- c.
+            extern char shared_text[];
+            :- prolog.
+            uses(A) :- atom(A), { 'MakeCString'(shared_text, 16, &A) }.
+            ";
+        const string Defines = @"
+            :- set_prolog_flag(arity_compat, true).
+            :- c.
+            char shared_text[64];
+            :- prolog.
+            ";
+        var e = Engine("default", SystemC);
+        foreach (var text in definitionFirst ? new[] { Defines, Names } : new[] { Names, Defines })
+            e.ConsultString(text);
+        Assert.Null(e.ExternTextOf("shared_text"));
+        var named = Engine("default", SystemC);
+        named.ConsultString(Names);
+        Assert.NotNull(named.ExternTextOf("shared_text"));
+    }
 }

@@ -2546,6 +2546,11 @@ internal sealed class ConsultPipeline
         // assert/retract, not about whether its source clauses can compile) — the
         // routing then moves the rewritten clause (carrying `$native_run`) into the
         // runtime store, where it runs the block exactly as a static clause does.
+        // A region of a file with no block still declares: a global it defines
+        // is the program's, which an extern elsewhere names (ADR-022). A
+        // bundle registers every module's regions the same way.
+        if (nativeDecls is not null && !NativeTransform.HasNativeBlock(clauses))
+            E.RegisterNativePrototypes(Shumway.Compiler.NativeC.CParser.ParseDeclarations(nativeDecls.ToString()));
         // An unsupported block raises a consult error (never silently inert).
         if (NativeTransform.HasNativeBlock(clauses))
         {

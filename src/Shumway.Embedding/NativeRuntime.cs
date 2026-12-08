@@ -333,7 +333,11 @@ internal sealed class NativeRuntime
                     (_nativeTypedefs ??= new())[td.Alias] = td.Underlying;
                     break;
                 case Shumway.Compiler.NativeC.CGlobalVar g:
-                    (_nativeGlobalDecls ??= new())[g.Name] = g;
+                    // A definition, in any module, makes the global the
+                    // program's: an extern elsewhere names that one, whichever
+                    // registers first.
+                    if (!g.IsExtern || _nativeGlobalDecls is null || !_nativeGlobalDecls.ContainsKey(g.Name))
+                        (_nativeGlobalDecls ??= new())[g.Name] = g;
                     break;
             }
         _nativeCallCache.Clear();
