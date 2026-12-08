@@ -643,6 +643,7 @@ public static class ShmoCompiler
         HashSet<PredicateRef>? nativeSet = null,
         IReadOnlyList<ShmoOperatorDef>? operatorDefs = null,
         HashSet<PredicateRef>? multifileSet = null,
+        IReadOnlyList<ShmoNativeBlock>? nativeBlocks = null,
         bool isExportQualified = false,
         IReadOnlyCollection<PredicateRef>? exports = null,
         IReadOnlyList<ShmoImportEntry>? imports = null,
@@ -707,7 +708,9 @@ public static class ShmoCompiler
         // Interop resolution is not validated here (the interop class isn't known
         // at compile time) — it is enforced at run time when a block executes (an
         // unresolved call throws) and at link time by `--foreign-dll`.
-        var nativeBlocks = new List<ShmoNativeBlock>();
+        // An object's clauses already call its blocks by name: compiled again,
+        // the module keeps the blocks they name.
+        var blocks = nativeBlocks is null ? new List<ShmoNativeBlock>() : new List<ShmoNativeBlock>(nativeBlocks);
         if (NativeTransform.HasNativeBlock(rawClauses))
         {
             var cDecls = string.IsNullOrEmpty(nativeDecls)
@@ -718,7 +721,7 @@ public static class ShmoCompiler
                 rawClauses = NativeTransform.Apply(rawClauses, cDecls,
                     resolveInterop: null,
                     (name, vars, _, scalars, rawText) =>
-                        nativeBlocks.Add(new ShmoNativeBlock(name, rawText, vars, scalars)),
+                        blocks.Add(new ShmoNativeBlock(name, rawText, vars, scalars)),
                     "$nb$" + moduleName + "$");
             }
             catch (NativeBlockCompileException ex)
@@ -1142,7 +1145,7 @@ public static class ShmoCompiler
             dynamicSeeds: dynamicSeeds,
             clauseTerms: clauseTerms,
             arityCompat: arityCompat,
-            nativeBlocks: nativeBlocks,
+            nativeBlocks: blocks,
             nativeFunctions: nativeSet?.ToList(),
             nativeDecls: nativeDecls,
             operators: operatorDefs,

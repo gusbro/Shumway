@@ -207,6 +207,19 @@ only *references* the class.
   resolution path this design reuses and extends.
 - ADR-011 (IL compiler architecture) — where the block-routine emit lives.
 
+## Amendment (2026-12-07): a module compiled again keeps its blocks
+
+The linker compiles a module again from the clauses its object carries (a
+redundant cut removed, a meta-wrapper unfolded, an entry point promoted, a
+library's exports resolved). Those clauses call the module's blocks by name
+(`'$native_run'('$nb$Module$N', Vars)`), the blocks themselves having been
+taken out when the module was first compiled, so the compile again found
+none and the bundle had no block for the calls: the first one failed as a
+block that is not registered. The module's blocks now come with it from
+its object.
+
+Tests: `LinkedNativeDeclarationsTests`.
+
 ## Amendment (2026-12-07): a block can fail
 
 A block succeeded unless a variable it bound failed to unify. Arity gives a
