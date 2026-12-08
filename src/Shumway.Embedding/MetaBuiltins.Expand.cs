@@ -145,17 +145,54 @@ public static partial class MetaBuiltins
         }
     }
 
+    /// <summary>Arity's <c>directory(+Path, -Name, -Mode, -Time, -Date, -Size)</c>.
+    /// Path says which files: a name or a pattern (<c>*</c> for any run of
+    /// characters, <c>?</c> for any one), with or without a folder before
+    /// it. Gives the entries that match, by name, and fails when none does,
+    /// which is how a program asks whether a file is there. Arity has no
+    /// exceptions: a Path that is no atom, or a folder that cannot be read,
+    /// fails too.</summary>
     public static bool Directory6(Activation engine)
     {
-        string path = RequireAtomPath(engine, register: 0, builtin: "directory/6");
-        if (!System.IO.Directory.Exists(engine.OsPath(path)))
-            throw new ShumwayPrologException(
-                IsoError.ExistenceError("directory", new AtomTerm(path)));
-        var entries = new System.IO.DirectoryInfo(engine.OsPath(path))
-            .EnumerateFileSystemInfos()
-            .OrderBy(e => e.Name, StringComparer.Ordinal)
-            .ToList();
+        Cell spec = MaterializeRegisterAsCell(engine, 0);
+        if (spec.Tag != Tag.Atom) return false;
+        string path = AtomTable.GetById(spec.AsAtomId)?.Name ?? "";
+        // The last component is the name or the pattern; before it, the
+        // folder, the current one when there is none ("C:name" is drive C's).
+        int cut = Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\'));
+        string folder, pattern;
+        if (cut >= 0)
+        {
+            folder = path.Substring(0, cut + 1);
+            pattern = path.Substring(cut + 1);
+        }
+        else if (path.Length > 1 && path[1] == ':')
+        {
+            folder = path.Substring(0, 2);
+            pattern = path.Substring(2);
+        }
+        else
+        {
+            folder = ".";
+            pattern = path;
+        }
+        if (pattern.Length == 0) return false;
+        var entries = new List<System.IO.FileSystemInfo>();
+        try
+        {
+            string osFolder = engine.OsPath(folder);
+            if (!System.IO.Directory.Exists(osFolder)) return false;
+            foreach (var info in new System.IO.DirectoryInfo(osFolder).EnumerateFileSystemInfos())
+                if (MatchesFileSpec(info.Name, pattern)) entries.Add(info);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+                                    or ArgumentException or NotSupportedException
+                                    or System.Security.SecurityException)
+        {
+            return false;
+        }
         if (entries.Count == 0) return false;
+        entries.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
         int returnPc = engine.BuiltinReturnPc;
         return IndexEnumCursor.Start(engine, entries.Count, 6, returnPc,  // arity 6 (directory/6)
             (e, i) => Directory6Unify(e, entries, i));
@@ -173,16 +210,66 @@ public static partial class MetaBuiltins
         var t = info.LastWriteTime;
         long size = info is System.IO.FileInfo f ? f.Length : 0L;
         int nameAid = AtomTable.Intern(info.Name, permanent: false).Id;
-        int timeAid = AtomTable.Intern(
-            $"{t.Hour:D2}:{t.Minute:D2}:{t.Second:D2}", permanent: false).Id;
-        int dateAid = AtomTable.Intern(
-            $"{t.Year:D4}-{t.Month:D2}-{t.Day:D2}", permanent: false).Id;
+        // As time/1 and date/1 give them: time(Hours, Minutes, Seconds,
+        // Hundredths) and date(Year, Month, Day).
+        Term time = new CompoundTerm("time", new Term[]
+        {
+            new IntTerm(t.Hour), new IntTerm(t.Minute), new IntTerm(t.Second), new IntTerm(t.Millisecond / 10),
+        });
+        Term date = new CompoundTerm("date", new Term[]
+        {
+            new IntTerm(t.Year), new IntTerm(t.Month), new IntTerm(t.Day),
+        });
 
         if (!engine.UnifyRegisterWithCell(1, Cell.Atom(nameAid))) return false;
         if (!engine.UnifyRegisterWithCell(2, Cell.Int(mode))) return false;
-        if (!engine.UnifyRegisterWithCell(3, Cell.Atom(timeAid))) return false;
-        if (!engine.UnifyRegisterWithCell(4, Cell.Atom(dateAid))) return false;
+        if (!engine.UnifyRegisterWithCell(3, Materializer.MaterializeAsCell(engine, time))) return false;
+        if (!engine.UnifyRegisterWithCell(4, Materializer.MaterializeAsCell(engine, date))) return false;
         if (!engine.UnifyRegisterWithCell(5, Cell.Int(size))) return false;
         return true;
+    }
+
+    /// <summary>Whether a file name matches a file specification as DOS
+    /// reads one: <c>*</c> stands for any run of characters and <c>?</c> for
+    /// any one, a letter matches in either case, <c>name.*</c> takes a name
+    /// with no extension too, and a specification ending in a dot takes only
+    /// those.</summary>
+    internal static bool MatchesFileSpec(string name, string spec)
+    {
+        bool plain = name.IndexOf('.') < 0;
+        if (plain && spec.EndsWith(".*", StringComparison.Ordinal))
+            return MatchesWildcards(name, spec.Substring(0, spec.Length - 2));
+        if (spec.EndsWith(".", StringComparison.Ordinal))
+            return plain && MatchesWildcards(name, spec.Substring(0, spec.Length - 1));
+        return MatchesWildcards(name, spec);
+    }
+
+    // No recursion: a mismatch after a star goes back to the star, which
+    // takes one more character.
+    private static bool MatchesWildcards(string name, string spec)
+    {
+        int n = 0, s = 0, star = -1, taken = 0;
+        while (n < name.Length)
+        {
+            if (s < spec.Length && spec[s] == '*')
+            {
+                star = s++;
+                taken = n;
+            }
+            else if (s < spec.Length
+                     && (spec[s] == '?' || char.ToUpperInvariant(spec[s]) == char.ToUpperInvariant(name[n])))
+            {
+                n++;
+                s++;
+            }
+            else if (star >= 0)
+            {
+                s = star + 1;
+                n = ++taken;
+            }
+            else return false;
+        }
+        while (s < spec.Length && spec[s] == '*') s++;
+        return s == spec.Length;
     }
 }

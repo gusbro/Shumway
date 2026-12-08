@@ -799,10 +799,15 @@ public static partial class MetaBuiltins
         RegisterArityLibrary();
         BuiltinsRegistry.Register("directory", 6, Directory6,
             Io, "directory(+Path, -Name, -Mode, -Time, -Date, -Size)",
-            "Backtracks over the entries in Path, binding Name (atom), "
-            + "Mode (Arity-style bitfield: 1=read-only, 2=hidden, 4=system, "
-            + "16=directory, 32=archive), Time (HH:MM:SS atom), Date "
-            + "(YYYY-MM-DD atom) and Size (bytes; 0 for directories).");
+            "Arity's directory/6. Path says which files: a name or a pattern "
+            + "(* for any run of characters, ? for any one), with or without a "
+            + "folder before it. Backtracks over the entries that match, binding "
+            + "Name (atom, without the folder), Mode (the sum of 1 read-only, "
+            + "2 hidden, 4 system, 16 directory, 32 archive), Time "
+            + "(time(Hours, Minutes, Seconds, Hundredths)), Date "
+            + "(date(Year, Month, Day)) of the last change, and Size (bytes; 0 "
+            + "for a directory). Fails when nothing matches, and never raises "
+            + "an error.");
         BuiltinsRegistry.Register("exists_file", 1, ExistsFile1,
             Io, "exists_file(+File)",
             "Succeeds when File exists and is a regular file.");

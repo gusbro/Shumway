@@ -414,3 +414,20 @@ with a quote in it did not read back at all. The writer asks the engine
 through `IQuotedAtomHost`. Without the flag nothing changes.
 
 Tests: `ArityRuntimeModeTests`; `ArityBundleSemanticsTests` reads the flag.
+
+### `directory/6`
+
+Added 2026-12-08.
+
+`directory/6` reads its first argument as Arity does: which files, a name or
+a pattern (`*` for any run of characters, `?` for any one, letters in either
+case), with or without a folder before it. It gives the entries that match,
+by name, with the time and the date of the last change as `time/1` and
+`date/1` give theirs, `time(Hours, Minutes, Seconds, Hundredths)` and
+`date(Year, Month, Day)`. It fails when nothing matches, which is how a
+program asks whether a file is there, and it raises no error: Arity has no
+exceptions, and a path that is no atom or a folder that cannot be read is a
+failure too. It took the argument for a folder to list, raised an error for
+one that was not there, and gave the time and the date as atoms.
+
+Tests: `FileSystemOpsTests`.

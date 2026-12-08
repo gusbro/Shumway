@@ -133,49 +133,93 @@ public class FileSystemOpsTests : IDisposable
         Assert.False(e.Query($"exists_directory('{P("absent")}').").Success);
     }
 
-    [Fact]
-    public void Directory6_EnumeratesEntries()
+    private static void Holds(PrologEngine e, string goal)
+        => Assert.True(e.Query(goal).Success, goal);
+
+    // Arity's directory/6: Path says which files, a name or a pattern, with
+    // or without a folder before it.
+    private PrologEngine WithFiles()
     {
         File.WriteAllText(Path.Combine(_tmp, "a.txt"), "hello");
         File.WriteAllText(Path.Combine(_tmp, "b.txt"), "world!");
+        File.WriteAllText(Path.Combine(_tmp, "b2.dat"), "x");
+        File.WriteAllText(Path.Combine(_tmp, "plain"), "");
         Directory.CreateDirectory(Path.Combine(_tmp, "sub"));
-        var e = new PrologEngine();
-        var sol = e.Query(
-            $"findall(N, directory('{_tmp.Replace('\\','/')}', N, _, _, _, _), Names), sort(Names, S).");
-        Assert.True(sol.Success);
-        // We expect at least the three names we created (sorted).
-        var rendered = AstTermRenderer.Render(sol["S"]!);
-        Assert.Contains("a.txt", rendered);
-        Assert.Contains("b.txt", rendered);
-        Assert.Contains("sub", rendered);
+        File.WriteAllText(Path.Combine(_tmp, "sub", "inner.txt"), "in");
+        return new PrologEngine();
+    }
+
+    [Theory]
+    [InlineData("*.txt", "['a.txt', 'b.txt']")]
+    [InlineData("*.TXT", "['a.txt', 'b.txt']")]
+    [InlineData("b*", "['b.txt', 'b2.dat']")]
+    [InlineData("b?.dat", "['b2.dat']")]
+    [InlineData("?.txt", "['a.txt', 'b.txt']")]
+    [InlineData("*", "['a.txt', 'b.txt', 'b2.dat', plain, sub]")]
+    [InlineData("*.*", "['a.txt', 'b.txt', 'b2.dat', plain, sub]")]
+    [InlineData("*.", "[plain, sub]")]
+    [InlineData("plain.*", "[plain]")]
+    [InlineData("a.txt", "['a.txt']")]
+    [InlineData("A.TXT", "['a.txt']")]
+    [InlineData("sub", "[sub]")]
+    [InlineData("sub/*", "['inner.txt']")]
+    [InlineData("sub/inner.txt", "['inner.txt']")]
+    public void Directory6_GivesTheEntriesThePathNames(string spec, string names)
+        => Holds(WithFiles(), $"findall(N, directory('{P(spec)}', N, _, _, _, _), Ns), Ns == {names}.");
+
+    // Nothing there is a failure, never an error: Arity has no exceptions,
+    // and a program asks this way whether a file exists.
+    [Theory]
+    [InlineData("'{0}/absent.txt'")]
+    [InlineData("'{0}/*.none'")]
+    [InlineData("'{0}/nodir/a.txt'")]
+    [InlineData("'{0}/nodir/*'")]
+    [InlineData("'{0}/'")]
+    [InlineData("'{0}/a.txt/x'")]
+    [InlineData("''")]
+    [InlineData("_")]
+    [InlineData("42")]
+    [InlineData("f('{0}')")]
+    public void Directory6_FailsWhenNothingMatches(string path)
+    {
+        var e = WithFiles();
+        string goal = $"directory({string.Format(path, _tmp.Replace('\\', '/'))}, _, _, _, _, _)";
+        Holds(e, $@"catch(\+ {goal}, _, fail).");
     }
 
     [Fact]
-    public void Directory6_ReportsSizeAndDirectoryFlag()
+    public void Directory6_ReportsSizeModeTimeAndDate()
     {
-        File.WriteAllText(Path.Combine(_tmp, "data.txt"), "abcd");  // 4 bytes
-        Directory.CreateDirectory(Path.Combine(_tmp, "subdir"));
-        var e = new PrologEngine();
-        var sol = e.Query(
-            $"directory('{_tmp.Replace('\\','/')}', 'data.txt', _, _, _, S).");
-        Assert.True(sol.Success);
-        Assert.Equal(4L, ((IntTerm)sol["S"]!).Value);
-
-        var sol2 = e.Query(
-            $"directory('{_tmp.Replace('\\','/')}', 'subdir', M, _, _, _).");
-        Assert.True(sol2.Success);
-        // Mode 16 (Directory) is in the bitfield.
-        long mode = ((IntTerm)sol2["M"]!).Value;
-        Assert.True((mode & 16L) != 0, $"expected directory bit set, got {mode}");
+        var e = WithFiles();
+        string file = Path.Combine(_tmp, "a.txt");
+        File.SetLastWriteTime(file, new DateTime(2010, 10, 5, 12, 34, 56, 780, DateTimeKind.Local));
+        Holds(e, $@"directory('{P("a.txt")}', N, M, T, D, S),
+                    N == 'a.txt', S == 5, M /\ 16 =:= 0,
+                    T == time(12, 34, 56, 78), D == date(2010, 10, 5).");
+        // A directory is an entry of its folder, with its bit and no size.
+        Holds(e, $@"directory('{P("sub")}', N, M, _, date(Y, Mo, Da), S),
+                    N == sub, M /\ 16 =:= 16, S == 0, integer(Y), integer(Mo), integer(Da).");
+        // An argument given selects, as in the manual's example by date.
+        Holds(e, $"findall(N, directory('{P("*.*")}', N, _, _, date(2010, 10, 5), _), Ns), Ns == ['a.txt'].");
     }
 
+    // A path with no folder is read in the engine's working directory.
     [Fact]
-    public void Directory6_Missing_ExistenceError()
+    public void Directory6_WithNoFolder_ReadsTheWorkingDirectory()
     {
-        var e = new PrologEngine();
-        var ex = Assert.Throws<ShumwayPrologException>(
-            () => e.Query($"directory('{P("nodir")}', _, _, _, _, _).") );
-        Assert.Contains("existence_error", ex.Message);
+        var e = WithFiles();
+        Holds(e, $"chdir('{_tmp.Replace('\\', '/')}'), findall(N, directory('*.txt', N, _, _, _, _), Ns), Ns == ['a.txt', 'b.txt'].");
+        Holds(e, "findall(N, directory('sub/*.txt', N, _, _, _, _), Ns), Ns == ['inner.txt'].");
+    }
+
+    // Arity's sources write a path with backslashes.
+    [Fact]
+    public void Directory6_TakesBackslashes()
+    {
+        if (Path.DirectorySeparatorChar != '\\') return;
+        var e = WithFiles();
+        Holds(e, $"atom_codes(Spec, [{string.Join(",", (_tmp + "\\sub\\*.txt").Select(c => (int)c))}]), "
+            + "findall(N, directory(Spec, N, _, _, _, _), Ns), Ns == ['inner.txt'].");
     }
 
     [Fact]

@@ -380,7 +380,7 @@ Load with `:- use_module(library(reif)).` (embedding: `engine.UseReif()`).
 | `current_stream(?Filename, ?Mode, ?Stream)` | engine | Enumerates open streams. |
 | `delete(+File)` | engine | Deletes the file File. Raises existence_error if absent, permission_error if locked / read-only. |
 | `delete_file(+File)` | engine | Deletes the file File; the widely-shared name for delete/1. Raises existence_error if absent, permission_error if locked / read-only. |
-| `directory(+Path, -Name, -Mode, -Time, -Date, -Size)` | engine | Backtracks over the entries in Path, binding Name (atom), Mode (Arity-style bitfield: 1=read-only, 2=hidden, 4=system, 16=directory, 32=archive), Time (HH:MM:SS atom), Date (YYYY-MM-DD atom) and Size (bytes; 0 for directories). |
+| `directory(+Path, -Name, -Mode, -Time, -Date, -Size)` | engine | Arity's directory/6. Path says which files: a name or a pattern (* for any run of characters, ? for any one), with or without a folder before it. Backtracks over the entries that match, binding Name (atom, without the folder), Mode (the sum of 1 read-only, 2 hidden, 4 system, 16 directory, 32 archive), Time (time(Hours, Minutes, Seconds, Hundredths)), Date (date(Year, Month, Day)) of the last change, and Size (bytes; 0 for a directory). Fails when nothing matches, and never raises an error. |
 | `directory_files(+Directory, -Files)` | engine | Unifies Files with the list of entry names (atoms) in Directory, including '.' and '..'. |
 | `display(+Term)` | engine | Edinburgh display/1: writes Term to current output ignoring operator definitions, unquoted. |
 | `display(+Stream, +Term)` | engine | Edinburgh display/2: writes Term to Stream ignoring operator definitions, unquoted. |
