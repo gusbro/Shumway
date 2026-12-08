@@ -9,9 +9,8 @@ namespace Shumway.Tests.Embedding;
 /// fails. The <c>.shmo</c> carries a per-module ArityCompat bit; the
 /// linker ORs it into <see cref="Bundle.ArityCompat"/>, both bundle
 /// writers persist it, and <see cref="PrologEngine.LoadBundle(Bundle)"/>
-/// sets <c>unknown=fail</c> — without flipping the <c>arity_compat</c>
-/// consult mode (that would leak Arity directive-skipping into
-/// unrelated files consulted after the bundle).
+/// sets <c>unknown=fail</c> and turns <c>arity_compat</c> on: the program
+/// reads at run time the text its sources are written in (ADR-040).
 /// </summary>
 public class ArityBundleSemanticsTests
 {
@@ -50,11 +49,18 @@ public class ArityBundleSemanticsTests
     {
         var engine = new PrologEngine();
         engine.LoadBundle(LinkArityProgram());
-        // unknown=fail came from the bundle; arity_compat consult mode
-        // did not (later consults stay standard).
+        // unknown=fail and the mode came from the bundle: a text of the
+        // program's is read as its sources were.
         Assert.True(engine.Query(
             "current_prolog_flag(unknown, fail), "
-            + "current_prolog_flag(arity_compat, false).").Success);
+            + "current_prolog_flag(arity_compat, true).").Success);
+        Assert.True(engine.Query(
+            "atom_codes(S, [102,40,36,97,32,98,36,41]), term_to_atom(T, S), T == f('a b').").Success);
+        // A host that goes on with standard text says so.
+        Assert.True(engine.Query(
+            "set_prolog_flag(arity_compat, false), atom_codes(S, [102,40,36,97,32,98,36,41]), "
+            + "catch((term_to_atom(_, S), fail), error(syntax_error(_), _), true), "
+            + "set_prolog_flag(arity_compat, true).").Success);
         // main asserts then abolishes f/1 — the subsequent call fails
         // (Arity semantics), and a plain undefined call fails too.
         Assert.True(engine.Query("main.").Success);

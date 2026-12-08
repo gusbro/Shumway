@@ -278,30 +278,23 @@ public static partial class MetaBuiltins
         if (atomCell.Tag == Tag.Atom)
         {
             // Atom -> Term: parse the atom name. The parser expects a
-            // clause-terminating dot; append one if the user didn't.
+            // clause-terminating dot; append one if the user didn't, after a
+            // space, so a text ending in a symbol atom does not take it in.
             string text = AtomTable.GetById(atomCell.AsAtomId)?.Name ?? "";
             string source = text.TrimEnd().EndsWith(".", StringComparison.Ordinal)
-                ? text : text + ".";
-            // Parse with the engine's live operator table so `:- op/3`-defined
-            // operators read back exactly as the term->atom direction writes them
-            // (parsing with the default table made string_term/2 not an inverse).
-            var ops = (engine.Host as PrologEngine)?.Operators
-                ?? Shumway.Compiler.Parsing.OperatorTable.Default();
+                ? text : text + " .";
+            // Read as read/1 reads: the live operators and flags (under
+            // arity_compat a $...$ is a string), and a syntax error as
+            // syntaxerrors/2 has it.
             Term parsed;
             try
             {
-                var parser = new Shumway.Compiler.Parsing.Parser(
-                    new Shumway.Compiler.Lexer.Lexer(source), ops);
-                parsed = parser.ReadClauseTerm();
+                parsed = ParseClauseText(engine, source);
             }
-            catch (Exception ex) when (ex is Shumway.Compiler.Parsing.ParseException
-                                        or Shumway.Compiler.Lexer.LexerException)
+            catch (Shumway.Core.PrologRuntimeException ex) when (ex.Kind == "syntax_error")
             {
-                // Malformed text is a catchable ISO syntax error, not a .NET crash;
-                // a value flaw in perfect syntax is a representation_error.
-                if (ex is Shumway.Compiler.Parsing.ParseException { RepresentationFlaw: { } flaw })
-                    throw new Shumway.Core.PrologRuntimeException("representation_error", flaw);
-                throw new Shumway.Core.PrologRuntimeException("syntax_error", ex.Message);
+                if (engine.Streams?.SyntaxErrorFails() == true) return false;
+                throw;
             }
             Cell newCell = Materializer.MaterializeAsCell(engine, parsed);
             return engine.UnifyRegisterWithCell(1, newCell);

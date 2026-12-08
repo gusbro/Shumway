@@ -384,3 +384,33 @@ is global, so the modules that name it share one. Any other annotation
 (`:far`) leaves the directive what it was, a note the linker has no use for.
 
 Tests: `ArityInterpExtrnTests`.
+
+### The mode while the program runs
+
+Added 2026-12-08.
+
+A bundle compiled under `arity_compat` turns the flag on in the engine that
+loads it. A program reads, while it runs, text written as its sources are: a
+term a C function hands it, a file of clauses it saved and consults. An
+engine that loaded such a bundle with the flag off read that text as the
+standard's, and a `$text$` was a syntax error. A host that goes on to consult
+standard files sets the flag off after the load.
+
+`string_term/2` and `string_termq/2` read a text as `read/1` does, with the
+operators and the flags of the moment, and take a syntax error as
+`syntaxerrors/2` says. They used to read with the default flags whatever the
+mode.
+
+A term written quoted is written for the reader that takes it back. Arity's
+reader takes no escape in a quoted atom: a quote is written twice, and a
+backslash or a control character stands for itself. Under the flag the
+writers do that (`writeq/1`, `write_canonical/1`, `write_term/2` with
+`quoted(true)`, `format/2` with `~q`, `term_to_atom/2`, `string_termq/2`,
+`portray_clause/1,2`, `listing/1`, `file_list/1,2`), and quote an atom with a
+dollar sign in it, where the reader opens a string. With the standard's
+escapes a path `C:\dir` was written `'C:\\dir'` and read back with two
+backslashes, one more each time a file was saved and consulted, and an atom
+with a quote in it did not read back at all. The writer asks the engine
+through `IQuotedAtomHost`. Without the flag nothing changes.
+
+Tests: `ArityRuntimeModeTests`; `ArityBundleSemanticsTests` reads the flag.

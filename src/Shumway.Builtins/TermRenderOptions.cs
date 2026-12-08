@@ -23,6 +23,11 @@ public sealed class TermRenderOptions
     public static TermRenderOptions Default { get; } = new TermRenderOptions();
 
     public bool Quoted { get; set; } = false;
+
+    /// <summary>A quoted atom is written as Arity's reader takes it: its
+    /// quotes doubled, a backslash or a control character as it is. Set by
+    /// the renderer from the engine (<see cref="IQuotedAtomHost"/>).</summary>
+    public bool ArityQuotes { get; set; }
     public bool IgnoreOps { get; set; } = false;
     public bool Numbervars { get; set; } = false;
 

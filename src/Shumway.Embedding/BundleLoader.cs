@@ -221,13 +221,14 @@ internal sealed class BundleLoader
     /// <summary>Arity programs assume unknown=fail (a call to a predicate
     /// nothing defined or asserted just fails). Applied when a loaded
     /// bundle carries the Arity bit — separate compilation must not lose
-    /// the CALL semantics the sources were written against. Deliberately
-    /// does not flip arity_compat itself: that is a consult/parse mode,
-    /// and it would leak into unrelated files consulted after the bundle
-    /// (their goal directives would be skipped as Arity annotations).</summary>
+    /// the CALL semantics the sources were written against. The mode goes
+    /// on with it (ADR-040): the program reads at run time text written as
+    /// its sources are. A file consulted after the load is read under the
+    /// mode too; a host with standard files to consult sets the flag off.</summary>
     private void ApplyArityRuntimeFlags()
     {
         E._flags.Unknown = "fail";
+        E._flags.ArityCompat = true;
         E._arityProgramLoaded = true;
     }
 

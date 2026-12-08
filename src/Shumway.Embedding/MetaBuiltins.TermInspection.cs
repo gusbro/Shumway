@@ -584,10 +584,12 @@ public static partial class MetaBuiltins
             // Atom → Term direction: parse the atom name as a Prolog term.
             string name = AtomTable.GetById(atomCell.AsAtomId)?.Name ?? "";
             // The parser expects a clause-terminating dot; help it by
-            // appending one when the user-supplied text doesn't have one.
+            // appending one when the user-supplied text doesn't have one,
+            // after a space, so a text ending in a symbol atom does not take
+            // it in.
             string source = name.TrimEnd().EndsWith(".", StringComparison.Ordinal)
                 ? name
-                : name + ".";
+                : name + " .";
             Term parsed = ParseClauseText(engine, source);
             Cell newCell = Materializer.MaterializeAsCell(engine, parsed);
             return engine.UnifyRegisterWithCell(0, newCell);
@@ -1486,7 +1488,7 @@ public static partial class MetaBuiltins
             host.InstallPendingClauses(engine, fid);
             foreach (var clause in host.ClausesForListing(fid))
             {
-                PrintAstClause(output, clause);
+                PrintAstClause(output, clause, ArityQuotes(engine));
                 printed++;
             }
             // no AST clauses but the predicate may still
@@ -1517,10 +1519,14 @@ public static partial class MetaBuiltins
     /// need to thread <see cref="Shumway.Compiler.Ast.ClauseKind"/>
     /// through.</summary>
     private static void PrintAstClause(
-        System.IO.TextWriter output, Shumway.Compiler.Ast.Clause clause)
+        System.IO.TextWriter output, Shumway.Compiler.Ast.Clause clause, bool arityQuotes)
     {
-        ClausePortrayer.Print(output, clause.Term);
+        ClausePortrayer.Print(output, clause.Term, arityQuotes);
     }
+
+    // A clause written under arity_compat is one Arity's reader takes (ADR-040).
+    private static bool ArityQuotes(Activation engine)
+        => engine.Host is Shumway.Builtins.IQuotedAtomHost { ArityQuotes: true };
 
     /// <summary><c>portray_clause(+Clause)</c>: prints
     /// Clause to the engine's current output using the standard
@@ -1529,7 +1535,7 @@ public static partial class MetaBuiltins
     public static bool PortrayClause1(Activation engine)
     {
         Term term = MaterializeRegister(engine, 0);
-        ClausePortrayer.Print(Shumway.Builtins.IOBuiltins.CurrentWriter(engine), term);
+        ClausePortrayer.Print(Shumway.Builtins.IOBuiltins.CurrentWriter(engine), term, ArityQuotes(engine));
         return true;
     }
 
@@ -1542,7 +1548,7 @@ public static partial class MetaBuiltins
     {
         TextWriter writer = ResolveTextWriter(engine, engine.GetRegister(0));
         Term term = MaterializeRegister(engine, 1);
-        ClausePortrayer.Print(writer, term);
+        ClausePortrayer.Print(writer, term, ArityQuotes(engine));
         return true;
     }
 

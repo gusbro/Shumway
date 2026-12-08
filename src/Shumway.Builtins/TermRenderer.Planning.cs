@@ -115,8 +115,8 @@ public static partial class TermRenderer
         // there (quoting `,` / `|` would be wrong); a name that is not (the
         // empty atom `''` as an operator, or one with layout in it) must be
         // quoted or the output is unreadable.
-        string itext = (name == "," || name == "|" || NeedsNoQuoting(name))
-            ? name : QuotedAtomName(name);
+        string itext = (name == "," || name == "|" || NeedsNoQuoting(name, options.ArityQuotes))
+            ? name : QuotedAtomName(name, options.ArityQuotes);
         Cell leftCell = engine.GetHeap(functorIdx + 1);
         Cell rightCell = engine.GetHeap(functorIdx + 2);
 
@@ -183,8 +183,8 @@ public static partial class TermRenderer
             || (name == "-"
                 && OperandIsOperatorPriorityAtLeast(engine, argCell, prefixPrec, options));
         if (needsParens) output.Write('(');
-        string prefixText = (!options.Quoted || NeedsNoQuoting(name))
-            ? name : QuotedAtomName(name);
+        string prefixText = (!options.Quoted || NeedsNoQuoting(name, options.ArityQuotes))
+            ? name : QuotedAtomName(name, options.ArityQuotes);
         output.Write(prefixText);
         int argMax = prefixShape == OperatorShape.Fy ? prefixPrec : prefixPrec - 1;
         var opw = new StringWriter();
@@ -212,8 +212,8 @@ public static partial class TermRenderer
         // parenthesised -- yf(fy(1)) prints `(fy 1)yf` (Neumerkel #150/#156/#319).
         bool postOpenParens = postShape == OperatorShape.Yf
             && OperandOpenRightAt(engine, argCell, postPrec, options);
-        string postText = (!options.Quoted || NeedsNoQuoting(name))
-            ? name : QuotedAtomName(name);
+        string postText = (!options.Quoted || NeedsNoQuoting(name, options.ArityQuotes))
+            ? name : QuotedAtomName(name, options.ArityQuotes);
 
         if (options.TightSymbolicOperators)
         {

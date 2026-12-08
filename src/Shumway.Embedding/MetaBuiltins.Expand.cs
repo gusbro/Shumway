@@ -141,7 +141,7 @@ public static partial class MetaBuiltins
         foreach (int fid in fids)
         {
             foreach (var clause in host.ClausesForListing(fid))
-                ClausePortrayer.Print(sw, clause.Term);
+                ClausePortrayer.Print(sw, clause.Term, host.Flags.ArityCompat);
         }
     }
 

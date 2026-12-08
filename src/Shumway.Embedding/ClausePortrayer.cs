@@ -45,6 +45,12 @@ public static class ClausePortrayer
     /// and newline. The term's shape (fact / rule / DCG /
     /// directive) is detected from its structure.</summary>
     public static void Print(TextWriter output, Term clauseTerm)
+        => Print(output, clauseTerm, arityQuotes: false);
+
+    /// <summary>As <see cref="Print(TextWriter, Term)"/>; with
+    /// <paramref name="arityQuotes"/> a quoted atom is written as Arity's
+    /// reader takes it (ADR-040), for a clause an Arity program reads back.</summary>
+    public static void Print(TextWriter output, Term clauseTerm, bool arityQuotes)
     {
         Term t = DemangleTerm(clauseTerm);
         t = StripHookOrderGuard(t);
@@ -56,26 +62,26 @@ public static class ClausePortrayer
             Term body = rule.Args[1];
             if (body is AtomTerm at && at.Name == "true")
             {
-                output.WriteLine(Terminated(AstTermRenderer.RenderQuoted(head)));
+                output.WriteLine(Terminated(AstTermRenderer.RenderQuoted(head, arityQuotes: arityQuotes)));
                 return;
             }
-            output.WriteLine(AstTermRenderer.RenderQuoted(head) + " :-");
-            WriteBodyTerminated(output, body);
+            output.WriteLine(AstTermRenderer.RenderQuoted(head, arityQuotes: arityQuotes) + " :-");
+            WriteBodyTerminated(output, body, arityQuotes);
             return;
         }
         if (t is CompoundTerm dcg && dcg.Functor == "-->" && dcg.Args.Length == 2)
         {
-            output.WriteLine(AstTermRenderer.RenderQuoted(dcg.Args[0]) + " -->");
-            WriteBodyTerminated(output, dcg.Args[1]);
+            output.WriteLine(AstTermRenderer.RenderQuoted(dcg.Args[0], arityQuotes: arityQuotes) + " -->");
+            WriteBodyTerminated(output, dcg.Args[1], arityQuotes);
             return;
         }
         if (t is CompoundTerm dir && dir.Functor == ":-" && dir.Args.Length == 1)
         {
             output.WriteLine(Terminated(
-                ":- " + AstTermRenderer.RenderQuoted(dir.Args[0], 1199)));
+                ":- " + AstTermRenderer.RenderQuoted(dir.Args[0], 1199, arityQuotes: arityQuotes)));
             return;
         }
-        output.WriteLine(Terminated(AstTermRenderer.RenderQuoted(t)));
+        output.WriteLine(Terminated(AstTermRenderer.RenderQuoted(t, arityQuotes: arityQuotes)));
     }
 
     /// <summary>Drops the order guard the loader wraps an in-file
@@ -104,10 +110,10 @@ public static class ClausePortrayer
     private static string Terminated(string s)
         => s.Length > 0 && AstTermRenderer.IsGraphicChar(s[^1]) ? s + " ." : s + ".";
 
-    private static void WriteBodyTerminated(TextWriter output, Term body)
+    private static void WriteBodyTerminated(TextWriter output, Term body, bool arityQuotes)
     {
         var bw = new StringWriter();
-        PrintBody(bw, body, indent: 4);
+        PrintBody(bw, body, indent: 4, arityQuotes);
         string text = bw.ToString();
         output.Write(text);
         output.WriteLine(
@@ -119,13 +125,13 @@ public static class ClausePortrayer
     /// <paramref name="indent"/>. Goals that themselves need
     /// multi-line layout (because they contain nested
     /// <c>,</c>-chains) recurse into the multi-line writer.</summary>
-    private static void PrintBody(TextWriter w, Term body, int indent)
+    private static void PrintBody(TextWriter w, Term body, int indent, bool arityQuotes)
     {
         var goals = FlattenConjunction(body);
         for (int i = 0; i < goals.Count; i++)
         {
             w.Write(new string(' ', indent));
-            WriteGoal(w, goals[i], indent);
+            WriteGoal(w, goals[i], indent, arityQuotes);
             if (i < goals.Count - 1) w.WriteLine(",");
         }
     }
@@ -134,11 +140,11 @@ public static class ClausePortrayer
     /// <paramref name="indent"/>. Decides inline vs multi-line:
     /// goals with a <c>,</c>-chain anywhere inside force
     /// multi-line; everything else renders inline.</summary>
-    private static void WriteGoal(TextWriter w, Term goal, int indent)
+    private static void WriteGoal(TextWriter w, Term goal, int indent, bool arityQuotes)
     {
         if (!NeedsMultiLine(goal))
         {
-            w.Write(AstTermRenderer.RenderQuoted(goal, 999));
+            w.Write(AstTermRenderer.RenderQuoted(goal, 999, arityQuotes: arityQuotes));
             return;
         }
 
@@ -148,7 +154,7 @@ public static class ClausePortrayer
         if (goal is CompoundTerm ctrl && ctrl.Args.Length == 2
             && (ctrl.Functor == ";" || ctrl.Functor == "->" || ctrl.Functor == "*->"))
         {
-            WriteControl(w, ctrl, indent);
+            WriteControl(w, ctrl, indent, arityQuotes);
             return;
         }
 
@@ -167,7 +173,7 @@ public static class ClausePortrayer
             for (int i = 0; i < goals.Count; i++)
             {
                 if (i > 0) w.Write(new string(' ', indent + 2));
-                WriteGoal(w, goals[i], indent + 2);
+                WriteGoal(w, goals[i], indent + 2, arityQuotes);
                 if (i < goals.Count - 1) w.WriteLine(",");
                 else w.WriteLine();
             }
@@ -180,14 +186,14 @@ public static class ClausePortrayer
         {
             // Regular compound foo(arg1, arg2, ...) — break args
             // each on its own line, aligned past the open paren.
-            string fname = Shumway.Builtins.TermRenderer.QuotedAtomName(cc.Functor);
+            string fname = Shumway.Builtins.TermRenderer.QuotedAtomName(cc.Functor, arityQuotes);
             w.Write(fname);
             w.Write("(");
             int argIndent = indent + fname.Length + 1;
             for (int i = 0; i < cc.Args.Length; i++)
             {
                 if (i > 0) w.Write(new string(' ', argIndent));
-                WriteGoal(w, cc.Args[i], argIndent);
+                WriteGoal(w, cc.Args[i], argIndent, arityQuotes);
                 if (i < cc.Args.Length - 1) w.WriteLine(",");
             }
             w.Write(")");
@@ -196,7 +202,7 @@ public static class ClausePortrayer
 
         // Fallback (should not reach: NeedsMultiLine only returns
         // true for compounds containing `,`).
-        w.Write(AstTermRenderer.RenderQuoted(goal, 999));
+        w.Write(AstTermRenderer.RenderQuoted(goal, 999, arityQuotes: arityQuotes));
     }
 
     /// <summary>The standard alternative layout for a multi-line control
@@ -208,7 +214,7 @@ public static class ClausePortrayer
     /// ;   Else
     /// )
     /// </code></summary>
-    private static void WriteControl(TextWriter w, CompoundTerm goal, int indent)
+    private static void WriteControl(TextWriter w, CompoundTerm goal, int indent, bool arityQuotes)
     {
         var branches = new List<Term>();
         Term cur = goal;
@@ -226,7 +232,7 @@ public static class ClausePortrayer
                 w.Write(new string(' ', indent));
                 w.Write(";   ");
             }
-            WriteBranch(w, branches[i], indent + 4);
+            WriteBranch(w, branches[i], indent + 4, arityQuotes);
             w.WriteLine();
         }
         w.Write(new string(' ', indent));
@@ -237,15 +243,15 @@ public static class ClausePortrayer
     /// an if-then splits at the arrow; a conjunction breaks one goal per
     /// line without the extra paren wrap (the enclosing construct's
     /// delimiters already bracket it).</summary>
-    private static void WriteBranch(TextWriter w, Term branch, int indent)
+    private static void WriteBranch(TextWriter w, Term branch, int indent, bool arityQuotes)
     {
         if (branch is CompoundTerm { Args.Length: 2 } ite
             && (ite.Functor == "->" || ite.Functor == "*->"))
         {
-            WriteGoal(w, ite.Args[0], indent);
+            WriteGoal(w, ite.Args[0], indent, arityQuotes);
             w.WriteLine(" " + ite.Functor);
             w.Write(new string(' ', indent));
-            WriteBranch(w, ite.Args[1], indent);
+            WriteBranch(w, ite.Args[1], indent, arityQuotes);
             return;
         }
         if (branch is CompoundTerm { Functor: ",", Args.Length: 2 })
@@ -254,12 +260,12 @@ public static class ClausePortrayer
             for (int i = 0; i < goals.Count; i++)
             {
                 if (i > 0) w.Write(new string(' ', indent));
-                WriteGoal(w, goals[i], indent);
+                WriteGoal(w, goals[i], indent, arityQuotes);
                 if (i < goals.Count - 1) w.WriteLine(",");
             }
             return;
         }
-        WriteGoal(w, branch, indent);
+        WriteGoal(w, branch, indent, arityQuotes);
     }
 
     /// <summary>True when the goal's compact rendering would be

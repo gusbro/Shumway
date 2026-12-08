@@ -20,7 +20,7 @@ namespace Shumway.Embedding;
 /// named module — re-consulting the same module overwrites the previous
 /// contents, matching ADR-008.</para>
 /// </summary>
-public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shumway.Builtins.IFlagHost, Shumway.Builtins.IDialectAwareHost, Shumway.Builtins.IRandomHost
+public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shumway.Builtins.IFlagHost, Shumway.Builtins.IDialectAwareHost, Shumway.Builtins.IRandomHost, Shumway.Builtins.IQuotedAtomHost
 {
     public const string DefaultModuleName = "user";
 
@@ -603,6 +603,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     private System.Random? _random;
     internal System.Random Random => _random ??= NewRandom();
     System.Random Shumway.Builtins.IRandomHost.Random => Random;   // arith random/1
+    bool Shumway.Builtins.IQuotedAtomHost.ArityQuotes => _flags.ArityCompat;
 
     // .NET Framework seeds a Random made without a seed from the tick count:
     // two engines that draw their first number in the same tick draw the same

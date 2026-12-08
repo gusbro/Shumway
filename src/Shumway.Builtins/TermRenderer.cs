@@ -167,19 +167,12 @@ public static partial class TermRenderer
     /// character, or is the empty string gets single-quoted.</summary>
     private static void WriteAtomName(string name, TextWriter output, TermRenderOptions options)
     {
-        if (!options.Quoted || NeedsNoQuoting(name))
+        if (!options.Quoted || NeedsNoQuoting(name, options.ArityQuotes))
         {
             output.Write(name);
             return;
         }
-        output.Write('\'');
-        foreach (char c in name)
-        {
-            string? esc = EscapeQuotedChar(c);
-            if (esc is not null) output.Write(esc);
-            else output.Write(c);
-        }
-        output.Write('\'');
+        output.Write(QuotedAtomName(name, options.ArityQuotes));
     }
 
     /// <summary>The writeq/write_canonical escape sequence for a character
@@ -210,13 +203,24 @@ public static partial class TermRenderer
     /// debugger's AST renderer (ADR-035), whose Locals display must round-trip
     /// through the Watch-window edit: showing the atom <c>'1234'</c> as bare
     /// <c>1234</c> would make the user's re-typed value an integer.</summary>
-    public static string QuotedAtomName(string name)
+    public static string QuotedAtomName(string name) => QuotedAtomName(name, arityQuotes: false);
+
+    /// <summary>As <see cref="QuotedAtomName(string)"/>, for the reader the
+    /// text goes back to. Arity's takes no escape in a quoted atom: a quote
+    /// is doubled, and a backslash or a control character is itself.</summary>
+    public static string QuotedAtomName(string name, bool arityQuotes)
     {
-        if (NeedsNoQuoting(name)) return name;
+        if (NeedsNoQuoting(name, arityQuotes)) return name;
         var sb = new System.Text.StringBuilder(name.Length + 2);
         sb.Append('\'');
         foreach (char c in name)
         {
+            if (arityQuotes)
+            {
+                if (c == '\'') sb.Append('\'');
+                sb.Append(c);
+                continue;
+            }
             string? esc = EscapeQuotedChar(c);
             if (esc is not null) sb.Append(esc);
             else sb.Append(c);
@@ -224,6 +228,11 @@ public static partial class TermRenderer
         sb.Append('\'');
         return sb.ToString();
     }
+
+    // Arity's reader opens a string at a dollar sign: an atom with one is
+    // not read back bare.
+    private static bool NeedsNoQuoting(string name, bool arityQuotes)
+        => NeedsNoQuoting(name) && !(arityQuotes && name.IndexOf('$') >= 0);
 
     /// <summary>A name needs no quoting if it's a non-empty sequence of
     /// alphanumeric / underscore characters starting with a lowercase

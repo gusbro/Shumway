@@ -113,6 +113,10 @@ public static partial class TermRenderer
     public static void Render(Activation engine, Cell cell, TextWriter output,
         TermRenderOptions options, int maxPriority)
     {
+        // What is written quoted is read back by the engine's reader. (The
+        // shared Default writes nothing quoted, so it is never written to.)
+        if (options.Quoted)
+            options.ArityQuotes = engine.Host is IQuotedAtomHost { ArityQuotes: true };
         var stack = new List<RenderJob>(16);
         PushNode(stack, cell, output, maxPriority);
         int depthOnEntry = options.CurrentDepth;

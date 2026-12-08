@@ -44,8 +44,8 @@ public static class AstTermRenderer
     /// <summary>The <c>writeq</c>-flavoured render with the default operator
     /// table — what <c>listing</c>/<c>portray_clause</c> emit, where an atom
     /// that would not re-read as itself must be quoted.</summary>
-    public static string RenderQuoted(Term term, int maxPrec = 1200)
-        => Render(term, maxPrec, DefaultOps, quoted: true);
+    public static string RenderQuoted(Term term, int maxPrec = 1200, bool arityQuotes = false)
+        => Render(term, maxPrec, DefaultOps, quoted: true, portrayText: false, arityQuotes);
 
     /// <summary>Operator-aware overload using a caller-supplied table —
     /// pass <see cref="PrologEngine.Operators"/> to render terms that
@@ -84,6 +84,12 @@ public static class AstTermRenderer
     /// </summary>
     public static string Render(
         Term term, int maxPrec, OperatorTable ops, bool quoted, bool portrayText)
+        => Render(term, maxPrec, ops, quoted, portrayText, arityQuotes: false);
+
+    /// <summary>As the overload above; with <paramref name="arityQuotes"/> a
+    /// quoted atom is written as Arity's reader takes it (ADR-040).</summary>
+    public static string Render(
+        Term term, int maxPrec, OperatorTable ops, bool quoted, bool portrayText, bool arityQuotes)
     {
         var work = new Stack<Step>();
         var done = new Stack<string>();
@@ -92,9 +98,9 @@ public static class AstTermRenderer
         {
             Step step = work.Pop();
             if (step.Kind == Shape.Descend)
-                Push(step, work, done, ops, quoted, portrayText);
+                Push(step, work, done, ops, quoted, portrayText, arityQuotes);
             else
-                done.Push(Assemble(step, done, ops, quoted));
+                done.Push(Assemble(step, done, ops, quoted, arityQuotes));
         }
         return done.Pop();
     }
@@ -119,7 +125,7 @@ public static class AstTermRenderer
     /// right and land on the results stack in that order.</summary>
     private static void Push(
         Step step, Stack<Step> work, Stack<string> done,
-        OperatorTable ops, bool quoted, bool portrayText)
+        OperatorTable ops, bool quoted, bool portrayText, bool arityQuotes)
     {
         Term term = step.Node;
         // An operand that is a bare operator atom would not re-read (ISO
@@ -130,12 +136,12 @@ public static class AstTermRenderer
         if (step.AsOperand && term is AtomTerm operandAtom
             && IsOperatorAtom(operandAtom.Name, ops))
         {
-            done.Push("(" + AtomText(operandAtom.Name, quoted) + ")");
+            done.Push("(" + AtomText(operandAtom.Name, quoted, arityQuotes) + ")");
             return;
         }
         switch (term)
         {
-            case AtomTerm a: done.Push(AtomText(a.Name, quoted)); return;
+            case AtomTerm a: done.Push(AtomText(a.Name, quoted, arityQuotes)); return;
             case VarTerm v: done.Push(v.Name); return;
             case IntTerm n: done.Push(n.Value.ToString(CultureInfo.InvariantCulture)); return;
             case FloatTerm f:
@@ -217,7 +223,7 @@ public static class AstTermRenderer
     /// <summary>Builds a node's text from the children already on the results
     /// stack. Byte for byte what the recursive form composed.</summary>
     private static string Assemble(
-        Step step, Stack<string> done, OperatorTable ops, bool quoted)
+        Step step, Stack<string> done, OperatorTable ops, bool quoted, bool arityQuotes)
     {
         var parts = new string[step.Count];
         for (int i = step.Count - 1; i >= 0; i--) parts[i] = done.Pop();
@@ -288,7 +294,7 @@ public static class AstTermRenderer
             {
                 // Canonical form. Arguments sit at priority 999 (below the
                 // argument-comma's 1000) so a comma-term arg gets parenthesised.
-                var sb = new StringBuilder(AtomText(c.Functor, quoted));
+                var sb = new StringBuilder(AtomText(c.Functor, quoted, arityQuotes));
                 sb.Append('(');
                 for (int i = 0; i < parts.Length; i++)
                 {
@@ -300,8 +306,8 @@ public static class AstTermRenderer
         }
     }
 
-    private static string AtomText(string name, bool quoted)
-        => quoted ? Shumway.Builtins.TermRenderer.QuotedAtomName(name) : name;
+    private static string AtomText(string name, bool quoted, bool arityQuotes)
+        => quoted ? Shumway.Builtins.TermRenderer.QuotedAtomName(name, arityQuotes) : name;
 
     private static bool IsOperatorAtom(string name, OperatorTable ops)
         => ops.TryGetInfix(name, out _, out _)

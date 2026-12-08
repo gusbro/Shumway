@@ -77,6 +77,15 @@ public interface IDialectAwareHost
     bool CallerModuleHasDialect(Activation engine, string dialect);
 }
 
+/// <summary>Host-side interface telling the term writer how the engine's reader
+/// takes a quoted atom (ADR-040). Implemented by <c>PrologEngine</c>: true under
+/// <c>arity_compat</c>, where a quote in a quoted atom is doubled and every
+/// other character stands for itself.</summary>
+public interface IQuotedAtomHost
+{
+    bool ArityQuotes { get; }
+}
+
 /// <summary>Host-side interface exposing the per-engine random source to Builtins
 /// (the arithmetic <c>random/1</c> / <c>random_float/0</c> evaluables). Implemented
 /// by <c>PrologEngine</c>; seedable via <c>randomize/1</c>.</summary>
