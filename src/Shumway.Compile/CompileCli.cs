@@ -102,6 +102,22 @@ internal static class CompileCli
     /// separately regenerates each shared dependency's <c>.shmo</c> only once,
     /// giving the same object set as one batch compilation. The roots
     /// themselves always regenerate.</para></summary>
+    /// <summary>The file, line, column and reason of a syntax error a consult
+    /// stopped at, or null for any other failure.</summary>
+    private static string? SyntaxErrorText(Exception ex)
+        => ex is ShumwayPrologException
+        {
+            Term: Shumway.Compiler.Ast.CompoundTerm
+            {
+                Functor: "error",
+                Args: [Shumway.Compiler.Ast.CompoundTerm
+                {
+                    Functor: "syntax_error",
+                    Args: [Shumway.Compiler.Ast.AtomTerm detail],
+                }, _],
+            },
+        } ? detail.Name : null;
+
     private static int CompileViaConsultMany(IReadOnlyList<string> inputs, Options opts)
     {
         Console.Error.WriteLine(
@@ -122,7 +138,9 @@ internal static class CompileCli
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"shumway-compile: consult failed: {ex.Message}");
+            Console.Error.WriteLine(SyntaxErrorText(ex) is { } where
+                ? $"shumway-compile: syntax error: {where}"
+                : $"shumway-compile: consult failed: {ex.Message}");
             RemoveStaleRootOutputs(inputs, dir);
             return ExitCompileError;
         }

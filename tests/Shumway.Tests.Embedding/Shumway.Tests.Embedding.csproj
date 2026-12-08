@@ -74,6 +74,7 @@
     <Compile Remove="LibraryGoalCliTests.cs" />
     <Compile Remove="RecipeCliTests.cs" />
     <Compile Remove="SourceEncodingCliTests.cs" />
+    <Compile Remove="ConsultCompileBareFileCliTests.cs" />
   </ItemGroup>
 
 </Project>

@@ -28,7 +28,7 @@ public sealed class SourceEncodingCliTests : IDisposable
         return main;
     }
 
-    private static string Exe()
+    internal static string Exe()
     {
         string? current = AppContext.BaseDirectory;
         for (int i = 0; i < 8 && current is not null; i++)
@@ -49,7 +49,7 @@ public sealed class SourceEncodingCliTests : IDisposable
         return "";
     }
 
-    private static (int Exit, string Err) Run(string exe, params string[] args)
+    internal static (int Exit, string Err) Run(string exe, params string[] args)
     {
         var psi = new ProcessStartInfo
         {

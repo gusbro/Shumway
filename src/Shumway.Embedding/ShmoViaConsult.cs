@@ -154,16 +154,13 @@ public static class ShmoViaConsult
                     0, 0));
                 continue;
             }
+            // A file without a module directive is the module named after it,
+            // read from the file: not a directive put before its text, which
+            // moved every position a line and lost the file and its directory.
             if (m.Success)
                 e.WithLibraryDialect(rootDialect, () => { e.ConsultFile(rp); return 0; });
             else
-            {
-                // ConsultString has no path — record the root's source file so
-                // its timestamp is right (roots regenerate anyway, but keep it honest).
-                e._moduleSourceFile[name] = System.IO.Path.GetFullPath(rp);
-                e.WithLibraryDialect(rootDialect,
-                    () => { e.ConsultString($":- module('{name}').\n" + text); return 0; });
-            }
+                e.WithLibraryDialect(rootDialect, () => { e.ConsultFileAsModule(rp, name); return 0; });
             if (rootModuleSet.Add(name)) rootModules.Add(name);
         }
         string? primaryRoot = rootModules.Count > 0 ? rootModules[0] : null;

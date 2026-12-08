@@ -69,6 +69,17 @@ internal sealed class ConsultPipeline
         catch (Shumway.Compiler.Parsing.ParseException ex) { throw AsSyntaxError(ex); }
     }
 
+    /// <summary>As <see cref="ConsultFile(string)"/>, for a file the toolchain
+    /// compiles as a module: one without a module directive is the module
+    /// <paramref name="moduleName"/>, as a source-carrying bundle entry is.</summary>
+    internal void ConsultFileAsModule(string path, string moduleName)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        path = ResolveSourcePath(path);
+        try { LoadSourceFile(path, reconsult: false, intoModule: null, moduleNameFallback: moduleName); }
+        catch (Shumway.Compiler.Parsing.ParseException ex) { throw AsSyntaxError(ex); }
+    }
+
     /// <summary>A parse failure crossing out of a consult becomes a proper ISO
     /// <c>syntax_error</c> ball (the position rides in the message), so the
     /// top level reports it as an error and <c>catch/3</c> can take it — it
@@ -96,7 +107,8 @@ internal sealed class ConsultPipeline
     /// directory its relative paths resolve against, the name
     /// <c>prolog_load_context</c> reports, the debugger's file identity, and the
     /// record that it was loaded and when.</summary>
-    private void LoadSourceFile(string path, bool reconsult, string? intoModule = null)
+    private void LoadSourceFile(string path, bool reconsult, string? intoModule = null,
+        string? moduleNameFallback = null)
     {
         E.NoteFileLoaded(path);
         // ISO include/1 — `:- include('lib/x.pl')` resolves relative to the
@@ -142,7 +154,7 @@ internal sealed class ConsultPipeline
                     ? held
                     : Shumway.Core.TextFile.ReadAllText(path, E._flags.DefaultTextEncoding),
                 recordInHistory: true,
-                moduleNameFallback: intoModule,
+                moduleNameFallback: moduleNameFallback ?? intoModule,
                 reconsult: reconsult,
                 intoModule: intoModule is not null);
         }

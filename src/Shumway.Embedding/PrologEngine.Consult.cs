@@ -20,6 +20,11 @@ public sealed partial class PrologEngine
     internal void RunInitializationGoal(Term goal, string moduleName)
         => Consults.RunInitializationGoal(goal, moduleName);
 
+    /// <summary>Consults a file that has no module directive as the module
+    /// <paramref name="moduleName"/> (the toolchain's consult compile).</summary>
+    internal void ConsultFileAsModule(string path, string moduleName)
+        => HostChange(() => Consults.ConsultFileAsModule(_directory.Resolve(path), moduleName));
+
     internal void ConsultFileLive(string path, Shumway.Core.Activation liveEngine, string? intoModule = null)
         => Consults.ConsultFileLive(_directory.Resolve(path), liveEngine, intoModule);
 
