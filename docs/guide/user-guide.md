@@ -1211,7 +1211,7 @@ shumway-link -o app.shum \
 | `--no-region-prune` | With `--with-compiled-il`: emit one standalone IL method per predicate instead of the default pruned region layout. Mainly for inspecting the generated code; bundles are larger and typically slower. |
 | `--strip-wam` | Implies `--with-compiled-il`. Drop the redundant WAM bodies of the predicates the bundle runs as IL: standalone-IL predicates (each has its own IL delegate) and, under the default region prune, the region-absorbed members too (each is reachable by functor id through its region method's member-entry cursor). The bundle then ships IL, not WAM, except for those whose bytecode the IL continues in when a delayed goal wakes (`freeze/2`, `when/2`, `dif/2`, constraints). JIT-only (the IL must load, not for Native AOT). |
 | `--prune-report` | Stage-9 dead-region dry-run: report how many standalone forms would be prunable. Info diagnostic; no change to the bundle. |
-| `--native-exports <path>` | Write what the native library must export for the blocks of the reached predicates: each C function they call (the string intrinsics aside) and each `extern` char array or char pointer they use, marked `DATA`. One per line, sorted: the body of a `.def` file's `EXPORTS` section. A function your interop class provides is listed too. |
+| `--native-exports <path>` | Write what the native library must export for the blocks of the predicates in the bundle, those no entry reaches included, since a goal built at run time can call any of them: each C function they call (the string intrinsics aside) and each `extern` char array or char pointer they use, marked `DATA`. One per line, sorted: the body of a `.def` file's `EXPORTS` section. A function your interop class provides is listed too. |
 | `--dump-wam <path>` | Append a disassembly of the WAM the bundle **ships** (each entry's final bytecode, after `--strip-wam` / region prune) to `<path>`. See [below](#dumping-the-shipped-il--wam-from-the-linker). |
 | `--dump-il <path>` | Append the Tier-1 IL the bundle **ships** to `<path>` (implies `--with-compiled-il`). See [below](#dumping-the-shipped-il--wam-from-the-linker). |
 | `-e, --exe <path>` | Emit a single-file native executable. See [step 3a](#step-3a-producing-a-runnable-executable). |
@@ -1232,7 +1232,11 @@ The linker performs three checks:
    foo/N` is a fatal error (`duplicate_public` code).
 2. **Reachability walk.** Starting from the entry points and every
    module's `:- ensure_linked` indicators, the linker follows the call
-   graph. Each edge resolves against, in order:
+   graph. A goal written as an argument of `call/N`, `findall/3`,
+   `catch/3` and the like is followed too, and so is one given to a
+   predicate the prelude declares with `meta_predicate`, in each argument
+   declared a goal: `ifthenelse/3`, `ifthen/2`, `setup_call_cleanup/3`.
+   Each edge resolves against, in order:
    - Module-local definitions (any visibility; an export-qualified
      module's dynamics are among them).
    - The flat global namespace (`:- public` and the `:- dynamic` of legacy

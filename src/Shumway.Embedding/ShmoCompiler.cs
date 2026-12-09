@@ -1657,6 +1657,11 @@ public static class ShmoCompiler
                     CollectCalls(c.Args[0], edges, qualifiedRefs);
                     return;
                 }
+                // A predicate the prelude declares with meta_predicate runs
+                // its goal arguments: ifthenelse/3, setup_call_cleanup/3.
+                if (PreludeGoalArguments(c) is { } goalArgs)
+                    for (int i = 0; i < goalArgs.Length; i++)
+                        if (goalArgs[i] == 0) CollectCalls(c.Args[i], edges, qualifiedRefs);
                 // Anything else is a direct call site — emit name/arity.
                 edges.Add(new PredicateRef(c.Functor, c.Args.Length));
                 return;
@@ -1697,6 +1702,14 @@ public static class ShmoCompiler
     /// channel resolves those). The walk mirrors <see cref="CollectCalls"/>'
     /// target shapes so the recorded indicators line up with the edges the
     /// transformed-body walk emits.</summary>
+    // The meta-argument spec of a goal the prelude declares with
+    // meta_predicate: 0 marks an argument that is run as a goal.
+    private static int[]? PreludeGoalArguments(CompoundTerm goal)
+        => ModuleRewrite.DefaultMetaArgSpec(
+            Shumway.Core.FunctorTable.Intern(
+                Shumway.Core.AtomTable.Intern(goal.Functor, permanent: true).Id, goal.Args.Length),
+            localModule: null);
+
     private static void MarkCalls(Term body, bool inMeta,
         HashSet<PredicateRef> metaRefs, HashSet<PredicateRef> directRefs)
     {
@@ -1781,6 +1794,9 @@ public static class ShmoCompiler
                     MarkCalls(c.Args[1], inMeta: true, metaRefs, directRefs);
                     return;
                 }
+                if (PreludeGoalArguments(c) is { } metaArgs)
+                    for (int i = 0; i < metaArgs.Length; i++)
+                        if (metaArgs[i] == 0) MarkCalls(c.Args[i], inMeta: true, metaRefs, directRefs);
                 (inMeta ? metaRefs : directRefs)
                     .Add(new PredicateRef(c.Functor, c.Args.Length));
                 return;

@@ -43,7 +43,7 @@ public sealed class LinkNativeExportsTests
         ";
 
     [Fact]
-    public void TheListIsWhatTheReachedBlocksUse()
+    public void TheListIsWhatTheBlocksInTheBundleUse()
     {
         var objects = new[] { ("used", Used), ("lone", Unreached) }.Select(m =>
         {
@@ -63,7 +63,14 @@ public sealed class LinkNativeExportsTests
             Assert.True(linked.Success, string.Join("; ", linked.Diagnostics.Select(d => d.Message)));
             Assert.Contains(linked.Diagnostics, d => d.Code == "native_exports");
             var lines = File.ReadAllLines(path).Where(l => !l.StartsWith(';')).ToArray();
-            Assert.Equal(new[] { "fill_buf", "name_len", "shared_buf DATA", "shared_name DATA" }, lines);
+            // unreached/1 is in a module that stays, and a goal built at run
+            // time can call it: its block counts. The module nothing reaches
+            // is dropped, and its block with it.
+            Assert.Contains("lone", linked.UnreachableModules);
+            Assert.Equal(new[]
+            {
+                "fill_buf", "name_len", "never_called", "shared_buf DATA", "shared_name DATA", "unused_buf DATA",
+            }, lines);
         }
         finally
         {

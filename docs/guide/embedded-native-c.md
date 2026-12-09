@@ -112,7 +112,9 @@ path(P) :- { 'get_path'(pathbuf); 'MakePrologString'(pathbuf, &P) }.
   block, not memory.
 - `shumway-link --native-exports exports.txt` lists the `extern` globals the
   linked program uses and does not define, marked `DATA`, with the functions
-  its blocks call: the body of the library's `.def` `EXPORTS` section.
+  its blocks call: the body of the library's `.def` `EXPORTS` section. It
+  covers every predicate in the bundle, since a goal built at run time can
+  call one no entry reaches.
 
 ---
 

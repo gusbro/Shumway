@@ -565,10 +565,6 @@ public static class ShmoLinker
         // reported as a warning: the link of the entries stands.
         bool keptOnly = false;
         var keptWhole = new HashSet<string>();
-        // What the entries reach, apart: the list of what the native library
-        // must export is of those alone, as it was. A function only a
-        // predicate no entry reaches calls is not asked of the library.
-        HashSet<(string, PredicateRef)>? reachedFromEntries = null;
         LinkSeverity Undefined() => config.AllowUndefined || keptOnly ? LinkSeverity.Warning : LinkSeverity.Error;
 
         while (true)
@@ -710,7 +706,6 @@ public static class ShmoLinker
             // predicates of each module that stays and was not yet taken
             // whole. A module whose initialization goals run stays too.
             keptOnly = true;
-            reachedFromEntries ??= new HashSet<(string, PredicateRef)>(reached);
             foreach (var obj in objects)
             {
                 if (!reachedModules.Contains(obj.ModuleName) && obj.InitializationGoals.Count == 0) continue;
@@ -1359,7 +1354,9 @@ public static class ShmoLinker
 
         if (success && config.NativeExportsPath is not null)
         {
-            var exports = NativeExportsOf(linkInput, reachedFromEntries ?? reached);
+            // Of every predicate in the bundle, not of what the entries
+            // reach: a goal built at run time calls any of them.
+            var exports = NativeExportsOf(linkInput, reached);
             var text = new System.Text.StringBuilder();
             text.Append("; what the native library exports for the linked program's blocks").Append('\n');
             foreach (string line in exports) text.Append(line).Append('\n');
