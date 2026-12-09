@@ -556,6 +556,23 @@ public static class ShmoLinker
         foreach (var r in roots)
             queue.Enqueue((r.Module, r.Pred));
 
+        // A module in the bundle is there whole, and a goal built at run time
+        // may call any predicate of it by name. So once the entries' walk is
+        // done, every predicate of a module that stays is walked too, and the
+        // modules those reach stay in turn: left out, the callee of a
+        // predicate no entry reaches was dropped and the call failed in
+        // silence. What only such a predicate calls and nothing defines is
+        // reported as a warning: the link of the entries stands.
+        bool keptOnly = false;
+        var keptWhole = new HashSet<string>();
+        // What the entries reach, apart: the list of what the native library
+        // must export is of those alone, as it was. A function only a
+        // predicate no entry reaches calls is not asked of the library.
+        HashSet<(string, PredicateRef)>? reachedFromEntries = null;
+        LinkSeverity Undefined() => config.AllowUndefined || keptOnly ? LinkSeverity.Warning : LinkSeverity.Error;
+
+        while (true)
+        {
         while (queue.Count > 0)
         {
             var (curMod, curPred) = queue.Dequeue();
@@ -575,14 +592,14 @@ public static class ShmoLinker
                         if (dynlib.TryQualified(qr.Module, target)) continue;
                         if (dynlib.Modules.Contains(qr.Module))
                         {
-                            Emit(config.AllowUndefined ? LinkSeverity.Warning : LinkSeverity.Error,
+                            Emit(Undefined(),
                                 "missing_predicate",
                                 $"Qualified call {qr} from '{curMod}': '{qr.Module}' of a library "
                                 + $"linked against does not define {target}.", curMod);
                             missing.Add(target);
                             continue;
                         }
-                        Emit(config.AllowUndefined ? LinkSeverity.Warning : LinkSeverity.Error,
+                        Emit(Undefined(),
                             "missing_predicate",
                             $"Qualified call {qr} from '{curMod}' references a module "
                             + "that is not in the link set.", curMod);
@@ -594,7 +611,7 @@ public static class ShmoLinker
                     // answers the call, as it does at run time.
                     if (!moduleDefined[qr.Module].ContainsKey(target))
                     {
-                        Emit(config.AllowUndefined ? LinkSeverity.Warning : LinkSeverity.Error,
+                        Emit(Undefined(),
                             "missing_predicate",
                             $"Qualified call {qr} from '{curMod}': '{qr.Module}' does not "
                             + $"define {target}.", curMod);
@@ -680,13 +697,29 @@ public static class ShmoLinker
                 // 7) Anything else is missing.
                 if (missing.Add(edge))
                 {
-                    Emit(config.AllowUndefined ? LinkSeverity.Warning : LinkSeverity.Error,
+                    Emit(Undefined(),
                         "missing_predicate",
-                        $"Predicate {edge} (called by '{curMod}':{curPred}) is not "
+                        $"Predicate {edge} (called by '{curMod}':{curPred}"
+                        + (keptOnly ? ", which no entry reaches" : "") + ") is not "
                         + "defined in any linked .shmo, builtin, or prelude.",
                         curMod);
                 }
             }
+        }
+            // The entries' walk, or a round of this one, is done: the
+            // predicates of each module that stays and was not yet taken
+            // whole. A module whose initialization goals run stays too.
+            keptOnly = true;
+            reachedFromEntries ??= new HashSet<(string, PredicateRef)>(reached);
+            foreach (var obj in objects)
+            {
+                if (!reachedModules.Contains(obj.ModuleName) && obj.InitializationGoals.Count == 0) continue;
+                if (!keptWhole.Add(obj.ModuleName)) continue;
+                foreach (var d in obj.Defined)
+                    if (!reached.Contains((obj.ModuleName, d.Indicator)))
+                        queue.Enqueue((obj.ModuleName, d.Indicator));
+            }
+            if (queue.Count == 0) break;
         }
 
         // ADR-059 (amendment of 2026-12-07): what an arity program defines
@@ -1326,7 +1359,7 @@ public static class ShmoLinker
 
         if (success && config.NativeExportsPath is not null)
         {
-            var exports = NativeExportsOf(linkInput, reached);
+            var exports = NativeExportsOf(linkInput, reachedFromEntries ?? reached);
             var text = new System.Text.StringBuilder();
             text.Append("; what the native library exports for the linked program's blocks").Append('\n');
             foreach (string line in exports) text.Append(line).Append('\n');

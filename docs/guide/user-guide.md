@@ -1247,8 +1247,14 @@ The linker performs three checks:
      first, importing its exports into `user`.
 3. **Missing predicates.** Anything unresolved is emitted as
    `missing_predicate` (error, or warning under `--allow-undefined`).
-4. **Dead-code elimination.** Modules no root reached are dropped from
-   the bundle with an `unreachable_module` warning.
+4. **Whole modules.** A module a root reaches is in the bundle whole, and
+   a goal built at run time may call any of its predicates. So every
+   predicate of a module that stays is walked as the roots are, and the
+   modules those reach stay too. What only a predicate no root reaches
+   calls, and nothing defines, is a `missing_predicate` warning: the link
+   stands.
+5. **Dead-code elimination.** Modules nothing in the bundle calls are
+   dropped, with an `unreachable_module` warning.
 
 Exit codes: `0` ok, `1` link error, `3` usage error.
 
@@ -1931,7 +1937,8 @@ dynamic → builtin → prelude**. An edge that resolves nowhere is a
 `missing_predicate` **error** (`--allow-undefined` downgrades it to a
 warning and leaves the runtime `unknown`-flag behaviour). Modules nothing
 reaches are dropped (dead-code elimination): entry points,
-`:- ensure_linked` and imports are the roots, and `.shum` library archives
+`:- ensure_linked` and imports are the roots, a module they reach brings
+every module its own predicates call, and `.shum` library archives
 are pulled member-by-member, first-provider-wins, only when an edge needs
 them. The behaviour of a resolvable goal is therefore the same as in the
 REPL; the difference is *when* you find out about an unresolvable one
