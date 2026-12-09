@@ -271,6 +271,15 @@ public static class ShmoReader
         var dynamicLibraries = new string[dynlibCount];
         for (uint i = 0; i < dynlibCount; i++) dynamicLibraries[i] = ReadLengthPrefixedUtf8(br);
 
+        // The predicates the module asserts clauses to.
+        uint assertedCount = br.ReadUInt32();
+        var asserted = new PredicateRef[assertedCount];
+        for (uint i = 0; i < assertedCount; i++)
+        {
+            string assertedName = ReadLengthPrefixedUtf8(br);
+            asserted[i] = new PredicateRef(assertedName, (int)br.ReadUInt32());
+        }
+
         return new ShmoObject(moduleName, source, bytecode,
             defined, ensureLinked, callGraph, qrefs, buildMode, dynamicSeeds,
             clauseTerms, arityCompat, nativeBlocks, nativeFunctions, nativeDecls,
@@ -283,6 +292,7 @@ public static class ShmoReader
         {
             Recipe = recipe,
             RecipeRules = rules,
+            Asserted = asserted,
         };
     }
 

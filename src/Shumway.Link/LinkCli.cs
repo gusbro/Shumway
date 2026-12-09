@@ -136,14 +136,12 @@ internal static class LinkCli
             // to stderr; only re-emit when verbose is off, to avoid
             // duplicates.
             if (opts.Verbose) continue;
+            // What a link did that is no problem is for --verbose and the
+            // map: a build prints what asks for attention.
+            if (d.Severity == LinkSeverity.Info) continue;
             var stream = d.Severity == LinkSeverity.Error
                 ? Console.Error : Console.Out;
-            string prefix = d.Severity switch
-            {
-                LinkSeverity.Error => "error",
-                LinkSeverity.Warning => "warning",
-                _ => "info",
-            };
+            string prefix = d.Severity == LinkSeverity.Error ? "error" : "warning";
             string sourcePart = d.Source is null ? "" : $" ({d.Source})";
             stream.WriteLine($"shumway-link: {prefix}: {d.Message}{sourcePart}");
         }
@@ -902,7 +900,10 @@ internal static class LinkCli
             + "      --dll-namespace <ns> Namespace for the generated factory (default: inferred\n"
             + "                           from the .dll file name, e.g. myprog.dll -> MyProg).\n"
             + "      --dll-class <name>   Class name for the generated factory (default: Bundle).\n"
-            + "  -v, --verbose            Verbose progress + diagnostics to stderr.\n"
+            + "  -v, --verbose            Progress and the notes of the link (modules pulled,\n"
+            + "                           predicates linked as dynamic, what was recompiled\n"
+            + "                           or pruned) to stderr. Without it only warnings and\n"
+            + "                           errors are printed; --map records the notes.\n"
             + "  -h, --help               Show this message.");
     }
 }

@@ -138,6 +138,27 @@ public static class ShmoBundleMap
             sb.AppendLine();
         }
 
+        // What the link did that is no problem: the console shows it with
+        // --verbose alone, the map always.
+        var notes = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var d in result.Diagnostics)
+        {
+            if (d.Severity != LinkSeverity.Info) continue;
+            if (!notes.TryGetValue(d.Code, out var messages))
+                notes[d.Code] = messages = new List<string>();
+            messages.Add(d.Message);
+        }
+        if (notes.Count > 0)
+        {
+            sb.AppendLine("## Notes of the link");
+            foreach (var (code, messages) in notes)
+            {
+                sb.AppendLine($"### {NoteTitle(code)} ({messages.Count})");
+                foreach (string message in messages) sb.AppendLine($"  {message}");
+            }
+            sb.AppendLine();
+        }
+
         sb.AppendLine("## Reached predicates");
         sb.AppendLine($"  count: {result.ReachedPredicates.Count}");
         sb.AppendLine();
@@ -152,6 +173,14 @@ public static class ShmoBundleMap
 
         return sb.ToString();
     }
+
+    private static string NoteTitle(string code) => code switch
+    {
+        "arity_implicit_dynamic" => "Predicates with no clauses in the sources, linked as dynamic",
+        "library_member_pulled" => "Modules pulled from library archives",
+        "lto_cut_elision" => "Modules recompiled without their redundant trailing cuts",
+        _ => code,
+    };
 
     public static void WriteToFile(IReadOnlyList<ShmoObject> objects,
         IReadOnlyList<PredicateRef> entryPoints,

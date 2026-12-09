@@ -743,6 +743,12 @@ public static class ShmoLinker
         // reachability; marking it reached + Dynamic in moduleDefined
         // makes it a prune seed in step 6b exactly like a declared
         // dynamic (dynamics keep a by-name-callable standalone form).
+        // What a module in the bundle asserts clauses to: the program fills
+        // such a predicate as it runs, it did not leave it undeclared.
+        var assertedIn = new Dictionary<PredicateRef, string>();
+        foreach (var obj in objects)
+            if (reachedModules.Contains(obj.ModuleName))
+                foreach (var p in obj.Asserted) assertedIn.TryAdd(p, obj.ModuleName);
         foreach (var (target, refs) in pendingArityMeta)
         {
             if (missing.Contains(target)) continue;
@@ -762,8 +768,11 @@ public static class ShmoLinker
             perMod.Add(target);
             reached.Add((ownerMod, target));
             Emit(LinkSeverity.Info, "arity_implicit_dynamic",
-                $"arity: undeclared predicate {target} (meta-called from "
-                + $"'{ownerMod}') linked as empty dynamic.", ownerMod);
+                assertedIn.TryGetValue(target, out var asserter)
+                    ? $"arity: {target} gets its clauses as the program runs (asserted in '{asserter}', "
+                      + $"meta-called from '{ownerMod}'); linked as dynamic."
+                    : $"arity: undeclared predicate {target} (meta-called from "
+                      + $"'{ownerMod}') linked as empty dynamic.", ownerMod);
         }
 
         // ----- 6b. Stage 9 (dead-region elimination) seed set -----

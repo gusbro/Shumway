@@ -881,6 +881,20 @@ public static class ShmoCompiler
             MarkCalls(ExtractBody(rawClause), inMeta: false, metaRefs, directRefs);
         }
 
+        var assertedSet = new HashSet<PredicateRef>();
+        foreach (var clause in preMeta)
+            if (TryExtractHead(clause) is not null) CollectAsserted(ExtractBody(clause), assertedSet);
+        foreach (var rawClause in rawClauses)
+            if (TryExtractHead(rawClause) is { } assertingHead && dynamicSet.Contains(assertingHead))
+                CollectAsserted(ExtractBody(rawClause), assertedSet);
+        // In one order whatever the set's: the object's bytes are its build's.
+        var asserted = new List<PredicateRef>(assertedSet);
+        asserted.Sort((x, y) =>
+        {
+            int byName = string.CompareOrdinal(x.Name, y.Name);
+            return byName != 0 ? byName : x.Arity.CompareTo(y.Arity);
+        });
+
         var definedOrder = new List<PredicateRef>();
         var definedSet = new HashSet<PredicateRef>();
         var callGraph = new Dictionary<PredicateRef, HashSet<PredicateRef>>();
@@ -1179,7 +1193,10 @@ public static class ShmoCompiler
             dialect: dialect,
             flags: flagSettings,
             initializationGoals: initializationGoals,
-            dynamicLibraries: dynamicLibraries);
+            dynamicLibraries: dynamicLibraries)
+        {
+            Asserted = asserted,
+        };
         obj.DynamicSnapshotBytecode = dynamicSnapshotBytecode;
         return new ShmoCompileResult(obj, errors, warnings);
     }
@@ -1702,6 +1719,29 @@ public static class ShmoCompiler
     /// channel resolves those). The walk mirrors <see cref="CollectCalls"/>'
     /// target shapes so the recorded indicators line up with the edges the
     /// transformed-body walk emits.</summary>
+    // Every assert written with its clause in place, wherever it stands in
+    // the body: under a control construct, or in the goal a meta-call takes.
+    private static void CollectAsserted(Term body, HashSet<PredicateRef> into)
+    {
+        var pending = new Stack<Term>();
+        pending.Push(body);
+        while (pending.Count > 0)
+        {
+            if (pending.Pop() is not CompoundTerm c) continue;
+            bool adds = (c.Functor is "assert" or "asserta" or "assertz" && c.Args.Length == 1)
+                || (c.Functor == "assert" && c.Args.Length == 2);
+            if (!adds)
+            {
+                foreach (var arg in c.Args) pending.Push(arg);
+                continue;
+            }
+            Term head = c.Args[0] is CompoundTerm { Functor: ":-", Args.Length: 2 } rule ? rule.Args[0] : c.Args[0];
+            if (head is AtomTerm atom) into.Add(new PredicateRef(atom.Name, 0));
+            else if (head is CompoundTerm { Functor: not ":" } compound)
+                into.Add(new PredicateRef(compound.Functor, compound.Args.Length));
+        }
+    }
+
     // The meta-argument spec of a goal the prelude declares with
     // meta_predicate: 0 marks an argument that is run as a goal.
     private static int[]? PreludeGoalArguments(CompoundTerm goal)

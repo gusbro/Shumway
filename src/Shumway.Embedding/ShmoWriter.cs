@@ -191,6 +191,14 @@ public static class ShmoWriter
         bw.Write((uint)obj.DynamicLibraries.Count);
         foreach (string lib in obj.DynamicLibraries) WriteLengthPrefixedUtf8(bw, lib);
 
+        // The predicates the module asserts clauses to.
+        bw.Write((uint)obj.Asserted.Count);
+        foreach (var p in obj.Asserted)
+        {
+            WriteLengthPrefixedUtf8(bw, p.Name);
+            bw.Write((uint)p.Arity);
+        }
+
         bw.Flush();
         return BundleFormat.FinalizeImage(ms.ToArray(), obj.Recipe);
     }

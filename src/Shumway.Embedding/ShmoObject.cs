@@ -190,6 +190,13 @@ public sealed class ShmoObject
     /// <summary>ADR-076: the rules version the object was compiled under.</summary>
     public int RecipeRules { get; init; } = BundleRecipe.CurrentRules;
 
+    /// <summary>The predicates a clause of the module adds clauses to: the
+    /// argument of an <c>assert/1</c>, <c>asserta/1</c> or <c>assertz/1</c>
+    /// (and Arity's <c>assert/2</c>) written in place. By it the linker tells
+    /// a predicate the program fills at run time from one nothing in the
+    /// program gives a clause.</summary>
+    public IReadOnlyList<PredicateRef> Asserted { get; init; } = System.Array.Empty<PredicateRef>();
+
     /// <summary><c>true</c> when the module was compiled in
     /// Arity compatibility mode (<c>shumway-compile --arity</c>, or an
     /// in-file <c>:- set_prolog_flag(arity_compat, true)</c> at any
@@ -370,6 +377,7 @@ public sealed class ShmoObject
             DynamicSnapshotBytecode = DynamicSnapshotBytecode,
             Recipe = recipe,
             RecipeRules = BundleRecipe.CurrentRules,
+            Asserted = Asserted,
         };
 
     /// <summary>This object with <paramref name="goal"/> after its
@@ -385,6 +393,7 @@ public sealed class ShmoObject
             DynamicSnapshotBytecode = DynamicSnapshotBytecode,
             Recipe = Recipe,
             RecipeRules = RecipeRules,
+            Asserted = Asserted,
         };
     }
 }
