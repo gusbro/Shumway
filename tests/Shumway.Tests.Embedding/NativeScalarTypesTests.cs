@@ -38,12 +38,12 @@ public sealed class NativeScalarTypesTests
     // says how much of the register is the function's: the rest is what a
     // function that really returns that type leaves there.
     [Theory]
-    [InlineData("char", -833, 65)]              // 0x341: the low byte
+    [InlineData("char", -850, 82)]              // 0x352: the low byte
     [InlineData("char", -200, -56)]             // 0xC8, signed
     [InlineData("unsigned char", -200, 200)]
     [InlineData("short", -70000, 4464)]         // 0x11170: the low 16 bits
-    [InlineData("short", -65534, -2)]           // 0xFFFE, signed
-    [InlineData("unsigned short", -65534, 65534)]
+    [InlineData("short", -65529, -7)]           // 0xFFF9, signed
+    [InlineData("unsigned short", -65529, 65529)]
     [InlineData("int", -70000, 70000)]
     public void AResultIsReadAtItsOwnWidthAndSign(string type, int given, int expected)
     {
@@ -124,36 +124,36 @@ public sealed class NativeScalarTypesTests
         #else
         #define EXPORT __attribute__((visibility(""default"")))
         #endif
-        EXPORT int t_charin(int a, char c, int b) { return a * 10000 + c * 100 + b; }
-        EXPORT int t_uint(unsigned int u, size_t s) { return (u == 4000000000u) + 2 * (s == 123456); }
-        EXPORT unsigned long t_ulong(long x) { return 4000000000ul + (unsigned long)x; }
-        EXPORT int t_retchar(int x) { (void)x; return (int)0xDEADBE41; }
-        EXPORT int t_retshort(int x) { (void)x; return (int)0xDEADFFFE; }
-        EXPORT int t_outs(size_t *big, unsigned short *small) { *big = 123456; *small = 65000; return 1; }
-        EXPORT int t_long(long a, int b) { return (a == -5) * 10 + (b == 7); }
-        EXPORT long t_neglong(void) { return -5; }
+        EXPORT int w_between(int a, char c, int b) { return a * 1000 + c * 10 + b; }
+        EXPORT int w_unsigned(unsigned int u, size_t s) { return (u == 3000000000u) + 2 * (s == 70000); }
+        EXPORT unsigned long w_wide_unsigned(long x) { return 3000000000ul + (unsigned long)x; }
+        EXPORT int w_narrow_char(int x) { (void)x; return (int)0x12345642; }
+        EXPORT int w_narrow_short(int x) { (void)x; return (int)0x1234FFF9; }
+        EXPORT int w_outs(size_t *big, unsigned short *small) { *big = 70000; *small = 60000; return 1; }
+        EXPORT int w_long_then_int(long a, int b) { return (a == -3) * 10 + (b == 4); }
+        EXPORT long w_negative_long(void) { return -3; }
         ";
 
     private const string CProgram = @"
         :- set_prolog_flag(arity_compat, true).
         :- c.
-        int t_charin(int a, char c, int b);
-        int t_uint(unsigned int u, size_t s);
-        unsigned long t_ulong(long x);
-        char t_retchar(int);
-        short t_retshort(int);
-        int t_outs(size_t*, unsigned short*);
-        int t_long(long, int);
-        long t_neglong(void);
+        int w_between(int a, char c, int b);
+        int w_unsigned(unsigned int u, size_t s);
+        unsigned long w_wide_unsigned(long x);
+        char w_narrow_char(int);
+        short w_narrow_short(int);
+        int w_outs(size_t*, unsigned short*);
+        int w_long_then_int(long, int);
+        long w_negative_long(void);
         :- prolog.
-        charin(A, C, B, R) :- integer(A), integer(C), integer(B), { r:int; r = 't_charin'(A, C, B); R is r }.
-        uint(U, S, R) :- integer(U), integer(S), { r:int; r = 't_uint'(U, S); R is r }.
-        ulong(X, R) :- integer(X), { r:long; r = 't_ulong'(X); R is r }.
-        retchar(X, R) :- integer(X), { r:int; r = 't_retchar'(X); R is r }.
-        retshort(X, R) :- integer(X), { r:int; r = 't_retshort'(X); R is r }.
-        outs(Big, Small) :- { b:long; s:int; r:int; b = 0; s = 0; r = 't_outs'(&b, &s); Big is b; Small is s }.
-        long_then_int(A, B, R) :- integer(A), integer(B), { r:int; r = 't_long'(A, B); R is r }.
-        neglong(R) :- { r:long; r = 't_neglong'(); R is r }.
+        charin(A, C, B, R) :- integer(A), integer(C), integer(B), { r:int; r = 'w_between'(A, C, B); R is r }.
+        uint(U, S, R) :- integer(U), integer(S), { r:int; r = 'w_unsigned'(U, S); R is r }.
+        ulong(X, R) :- integer(X), { r:long; r = 'w_wide_unsigned'(X); R is r }.
+        retchar(X, R) :- integer(X), { r:int; r = 'w_narrow_char'(X); R is r }.
+        retshort(X, R) :- integer(X), { r:int; r = 'w_narrow_short'(X); R is r }.
+        outs(Big, Small) :- { b:long; s:int; r:int; b = 0; s = 0; r = 'w_outs'(&b, &s); Big is b; Small is s }.
+        long_then_int(A, B, R) :- integer(A), integer(B), { r:int; r = 'w_long_then_int'(A, B); R is r }.
+        neglong(R) :- { r:long; r = 'w_negative_long'(); R is r }.
         ";
 
     [Fact]
@@ -169,15 +169,15 @@ public sealed class NativeScalarTypesTests
         e.UseNativeLibrary(dll);
         e.ConsultString(CProgram);
         // A char between two ints: each lands where the function reads it.
-        Assert.True(e.Query("charin(1, 65, 7, R), R =:= 16507.").Success);
-        Assert.True(e.Query("uint(4000000000, 123456, R), R =:= 3.").Success);
-        Assert.True(e.Query("ulong(5, R), R =:= 4000000005.").Success);
-        Assert.True(e.Query("retchar(0, R), R =:= 65.").Success);
-        Assert.True(e.Query("retshort(0, R), R =:= -2.").Success);
-        Assert.True(e.Query("outs(Big, Small), Big =:= 123456, Small =:= 65000.").Success);
+        Assert.True(e.Query("charin(2, 66, 5, R), R =:= 2665.").Success);
+        Assert.True(e.Query("uint(3000000000, 70000, R), R =:= 3.").Success);
+        Assert.True(e.Query("ulong(9, R), R =:= 3000000009.").Success);
+        Assert.True(e.Query("retchar(0, R), R =:= 66.").Success);
+        Assert.True(e.Query("retshort(0, R), R =:= -7.").Success);
+        Assert.True(e.Query("outs(Big, Small), Big =:= 70000, Small =:= 60000.").Success);
         // A long before an int: the int is not read from the long's high half.
-        Assert.True(e.Query("long_then_int(-5, 7, R), R =:= 11.").Success);
-        Assert.True(e.Query("neglong(R), R =:= -5.").Success);
+        Assert.True(e.Query("long_then_int(-3, 4, R), R =:= 11.").Success);
+        Assert.True(e.Query("neglong(R), R =:= -3.").Success);
     }
 
     // _controlfp_s writes the floating-point control word through an

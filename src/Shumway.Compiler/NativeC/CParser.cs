@@ -235,7 +235,7 @@ public sealed class CParser
         try
         {
             CType type = ParseType();
-            // `void _stdcall Sleep(long);`: the convention stands between the
+            // `void _stdcall pause_ms(long);`: the convention stands between the
             // type and the name. Without it here the word was taken for the
             // name and the prototype was dropped.
             bool stdcall = false;

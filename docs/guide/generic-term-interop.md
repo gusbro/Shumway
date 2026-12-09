@@ -345,7 +345,7 @@ char* star_label(short, short);   % a real native export
 ```
 
 A native export is called as cdecl. For a stdcall one, say so in the
-prototype, between the type and the name: `void __stdcall Sleep(long);`
+prototype, between the type and the name: `void __stdcall pause_ms(long);`
 (`_stdcall`, and the Windows headers' `WINAPI`, read the same). It matters on
 x86, where the two conventions differ.
 

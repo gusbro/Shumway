@@ -306,7 +306,7 @@ Tests: `NativePrototypeTests`.
 ## Amendment (2026-12-09): a prototype says its calling convention
 
 Every native function was called as cdecl. A prototype that named another
-convention (`void _stdcall Sleep(long);`) was not read at all: the word was
+convention (`void _stdcall pause_ms(long);`) was not read at all: the word was
 taken for the function's name and the declaration dropped.
 
 `_stdcall` or `__stdcall` between the type and the name makes the call a
@@ -366,8 +366,7 @@ A prototype of a native export took `int`, `short`, `long` and the 64-bit
 names as parameters, and read every integer result but `long` as a whole
 32-bit register. So a `char`, `unsigned int` or `size_t` parameter and an
 `unsigned long` result were refused, and a `char` or `short` result came
-back as the value with whatever the register held above it: a function that
-returns the character 0x41 gave -559038911.
+back as the value with whatever the register held above it.
 
 A prototype may name any integer type of C, signed or unsigned, spelled as
 C spells it (`unsigned long int`, `long unsigned`), as a parameter, a result
