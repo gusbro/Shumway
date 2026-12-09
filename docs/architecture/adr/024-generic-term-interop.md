@@ -302,3 +302,23 @@ declaration.
   snapshot, as a declared one does.
 
 Tests: `NativePrototypeTests`.
+
+## Amendment (2026-12-09): a prototype says its calling convention
+
+Every native function was called as cdecl. A prototype that named another
+convention (`void _stdcall Sleep(long);`) was not read at all: the word was
+taken for the function's name and the declaration dropped.
+
+`_stdcall` or `__stdcall` between the type and the name makes the call a
+stdcall one, where the function pops its arguments. `WINAPI`, `APIENTRY`,
+`CALLBACK` and `PASCAL`, the Windows headers' names for it, count the same.
+`_cdecl`, `__cdecl` and `WINAPIV` say cdecl, which stays the default. A
+variadic function is cdecl whatever its prototype says: only its caller
+knows how many arguments to pop.
+
+The difference is real on x86 alone, where a stdcall function called as
+cdecl leaves the stack off by its arguments' size. On the 64-bit targets
+the two are one convention. The code that makes the call is shared by the
+functions of one shape and one convention.
+
+Tests: `NativeCallingConventionTests`.

@@ -235,6 +235,15 @@ public sealed class CParser
         try
         {
             CType type = ParseType();
+            // `void _stdcall Sleep(long);`: the convention stands between the
+            // type and the name. Without it here the word was taken for the
+            // name and the prototype was dropped.
+            bool stdcall = false;
+            while (Is(CTokenKind.Ident) && CallingConventionOf(Peek().Text) is { } convention)
+            {
+                stdcall = convention;
+                Next();
+            }
             if (!Is(CTokenKind.Ident)) { SkipDecl(); return null; }
             string name = Next().Text;
 
@@ -242,7 +251,8 @@ public sealed class CParser
             {
                 var (ps, variadic) = ParseProtoParams();
                 SkipDecl();              // step over the `;` (and any trailing junk)
-                return new CPrototype(name, type, ps, variadic);
+                // A variadic function's caller pops its arguments: cdecl.
+                return new CPrototype(name, type, ps, variadic, IsStdcall: stdcall && !variadic);
             }
             if (Is(CTokenKind.LBracket)) // global array  `char buf[255];`
             {
@@ -282,6 +292,15 @@ public sealed class CParser
             return null;
         }
     }
+
+    // True for a word that names the stdcall convention, false for cdecl,
+    // null for any other word. The Windows headers' names for stdcall count.
+    private static bool? CallingConventionOf(string word) => word switch
+    {
+        "_stdcall" or "__stdcall" or "WINAPI" or "APIENTRY" or "CALLBACK" or "PASCAL" => true,
+        "_cdecl" or "__cdecl" or "WINAPIV" => false,
+        _ => null,
+    };
 
     private CDecl? TryParseTypedef()
     {

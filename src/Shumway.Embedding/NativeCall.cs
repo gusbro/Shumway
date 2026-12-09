@@ -45,7 +45,12 @@ internal static class NativeCall
         public required Kind[] ParamKinds { get; init; }
         public required Type[] ParamElemTypes { get; init; }  // OutScalar: the scalar's CLR type
         public required Func<IntPtr, object?[], object?> Invoker { get; init; }
+        /// <summary>Who pops the arguments: the caller (cdecl) or the
+        /// function (stdcall). It matters on x86 alone.</summary>
+        public Convention Convention { get; init; }
     }
+
+    internal enum Convention { Cdecl, Stdcall }
 
     /// <summary>Builds a marshalling signature from a parsed <c>:- c</c> prototype
     /// (typedefs resolved). Throws if a type is outside the supported set.</summary>
@@ -69,7 +74,8 @@ internal static class NativeCall
             ParamClrTypes = clr,
             ParamKinds = kinds,
             ParamElemTypes = elems,
-            Invoker = BuildInvoker(ret, clr),
+            Invoker = BuildInvoker(ret, clr, proto.IsStdcall ? Convention.Stdcall : Convention.Cdecl),
+            Convention = proto.IsStdcall ? Convention.Stdcall : Convention.Cdecl,
         };
     }
 
@@ -140,11 +146,11 @@ internal static class NativeCall
         };
     }
 
-    // Emits `object? Invoke(IntPtr fn, object[] args)` doing a cdecl calli with the
-    // native signature. Args are boxed; each is unboxed to its CLR param type, the
+    // Emits `object? Invoke(IntPtr fn, object[] args)` doing a calli with the
+    // native signature, in the prototype's convention. Args are boxed; each is unboxed to its CLR param type, the
     // function pointer pushed, calli, the result boxed (null for void).
     //
-    // One invoker per (return, params) shape, process-wide and rooted for the
+    // One invoker per (convention, return, params) shape, process-wide and rooted for the
     // process lifetime. An invoker is a pure function of its CLR signature, so
     // sharing is semantics-free and the set is small (one per distinct `:- c`
     // prototype shape). It is also load-bearing: on .NET Framework x86, LCG
@@ -156,19 +162,21 @@ internal static class NativeCall
     private static readonly Dictionary<string, Func<IntPtr, object?[], object?>> InvokersByShape = new();
     private static readonly object InvokersLock = new();
 
-    private static Func<IntPtr, object?[], object?> BuildInvoker(Type retType, Type[] paramTypes)
+    private static Func<IntPtr, object?[], object?> BuildInvoker(Type retType, Type[] paramTypes,
+        Convention convention)
     {
         if (!Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
             throw new InvalidOperationException(
                 ":- native: calling a native library needs code generated at run time, "
                 + "which this runtime (Native AOT, or a browser) does not have.");
-        var key = new System.Text.StringBuilder(retType.FullName).Append('(');
+        var key = new System.Text.StringBuilder(convention == Convention.Stdcall ? "stdcall " : "")
+            .Append(retType.FullName).Append('(');
         foreach (var p in paramTypes) key.Append(p.FullName).Append(',');
         string shape = key.Append(')').ToString();
         lock (InvokersLock)
         {
             if (InvokersByShape.TryGetValue(shape, out var hit)) return hit;
-            var built = BuildInvokerCore(retType, paramTypes);
+            var built = BuildInvokerCore(retType, paramTypes, convention);
             InvokersByShape[shape] = built;
             return built;
         }
@@ -176,7 +184,8 @@ internal static class NativeCall
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050",
         Justification = "BuildInvoker refuses first where RuntimeCaps.SupportsRuntimeCodegen does not hold.")]
-    private static Func<IntPtr, object?[], object?> BuildInvokerCore(Type retType, Type[] paramTypes)
+    private static Func<IntPtr, object?[], object?> BuildInvokerCore(Type retType, Type[] paramTypes,
+        Convention convention)
     {
         var dm = new DynamicMethod(
             "shumway_native_calli", typeof(object),
@@ -191,7 +200,9 @@ internal static class NativeCall
             il.Emit(OpCodes.Unbox_Any, paramTypes[i]);
         }
         il.Emit(OpCodes.Ldarg_0);                  // function pointer
-        il.EmitCalli(OpCodes.Calli, CallingConvention.Cdecl, retType, paramTypes);
+        il.EmitCalli(OpCodes.Calli,
+            convention == NativeCall.Convention.Stdcall ? CallingConvention.StdCall : CallingConvention.Cdecl,
+            retType, paramTypes);
         if (retType == typeof(void))
             il.Emit(OpCodes.Ldnull);
         else

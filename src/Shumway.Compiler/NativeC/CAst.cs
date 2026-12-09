@@ -42,7 +42,7 @@ public sealed record CGlobalVar(string Name, CType Type, int? ArrayLength,
 /// <summary>A function prototype: <c>int strcmp(const char*, const char*);</c>.
 /// Parameter names are optional in C and usually absent here.</summary>
 public sealed record CPrototype(string Name, CType ReturnType,
-    IReadOnlyList<CParam> Params, bool IsVariadic = false) : CDecl;
+    IReadOnlyList<CParam> Params, bool IsVariadic = false, bool IsStdcall = false) : CDecl;
 
 public sealed record CParam(CType Type, string? Name);
 

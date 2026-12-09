@@ -344,6 +344,11 @@ char* star_label(short, short);   % a real native export
 :- prolog.
 ```
 
+A native export is called as cdecl. For a stdcall one, say so in the
+prototype, between the type and the name: `void __stdcall Sleep(long);`
+(`_stdcall`, and the Windows headers' `WINAPI`, read the same). It matters on
+x86, where the two conventions differ.
+
 A function with a prototype is a *materializer-protocol function*: at the call site
 Shumway decides, **once and caches**, whether it resolves to a registered C# interop
 method (→ managed `Reftype` snapshot) or to an export of a native library (→
@@ -428,7 +433,7 @@ A `:- native` C# interop method chooses its access mode by its **parameter type*
 
 Both backends compile to IL rather than the interpreter. A managed-snapshot
 (`Reftype`-param) call emits inline (materialize → call → write-back). A P/Invoke
-call dispatches through the cached cdecl `calli` invoker over pre-evaluated args, so
+call dispatches through the cached `calli` invoker over pre-evaluated args, so
 scalar work *around* the native call runs as IL too. Out-scalar and `char**`
 out-string write-backs (which target a block-local) are threaded through a read-back
 array the emitted IL stores from, so those calls compile to IL as well.
