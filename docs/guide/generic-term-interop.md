@@ -394,6 +394,11 @@ star_name(Catalog, Index, Name) :-
     make_prolog_string(Ptr, Name).            % copy the native string into an atom
 ```
 
+Declared as text (`{ Ptr:pchar; Ptr is 'star_label'(Catalog, Index) }`), the
+variable is the text itself when the block ends, and the integer 0 when the
+function returned a null pointer: `Ptr \= 0` tells the two apart, and an
+empty text is the empty atom.
+
 ### 10c. Memory ownership: who frees what
 
 This is the contract. Read it before passing pointers.

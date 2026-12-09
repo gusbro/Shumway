@@ -173,6 +173,13 @@ public sealed class NativeBlockTyping
     public static MethodInfo ResolveOrBail(Func<string, MethodInfo?> resolve, string name) =>
         resolve(name) ?? throw new NativeBlockBailException();
 
+    /// <summary>What a text variable of a block is to the program when the
+    /// block ends: the atom of its text, or the integer 0 for no text at
+    /// all. A null <c>char*</c> is a zero pointer in C, and a program tells
+    /// it from an empty text by comparing with 0.</summary>
+    public static Shumway.Compiler.Ast.Term TextOutput(string? text)
+        => text is null ? new Shumway.Compiler.Ast.IntTerm(0) : new Shumway.Compiler.Ast.AtomTerm(text);
+
     public static bool IsIntrinsic(string name) =>
         name is "MakeCString" or "MakePrologString" or "MakePrologStringEx";
 

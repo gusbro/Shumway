@@ -186,9 +186,10 @@ public static class NativeBlockRunner
             // atom literal (and round-trips with the FromTerm<string> input read).
             // A char* a native function returned is its address (PInvokeCall):
             // the text is the C string there.
-            NativeKind.String => new Shumway.Compiler.Ast.AtomTerm(value is long address
-                ? NativeReftype.ReadString(new System.IntPtr(address), host.NativeTextEncoding)
-                : (string)value!),
+            // A null pointer, or no text at all, is 0 to the program.
+            NativeKind.String => NativeBlockTyping.TextOutput(value is long address
+                ? (address == 0 ? null : NativeReftype.ReadString(new System.IntPtr(address), host.NativeTextEncoding))
+                : (string?)value),
             _ => throw new System.NotSupportedException($"native output kind {kind}"),
         };
 

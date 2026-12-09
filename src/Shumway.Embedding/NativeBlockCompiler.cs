@@ -41,8 +41,8 @@ public static class NativeBlockCompiler
         typeof(PrologEngine).GetMethod(nameof(PrologEngine.GetNativeGlobalFloat))!;
     private static readonly MethodInfo SetGlobalFloatM =
         typeof(PrologEngine).GetMethod(nameof(PrologEngine.SetNativeGlobalFloat))!;
-    private static readonly ConstructorInfo AtomTermCtor =
-        typeof(AtomTerm).GetConstructor(new[] { typeof(string) })!;
+    private static readonly MethodInfo TextOutputM =
+        typeof(NativeBlockTyping).GetMethod(nameof(NativeBlockTyping.TextOutput))!;
     // ADR-024 reftype tier:
     private static readonly MethodInfo GetOrCreateSlot =
         typeof(PrologEngine).GetMethod(nameof(PrologEngine.GetOrCreateReftypeSlot),
@@ -589,7 +589,7 @@ public static class NativeBlockCompiler
                     Expression.Return(_ret, Expression.Constant(false)));
             }
             Expression term = v.Kind == NativeKind.String
-                ? Expression.New(AtomTermCtor, Coerce(local, typeof(string)))
+                ? Expression.Call(TextOutputM, Coerce(local, typeof(string)))
                 : Expression.Call(_host, ToTermGeneric.MakeGenericMethod(NativeBlockTyping.ModelType(v.Kind)),
                     Coerce(local, NativeBlockTyping.ModelType(v.Kind)));
             var unify = Expression.Call(UnifyReg, _engine, Expression.Constant(reg), term);

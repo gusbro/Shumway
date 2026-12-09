@@ -23,6 +23,9 @@ internal static class NativeBlockInliner
 {
     private static int _localSeq;
 
+    private static readonly System.Reflection.MethodInfo TextOutputM =
+        typeof(NativeBlockTyping).GetMethod(nameof(NativeBlockTyping.TextOutput))!;
+
     /// <summary>Blocks emitted inline so far, for a test to tell this path
     /// from the delegate's.</summary>
     internal static int InlinedCount;
@@ -206,7 +209,7 @@ internal static class NativeBlockInliner
             if (v.Kind == NativeKind.String)
             {
                 _emit.LoadLocal(_locals[v.Name]);
-                _emit.NewObject(_ctx.AtomTermCtor);          // new AtomTerm(string)
+                IlPredicateCompiler.EmitHelperCall(_emit, TextOutputM);   // the atom, or 0 for no text
             }
             else
             {

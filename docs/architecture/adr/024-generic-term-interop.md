@@ -344,3 +344,18 @@ This is the native call's marshalling. A method of the interop class
 declares its own .NET types, and nothing changes for it.
 
 Tests: `NativeCLongTests`.
+
+## Amendment (2026-12-09): a null char* is 0 to the program
+
+A `pchar` variable of a block that reaches a Prolog variable is the text at
+the address a function returned (amendment of 2026-12-07). For a null
+pointer that text was the empty atom, which a function may return as a text
+too: a program that ends an iteration on `Ptr \= 0`, as Arity's do, went on
+past the last element and called the next function with nothing to read.
+
+A text variable a block gives no text is the integer 0 when the block ends:
+the null result of a native function, and the null a method of the interop
+class returns. An empty text stays the empty atom. The interpreter of
+blocks, the delegate and the block inlined in its predicate's IL agree.
+
+Tests: `NativeNullTextTests`.
