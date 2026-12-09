@@ -1100,6 +1100,17 @@ public sealed partial class IlPromotionStore
     // predicate changed after it started is stale when it lands.
     private int _staticEpoch;
     private readonly Dictionary<int, int> _staticChangedAt = new();
+    // The last changes in order: entry i has number _changeLogFirst + i. A
+    // view asks what changed since it was built and reads those entries,
+    // not every predicate ever changed. Bounded: a view older than the log
+    // reads them all.
+    private readonly List<int> _changeLog = new();
+    private int _changeLogFirst = 1;
+    private const int ChangeLogMax = 1 << 16;
+
+    /// <summary>Times a view asked what changed since it was built, and
+    /// times the answer read every predicate ever changed.</summary>
+    internal long ViewChangeChecks, ViewChangeScans;
     // A region member with no delegate of its own runs its root's code, entered
     // at its member-entry cursor; it goes when the root does.
     private readonly Dictionary<int, List<int>> _aliasesOf = new();
@@ -1118,6 +1129,12 @@ public sealed partial class IlPromotionStore
     public void StaticClausesChanged(int functorId)
     {
         _staticChangedAt[functorId] = ++_staticEpoch;
+        _changeLog.Add(functorId);
+        if (_changeLog.Count > ChangeLogMax)
+        {
+            _changeLog.RemoveRange(0, ChangeLogMax / 2);
+            _changeLogFirst += ChangeLogMax / 2;
+        }
         if (_copiedBy.TryGetValue(functorId, out var holders))
             foreach (int holder in holders.ToList()) EvictDelegate(holder, mutation: false, load: true);
         Wasm?.OnStaticChanged(functorId);
@@ -1129,6 +1146,14 @@ public sealed partial class IlPromotionStore
     internal bool ChangedOnlyAmong(int viewEpoch, HashSet<int> current)
     {
         if (viewEpoch == _staticEpoch) return true;
+        ViewChangeChecks++;
+        if (viewEpoch + 1 >= _changeLogFirst)
+        {
+            for (int i = viewEpoch + 1 - _changeLogFirst; i < _changeLog.Count; i++)
+                if (!current.Contains(_changeLog[i])) return false;
+            return true;
+        }
+        ViewChangeScans++;
         foreach (var (fid, at) in _staticChangedAt)
             if (at > viewEpoch && !current.Contains(fid)) return false;
         return true;

@@ -1125,6 +1125,35 @@ public sealed partial class PrologEngine
         _staticClausesByFid = null;
     }
 
+    /// <summary>A load added the clauses of <paramref name="manifest"/> from
+    /// <paramref name="from"/> on and changed no other: the set of static
+    /// heads takes theirs. Not dropped: the next question would take it
+    /// again from every clause of every module, the program's size per load.</summary>
+    internal void StaticClausesAppended(ModuleManifest manifest, int from)
+    {
+        _staticClausesByFid = null;
+        if (_staticHeadFunctorsCache is not { } set) return;
+        bool isGlobal = !manifest.IsExportQualified;
+        for (int i = from; i < manifest.Clauses.Count; i++)
+        {
+            Clause c = manifest.Clauses[i];
+            if (!TryDefinedHeadFid(c, out int hf)) continue;
+            set.Add(hf);
+            if (isGlobal) _globalStaticHeadFunctorsCache!.Add(hf);
+            if (c.Kind == ClauseKind.DcgRule) _nonTerminalFunctorsCache!.Add(hf);
+        }
+    }
+
+    /// <summary>A declaration made <paramref name="fid"/> a predicate of
+    /// <paramref name="manifest"/> with no clause of its own
+    /// (<c>discontiguous</c>, <c>multifile</c>).</summary>
+    internal void StaticDeclared(ModuleManifest manifest, int fid)
+    {
+        if (_staticHeadFunctorsCache is not { } set) return;
+        set.Add(fid);
+        if (!manifest.IsExportQualified) _globalStaticHeadFunctorsCache!.Add(fid);
+    }
+
     /// <summary>A grammar rule in the form it defines. Falls back to the rule
     /// itself when the transform does not yield one ordinary clause (a
     /// malformed body), so listing shows something rather than nothing.</summary>
@@ -1792,6 +1821,15 @@ public sealed partial class PrologEngine
     /// entry for, and chains of a goal built again. For tests.</summary>
     internal long LiveTrampolinesMade, ChainViewRebuilds;
 
+    /// <summary>Dynamic predicates a running goal's view was compared with
+    /// the store for, clause by clause (ReconcileEngineDynamicView).</summary>
+    internal long ViewsCompared;
+
+    /// <summary>Times a load read the heads of every clause its module had,
+    /// to tell a name it makes local from one the module defined already
+    /// (ConsultPipeline.ShadowedCallers).</summary>
+    internal long ShadowHeadScans;
+
     /// <summary>Static entries <see cref="RedirectStaticEntry"/> turned into a
     /// jump to a trampoline. For tests.</summary>
     internal long StaticEntriesRedirected;
@@ -1943,7 +1981,7 @@ public sealed partial class PrologEngine
     /// brings the clauses earlier sources gave it, in the manifest's order,
     /// since consult/1 appends. Linked from the new clauses alone, the running
     /// query saw only those, and the next query all of them.</summary>
-    private static IReadOnlyList<Clause> WithEarlierClauses(
+    private IReadOnlyList<Clause> WithEarlierClauses(
         ModuleManifest manifest, IReadOnlyList<Clause> batch)
     {
         var inBatch = new HashSet<Clause>(ReferenceEqualityComparer.Instance);
@@ -1956,24 +1994,19 @@ public sealed partial class PrologEngine
             int fid = ConsultPipeline.HeadFunctorIdOf(c);
             if (defined.Add(fid)) heads.Add(fid);
         }
-        Dictionary<int, List<Clause>>? all = null;
+        // By the module's index of heads, not a pass over the module: that
+        // is the module's size per load.
+        var index = HeadsOf(manifest);
+        System.Diagnostics.Debug.Assert(index.IsCurrent(),
+            "a module's clause list changed without StaticClausesEdited");
         bool extends = false;
-        foreach (var c in manifest.Clauses)
-        {
-            if (c.Kind == ClauseKind.Directive) continue;
-            int fid = ConsultPipeline.HeadFunctorIdOf(c);
-            if (!defined.Contains(fid)) continue;
-            all ??= new Dictionary<int, List<Clause>>();
-            if (!all.TryGetValue(fid, out var list)) all[fid] = list = new List<Clause>();
-            list.Add(c);
-            extends |= !inBatch.Contains(c);
-        }
+        foreach (int fid in heads)
+            if (index.HasClauseOutside(fid, inBatch)) { extends = true; break; }
         if (!extends) return batch;
         var merged = new List<Clause>(batch.Count);
         foreach (var c in batch)
             if (c.Kind == ClauseKind.Directive) merged.Add(c);
-        foreach (int fid in heads)
-            if (all!.TryGetValue(fid, out var list)) merged.AddRange(list);
+        foreach (int fid in heads) index.AppendClausesOf(fid, merged);
         return merged;
     }
 
@@ -2022,15 +2055,13 @@ public sealed partial class PrologEngine
             locals.UnionWith(bundleLocals);
         // And the module's other predicates, as the setup's rewrite has them:
         // a call to a name the module defines calls the module's own, not an
-        // import or a library predicate of that name.
-        foreach (var c in manifest.Clauses)
-        {
-            if (c.Kind == ClauseKind.Directive) continue;
-            int head = HeadFunctorIdOf(c);
-            if (!manifest.PublicFunctors.Contains(head) && !IsGlobalHookFunctor(head)) locals.Add(head);
-        }
+        // import or a library predicate of that name. Asked of the module's
+        // index of heads, not a set of them all made for each file.
+        var moduleHeads = HeadsOf(manifest);
+        var publics = manifest.PublicFunctors;
         var ctx = NewRewriteContext(moduleName, locals, manifest.Imports, manifest.OwnsDynamics,
-            qualifiedResolver: true, scopesOperators: manifest.IsExportQualified);
+            qualifiedResolver: true, scopesOperators: manifest.IsExportQualified,
+            alsoLocal: head => moduleHeads.Defines(head) && !publics.Contains(head) && !IsGlobalHookFunctor(head));
         var rewritten = new List<Clause>(transformed.Count);
         foreach (var c in transformed)
             rewritten.Add(ModuleRewrite.Rewrite(c, ctx));
@@ -3421,6 +3452,11 @@ public sealed partial class PrologEngine
         foreach (int fid in fids)
         {
             if (!tbl.Chains.TryGetValue(fid, out var chain)) continue;
+            // Neither side changed since they were found the same. Not
+            // compared again: that is the store's size per load.
+            long stamp = _dynStore.ChangeStamp(fid);
+            if (chain.KnownSameAsStore(stamp)) continue;
+            ViewsCompared++;
             var store = _dynStore.TryGetClauses(fid, out var cs)
                 ? cs : (IReadOnlyList<Clause>)Array.Empty<Clause>();
             // Set-compare by clause identity: equal → the view is exact.
@@ -3436,7 +3472,11 @@ public sealed partial class PrologEngine
                 foreach (var e in chain.Entries)
                     if (!e.Retired && !storeSet.Contains(e.Clause)) { diverged = true; break; }
             }
-            if (!diverged) continue;
+            if (!diverged)
+            {
+                chain.NoteSameAsStore(stamp);
+                continue;
+            }
             // Any divergence → rebuild wholesale. A fine-grained diff-append
             // is unsound for a view whose real layout the chain table
             // doesn't describe (indexed buckets — the appends would land in
@@ -3722,6 +3762,7 @@ public sealed partial class PrologEngine
             next: chunkAddr + NextOperandLocal,
             chunkAddr: chunkAddr,
             chunkLength: chunk.Length));
+        chain.FollowStore(_dynStore.LastChange(functorId), newClause, added: true);
         chain.TailNextAddr = chunkAddr + NextOperandLocal;
         ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunk.Length, compiledClause.Bytecode,
             Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
@@ -3923,6 +3964,7 @@ public sealed partial class PrologEngine
             next: chunkAddr + NextOperandLocal,
             chunkAddr: chunkAddr,
             chunkLength: chunk.Length), oldHead);
+        chain.FollowStore(_dynStore.LastChange(functorId), newClause, added: true);
         ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunk.Length, compiledClause.Bytecode,
             Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
         // If this was the first ever clause, the new chunk is also the tail.
@@ -4100,6 +4142,7 @@ public sealed partial class PrologEngine
                 RetireChainEntry(chain, entry, program, ref matched, ref patched);
             }
         }
+        chain.FollowStore(_dynStore.LastChange(functorId), clause, added: false);
         if (diag) StackDiag($"died-m{matched}p{patched}", engine, functorId);
         return matched;
     }

@@ -478,7 +478,12 @@ internal sealed class ConsultPipeline
                 Touch(tgt, HeadFunctorIdOf(old));
                 if (E._modules.TryGetValue(tgt, out var tm))
                     for (int k = tm.Clauses.Count - 1; k >= 0; k--)
-                        if (ReferenceEquals(tm.Clauses[k], old)) { tm.Clauses.RemoveAt(k); break; }
+                        if (ReferenceEquals(tm.Clauses[k], old))
+                        {
+                            tm.Clauses.RemoveAt(k);
+                            E.StaticClausesEdited(tm);
+                            break;
+                        }
                 E._foreignClauses.RemoveAt(i);
                 changed = true;
             }
@@ -544,6 +549,7 @@ internal sealed class ConsultPipeline
             string from = entry >= 0 ? E._foreignClauses[entry].Source : "module:" + target.Name;
             if (from == sourceKey) continue;
             target.Clauses.RemoveAt(k);
+            E.StaticClausesEdited(target);
             if (entry >= 0) E._foreignClauses.RemoveAt(entry);
             previous = from;
         }
@@ -568,10 +574,22 @@ internal sealed class ConsultPipeline
         if (!E._modules.TryGetValue(module, out var manifest)
             || (firstAdded >= manifest.Clauses.Count && imported is null && withdrawn is null))
             return (null, null, null);
-        var before = had is null ? new HashSet<int>() : new HashSet<int>(had);
-        for (int i = 0; i < firstAdded; i++)
-            if (manifest.Clauses[i].Kind != ClauseKind.Directive)
-                before.Add(HeadFunctorIdOf(manifest.Clauses[i]));
+        // The heads the module had: asked last, and only for a name the other
+        // tests leave. Not taken up front: that is the module's size per load,
+        // in a set large enough to land in the large object heap.
+        HashSet<int>? before = null;
+        bool Had(int fid)
+        {
+            if (before is null)
+            {
+                E.ShadowHeadScans++;
+                before = had is null ? new HashSet<int>() : new HashSet<int>(had);
+                for (int i = 0; i < firstAdded; i++)
+                    if (manifest.Clauses[i].Kind != ClauseKind.Directive)
+                        before.Add(HeadFunctorIdOf(manifest.Clauses[i]));
+            }
+            return before.Contains(fid);
+        }
         HashSet<string>? names = null;
         var seen = new HashSet<int>();
         for (int i = firstAdded; i < manifest.Clauses.Count; i++)
@@ -579,13 +597,14 @@ internal sealed class ConsultPipeline
             var c = manifest.Clauses[i];
             if (c.Kind == ClauseKind.Directive) continue;
             int fid = HeadFunctorIdOf(c);
-            if (!seen.Add(fid) || before.Contains(fid) || manifest.PublicFunctors.Contains(fid)
+            if (!seen.Add(fid) || manifest.PublicFunctors.Contains(fid)
                 || PrologEngine.IsGlobalHookFunctor(fid))
                 continue;
             // A name user's code called with nothing behind it is user's own now.
             if (!E.ResolvesOutsideModule(module, fid)
                 && !(E.BareCallsOf(module) is { } bare && bare.Contains(fid)))
                 continue;
+            if (Had(fid)) continue;
             var (atomId, _) = FunctorTable.Lookup(fid);
             if (AtomTable.GetById(atomId)?.Name is { } name) (names ??= new HashSet<string>()).Add(name);
         }
@@ -593,7 +612,7 @@ internal sealed class ConsultPipeline
         if (imported is not null)
             foreach (int fid in imported)
             {
-                if (!seen.Add(fid) || before.Contains(fid)) continue;
+                if (!seen.Add(fid) || Had(fid)) continue;
                 var (atomId, _) = FunctorTable.Lookup(fid);
                 if (AtomTable.GetById(atomId)?.Name is { } name) (names ??= new HashSet<string>()).Add(name);
             }
@@ -841,6 +860,7 @@ internal sealed class ConsultPipeline
             int fid = HeadFunctorIdOf(c);
             if (!ownDefinitions.Contains(fid)) continue;
             target.Clauses.Remove(c);
+            E.StaticClausesEdited(target);
             E._foreignClauses.RemoveAt(i);
             if (warned.Add(fid)) WarnRedefined(target.Name, fid, ownSource, src);
         }
@@ -1371,6 +1391,7 @@ internal sealed class ConsultPipeline
         {
             manifest.Clauses.RemoveRange(baseOffset, count);
             manifest.Clauses.InsertRange(baseOffset, rebuilt);
+            E.StaticClausesEdited(manifest);
         }
         // The re-expansion ran queries mid-consult, which compiled + cached the
         // program against the (possibly still-crude, or now-expanded) manifest.
@@ -1608,7 +1629,11 @@ internal sealed class ConsultPipeline
                 discontiguous.Add(PrologEngine.IsGlobalHookFunctor(fid)
                     ? fid : PrologEngine.MangleFunctor(moduleName, fid));
         }
-        if (discontiguous is not null) manifest.DiscontiguousFunctors.UnionWith(discontiguous);
+        if (discontiguous is not null)
+        {
+            manifest.DiscontiguousFunctors.UnionWith(discontiguous);
+            foreach (int fid in discontiguous) E.StaticDeclared(manifest, fid);
+        }
         HashSet<int>? multifile = null;
         if (pendingMultifileKeys is not null)
         {
@@ -1619,6 +1644,7 @@ internal sealed class ConsultPipeline
                 var target = owner == moduleName || !E._modules.TryGetValue(owner, out var other)
                     ? manifest : other;
                 target.MultifileFunctors.Add(key);
+                E.StaticDeclared(target, key);
             }
         }
         E.RecordDeclaredEmpty(discontiguous, multifile);
@@ -1654,6 +1680,7 @@ internal sealed class ConsultPipeline
         }
         if (taken is null) return;
         manifest.Clauses.RemoveRange(kept, manifest.Clauses.Count - kept);
+        E.StaticClausesEdited(manifest);
         foreach (var (fid, c) in taken)
         {
             (moved ??= new()).Add(fid);
@@ -1703,7 +1730,10 @@ internal sealed class ConsultPipeline
                 }
             }
             if (kept < manifest.Clauses.Count)
+            {
                 manifest.Clauses.RemoveRange(kept, manifest.Clauses.Count - kept);
+                E.StaticClausesEdited(manifest);
+            }
             foreach (int fid in fids)
             {
                 manifest.PublicFunctors.Remove(fid);
@@ -1821,6 +1851,7 @@ internal sealed class ConsultPipeline
         // private path with recordInHistory=false to stay out of the
         // snapshot.
         if (recordInHistory) E._consultHistory.Add(source);
+        long editsBefore = E.StaticClauseEdits;
         // The static program is about to change. The compiled-predicate cache
         // is not cleared wholesale: the per-module transform cache fingerprints
         // each manifest at the next product build and drops exactly the
@@ -2878,6 +2909,9 @@ internal sealed class ConsultPipeline
                 }
         ModuleManifest committedManifest;
         int consultBaseOffset;
+        // Whether the commit only adds clauses: to a module that had some, or
+        // a module's first load.
+        bool addsOnly;
         // The predicates of the module's previous load that this load does
         // not define: they go.
         HashSet<int>? removedHeads = null;
@@ -2905,6 +2939,7 @@ internal sealed class ConsultPipeline
             var manifest = new ModuleManifest(moduleName);
             committedManifest = manifest;
             consultBaseOffset = 0;
+            addsOnly = previousManifest is null;
             // ADR-040 — dialect library definitions replaced by the engine's
             // own (Scryer's VM-native setup_call_cleanup family): dropped
             // before the manifest commits, so locals never include them and
@@ -2987,6 +3022,7 @@ internal sealed class ConsultPipeline
             }
             committedManifest = existing;
             consultBaseOffset = existing.Clauses.Count;
+            addsOnly = true;
             existing.Clauses.AddRange(clauses);
             existing.PublicFunctors.UnionWith(publics);
             // ADR-038 — a bare `user` program that use_module's an export-qualified
@@ -3077,9 +3113,13 @@ internal sealed class ConsultPipeline
         // invalidated per FID as they were routed into the store (the
         // consult-borne InvalidateDynamicCache call above) — no wholesale
         // dynamic-cache clear needed.
-        // New static clauses just landed in E._modules — drop the head-functor
-        // cache so HasPredicate / predicate_property/2 sees them.
-        E.DropStaticClauseCaches();
+        // New static clauses just landed in E._modules: HasPredicate and
+        // predicate_property/2 must see them. A load that only added clauses
+        // adds their heads; any other drops the set.
+        if (addsOnly && E.StaticClauseEdits == editsBefore && pendingAttachedLibraries is null)
+            E.StaticClausesAppended(committedManifest, consultBaseOffset);
+        else
+            E.DropStaticClauseCaches();
         E._hookIndexValid = false;   // hook discriminator index reads the same clauses
 
         // Consult-cache invalidation. A directive that runs as a goal (an

@@ -2738,6 +2738,37 @@ internal sealed class DynChainState
     // exactly that slot.
     public DynChainEntry? FirstLive, LastLive;
     public int LiveCount;
+
+    // The live entries change in AppendEntry, PrependEntry, RetireEntry and
+    // ClearEntries alone, and each counts here. With the store's stamp it
+    // says whether the chain still holds what it was last compared with.
+    public int LiveChanges;
+    private long _sameAsStoreAt = -1;
+    private int _sameAsStoreLive = -1;
+
+    /// <summary>Whether the chain was found to hold the store's clauses at
+    /// <paramref name="storeStamp"/> and its live entries are the ones it
+    /// had then.</summary>
+    public bool KnownSameAsStore(long storeStamp)
+        => _sameAsStoreAt == storeStamp && _sameAsStoreLive == LiveChanges;
+
+    public void NoteSameAsStore(long storeStamp)
+    {
+        _sameAsStoreAt = storeStamp;
+        _sameAsStoreLive = LiveChanges;
+    }
+
+    /// <summary>The chain has just taken or retired the entry of
+    /// <paramref name="clause"/>. When that is the store's last change, and
+    /// the chain held the store's clauses before it and changed in nothing
+    /// else, it holds them still: a predicate a goal keeps changing is not
+    /// compared whole after every load.</summary>
+    public void FollowStore(DynamicClauseStore.Change last, Clause clause, bool added)
+    {
+        if (last.Added == added && ReferenceEquals(last.Clause, clause)
+            && _sameAsStoreAt == last.Before && _sameAsStoreLive == LiveChanges - 1)
+            NoteSameAsStore(last.At);
+    }
     public int RetiredCount;
     public readonly List<(int PrevAddr, int NextAddr)> PendingBypass = new();
 
@@ -2773,6 +2804,7 @@ internal sealed class DynChainState
     {
         if (e.Retired) return;
         e.Retired = true;
+        LiveChanges++;
         RetiredCount++;
         CountDown(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries--;
@@ -2852,6 +2884,7 @@ internal sealed class DynChainState
         if (LastLive is { } t) t.NextLive = e; else FirstLive = e;
         LastLive = e;
         LiveCount++;
+        LiveChanges++;
     }
 
     /// <summary>Prepending shifts every position up by one, and patches the
@@ -2883,6 +2916,7 @@ internal sealed class DynChainState
         if (FirstLive is { } h) h.PrevLive = e; else LastLive = e;
         FirstLive = e;
         LiveCount++;
+        LiveChanges++;
         // The new entry is at 0, so "the first N are verified" no longer
         // describes anything; re-verify from scratch.
         VerifiedCount = 0;
@@ -2909,6 +2943,7 @@ internal sealed class DynChainState
         SourceBlockEntries = 0;
         FirstLive = LastLive = null;
         LiveCount = 0;
+        LiveChanges++;
         RetiredCount = 0;
         PendingBypass.Clear();
         ResetVerification();
