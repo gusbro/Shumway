@@ -474,3 +474,20 @@ Arity's.
 
 Tests: `ArityNeverRaisesTests`, `ArityNeverRaisesWasmTests`; the library's
 tests of a wrong argument expect a failure.
+
+### A control character between tokens is layout
+
+Added 2026-12-09.
+
+Arity's reader takes a control character outside a quoted token for layout.
+Sources written for DOS carry them: a stray escape left by an editor, and the
+end-of-file mark (0x1A) after the last clause. The standard's reader refuses one,
+so such a file did not load.
+
+Under `arity_compat` the lexer skips a control character where it skips white
+space, and takes one after a dot for the end of the clause. The scanner that
+cuts a stream into sentences for `read/1` agrees with it, so a file of data
+that ends in the mark gives `end_of_file` after its last term. Inside a
+quoted token a control character stands for itself, as before.
+
+Tests: `ArityControlCharacterTests`, `ArityRuntimeModeTests`.

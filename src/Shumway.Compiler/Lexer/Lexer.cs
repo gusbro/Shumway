@@ -199,7 +199,7 @@ public sealed class Lexer
         if (c == '.')
         {
             char next = Peek(1);
-            if (next == '\0' || char.IsWhiteSpace(next) || next == '%')
+            if (next == '\0' || IsLayout(next) || next == '%')
             {
                 Advance();
                 return new Token(TokenKind.Dot, pos, ".");
@@ -392,12 +392,18 @@ public sealed class Lexer
         return i < 0 || _source[i] == '\n';
     }
 
+    // Arity takes a control character between tokens for layout: a source
+    // written for DOS carries a stray escape, and the end-of-file mark (0x1A)
+    // after the last clause.
+    private bool IsLayout(char c) =>
+        char.IsWhiteSpace(c) || (ArityCompat && (c < ' ' || c == '\x7f'));
+
     private void SkipWhitespaceAndComments()
     {
         while (_offset < _source.Length)
         {
             char c = _source[_offset];
-            if (char.IsWhiteSpace(c))
+            if (IsLayout(c))
             {
                 Advance();
             }

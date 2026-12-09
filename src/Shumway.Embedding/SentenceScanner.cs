@@ -89,7 +89,7 @@ public static class SentenceScanner
                 // end_of_file when nothing but layout/comments accumulated —
                 // a trailing-whitespace file must yield end_of_file, not a
                 // syntax error.
-                if (IsLayoutOnly(sb))
+                if (IsLayoutOnly(sb, allowRawControls))
                     return null;
                 return sb.ToString();
             }
@@ -230,7 +230,8 @@ public static class SentenceScanner
                     if (!IsGraphicChar(prev))
                     {
                         int next = reader.Peek();
-                        if (next < 0 || char.IsWhiteSpace((char)next) || next == '%')
+                        if (next < 0 || char.IsWhiteSpace((char)next) || next == '%'
+                            || (allowRawControls && IsRawControl((char)next)))
                         {
                             end = SentenceEnd.Complete;
                             return sb.ToString();
@@ -247,22 +248,24 @@ public static class SentenceScanner
 
     /// <summary>True when the text holds no term — only whitespace, <c>%</c>
     /// line comments, and <c>/* */</c> block comments.</summary>
-    private static bool IsLayoutOnly(System.Text.StringBuilder sb)
+    private static bool IsLayoutOnly(System.Text.StringBuilder sb, bool rawControlsAreLayout)
     {
         string text = sb.ToString();
-        return FirstTokenIndex(text) == text.Length;
+        return FirstTokenIndex(text, rawControlsAreLayout) == text.Length;
     }
 
     /// <summary>Where the first token of <paramref name="text"/> starts: past
     /// the whitespace, <c>%</c> line comments and <c>/* */</c> block comments
-    /// before it, or the text's length when there is none.</summary>
-    public static int FirstTokenIndex(string text)
+    /// before it, or the text's length when there is none. With
+    /// <paramref name="rawControlsAreLayout"/> a control character is layout
+    /// too, as the lexer has it under <c>ArityCompat</c>.</summary>
+    public static int FirstTokenIndex(string text, bool rawControlsAreLayout = false)
     {
         int i = 0, n = text.Length;
         while (i < n)
         {
             char ch = text[i];
-            if (char.IsWhiteSpace(ch)) { i++; continue; }
+            if (char.IsWhiteSpace(ch) || (rawControlsAreLayout && IsRawControl(ch))) { i++; continue; }
             if (ch == '%')
             {
                 while (i < n && text[i] != '\n') i++;

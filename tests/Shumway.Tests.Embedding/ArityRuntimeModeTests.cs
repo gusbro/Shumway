@@ -165,6 +165,30 @@ public sealed class ArityRuntimeModeTests : IDisposable
                          R == p(A).");
     }
 
+    // A source of Arity's carries a stray escape, and ends in the end-of-file
+    // mark of DOS: between tokens a control character is layout, for the
+    // loader and for read/1.
+    [Fact]
+    public void AControlCharacterBetweenClauses_IsLayout_UnderArityCompat()
+    {
+        string file = PathOf("controls.pl");
+        File.WriteAllText(file, "c(1).\u001B\nc(2).\u001A");
+        var engine = Engine(arity: true);
+        Holds(engine, $"consult('{file}'), findall(X, c(X), L), L == [1, 2].");
+        Holds(engine, $@"see('{file}'), read(A), read(B), read(C), seen,
+                         [A, B, C] == [c(1), c(2), end_of_file].");
+        // A file of nothing but the mark holds no term.
+        File.WriteAllText(file, "\u001A");
+        Holds(engine, $"see('{file}'), read(A), seen, A == end_of_file.");
+
+        File.WriteAllText(file, "c(1).\u001B\nc(2).\u001A");
+        // Without the flag neither is layout: not between clauses, not alone.
+        const string refused = "catch((read(S, _), fail), error(syntax_error(_), _), true), close(S).";
+        Holds(Engine(arity: false), $"open('{file}', read, S), {refused}");
+        File.WriteAllText(file, "\u001A");
+        Holds(Engine(arity: false), $"open('{file}', read, S), {refused}");
+    }
+
     // f($C:\x$), by its codes.
     private const string DollarText = "[102,40,36,67,58,92,120,36,41]";
 
