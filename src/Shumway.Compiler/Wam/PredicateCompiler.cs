@@ -39,6 +39,8 @@ namespace Shumway.Compiler.Wam;
 /// </summary>
 public sealed class PredicateCompiler
 {
+    private ClauseCompiler? _clauseCompiler;
+
     /// <summary>The fewest bytes a compiled predicate takes. A reload inside a
     /// running query redirects the old entry with <c>execute &lt;new&gt;</c>,
     /// 5 bytes (PrologEngine.PublishLiveLink): a shorter predicate, one
@@ -215,8 +217,11 @@ public sealed class PredicateCompiler
 
         // Compile each clause independently.
         var compiledClauses = new List<CompiledClause>(clauses.Count);
-        var compiler = new ClauseCompiler
-            { DebugCodegen = DebugCodegen, DebugFileId = DebugFileId };
+        // One compiler for every predicate this one compiles: it keeps its
+        // working collections from clause to clause.
+        ClauseCompiler compiler = _clauseCompiler ??= new ClauseCompiler();
+        compiler.DebugCodegen = DebugCodegen;
+        compiler.DebugFileId = DebugFileId;
         foreach (var c in clauses)
             compiledClauses.Add(compiler.Compile(c, stringLiterals, floatLiterals, bigIntLiterals, imageLiterals));
 

@@ -16,8 +16,23 @@ namespace Shumway.Compiler.Wam;
 /// </summary>
 public sealed class VariableMap
 {
-    private readonly Dictionary<string, int> _slots = new();
+    private Dictionary<string, int> _slots = new();
     private int _nextFreeSlot;
+
+    // Past this many variables the map is made anew instead of emptied:
+    // emptying costs the size it once grew to.
+    private const int KeptEntries = 256;
+
+    /// <summary>Empties the map for another clause, of the given arity.</summary>
+    public void Reset(int arity)
+    {
+        if (_slots.Count > KeptEntries) _slots = new Dictionary<string, int>();
+        else _slots.Clear();
+        _nextFreeSlot = arity;
+    }
+
+    /// <summary>The variables and their slots, in the order they were first bound.</summary>
+    internal Dictionary<string, int> Slots => _slots;
 
     /// <summary>Creates a map for a clause whose head has the given arity. The
     /// argument registers <c>X[0..arity-1]</c> are reserved by the caller; the

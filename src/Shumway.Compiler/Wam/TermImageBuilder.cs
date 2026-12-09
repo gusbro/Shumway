@@ -23,13 +23,13 @@ internal static class TermImageBuilder
 
     /// <summary>The holes the image of <paramref name="term"/> would need:
     /// the named variables in it, each once. No side effect, for the
-    /// threshold test before building.</summary>
-    public static int HoleCount(Term term)
+    /// threshold test before building. The stack is the caller's, and the
+    /// set, which it gives empty.</summary>
+    public static int HoleCount(Term term, WalkStack<Term> pending, HashSet<string> names)
     {
-        var names = new HashSet<string>();
-        var pending = new Stack<Term>();
+        int floor = pending.Count;
         pending.Push(term);
-        while (pending.Count > 0)
+        while (pending.Count > floor)
         {
             switch (pending.Pop())
             {
@@ -44,13 +44,14 @@ internal static class TermImageBuilder
         return names.Count;
     }
     /// <summary>The cells the term takes on the heap, counted without laying
-    /// it out: the threshold test before building an image.</summary>
-    public static int CellCount(Term term)
+    /// it out: the threshold test before building an image. The stack is
+    /// the caller's.</summary>
+    public static int CellCount(Term term, WalkStack<Term> pending)
     {
         int n = 0;
-        var pending = new Stack<Term>();
+        int floor = pending.Count;
         pending.Push(term);
-        while (pending.Count > 0)
+        while (pending.Count > floor)
         {
             switch (pending.Pop())
             {
@@ -69,19 +70,79 @@ internal static class TermImageBuilder
         return n;
     }
 
-    public static TermImage? Build(Term term) => Build(term, null);
-
-    /// <summary><paramref name="blocks"/>, when given, takes the offset of
-    /// each compound's block, by the compound.</summary>
-    public static TermImage? Build(Term term, HoleClassifier? classify, IDictionary<CompoundTerm, int>? blocks = null)
+    /// <summary>What a layout works in, kept from image to image by a
+    /// caller that lays many: the cells and the holes of the last layout
+    /// stay in it until the next.</summary>
+    internal sealed class Scratch
     {
-        if (term is not CompoundTerm root) return null;
-        var cells = new List<Cell>();
-        var holes = new List<ImageHole>();
-        if (!Lay(root, cells, holes, classify, blocks)) return null;
-        return new TermImage(cells.ToArray(), IsCons(root) ? Tag.Lis : Tag.Str,
-            holes.Count == 0 ? null : holes.ToArray());
+        // Past this many cells a list is not kept: one large term would
+        // hold it for every image after it.
+        private const int KeptCells = 4096;
+
+        public List<Cell> Cells { get; private set; } = new();
+        public List<ImageHole> Holes { get; private set; } = new();
+        public WalkStack<(int Slot, CompoundTerm Term)> Pending { get; } = new();
+
+        // The named variables in the order laid, each with the cell the
+        // stream meets first (-1 until laid), and every cell of every one:
+        // the variable's number and the cell, in the order laid.
+        public Dictionary<string, int> NameIndex { get; private set; } = new();
+        public List<string> Names { get; private set; } = new();
+        public List<int> FirstCell { get; private set; } = new();
+        public List<(int Name, int At)> VarCells { get; private set; } = new();
+        public Dictionary<string, (CompoundTerm Owner, int Index)> StreamFirst { get; private set; } = new();
+        public Queue<CompoundTerm> StreamQueue { get; } = new();
+        public int[] Starts = new int[16];
+
+        public void Reset()
+        {
+            if (Cells.Capacity > KeptCells) Cells = new List<Cell>();
+            else Cells.Clear();
+            if (Holes.Capacity > KeptCells) Holes = new List<ImageHole>();
+            else Holes.Clear();
+            Pending.Reset();
+            if (Names.Capacity > KeptCells)
+            {
+                NameIndex = new Dictionary<string, int>();
+                Names = new List<string>();
+                FirstCell = new List<int>();
+                StreamFirst = new Dictionary<string, (CompoundTerm Owner, int Index)>();
+                Starts = new int[16];
+            }
+            else
+            {
+                NameIndex.Clear();
+                Names.Clear();
+                FirstCell.Clear();
+            }
+            if (VarCells.Capacity > KeptCells) VarCells = new List<(int Name, int At)>();
+            else VarCells.Clear();
+        }
     }
+
+    public static TermImage? Build(Term term, HoleClassifier? classify, Scratch scratch)
+    {
+        if (term is not CompoundTerm root || !Lay(root, classify, null, scratch)) return null;
+        return new TermImage(scratch.Cells.ToArray(), RootTag(root),
+            scratch.Holes.Count == 0 ? null : scratch.Holes.ToArray());
+    }
+
+    /// <summary>Lays <paramref name="root"/> out in the scratch's cells and
+    /// holes, and makes no image: false for a term an image cannot carry.
+    /// <paramref name="blocks"/>, when given, takes the offset of each
+    /// compound's block, by the compound.</summary>
+    public static bool Lay(CompoundTerm root, HoleClassifier? classify, IDictionary<CompoundTerm, int>? blocks,
+        Scratch scratch)
+    {
+        scratch.Reset();
+        bool laid = Lay(root, scratch.Cells, scratch.Holes, classify, blocks, scratch);
+        // The scratch outlives the term: it holds none of its compounds.
+        scratch.StreamFirst.Clear();
+        scratch.Pending.Reset();
+        return laid;
+    }
+
+    public static Tag RootTag(CompoundTerm root) => IsCons(root) ? Tag.Lis : Tag.Str;
 
     private static bool IsCons(CompoundTerm c) => c.Functor == "." && c.Args.Length == 2;
 
@@ -90,14 +151,15 @@ internal static class TermImageBuilder
     // index the block starts at. Scalars go in place; a float's pair and a
     // packed string's cells go at the end as they are met.
     private static bool Lay(CompoundTerm root, List<Cell> cells, List<ImageHole> holes, HoleClassifier? classify,
-        IDictionary<CompoundTerm, int>? blocks)
+        IDictionary<CompoundTerm, int>? blocks, Scratch scratch)
     {
         // A named variable's cells as laid, and the one the stream meets first.
-        Dictionary<string, List<int>>? named = null;
-        List<string>? names = null;
-        Dictionary<string, int>? firstCell = null;
+        Dictionary<string, int> nameIndex = scratch.NameIndex;
+        List<string> names = scratch.Names;
+        List<int> firstCell = scratch.FirstCell;
+        List<(int Name, int At)> varCells = scratch.VarCells;
         Dictionary<string, (CompoundTerm Owner, int Index)>? streamFirst = null;
-        var pending = new Stack<(int Slot, CompoundTerm Term)>();
+        WalkStack<(int Slot, CompoundTerm Term)> pending = scratch.Pending;
         pending.Push((-1, root));
         while (pending.Count > 0)
         {
@@ -161,18 +223,16 @@ internal static class TermImageBuilder
                         if (classify is null) return false;
                         int at = argBase + i;
                         cells[at] = Cell.Ref(at);
-                        named ??= new Dictionary<string, List<int>>();
-                        names ??= new List<string>();
-                        firstCell ??= new Dictionary<string, int>();
-                        streamFirst ??= StreamFirst(root);
-                        if (!named.TryGetValue(v.Name, out var its))
+                        streamFirst ??= StreamFirst(root, scratch);
+                        if (!nameIndex.TryGetValue(v.Name, out int its))
                         {
-                            named[v.Name] = its = new List<int>();
+                            nameIndex[v.Name] = its = names.Count;
                             names.Add(v.Name);
+                            firstCell.Add(-1);
                         }
-                        its.Add(at);
+                        varCells.Add((its, at));
                         var sf = streamFirst[v.Name];
-                        if (ReferenceEquals(sf.Owner, c) && sf.Index == i) firstCell[v.Name] = at;
+                        if (ReferenceEquals(sf.Owner, c) && sf.Index == i) firstCell[its] = at;
                         break;
                     }
                     default:
@@ -180,22 +240,31 @@ internal static class TermImageBuilder
                 }
             }
         }
-        if (named is not null)
+        if (names.Count > 0)
         {
             // The cell the stream meets first as the classifier says, the
             // others from the same register, after every first: the copy
-            // applies the holes in order.
-            var others = new List<ImageHole>();
-            foreach (string name in names!)
+            // applies the holes in order. The others go a variable's
+            // together, the variables in the order laid and each one's cells
+            // in the order laid: where each variable's start is counted first.
+            int n = names.Count;
+            int firsts = holes.Count;
+            for (int k = 0; k < n; k++) holes.Add(classify!(names[k], firstCell[k]));
+            if (scratch.Starts.Length < n + 1) scratch.Starts = new int[Math.Max(n + 1, scratch.Starts.Length * 2)];
+            int[] start = scratch.Starts;
+            Array.Clear(start, 0, n + 1);
+            foreach (var (name, at) in varCells)
+                if (at != firstCell[name]) start[name + 1]++;
+            for (int k = 0; k < n; k++) start[k + 1] += start[k];
+            int others = holes.Count;
+            for (int k = 0; k < start[n]; k++) holes.Add(default);
+            foreach (var (name, at) in varCells)
             {
-                int first = firstCell![name];
-                var hole = classify!(name, first);
-                holes.Add(hole);
+                if (at == firstCell[name]) continue;
+                ImageHole hole = holes[firsts + name];
                 byte kind = (byte)(hole.Kind & ImageHole.Y);   // In, of the frame or not
-                foreach (int at in named[name])
-                    if (at != first) others.Add(new ImageHole(at, kind, hole.Slot));
+                holes[others + start[name]++] = new ImageHole(at, kind, hole.Slot);
             }
-            holes.AddRange(others);
         }
         return true;
     }
@@ -205,10 +274,10 @@ internal static class TermImageBuilder
     // one inline when it is a compound the stream builds inline, the other
     // compounds after it first in first out. The matcher takes the blocks in
     // this order (Activation.MatchImage).
-    private static Dictionary<string, (CompoundTerm Owner, int Index)> StreamFirst(CompoundTerm root)
+    private static Dictionary<string, (CompoundTerm Owner, int Index)> StreamFirst(CompoundTerm root, Scratch scratch)
     {
-        var first = new Dictionary<string, (CompoundTerm Owner, int Index)>();
-        var queue = new Queue<CompoundTerm>();
+        Dictionary<string, (CompoundTerm Owner, int Index)> first = scratch.StreamFirst;
+        Queue<CompoundTerm> queue = scratch.StreamQueue;
         queue.Enqueue(root);
         while (queue.Count > 0)
         {

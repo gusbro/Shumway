@@ -85,7 +85,12 @@ public sealed class BytecodeEmitter
             return copy;
         }
 
-        public void Clear() => Count = 0;
+        // An array one large clause grew is not kept for the clauses after it.
+        public void Clear()
+        {
+            Count = 0;
+            if (_array.Length > 1 << 16) _array = new byte[64];
+        }
 
         private void Grow(int needed) => Array.Resize(ref _array, Math.Max(needed, _array.Length * 2));
     }
