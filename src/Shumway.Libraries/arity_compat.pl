@@ -18,7 +18,7 @@
                          recordh/3, retrieveh/3, replaceh/4, removeallh/1,
                          create/2, fileerrors/2, syntaxerrors/2, errcode/2,
                          create_world/1, code_world/2, delete_world/1, what_worlds/1,
-                         gc/0, expunge/0]).
+                         gc/0, expunge/0, abort/1]).
 
 :- meta_predicate(assert(:, *)).
 :- meta_predicate(recorded(:, *, *)).
@@ -283,3 +283,6 @@ gc.
 
 %! expunge | Arity compatibility | Succeeds: the engine reclaims the space of erased clauses by itself.
 expunge.
+
+%! abort(+Code) | Arity compatibility | Ends the program with the exit code Code, as halt/1 does. Fails when Code is not an integer. abort/0 is another predicate: it stops the running query and the program goes on.
+abort(Code) :- integer(Code), halt(Code).

@@ -135,6 +135,24 @@ public sealed class ArityLibraryPredicatesTests
     [InlineData("fileerrors(O, on), O == on, syntaxerrors(P, on), P == on, errcode(E, 0), E == 0, gc, expunge.")]
     public void TheDialectsBuiltins(string goal) => Holds(Engine(), goal);
 
+    // abort/1 ends the program with its code, as halt/1 does: the query
+    // stops there and the host reads the code.
+    [Fact]
+    public void AbortWithACode_EndsTheProgramWithIt()
+    {
+        var engine = Engine();
+        engine.ConsultString(":- dynamic reached/1.");
+        Assert.False(engine.Query("abort(3), assertz(reached(after)).").Success);
+        Assert.Equal(3, engine.LastHaltExitCode);
+        Assert.False(engine.Query("reached(_).").Success);
+        Assert.False(engine.Query("G = abort(0), call(G).").Success);
+        Assert.Equal(0, engine.LastHaltExitCode);
+        // A code that is no integer: the call fails and the program goes on.
+        Assert.True(engine.Query(@"\+ abort(soon), \+ abort(_), assertz(reached(after)).").Success);
+        Assert.Null(engine.LastHaltExitCode);
+        Assert.True(engine.Query("reached(after).").Success);
+    }
+
     [Fact]
     public void AHashTable_KeepsItsTermsByTableAndKey()
     {
