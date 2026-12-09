@@ -349,6 +349,10 @@ prototype, between the type and the name: `void __stdcall Sleep(long);`
 (`_stdcall`, and the Windows headers' `WINAPI`, read the same). It matters on
 x86, where the two conventions differ.
 
+A `long` in the prototype of a native export is a C `long`: 32 bits on
+Windows, 64 on 64-bit Linux and macOS. For a 64-bit value on every platform
+write `long long` or `int64_t`.
+
 A function with a prototype is a *materializer-protocol function*: at the call site
 Shumway decides, **once and caches**, whether it resolves to a registered C# interop
 method (→ managed `Reftype` snapshot) or to an export of a native library (→

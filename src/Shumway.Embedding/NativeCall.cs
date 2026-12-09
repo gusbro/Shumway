@@ -113,13 +113,23 @@ internal static class NativeCall
             + "reftype, and scalar out-pointers).");
     }
 
+    /// <summary>A C <c>long</c>: 32 bits on Windows and on every 32-bit
+    /// target, 64 on the 64-bit Unix ones. Read as 64 bits where it is 32, a
+    /// negative result came back as a large positive number, and on x86 an
+    /// argument took eight bytes of the stack where the function read four.</summary>
+    internal static readonly Type CLong =
+        System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(
+            System.Runtime.InteropServices.OSPlatform.Windows) || IntPtr.Size == 4
+            ? typeof(int) : typeof(long);
+
     private static bool TryScalar(string name, out Type clr)
     {
         clr = name switch
         {
             "int" or "signed" or "unsigned" => typeof(int),
             "short" => typeof(short),
-            "long" or "int64_t" or "int64" => typeof(long),
+            "long" => CLong,
+            "int64_t" or "int64" or "long long" or "__int64" => typeof(long),
             "double" => typeof(double),
             "float" => typeof(float),
             _ => typeof(void),
@@ -134,7 +144,8 @@ internal static class NativeCall
         return t.Name switch
         {
             "int" or "short" or "signed" or "unsigned" or "char" => typeof(int),
-            "long" or "int64_t" or "int64" => typeof(long),
+            "long" => CLong,
+            "int64_t" or "int64" or "long long" or "__int64" => typeof(long),
             "double" => typeof(double),
             "float" => typeof(float),
             // A mistyped `:- c` return prototype must fail loudly at resolution,

@@ -471,7 +471,7 @@ public static class NativeBlockRunner
                     continue;
                 }
                 object? v = Eval(c.Args[i], host, env, outputs, resolve);
-                args[i] = ConvertArg(v, i < sig.ParamClrTypes.Length ? sig.ParamClrTypes[i] : typeof(IntPtr));
+                args[i] = ConvertNativeArg(v, i < sig.ParamClrTypes.Length ? sig.ParamClrTypes[i] : typeof(IntPtr));
             }
             object? ret = sig.Invoker(res.NativeFn, args);
             // Read-backs run only on a successful native call.
@@ -621,7 +621,7 @@ public static class NativeBlockRunner
                         break;
                     }
                     default:   // Scalar
-                        callArgs[i] = ConvertArg(args[i],
+                        callArgs[i] = ConvertNativeArg(args[i],
                             i < sig.ParamClrTypes.Length ? sig.ParamClrTypes[i] : typeof(IntPtr));
                         break;
                 }
@@ -744,6 +744,19 @@ public static class NativeBlockRunner
         long la = System.Convert.ToInt64(l), lb = System.Convert.ToInt64(r);
         return op switch { '+' => la + lb, '-' => la - lb, '*' => la * lb, '/' => la / lb,
             _ => throw new System.NotSupportedException($"native operator '{op}'") };
+    }
+
+    // An argument of a native function: an integer wider than the parameter
+    // keeps its low bits, as it does in C. A C long is 32 bits on Windows,
+    // and a program passes it a value it holds as 64.
+    private static object? ConvertNativeArg(object? v, System.Type t)
+    {
+        if (v is long wide)
+        {
+            if (t == typeof(int)) return unchecked((int)wide);
+            if (t == typeof(short)) return unchecked((short)wide);
+        }
+        return ConvertArg(v, t);
     }
 
     private static object? ConvertArg(object? v, System.Type t)

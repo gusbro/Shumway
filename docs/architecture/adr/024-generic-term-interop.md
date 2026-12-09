@@ -322,3 +322,25 @@ the two are one convention. The code that makes the call is shared by the
 functions of one shape and one convention.
 
 Tests: `NativeCallingConventionTests`.
+
+## Amendment (2026-12-09): a C long is as wide as the platform's
+
+A `long` in a prototype was marshalled as 64 bits everywhere. A C `long` is
+32 bits on Windows, on 64-bit Windows too, and on every 32-bit target; it is
+64 bits on the 64-bit Unix targets. Read as 64 bits where it is 32, a
+function that returned a negative `long` gave a large positive number
+(`atol("-5")` was 4294967291), a `long*` out-parameter was read eight bytes
+wide, and on x86 a `long` argument took eight bytes of the stack where the
+function read four.
+
+A `long` parameter, result and out-parameter are of the platform's width.
+`long long`, `__int64`, `int64_t` and `int64` are 64 bits everywhere: a
+prototype that used `long` for a 64-bit value on Windows says one of those.
+
+An integer wider than the parameter it is passed to, `int`, `short` or a
+32-bit `long`, keeps its low bits, as in C. It raised an overflow error.
+
+This is the native call's marshalling. A method of the interop class
+declares its own .NET types, and nothing changes for it.
+
+Tests: `NativeCLongTests`.
