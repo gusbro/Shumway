@@ -94,6 +94,9 @@ public sealed partial class PrologEngine
             catch (PrologHaltException hex) { halted = true; host.LastHaltExitCode = hex.ExitCode; result = InterpreterResult.Failed; }
             catch (ShumwayPrologException pex) { pex.CloseContext(engine); if (pex.EngineStackIsStale) { host.LastErrorStackTrace = Array.Empty<(string, int)>(); host.LastErrorStackTraceWithPositions = Array.Empty<PrologEngine.StackFrame>(); } else { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; } throw; }
             catch (PrologRuntimeException pre) { MetaBuiltins.StampContext(pre, engine); { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; } }
+            // Any other exception leaves with its stack published too: a failure
+            // inside the engine or a foreign predicate is as hard to place.
+            catch (Exception other) when (host.PublishStackOf(engine, other)) { throw; }
 
             while (!halted && result == InterpreterResult.Halted)
             {
@@ -125,6 +128,7 @@ public sealed partial class PrologEngine
                 catch (PrologHaltException hex) { halted = true; host.LastHaltExitCode = hex.ExitCode; break; }
                 catch (ShumwayPrologException pex) { pex.CloseContext(engine); if (pex.EngineStackIsStale) { host.LastErrorStackTrace = Array.Empty<(string, int)>(); host.LastErrorStackTraceWithPositions = Array.Empty<PrologEngine.StackFrame>(); } else { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; } throw; }
                 catch (PrologRuntimeException pre) { MetaBuiltins.StampContext(pre, engine); { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; } }
+                catch (Exception other) when (host.PublishStackOf(engine, other)) { throw; }
             }
         }
         finally

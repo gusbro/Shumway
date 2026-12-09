@@ -2142,6 +2142,45 @@ public sealed partial class PrologEngine
             addr => DynamicChunkOwner(engine, addr));
     }
 
+    /// <summary>The predicates <paramref name="activation"/> is running,
+    /// innermost first, as <see cref="LastErrorStackTraceWithPositions"/>
+    /// reports them after an error. To be called from the thread that runs
+    /// the activation, while it stands still: from a foreign predicate or a
+    /// builtin it called, or from the handler of an exception it raised.</summary>
+    public IReadOnlyList<StackFrame> StackTraceOf(Activation activation)
+    {
+        if (activation is null) throw new ArgumentNullException(nameof(activation));
+        return CaptureStackTrace(activation).WithPositions;
+    }
+
+    /// <summary>The predicates the query this engine is running has entered,
+    /// innermost first: of the innermost query when one runs inside another.
+    /// Empty when no query is running. To be called from the thread that
+    /// runs the query, as from a foreign predicate.</summary>
+    public IReadOnlyList<StackFrame> RunningStackTrace()
+        => RunningActivation() is { } running ? CaptureStackTrace(running).WithPositions : Array.Empty<StackFrame>();
+
+    /// <summary>An exception that is not a Prolog error is leaving a query:
+    /// the stack it leaves is published as an error's is. Called as the
+    /// exception's filter, before anything unwinds, and never handles it.</summary>
+    internal bool PublishStackOf(Activation engine, Exception leaving)
+    {
+        if (leaving is PrologHaltException) return false;
+        try
+        {
+            var st = CaptureStackTrace(engine);
+            LastErrorStackTrace = st.Plain;
+            LastErrorStackTraceWithPositions = st.WithPositions;
+        }
+        catch (Exception)
+        {
+            // The activation is as the failure left it: no stack to report.
+            LastErrorStackTrace = Array.Empty<(string, int)>();
+            LastErrorStackTraceWithPositions = Array.Empty<StackFrame>();
+        }
+        return false;
+    }
+
     /// <summary>The dynamic predicate whose clause chunk in
     /// <paramref name="engine"/>'s buffer holds <paramref name="pc"/>: a
     /// clause asserted, or linked by a consult, while queries ran. -1 when no

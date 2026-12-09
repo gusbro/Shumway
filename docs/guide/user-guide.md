@@ -770,6 +770,16 @@ When a builtin or a foreign predicate raised the error, the
 `Shumway.Core.PrologRuntimeException` it threw is the `InnerException`, with
 the error's kind and detail as strings.
 
+To know where the program was, read `engine.LastErrorStackTrace` after the
+exception: the predicates the query was running, innermost first, as
+`(Name, Arity)` pairs (`LastErrorStackTraceWithPositions` adds each one's
+source position). It is set for a Prolog error and for any other exception
+that leaves the query, such as one a foreign predicate of yours throws.
+
+While the query runs, a foreign predicate can ask the same of the engine:
+`engine.RunningStackTrace()`, or `engine.StackTraceOf(activation)` when it
+has the activation. Call them from the thread that runs the query.
+
 When a query calls `abort/0`, your code gets a
 `Shumway.Core.PrologAbortException` instead:
 
