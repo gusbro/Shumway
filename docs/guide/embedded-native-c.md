@@ -85,29 +85,34 @@ typedef char *pchar;                       % a typedef
 A declared global is global to the whole program (C linkage): a region in one
 module may `extern`-declare it and reference it.
 
-An `extern` char array or char pointer is memory the C code shares:
+A char array, and an `extern` char pointer, is memory the C code shares:
 
 ```prolog
 :- c.
-extern char pathbuf[];         % a buffer the C side writes into
+char pathbuf[512];             % a buffer the C side writes into
 extern char *last_name;        % a string the C side sets
 int get_path(char*);
 :- prolog.
 path(P) :- { 'get_path'(pathbuf); 'MakePrologString'(pathbuf, &P) }.
 ```
 
-- When a registered native library exports the name, the global is that data:
-  export it from the library (its `.def` file, or `__declspec(dllexport)`) as
-  you export its functions. A char pointer is the pointer the library keeps
-  there.
-- An array no library exports is a buffer of the engine's, of its declared
-  size or 64 KiB, kept for the engine's life.
-- `MakeCString` writes into it, a native function you pass it to writes in
-  place, and `MakePrologString` reads what is there.
-- A block that uses one runs in the interpreter of blocks, not compiled.
-- `shumway-link --native-exports exports.txt` lists the globals the linked
-  program uses, marked `DATA`, with the functions its blocks call: the body
-  of the library's `.def` `EXPORTS` section.
+- An array your program defines (`char pathbuf[512];`) is a buffer of the
+  engine's, of that size, kept for the engine's life. A module that names it
+  `extern char pathbuf[];` has the same buffer, whichever loads first.
+- An `extern` array or pointer no module defines is the data a registered
+  native library exports under the name: export it from the library (its
+  `.def` file, or `__declspec(dllexport)`) as you export its functions. A
+  char pointer is the pointer the library keeps there. An `extern` array no
+  library exports is a buffer of the engine's too, of its declared size or
+  64 KiB.
+- `MakeCString` writes into it, within the length you give and the array's
+  size; a native function you pass it to receives its address and writes in
+  place; `MakePrologString` reads what is there.
+- A char pointer defined without `extern` (`char *p;`) is a value of the
+  block, not memory.
+- `shumway-link --native-exports exports.txt` lists the `extern` globals the
+  linked program uses and does not define, marked `DATA`, with the functions
+  its blocks call: the body of the library's `.def` `EXPORTS` section.
 
 ---
 
@@ -172,8 +177,10 @@ required, but adding one is the reliable way to make a block compile.
 In Arity these copy strings to/from C `char` buffers. In .NET a Prolog atom already
 *is* a `string`, so they are **intrinsics** Shumway lowers directly:
 
-- `'MakeCString'(buffer, length, &Var)`: marks `Var` a **string input**. The
-  buffer and length are vestigial in .NET; you ignore them.
+- `'MakeCString'(buffer, length, &Var)`: marks `Var` a **string input** and
+  gives its text to `buffer`. A char array of a `:- c` region takes the text
+  in its memory, within `length` and the array's size (section 2). Any other
+  buffer is a value of the block, and the length is not used.
 - `'MakePrologString'(source, &Var)` / `'MakePrologStringEx'(source, &Var)`: marks
   `Var` a **string output**, bound to the source string.
 

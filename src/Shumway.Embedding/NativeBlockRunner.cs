@@ -292,10 +292,7 @@ public static class NativeBlockRunner
                     object? text = src is null ? null : Eval(src, host, env, outputs, resolve);
                     // Nothing to make a string of: said here, by name, and not
                     // where the missing text is turned into an atom.
-                    if (text is null && src is CIdentExpr unset)
-                        throw new System.InvalidOperationException(
-                            $"native block: '{unset.Name}' has no text for {mp.Name} to read. "
-                            + "Declare it as a char array in a ':- c' region, or give it a value before this call.");
+                    if (text is null && src is CIdentExpr unset) text = TextToRead(null, unset.Name, mp.Name);
                     outputs[outVar] = text;
                     return null;
                 }
@@ -432,7 +429,7 @@ public static class NativeBlockRunner
                     && c.Args[i] is CIdentExpr { Name: var xname } && host.NativeTextOf(xname) is { } xtext)
                 {
                     // The global's own memory: what the function writes there stays.
-                    args[i] = NativeRuntime.TextPointer(xtext);
+                    args[i] = host.ExposeText(xtext);
                     continue;
                 }
                 if (kind == NativeCall.Kind.StringIn)
@@ -526,6 +523,25 @@ public static class NativeBlockRunner
     };
 
 
+    // ADR-022 — what a compiled block calls for a text global.
+    // A global with no memory (a char pointer no library exports) keeps the
+    // value the block gave it, as the interpreter of blocks does.
+    internal static string? ReadTextGlobal(PrologEngine host, NativeRuntime.TextGlobalRef global, string? held)
+        => host.NativeTextOf(global) is { } text ? host.ReadNativeText(text) : held;
+
+    /// <summary>Writes <paramref name="value"/> to the global's memory and
+    /// answers the text the memory holds then.</summary>
+    internal static string? WriteTextGlobal(PrologEngine host, NativeRuntime.TextGlobalRef global, string? value, long length)
+        => host.NativeTextOf(global) is { } text ? host.WriteNativeText(text, value ?? string.Empty, length) : value;
+
+    /// <summary>The text <paramref name="reader"/> reads from
+    /// <paramref name="name"/>, or the error that names what held none.
+    /// Public for the IL a predicate's block compiles to.</summary>
+    public static string TextToRead(string? text, string name, string reader)
+        => text ?? throw new System.InvalidOperationException(
+            $"native block: '{name}' has no text for {reader} to read. "
+            + "Declare it as a char array in a ':- c' region, or give it a value before this call.");
+
     /// <summary>ADR-024 — the IL-path P/Invoke entry. Same marshalling as
     /// <see cref="PInvokeCall"/> but over <b>pre-evaluated</b> argument values (the
     /// emitted block passes them as a boxed array), so there is no AST walk / env
@@ -595,8 +611,13 @@ public static class NativeBlockRunner
                     }
                     case NativeCall.Kind.StringIn:
                     {
-                        callArgs[i] = NativeReftype.AllocString(
-                            AsNativeString(args[i], host), enc, arena: host);
+                        // A text global the block named: its own memory, where
+                        // what the function writes stays.
+                        callArgs[i] = args[i] is NativeRuntime.TextGlobalRef global
+                            ? (host.NativeTextOf(global) is { } text
+                                ? host.ExposeText(text)
+                                : NativeReftype.AllocString(string.Empty, enc, arena: host))
+                            : NativeReftype.AllocString(AsNativeString(args[i], host), enc, arena: host);
                         break;
                     }
                     default:   // Scalar

@@ -40,7 +40,9 @@ internal static class NativeBlockInliner
         try
         {
             typing = NativeBlockTyping.Compute(block.Vars, block.Stmts, ctx.InteropResolver,
-                ctx.TypedefsProvider?.Invoke());
+                ctx.TypedefsProvider?.Invoke(),
+                ctx.WriteNativeTextGlobal is not null && ctx.ReadNativeTextGlobal is not null
+                    && ctx.NativeTextToRead is not null ? ctx.IsTextGlobal : null);
             new Emitter(null, ctx, typing, block, failLabel, 0).Run();   // validate (no emit)
         }
         catch (NativeBlockBailException)
@@ -100,6 +102,10 @@ internal static class NativeBlockInliner
         private readonly Dictionary<string, int> _varIndex = new();
         private readonly Dictionary<string, IlLocal> _locals = new();
         private readonly Dictionary<string, bool> _scalarFloat = new();   // ADR-022 scalar globals
+        // ADR-022 — the text globals whose local holds what their memory
+        // holds: written or read by the block since the last call. A call
+        // may have changed the memory, so the next read takes it again.
+        private readonly HashSet<string> _freshText = new();
 
         public Emitter(IlEmit? emit, NativeInlineContext ctx,
             NativeBlockTyping typing, NativeBlockBody block, IlLabel fail, int salt)
@@ -236,8 +242,17 @@ internal static class NativeBlockInliner
             }
         }
 
+        private void EmitHost()
+        {
+            if (_emit is null) return;
+            _emit.LoadArgument(0);
+            IlPredicateCompiler.EmitHelperCall(_emit, _ctx.HostGetter);
+            _emit.CastClass(_ctx.HostType);
+        }
+
         private void EmitAssign(string target, CExpr value)
         {
+            if (_typing.TextGlobals.Contains(target)) throw new NativeBlockBailException();
             Type targetType = _typing.ReftypeVars.Contains(target)
                 ? _ctx.TermSlotType! : _typing.Types[target];
             // ADR-024 — `H is buf` where H is a holder var and buf a holder global:
@@ -318,6 +333,27 @@ internal static class NativeBlockInliner
                     string str = NativeBlockTyping.StrArg(call) ?? throw new NativeBlockBailException();
                     if (!_typing.Types.ContainsKey(buf) || !_typing.Types.ContainsKey(str))
                         throw new NativeBlockBailException();
+                    if (_typing.TextGlobals.Contains(buf))
+                    {
+                        // buf = host.WriteNativeTextGlobal(name, str, length): the
+                        // text goes to the global's memory, and the local keeps
+                        // what the memory holds.
+                        if (_typing.Types[str] != typeof(string)) throw new NativeBlockBailException();
+                        EmitHost();
+                        _emit?.LoadConstant(buf);
+                        _emit?.LoadLocal(_locals[str]);
+                        if (call.Args.Count >= 2 && call.Args[1] is not CAddrOfExpr)
+                            Coerce(EmitExpr(call.Args[1]), typeof(long));
+                        else
+                            _emit?.LoadConstant(0L);
+                        if (_emit is not null)
+                        {
+                            IlPredicateCompiler.EmitHelperCall(_emit, _ctx.WriteNativeTextGlobal!);
+                            _emit.StoreLocal(_locals[buf]);
+                        }
+                        _freshText.Add(buf);
+                        break;
+                    }
                     if (_emit is not null)
                     {
                         _emit.LoadLocal(_locals[str]);
@@ -333,6 +369,17 @@ internal static class NativeBlockInliner
                         ?? throw new NativeBlockBailException();
                     if (!_typing.Types.ContainsKey(outVar)) throw new NativeBlockBailException();
                     var srcType = EmitExpr(src);
+                    // A name nothing gave a text is an error that names it.
+                    if (src is CIdentExpr named && srcType == typeof(string)
+                        && _typing.Types[outVar] == typeof(string) && _ctx.NativeTextToRead is not null)
+                    {
+                        if (_emit is not null)
+                        {
+                            _emit.LoadConstant(named.Name);
+                            _emit.LoadConstant(call.Name);
+                            IlPredicateCompiler.EmitHelperCall(_emit, _ctx.NativeTextToRead);
+                        }
+                    }
                     Coerce(srcType, _typing.Types[outVar]);
                     _emit?.StoreLocal(_locals[outVar]);
                     break;
@@ -365,6 +412,20 @@ internal static class NativeBlockInliner
                 case CIdentExpr id when _typing.ReftypeVars.Contains(id.Name):
                     _emit?.LoadLocal(_locals[id.Name]);
                     return _ctx.TermSlotType!;
+                case CIdentExpr id when _typing.TextGlobals.Contains(id.Name) && !_freshText.Contains(id.Name):
+                    // local = host.ReadNativeTextGlobal(name, local): what the
+                    // memory holds now, kept until the next call.
+                    EmitHost();
+                    if (_emit is not null)
+                    {
+                        _emit.LoadConstant(id.Name);
+                        _emit.LoadLocal(_locals[id.Name]);
+                        IlPredicateCompiler.EmitHelperCall(_emit, _ctx.ReadNativeTextGlobal!);
+                        _emit.StoreLocal(_locals[id.Name]);
+                        _emit.LoadLocal(_locals[id.Name]);
+                    }
+                    _freshText.Add(id.Name);
+                    return typeof(string);
                 case CIdentExpr id:
                     if (!_typing.Types.TryGetValue(id.Name, out var t)) throw new NativeBlockBailException();
                     _emit?.LoadLocal(_locals[id.Name]);
@@ -431,6 +492,8 @@ internal static class NativeBlockInliner
                 Coerce(EmitExpr(c.Args[i]), ps[i].ParameterType);
             }
             _emit?.Call(m);
+            // What it runs may write a text global's memory.
+            _freshText.Clear();
             return m.ReturnType;
         }
 

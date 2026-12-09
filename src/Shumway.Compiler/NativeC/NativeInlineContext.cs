@@ -62,6 +62,13 @@ public sealed class NativeInlineContext
     public required MethodInfo GetNativeGlobalFloat { get; init; }  // host.GetNativeGlobalFloat(string) -> double
     public required MethodInfo SetNativeGlobalFloat { get; init; }  // host.SetNativeGlobalFloat(string, double)
 
+    // ADR-022 — text globals (a char array, an extern char pointer): which
+    // names are, and the host methods that write and read their memory.
+    public Func<string, bool>? IsTextGlobal { get; init; }
+    public MethodInfo? WriteNativeTextGlobal { get; init; }         // host.WriteNativeTextGlobal(string, string, long) -> string
+    public MethodInfo? ReadNativeTextGlobal { get; init; }          // host.ReadNativeTextGlobal(string, string) -> string
+    public MethodInfo? NativeTextToRead { get; init; }              // (string text, string name, string reader) -> string
+
     // ADR-024 reftype tier — the handles for emitting reftype operations inline
     // (the TermSlot type and the engine/host methods Compiler.Il can't name).
     public Type? TermSlotType { get; init; }                        // typeof(TermSlot)

@@ -304,7 +304,7 @@ internal sealed class NativeRuntime
             }
         }
         if (!_nativeLibraries.Contains(h)) _nativeLibraries.Add(h);
-        _nativeText?.Clear();   // a library registered later may export one
+        ForgetNativeText();   // a library registered later may export one
         // ADR-024 — if the library provides the reftype allocator API
         // (newreftype/freepar/…), use it so a native function that builds sub-nodes
         // and the materializer share one heap (freepar can release the mixed graph).
@@ -350,7 +350,7 @@ internal sealed class NativeRuntime
                     break;
             }
         _nativeCallCache.Clear();
-        _nativeText?.Clear();
+        ForgetNativeText();
     }
 
     // ADR-022 (amendments of 2026-12-07 and 2026-12-09): a char array of a
@@ -381,6 +381,15 @@ internal sealed class NativeRuntime
     {
         public readonly IntPtr Pointer;
         public readonly int Size;
+
+        // Only code that has the buffer's address sees its memory, and the
+        // engine hands it out in one place (ExposeText). Until then the text
+        // a block writes is kept here as it is, and the memory is not
+        // written: encoding it on every MakeCString was most of what a block
+        // that never calls C with the buffer cost.
+        public string? Pending;
+        public bool Exposed;
+
         public OwnedBuffer(int size)
         {
             Size = size;
@@ -416,13 +425,45 @@ internal sealed class NativeRuntime
         return new Shumway.Compiler.NativeC.CType(t.Name, depth);
     }
 
+    // Where each text global lives is found again after a change of the
+    // declarations or of the libraries; a reference a compiled block holds
+    // knows by this count that what it found is stale.
+    private int _nativeTextEpoch;
+
+    private void ForgetNativeText()
+    {
+        _nativeText?.Clear();
+        _nativeTextEpoch++;
+    }
+
+    /// <summary>A text global as a compiled block names it: found once, and
+    /// again only when the declarations or the libraries changed. A lookup by
+    /// name on every call was most of what such a block cost.</summary>
+    internal sealed class TextGlobalRef
+    {
+        public readonly string Name;
+        internal NativeText? Text;
+        internal int Epoch = -1;
+        public TextGlobalRef(string name) => Name = name;
+    }
+
+    internal NativeText? NativeTextOf(TextGlobalRef global)
+    {
+        if (global.Epoch != _nativeTextEpoch)
+        {
+            global.Text = NativeTextOf(global.Name);
+            global.Epoch = _nativeTextEpoch;
+        }
+        return global.Text;
+    }
+
     /// <summary>The memory of a text global; null for one that is not, and
     /// for a char pointer no library exports.</summary>
     internal NativeText? NativeTextOf(string name)
     {
+        if (_nativeText is not null && _nativeText.TryGetValue(name, out var known)) return known;
         if (!IsNativeText(name)) return null;
         _nativeText ??= new();
-        if (_nativeText.TryGetValue(name, out var known)) return known;
         var g = _nativeGlobalDecls![name];
         NativeText? found = null;
         // A definition is the program's memory, whatever a library exports
@@ -453,9 +494,13 @@ internal sealed class NativeRuntime
         if (_ownedText.TryGetValue(name, out var had) && had.Size >= size) return had;
         var owned = new OwnedBuffer(size);
         if (had is not null)
+        {
             for (int i = 0; i < had.Size; i++)
                 System.Runtime.InteropServices.Marshal.WriteByte(owned.Pointer, i,
                     System.Runtime.InteropServices.Marshal.ReadByte(had.Pointer, i));
+            owned.Pending = had.Pending;
+            owned.Exposed = had.Exposed;
+        }
         _ownedText[name] = owned;
         return owned;
     }
@@ -466,56 +511,71 @@ internal sealed class NativeRuntime
 
     internal string ReadNativeText(NativeText x)
     {
+        if (x.Owned is { Pending: { } pending }) return pending;
         IntPtr p = TextPointer(x);
         return p == IntPtr.Zero ? string.Empty : NativeReftype.ReadString(p, NativeTextEncoding);
     }
 
-    /// <summary>MakeCString into a text global: the encoded text and a NUL,
-    /// within <paramref name="length"/> bytes (and the array's size).</summary>
-    internal void WriteNativeText(NativeText x, string text, long length)
+    /// <summary>The <c>char*</c> of a text global for a native function: from
+    /// here on C may read and write the memory at any time, so it holds the
+    /// text now and every later write goes to it.</summary>
+    internal IntPtr ExposeText(NativeText x)
     {
-        IntPtr p = TextPointer(x);
-        if (p == IntPtr.Zero) return;
-        byte[] bytes = NativeTextEncoding.GetBytes(text);
-        long room = length > 0 ? length : long.MaxValue;
-        if (x.Capacity > 0 && x.Capacity < room) room = x.Capacity;
-        int n = (int)System.Math.Min(bytes.Length, room - 1);
-        if (n < 0) return;
-        System.Runtime.InteropServices.Marshal.Copy(bytes, 0, p, n);
-        System.Runtime.InteropServices.Marshal.WriteByte(p, n, 0);
-    }
-
-    /// <summary>True when a block names a text global: it runs in the
-    /// interpreter, the one that reads and writes the global's memory.</summary>
-    internal bool UsesNativeText(System.Collections.Generic.IReadOnlyList<Shumway.Compiler.NativeC.CStmt> stmts)
-    {
-        if (_nativeGlobalDecls is null) return false;
-        var pending = new System.Collections.Generic.Stack<Shumway.Compiler.NativeC.CExpr>();
-        foreach (var st in stmts)
+        if (x.Owned is { Exposed: false } owned)
         {
-            switch (st)
+            owned.Exposed = true;
+            if (owned.Pending is { } pending)
             {
-                case Shumway.Compiler.NativeC.CBindStmt b: pending.Push(b.Value); break;
-                case Shumway.Compiler.NativeC.CAssignStmt a: pending.Push(a.Target); pending.Push(a.Value); break;
-                case Shumway.Compiler.NativeC.CCallStmt c: pending.Push(c.Call); break;
-            }
-            while (pending.Count > 0)
-            {
-                switch (pending.Pop())
-                {
-                    case Shumway.Compiler.NativeC.CIdentExpr id:
-                        if (IsNativeText(id.Name)) return true;
-                        break;
-                    case Shumway.Compiler.NativeC.CCallExpr call:
-                        foreach (var arg in call.Args) pending.Push(arg);
-                        break;
-                    case Shumway.Compiler.NativeC.CAddrOfExpr addr: pending.Push(addr.Operand); break;
-                    case Shumway.Compiler.NativeC.CDerefExpr deref: pending.Push(deref.Operand); break;
-                    case Shumway.Compiler.NativeC.CBinaryExpr bin: pending.Push(bin.Left); pending.Push(bin.Right); break;
-                }
+                owned.Pending = null;
+                WriteNativeText(x, pending, 0);
             }
         }
-        return false;
+        return TextPointer(x);
+    }
+
+    // The engine runs a block on one thread: one buffer for the bytes of the
+    // text on their way to memory, not a rented one per MakeCString.
+    private byte[] _textScratch = new byte[512];
+
+    // Characters that are one byte each, the same in every encoding the
+    // engine takes for native text, and none of them the NUL that ends a C
+    // string: the text as it is and the text read back from memory are one.
+    private static bool IsPlainText(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+            if (text[i] is '\0' or >= (char)0x80) return false;
+        return true;
+    }
+
+    /// <summary>MakeCString into a text global: the encoded text and a NUL,
+    /// within <paramref name="length"/> bytes (and the array's size). Answers
+    /// the text the memory holds then: <paramref name="text"/> itself when it
+    /// went in whole and unchanged.</summary>
+    internal string WriteNativeText(NativeText x, string text, long length)
+    {
+        IntPtr p = TextPointer(x);
+        if (p == IntPtr.Zero) return string.Empty;
+        long room = length > 0 ? length : long.MaxValue;
+        if (x.Capacity > 0 && x.Capacity < room) room = x.Capacity;
+        bool plain = text.Length <= room - 1 && IsPlainText(text);
+        if (x.Owned is { Exposed: false } unseen)
+        {
+            // Nobody else sees the memory yet: the text that fits whole and
+            // reads back as itself is kept, and written when the address
+            // first leaves (ExposeText).
+            unseen.Pending = plain ? text : null;
+            if (plain) return text;
+        }
+        var enc = NativeTextEncoding;
+        int max = enc.GetMaxByteCount(text.Length);
+        if (_textScratch.Length < max) _textScratch = new byte[System.Math.Max(max, _textScratch.Length * 2)];
+        byte[] bytes = _textScratch;
+        int encoded = enc.GetBytes(text, 0, text.Length, bytes, 0);
+        int n = (int)System.Math.Min(encoded, room - 1);
+        if (n < 0) return string.Empty;
+        System.Runtime.InteropServices.Marshal.Copy(bytes, 0, p, n);
+        System.Runtime.InteropServices.Marshal.WriteByte(p, n, 0);
+        return plain ? text : NativeReftype.ReadString(p, enc);
     }
 
     /// <summary>The cached resolution of a <c>:- native</c> call — a C# interop
@@ -644,10 +704,13 @@ internal sealed class NativeRuntime
             BlockProvider = n =>
             {
                 var e = NativeBlock(n);
-                // Not inlined: see UsesNativeText.
-                return e is null || UsesNativeText(e.Stmts) ? null
+                return e is null ? null
                     : new Shumway.Compiler.NativeC.NativeBlockBody(e.Vars, e.Stmts, e.ScalarGlobals);
             },
+            IsTextGlobal = IsNativeText,
+            WriteNativeTextGlobal = typeof(PrologEngine).GetMethod(nameof(PrologEngine.WriteNativeTextGlobal))!,
+            ReadNativeTextGlobal = typeof(PrologEngine).GetMethod(nameof(PrologEngine.ReadNativeTextGlobal))!,
+            NativeTextToRead = typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.TextToRead))!,
             InteropResolver = ResolveNativeInterop,
             TypedefsProvider = () => _nativeTypedefs,
             ReadRegisterAsTerm = typeof(RegisterMarshalling)

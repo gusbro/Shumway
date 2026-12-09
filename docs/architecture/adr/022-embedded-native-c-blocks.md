@@ -260,8 +260,7 @@ buffer of the engine's, of the size the definition gives (64 KiB without
 one), kept for the engine's life. Every module that names the array `extern`
 has that buffer, whichever loads first, and text written before the
 definition loads stays. `MakeCString`, a native function given the array and
-`MakePrologString` work on it as on an `extern` array, and a block that names
-it runs in the interpreter of blocks.
+`MakePrologString` work on it as on an `extern` array.
 
 It is the program's memory: a registered library's export of the same name
 is not looked up, and `--native-exports` does not list it. A char pointer
@@ -270,10 +269,32 @@ defined without `extern` (`char *p;`) stays a value of the block.
 `MakePrologString` of a name that holds no text raises an error that names
 it.
 
+A block that names a text global, defined or `extern`, is compiled as any
+other: to a delegate, and into its predicate's IL when every function it
+calls is a method of the interop class. The rule of 2026-12-07 that sent it
+to the interpreter of blocks is withdrawn: it made a block over a defined
+array several times slower than the block over a value it replaced. The
+compiled block does what the interpreter does:
+
+- `MakeCString` writes the global and keeps the text in a local of the
+  block; a read uses that local until the block calls a function, which may
+  have written the memory, and then takes the text from the memory again;
+- a native function given the global receives its address, with no copy.
+
+A buffer of the engine's whose address no native function has been handed
+is seen by nothing but the engine. Until then a text that fits whole, of
+characters below 0x80 and with no NUL, is kept as the string it is and the
+memory is not written; any other text is written at once. The first native
+call that receives the address finds the text there, and from then on
+every write goes to the memory. A library's export is written at once
+always.
+
 Tests: `ExternTextGlobalsTests` (one buffer for the module that defines the
 array and the one that names it, in both load orders and on every tier; text
 written before the definition loads; a library's export of the same name;
-the error that names what was read).
+the error that names what was read), `NativeTextBlockTests` (the delegate,
+the inlined block and the interpreter of blocks agree; the memory is written
+when its address first leaves, and at once for a text it would change).
 
 ## Amendment (2026-12-08): a scalar global starts at its initialiser
 

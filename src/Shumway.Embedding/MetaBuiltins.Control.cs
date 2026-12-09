@@ -75,9 +75,7 @@ public static partial class MetaBuiltins
         // path with JIT-compiled IL.
         if (!block.CompileTried)
         {
-            // A block that names a text global runs in the interpreter,
-            // which reads and writes the global's memory (ADR-022).
-            block.Compiled = host.UsesNativeText(block.Stmts) ? null : NativeBlockCompiler.TryCompile(
+            block.Compiled = NativeBlockCompiler.TryCompile(
                 block.Vars, block.Stmts, block.ScalarGlobals, regOffset: 1, host.ResolveNativeInterop, host);
             block.CompileTried = true;
         }

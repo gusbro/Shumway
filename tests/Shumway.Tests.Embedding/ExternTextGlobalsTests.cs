@@ -186,6 +186,8 @@ public sealed class ExternTextGlobalsTests
         Assert.Equal(12, e.NativeTextOf("shared_text")!.Capacity);
         Holds(e, "default", "near_read(C), C == abcd.");
         Holds(e, "default", "far_read(C), C == abcd.");
+        // The block that ran before the definition writes within its size now.
+        Holds(e, "default", "far_join(abcdefghijklmn, x, C), C == abcdefghijkx.");
     }
 
     // A library's export of the same name is not the program's array: the

@@ -76,10 +76,26 @@ public sealed partial class PrologEngine
 
     internal NativeRuntime.NativeText? NativeTextOf(string name) => _native.NativeTextOf(name);
     internal string ReadNativeText(NativeRuntime.NativeText x) => _native.ReadNativeText(x);
-    internal void WriteNativeText(NativeRuntime.NativeText x, string text, long length)
+    internal IntPtr ExposeText(NativeRuntime.NativeText x) => _native.ExposeText(x);
+    internal string WriteNativeText(NativeRuntime.NativeText x, string text, long length)
         => _native.WriteNativeText(x, text, length);
-    internal bool UsesNativeText(System.Collections.Generic.IReadOnlyList<CStmt> stmts)
-        => _native.UsesNativeText(stmts);
+    internal bool IsNativeText(string name) => _native.IsNativeText(name);
+
+    /// <summary>Writes <paramref name="text"/> to the memory of the char
+    /// global <paramref name="name"/> of a <c>:- c</c> region, within
+    /// <paramref name="length"/> bytes and the array's size, and answers the
+    /// text the memory holds then. Public for the IL a native block compiles
+    /// to, as <see cref="GetNativeGlobalInt"/> is.</summary>
+    public string? WriteNativeTextGlobal(string name, string? text, long length)
+        => _native.NativeTextOf(name) is { } memory
+            ? _native.WriteNativeText(memory, text ?? string.Empty, length) : text;
+
+    /// <summary>The text in the memory of the char global
+    /// <paramref name="name"/>; <paramref name="held"/> for a global with no
+    /// memory. Public for the IL a native block compiles to.</summary>
+    public string? ReadNativeTextGlobal(string name, string? held)
+        => _native.NativeTextOf(name) is { } memory ? _native.ReadNativeText(memory) : held;
+    internal NativeRuntime.NativeText? NativeTextOf(NativeRuntime.TextGlobalRef global) => _native.NativeTextOf(global);
 
     public long GetNativeGlobalInt(string name) => _native.GetNativeGlobalInt(name);
     public void SetNativeGlobalInt(string name, long v) => _native.SetNativeGlobalInt(name, v);

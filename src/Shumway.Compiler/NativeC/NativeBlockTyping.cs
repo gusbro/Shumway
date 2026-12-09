@@ -37,12 +37,24 @@ public sealed class NativeBlockTyping
     /// <c>TermSlot</c> type.</summary>
     public HashSet<string> ReftypeVars { get; } = new();
 
+    /// <summary>ADR-022 — the globals of the block that are native memory: a
+    /// char array of a <c>:- c</c> region, an <c>extern</c> char pointer. Each
+    /// is a string wherever the block reads it.</summary>
+    public HashSet<string> TextGlobals { get; } = new();
+
     public static NativeBlockTyping Compute(IReadOnlyList<NativeVar> vars,
         IReadOnlyList<CStmt> stmts, Func<string, MethodInfo?> resolve,
-        IReadOnlyDictionary<string, CType>? typedefs = null)
+        IReadOnlyDictionary<string, CType>? typedefs = null, Func<string, bool>? isTextGlobal = null)
     {
         var t = new NativeBlockTyping();
         var varNames = new HashSet<string>(vars.Select(v => v.Name));
+        if (isTextGlobal is not null)
+            foreach (string name in IdentifiersOf(stmts))
+                if (!varNames.Contains(name) && isTextGlobal(name))
+                {
+                    t.TextGlobals.Add(name);
+                    t.Types[name] = typeof(string);
+                }
         foreach (var v in vars)
         {
             if (v.Kind == NativeKind.Reftype) t.ReftypeVars.Add(v.Name);
@@ -84,6 +96,32 @@ public sealed class NativeBlockTyping
             }
         }
         return t;
+    }
+
+    // Every name a block's statements read or write, a call's arguments included.
+    private static IEnumerable<string> IdentifiersOf(IReadOnlyList<CStmt> stmts)
+    {
+        var pending = new Stack<CExpr>();
+        foreach (var st in stmts)
+        {
+            switch (st)
+            {
+                case CBindStmt b: pending.Push(b.Value); break;
+                case CAssignStmt a: pending.Push(a.Target); pending.Push(a.Value); break;
+                case CCallStmt c: pending.Push(c.Call); break;
+            }
+            while (pending.Count > 0)
+                switch (pending.Pop())
+                {
+                    case CIdentExpr id: yield return id.Name; break;
+                    case CCallExpr call:
+                        foreach (var arg in call.Args) pending.Push(arg);
+                        break;
+                    case CAddrOfExpr addr: pending.Push(addr.Operand); break;
+                    case CDerefExpr deref: pending.Push(deref.Operand); break;
+                    case CBinaryExpr bin: pending.Push(bin.Left); pending.Push(bin.Right); break;
+                }
+        }
     }
 
     // The string intrinsics introduce / type a local. A non-intrinsic call as a

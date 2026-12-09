@@ -67,6 +67,16 @@ public static class NativeBlockCompiler
     private static readonly MethodInfo PInvokeFromIlM =
         typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PInvokeFromIl),
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+    // ADR-022 — a text global (a char array, an extern char pointer) is read
+    // and written where it lives.
+    private static readonly MethodInfo ReadTextGlobalM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.ReadTextGlobal),
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+    private static readonly MethodInfo WriteTextGlobalM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.WriteTextGlobal),
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+    private static readonly MethodInfo TextToReadM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.TextToRead))!;
 
     /// <summary>ADR-024 — the <see cref="TermSlot"/> a register holds (a Foreign
     /// cell), or null. Shared by the Expression-compiled blocks (called from
@@ -143,7 +153,9 @@ public static class NativeBlockCompiler
         public Func<Activation, bool> Compile()
         {
             var typing = NativeBlockTyping.Compute(_vars, _stmts, _resolve,
-                _hostInstance?.NativeTypedefsView);
+                _hostInstance?.NativeTypedefsView,
+                _hostInstance is null ? null : _hostInstance.IsNativeText);
+            _textGlobalNames = typing.TextGlobals;
             _types = typing.Types;
             _toUnify = typing.ToUnify;
             _reftypeVars = typing.ReftypeVars;
@@ -228,6 +240,7 @@ public static class NativeBlockCompiler
                 }
                 case CAssignStmt { Target: CIdentExpr id } a:
                 {
+                    if (IsTextGlobal(id.Name)) throw new NativeBlockBailException();
                     var local = _locals[id.Name];
                     body.Add(Expression.Assign(local, Coerce(EmitExpr(a.Value), local.Type)));
                     // ADR-022 — write-through to persistent storage for a scalar global.
@@ -269,6 +282,18 @@ public static class NativeBlockCompiler
                     string buf = call.Args.OfType<CIdentExpr>().FirstOrDefault()?.Name
                         ?? throw new NativeBlockBailException();
                     string str = NativeBlockTyping.StrArg(call) ?? throw new NativeBlockBailException();
+                    if (IsTextGlobal(buf))
+                    {
+                        // The text goes to the global's memory, within the
+                        // length given and the array's size, and the local
+                        // keeps what the memory holds.
+                        Expression length = call.Args.Count >= 2 && call.Args[1] is not CAddrOfExpr
+                            ? Coerce(EmitExpr(call.Args[1]), typeof(long)) : Expression.Constant(0L);
+                        body.Add(Expression.Assign(_locals[buf], Expression.Call(WriteTextGlobalM, _host,
+                            TextGlobal(buf), Coerce(_locals[str], typeof(string)), length)));
+                        _freshText.Add(buf);
+                        break;
+                    }
                     var dst = _locals[buf];
                     body.Add(Expression.Assign(dst, Coerce(_locals[str], dst.Type)));
                     break;
@@ -279,7 +304,12 @@ public static class NativeBlockCompiler
                     string outVar = NativeBlockTyping.StrArg(call) ?? throw new NativeBlockBailException();
                     var src = call.Args.FirstOrDefault(a => a is not CAddrOfExpr) ?? throw new NativeBlockBailException();
                     var dst = _locals[outVar];
-                    body.Add(Expression.Assign(dst, Coerce(EmitExpr(src), dst.Type)));
+                    Expression text = EmitExpr(src);
+                    // A name nothing gave a text is an error that names it.
+                    if (src is CIdentExpr named && text.Type == typeof(string) && dst.Type == typeof(string))
+                        text = Expression.Call(TextToReadM, text,
+                            Expression.Constant(named.Name), Expression.Constant(call.Name));
+                    body.Add(Expression.Assign(dst, Coerce(text, dst.Type)));
                     break;
                 }
                 default:
@@ -296,6 +326,7 @@ public static class NativeBlockCompiler
             CStringExpr s => Expression.Constant(s.Value, typeof(string)),
             // ADR-024 — `&name` is the reftype global's slot cursor.
             CAddrOfExpr { Operand: CIdentExpr g } => EmitGetSlot(g.Name),
+            CIdentExpr id when IsTextGlobal(id.Name) => EmitTextGlobalRead(id.Name),
             CIdentExpr id => _locals.TryGetValue(id.Name, out var l) ? l : throw new NativeBlockBailException(),
             CBinaryExpr b => EmitBinary(b.Op, EmitExpr(b.Left), EmitExpr(b.Right)),
             // ADR-024 — a `:- native` P/Invoke call used as a value (Option 1).
@@ -305,6 +336,35 @@ public static class NativeBlockCompiler
                 NormalizeToModel(EmitInteropCall(c), NativeBlockTyping.ResolveOrBail(_resolve, c.Name).ReturnType),
             _ => throw new NativeBlockBailException(),
         };
+
+        /// <summary>True for a char array of a `:- c` region or an extern char
+        /// pointer: native memory, not a value of the block.</summary>
+        private bool IsTextGlobal(string name) => _textGlobalNames.Contains(name);
+
+        private HashSet<string> _textGlobalNames = new();
+        // The text globals whose local holds what their memory holds: written
+        // or read by the block since the last call. A call may have changed
+        // the memory, so the next read takes it again.
+        private readonly HashSet<string> _freshText = new();
+
+        private Expression EmitTextGlobalRead(string name)
+        {
+            var local = _locals[name];
+            if (_freshText.Contains(name)) return local;
+            _freshText.Add(name);
+            return Expression.Assign(local, Expression.Call(ReadTextGlobalM, _host, TextGlobal(name), local));
+        }
+
+        // One reference for each global the block names: the block is this
+        // engine's, and the reference keeps where the engine found the text.
+        private readonly Dictionary<string, NativeRuntime.TextGlobalRef> _textGlobals = new();
+
+        private Expression TextGlobal(string name)
+        {
+            if (!_textGlobals.TryGetValue(name, out var global))
+                _textGlobals[name] = global = new NativeRuntime.TextGlobalRef(name);
+            return Expression.Constant(global);
+        }
 
         /// <summary>True if <paramref name="c"/> is a `:- native` function that
         /// resolves to a P/Invoke target (a native library export, not a C# interop
@@ -359,11 +419,18 @@ public static class NativeBlockCompiler
                     argExprs[i] = Expression.Constant(null, typeof(object));   // no seed (out-only)
                     (outLocals ??= new()).Add((i, local, typeof(string)));
                 }
+                else if (k == NativeCall.Kind.StringIn && c.Args[i] is CIdentExpr { Name: var tn } && IsTextGlobal(tn))
+                {
+                    // The global's own memory: its address is what is passed.
+                    argExprs[i] = Expression.Convert(TextGlobal(tn), typeof(object));
+                }
                 else
                 {
                     argExprs[i] = Expression.Convert(EmitExpr(c.Args[i]), typeof(object));   // box
                 }
             }
+            // What the function runs may write a text global's memory.
+            _freshText.Clear();
             var argsArr = Expression.NewArrayInit(typeof(object), argExprs);
             var kindsC = Expression.Constant(kinds);
             var namesC = Expression.Constant(names, typeof(string[]));
@@ -466,6 +533,8 @@ public static class NativeBlockCompiler
                 args[i] = Coerce(EmitExpr(c.Args[i]), ps[i].ParameterType);
             }
             Expression call = Expression.Call(m, args);
+            // What the method runs may write a text global's memory.
+            _freshText.Clear();
             if (writebacks is null) return call;
             // Sequence: materialize snapshots, call (capturing the result),
             // write each snapshot back, yield the result.
