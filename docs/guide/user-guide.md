@@ -1644,6 +1644,7 @@ Each encoding has an official name, the one IANA registers, and aliases:
 | `'UTF-8'` | `utf8` |
 | `'ISO-8859-1'` | `iso_latin_1` |
 | `'US-ASCII'` | `ascii` |
+| `'windows-1252'` | `cp1252` |
 | `'UTF-16'` | `utf16`, `'UCS-2'` |
 | `'UTF-16LE'` | `utf16le`, `'UCS-2LE'`, `unicode_le` |
 | `'UTF-16BE'` | `utf16be`, `'UCS-2BE'`, `unicode_be` |
@@ -1680,13 +1681,15 @@ behaves as `open/4` with no options.
 with no mark. Reading a file with a mark, the stream reports the encoding the mark
 says, such as `'UTF-16LE'`.
 
-`'ISO-8859-1'` and `'US-ASCII'` have no mark, so `bom(true)` writes none. A stream
+`'ISO-8859-1'`, `'US-ASCII'` and `'windows-1252'` have no mark, so `bom(true)` writes
+none. `'windows-1252'` is `'ISO-8859-1'` with the bytes 0x80 to 0x9F given to printable
+characters, such as the euro sign and the typographic quotes. A stream
 with `type(binary)` ignores both `encoding/1` and `bom/1`.
 
 `stream_property/2` gives both choices as `encoding(Name)` and `bom(Boolean)`.
 `user_input`, `user_output` and `user_error` report the encoding of the console, or
 of the reader or writer the host gave them, and no `bom/1`. It can be a name `open/4`
-does not take, such as `windows-1252`. A host that gives `user_input` a reader of
+does not take, such as `ibm850`. A host that gives `user_input` a reader of
 plain text, with no bytes behind it, leaves it with no `encoding/1`.
 
 Text that does not fit the encoding raises `representation_error(character)`:

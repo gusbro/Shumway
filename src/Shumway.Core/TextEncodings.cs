@@ -15,7 +15,7 @@ public static class TextEncodings
     public const char IllFormedMark = '\uFDD0';
 
     /// <summary>Resolves an engine encoding name (<c>utf8</c>,
-    /// <c>iso_latin_1</c>, <c>ascii</c>, <c>utf16</c>, <c>utf16le</c>, <c>utf16be</c>,
+    /// <c>iso_latin_1</c>, <c>ascii</c>, <c>cp1252</c>, <c>utf16</c>, <c>utf16le</c>, <c>utf16be</c>,
     /// <c>utf32</c>, <c>utf32le</c>, <c>utf32be</c>). The instances never emit a BOM —
     /// BOM writing is the caller's explicit decision.</summary>
     public static Encoding? ByName(string name) => name switch
@@ -23,6 +23,7 @@ public static class TextEncodings
         "utf8" => new UTF8Encoding(false),
         "iso_latin_1" => Encoding.Latin1,
         "ascii" => Encoding.ASCII,
+        "cp1252" => Windows1252Encoding.Instance,
         "utf16le" => new UnicodeEncoding(bigEndian: false, byteOrderMark: false),
         "utf16" or "utf16be" => new UnicodeEncoding(bigEndian: true, byteOrderMark: false),
         "utf32le" => new UTF32Encoding(bigEndian: false, byteOrderMark: false),
@@ -31,12 +32,13 @@ public static class TextEncodings
     };
 
     /// <summary>The name of a .NET encoding: its engine name when the engine has one,
-    /// otherwise the one .NET knows it by, such as <c>windows-1252</c>.</summary>
+    /// otherwise the one .NET knows it by, such as <c>ibm850</c>.</summary>
     public static string NameOf(Encoding encoding) => encoding.CodePage switch
     {
         65001 => "utf8",
         28591 => "iso_latin_1",
         20127 => "ascii",
+        1252 => "cp1252",
         1200 => "utf16le",
         1201 => "utf16be",
         12000 => "utf32le",
@@ -51,6 +53,7 @@ public static class TextEncodings
         "utf8" => "UTF-8",
         "iso_latin_1" => "ISO-8859-1",
         "ascii" => "US-ASCII",
+        "cp1252" => "windows-1252",
         "utf16" => "UTF-16",
         "utf16le" => "UTF-16LE",
         "utf16be" => "UTF-16BE",
@@ -64,11 +67,12 @@ public static class TextEncodings
     /// one, an alias or the engine name itself. Null for a name of no encoding.</summary>
     public static string? NameToEngineName(string name) => name switch
     {
-        "utf8" or "iso_latin_1" or "ascii" or "utf16" or "utf16le" or "utf16be"
+        "utf8" or "iso_latin_1" or "ascii" or "cp1252" or "utf16" or "utf16le" or "utf16be"
             or "utf32" or "utf32le" or "utf32be" => name,
         "UTF-8" => "utf8",
         "ISO-8859-1" => "iso_latin_1",
         "US-ASCII" => "ascii",
+        "windows-1252" => "cp1252",
         "UTF-16LE" or "UCS-2LE" or "unicode_le" => "utf16le",
         "UTF-16BE" or "UCS-2BE" or "unicode_be" => "utf16be",
         "UTF-16" or "UCS-2" => "utf16",
@@ -83,7 +87,7 @@ public static class TextEncodings
     public static bool LeavesByteOrderToMark(string engineName) => engineName is "utf16" or "utf32";
 
     /// <summary>Whether the encoding can write a byte order mark at all.</summary>
-    public static bool IsUnicode(string engineName) => engineName is not ("iso_latin_1" or "ascii");
+    public static bool IsUnicode(string engineName) => engineName is not ("iso_latin_1" or "ascii" or "cp1252");
 
     /// <summary>Whether two engine names give the same bytes: <c>utf16</c> reads and
     /// writes as <c>utf16be</c> does, and <c>utf32</c> as <c>utf32be</c>.</summary>

@@ -12,18 +12,26 @@ namespace Shumway.Core;
 public sealed class NarrowStreamWriter : StreamWriter
 {
     private readonly char _last;
+    // windows-1252 holds characters past its last consecutive one.
+    private readonly bool _windows1252;
 
     /// <param name="stream">The file.</param>
     /// <param name="encoding">The encoding of the stream.</param>
-    /// <param name="last">The last character the encoding holds.</param>
+    /// <param name="last">The last character of the range the encoding holds whole.</param>
     /// <param name="leaveOpen">Whether the file stays open when the writer closes.</param>
     /// <param name="chars">The characters it holds before encoding them.</param>
     public NarrowStreamWriter(Stream stream, Encoding encoding, char last, bool leaveOpen = false, int chars = 1024)
-        : base(stream, encoding, chars, leaveOpen) => _last = last;
+        : base(stream, encoding, chars, leaveOpen)
+    {
+        _last = last;
+        _windows1252 = encoding is Windows1252Encoding;
+    }
 
     private void Check(char c)
     {
-        if (c > _last) throw new PrologRuntimeException("representation_error", "character");
+        if (c <= _last) return;
+        if (_windows1252 && Windows1252Encoding.ByteOf(c) >= 0) return;
+        throw new PrologRuntimeException("representation_error", "character");
     }
 
     private void Check(string? text)

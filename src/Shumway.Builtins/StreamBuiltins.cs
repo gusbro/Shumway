@@ -192,6 +192,7 @@ public static class StreamBuiltins
         {
             "iso_latin_1" => new NarrowStreamWriter(stream, enc, '\u00FF', leaveOpen, chars),
             "ascii" => new NarrowStreamWriter(stream, enc, '\u007F', leaveOpen, chars),
+            "cp1252" => new NarrowStreamWriter(stream, enc, '\u007F', leaveOpen, chars),
             _ => new StreamWriter(stream, enc, chars, leaveOpen),
         };
         w.NewLine = "\n";

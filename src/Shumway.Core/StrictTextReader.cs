@@ -31,7 +31,7 @@ namespace Shumway.Core;
 /// </summary>
 public sealed class StrictTextReader : TextReader
 {
-    private enum Form { Utf8, Latin1, Ascii, Utf16Le, Utf16Be, Utf32Le, Utf32Be }
+    private enum Form { Utf8, Latin1, Ascii, Windows1252, Utf16Le, Utf16Be, Utf32Le, Utf32Be }
 
     private readonly Stream _stream;
     private readonly byte[] _buf = new byte[4096];
@@ -56,6 +56,7 @@ public sealed class StrictTextReader : TextReader
             "utf8" => Form.Utf8,
             "iso_latin_1" => Form.Latin1,
             "ascii" => Form.Ascii,
+            "cp1252" => Form.Windows1252,
             "utf16le" => Form.Utf16Le,
             "utf16" or "utf16be" => Form.Utf16Be,
             "utf32le" => Form.Utf32Le,
@@ -182,6 +183,9 @@ public sealed class StrictTextReader : TextReader
                 if (b0 >= 0x80) throw IllFormed();
                 length = 1;
                 return b0;
+            case Form.Windows1252:
+                length = 1;
+                return Windows1252Encoding.CharOf((byte)b0);
             case Form.Utf16Le:
             case Form.Utf16Be:
                 if (Available(2) < 2) throw IllFormed();
