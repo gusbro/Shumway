@@ -144,21 +144,28 @@ public class FileSystemOpsTests : IDisposable
         File.WriteAllText(Path.Combine(_tmp, "b.txt"), "world!");
         File.WriteAllText(Path.Combine(_tmp, "b2.dat"), "x");
         File.WriteAllText(Path.Combine(_tmp, "plain"), "");
+        File.WriteAllText(Path.Combine(_tmp, "Zed.txt"), "");
         Directory.CreateDirectory(Path.Combine(_tmp, "sub"));
         File.WriteAllText(Path.Combine(_tmp, "sub", "inner.txt"), "in");
         return new PrologEngine();
     }
 
     [Theory]
-    [InlineData("*.txt", "['a.txt', 'b.txt']")]
-    [InlineData("*.TXT", "['a.txt', 'b.txt']")]
+    // By name, an upper case letter before the lower case ones.
+    [InlineData("*.txt", "['Zed.txt', 'a.txt', 'b.txt']")]
+    [InlineData("*.TXT", "['Zed.txt', 'a.txt', 'b.txt']")]
     [InlineData("b*", "['b.txt', 'b2.dat']")]
     [InlineData("b?.dat", "['b2.dat']")]
     [InlineData("?.txt", "['a.txt', 'b.txt']")]
-    [InlineData("*", "['a.txt', 'b.txt', 'b2.dat', plain, sub]")]
-    [InlineData("*.*", "['a.txt', 'b.txt', 'b2.dat', plain, sub]")]
+    [InlineData("z*", "['Zed.txt']")]
+    [InlineData("*", "['Zed.txt', 'a.txt', 'b.txt', 'b2.dat', plain, sub]")]
+    [InlineData("*.*", "['Zed.txt', 'a.txt', 'b.txt', 'b2.dat', plain, sub]")]
     [InlineData("*.", "[plain, sub]")]
     [InlineData("plain.*", "[plain]")]
+    [InlineData("b2.*", "['b2.dat']")]
+    [InlineData("b.*", "['b.txt']")]
+    [InlineData("plain*", "[plain]")]
+    [InlineData("a.txt*", "['a.txt']")]
     [InlineData("a.txt", "['a.txt']")]
     [InlineData("A.TXT", "['a.txt']")]
     [InlineData("sub", "[sub]")]
@@ -203,12 +210,26 @@ public class FileSystemOpsTests : IDisposable
         Holds(e, $"findall(N, directory('{P("*.*")}', N, _, _, date(2010, 10, 5), _), Ns), Ns == ['a.txt'].");
     }
 
+    // A number is no path, the number an atom has inside the engine no more
+    // than another: it is not taken for the atom.
+    [Fact]
+    public void Directory6_OfANumber_Fails()
+    {
+        var e = WithFiles();
+        int star = Shumway.Core.AtomTable.Intern("*").Id;
+        e.SetCwdScope(CwdScope.Engine, _tmp);
+        Holds(e, "findall(N, directory('*', N, _, _, _, _), [_|_]).");
+        Assert.False(e.Query($"directory({star}, _, _, _, _, _).").Success);
+    }
+
     // A path with no folder is read in the engine's working directory.
     [Fact]
     public void Directory6_WithNoFolder_ReadsTheWorkingDirectory()
     {
         var e = WithFiles();
-        Holds(e, $"chdir('{_tmp.Replace('\\', '/')}'), findall(N, directory('*.txt', N, _, _, _, _), Ns), Ns == ['a.txt', 'b.txt'].");
+        // A directory of the engine's own, which is not the process's.
+        e.SetCwdScope(CwdScope.Engine, _tmp);
+        Holds(e, "findall(N, directory('?.txt', N, _, _, _, _), Ns), Ns == ['a.txt', 'b.txt'].");
         Holds(e, "findall(N, directory('sub/*.txt', N, _, _, _, _), Ns), Ns == ['inner.txt'].");
     }
 

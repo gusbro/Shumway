@@ -158,31 +158,15 @@ public static partial class MetaBuiltins
         if (spec.Tag != Tag.Atom) return false;
         string path = AtomTable.GetById(spec.AsAtomId)?.Name ?? "";
         // The last component is the name or the pattern; before it, the
-        // folder, the current one when there is none ("C:name" is drive C's).
+        // folder, the engine's working directory when there is none.
         int cut = Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\'));
-        string folder, pattern;
-        if (cut >= 0)
-        {
-            folder = path.Substring(0, cut + 1);
-            pattern = path.Substring(cut + 1);
-        }
-        else if (path.Length > 1 && path[1] == ':')
-        {
-            folder = path.Substring(0, 2);
-            pattern = path.Substring(2);
-        }
-        else
-        {
-            folder = ".";
-            pattern = path;
-        }
-        if (pattern.Length == 0) return false;
+        string folder = cut >= 0 ? path.Substring(0, cut + 1) : ".";
+        string pattern = path.Substring(cut + 1);
         var entries = new List<System.IO.FileSystemInfo>();
         try
         {
-            string osFolder = engine.OsPath(folder);
-            if (!System.IO.Directory.Exists(osFolder)) return false;
-            foreach (var info in new System.IO.DirectoryInfo(osFolder).EnumerateFileSystemInfos())
+            // A folder that is not there is an IOException of the enumeration.
+            foreach (var info in new System.IO.DirectoryInfo(engine.OsPath(folder)).EnumerateFileSystemInfos())
                 if (MatchesFileSpec(info.Name, pattern)) entries.Add(info);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
@@ -191,7 +175,6 @@ public static partial class MetaBuiltins
         {
             return false;
         }
-        if (entries.Count == 0) return false;
         entries.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
         int returnPc = engine.BuiltinReturnPc;
         return IndexEnumCursor.Start(engine, entries.Count, 6, returnPc,  // arity 6 (directory/6)
