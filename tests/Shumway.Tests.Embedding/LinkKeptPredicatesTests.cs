@@ -57,6 +57,61 @@ public sealed class LinkKeptPredicatesTests
         Assert.True(engine.Query("G = asks(X), call(G), X == 1.").Success);
     }
 
+    // The same when the callee is in a library archive: its member is
+    // pulled, and what that member's own predicates call after it. The
+    // archive was searched for what the entries reach alone, and the callee
+    // of a predicate no entry reaches was reported as defined nowhere.
+    [Fact]
+    public void WhatAKeptPredicateCalls_IsPulledFromALibrary()
+    {
+        var unused = Compile(@"
+            :- public unused/0.
+            unused.
+            ", "unused");
+        var result = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { First },
+            Libraries = new[] { new LinkLibrary("parts.shum", new[] { unused, Third, Second }) },
+            EntryPoints = new[] { new PredicateRef("shown", 0) },
+        });
+        Assert.True(result.Success);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "missing_predicate");
+        Assert.Contains("second", result.ReachedModules);
+        Assert.Contains("third", result.ReachedModules);
+        // A member nothing calls is not pulled.
+        Assert.DoesNotContain("unused", result.ReachedModules);
+
+        var engine = Load(result);
+        Assert.True(engine.Query("asks(X), X == 1.").Success);
+    }
+
+    // A module with initialization goals stays whatever reaches it, so what
+    // its predicates call is pulled too.
+    [Fact]
+    public void WhatAModuleKeptForItsGoalsCalls_IsPulledFromALibrary()
+    {
+        // No entry and no kept predicate reaches starts: its goal keeps it.
+        var starts = Compile(@"
+            :- initialization(true).
+            :- public later/1.
+            later(X) :- only_for_later(X).
+            ", "starts");
+        var lonely = Compile(@"
+            :- public only_for_later/1.
+            only_for_later(2).
+            ", "lonely");
+        var result = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { First, starts },
+            Libraries = new[] { new LinkLibrary("parts.shum", new[] { Second, Third, lonely }) },
+            EntryPoints = new[] { new PredicateRef("shown", 0) },
+        });
+        Assert.True(result.Success);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "missing_predicate");
+        Assert.Contains("lonely", result.ReachedModules);
+        Assert.True(Load(result).Query("later(X), X == 2.").Success);
+    }
+
     // A private predicate stays with its module too, and a goal the module
     // builds reaches it.
     [Fact]

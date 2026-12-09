@@ -2682,6 +2682,15 @@ public static class ShmoLinker
                 queue.Enqueue((pulledMod, ep));
         }
 
+        // A module that stays in the bundle is there whole, and the link
+        // walks every predicate of it (the reachability walk's second
+        // round): what those call is pulled here as what the entries reach
+        // is, or the walk finds the callee in no linked object. A module
+        // stays when something reaches it or when it has initialization
+        // goals to run.
+        var keptWhole = new HashSet<string>();
+        while (true)
+        {
         while (queue.Count > 0)
         {
             var (curMod, curPred) = queue.Dequeue();
@@ -2700,6 +2709,16 @@ public static class ShmoLinker
             if (!modObj.CallGraph.TryGetValue(curPred, out var edges)) continue;
             foreach (var e in edges)
                 ResolveEdge(curMod, e.Target);
+        }
+            foreach (var (name, o) in included)
+            {
+                if (!entered.Contains(name) && o.InitializationGoals.Count == 0) continue;
+                if (!keptWhole.Add(name)) continue;
+                foreach (var d in o.Defined)
+                    if (!reached.Contains((name, d.Indicator)))
+                        queue.Enqueue((name, d.Indicator));
+            }
+            if (queue.Count == 0) break;
         }
 
         if (pulled.Count == 0) return explicitObjects;
