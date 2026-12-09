@@ -71,7 +71,8 @@ public class NativePInvokeTests
             new CParam(new CType("reftype"), "r"),
         });
         var sig = NativeCall.FromPrototype(proto, new Dictionary<string, CType>());
-        Assert.Equal(new[] { typeof(int), typeof(short), typeof(long), typeof(double), typeof(IntPtr) },
+        // A C long is the platform's: 32 bits on Windows, 64 on 64-bit Unix.
+        Assert.Equal(new[] { typeof(int), typeof(short), NativeCall.CLong, typeof(double), typeof(IntPtr) },
             sig.ParamClrTypes);
         Assert.Equal(
             new[] { NativeCall.Kind.Scalar, NativeCall.Kind.Scalar, NativeCall.Kind.Scalar,
