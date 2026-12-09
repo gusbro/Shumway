@@ -263,7 +263,7 @@ public static class NativeBlockRunner
             case CIdentExpr id:
                 if (env.TryGetValue(id.Name, out var val)) return val;
                 if (outputs.TryGetValue(id.Name, out var ov)) return ov;
-                if (host.ExternTextOf(id.Name) is { } xt) return host.ReadExternText(xt);
+                if (host.NativeTextOf(id.Name) is { } xt) return host.ReadNativeText(xt);
                 if (host.ReftypeSlot(id.Name) is { } s2) return s2;   // a reftype global
                 return null;
             case CCallExpr { Name: "MakeCString" } mk:
@@ -271,13 +271,13 @@ public static class NativeBlockRunner
                 {
                     string? buf = mk.Args.OfType<CIdentExpr>().FirstOrDefault()?.Name;
                     string? str = StrArg(mk);
-                    if (buf is not null && str is not null && host.ExternTextOf(buf) is { } target)
+                    if (buf is not null && str is not null && host.NativeTextOf(buf) is { } target)
                     {
                         // ADR-022 (amendment of 2026-12-07): the text goes to the
                         // global's memory, where C reads it.
                         long length = mk.Args.Count >= 2 && mk.Args[1] is not CAddrOfExpr
                             ? System.Convert.ToInt64(Eval(mk.Args[1], host, env, outputs, resolve) ?? 0L) : 0L;
-                        host.WriteExternText(target, AsNativeString(env.GetValueOrDefault(str), host), length);
+                        host.WriteNativeText(target, AsNativeString(env.GetValueOrDefault(str), host), length);
                         return null;
                     }
                     if (buf is not null && str is not null) env[buf] = env.GetValueOrDefault(str);
@@ -288,7 +288,15 @@ public static class NativeBlockRunner
                 {
                     var src = mp.Args.FirstOrDefault(a => a is not CAddrOfExpr);
                     string? outVar = StrArg(mp);
-                    if (outVar is not null) outputs[outVar] = src is null ? null : Eval(src, host, env, outputs, resolve);
+                    if (outVar is null) return null;
+                    object? text = src is null ? null : Eval(src, host, env, outputs, resolve);
+                    // Nothing to make a string of: said here, by name, and not
+                    // where the missing text is turned into an atom.
+                    if (text is null && src is CIdentExpr unset)
+                        throw new System.InvalidOperationException(
+                            $"native block: '{unset.Name}' has no text for {mp.Name} to read. "
+                            + "Declare it as a char array in a ':- c' region, or give it a value before this call.");
+                    outputs[outVar] = text;
                     return null;
                 }
             case CBinaryExpr b:
@@ -421,7 +429,7 @@ public static class NativeBlockRunner
                     continue;
                 }
                 if (kind == NativeCall.Kind.StringIn
-                    && c.Args[i] is CIdentExpr { Name: var xname } && host.ExternTextOf(xname) is { } xtext)
+                    && c.Args[i] is CIdentExpr { Name: var xname } && host.NativeTextOf(xname) is { } xtext)
                 {
                     // The global's own memory: what the function writes there stays.
                     args[i] = NativeRuntime.TextPointer(xtext);

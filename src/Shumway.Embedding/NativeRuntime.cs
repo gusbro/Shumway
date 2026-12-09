@@ -304,7 +304,7 @@ internal sealed class NativeRuntime
             }
         }
         if (!_nativeLibraries.Contains(h)) _nativeLibraries.Add(h);
-        _externText?.Clear();   // a library registered later may export one
+        _nativeText?.Clear();   // a library registered later may export one
         // ADR-024 — if the library provides the reftype allocator API
         // (newreftype/freepar/…), use it so a native function that builds sub-nodes
         // and the materializer share one heap (freepar can release the mixed graph).
@@ -350,21 +350,25 @@ internal sealed class NativeRuntime
                     break;
             }
         _nativeCallCache.Clear();
-        _externText?.Clear();
+        _nativeText?.Clear();
     }
 
-    // ADR-022 (amendment of 2026-12-07): an `extern` char array or char pointer
-    // of a `:- c` region is native memory, which the C code reads and writes
-    // too: the export of a registered native library, or, for an array no
-    // library exports, a buffer of this engine's.
+    // ADR-022 (amendments of 2026-12-07 and 2026-12-09): a char array of a
+    // `:- c` region, and an `extern` char pointer, is native memory, which the
+    // C code reads and writes too. An array the program defines is a buffer
+    // of this engine's. An `extern` one is the export of a registered native
+    // library, or, for an array no library exports, a buffer of this engine's.
     private System.Collections.Generic.Dictionary<string, Shumway.Compiler.NativeC.CGlobalVar>? _nativeGlobalDecls;
-    private System.Collections.Generic.Dictionary<string, ExternText?>? _externText;
+    private System.Collections.Generic.Dictionary<string, NativeText?>? _nativeText;
+    // The engine's buffers by global, kept when the declarations change: the
+    // text a block wrote stays, and so does the address C was handed.
+    private System.Collections.Generic.Dictionary<string, OwnedBuffer>? _ownedText;
 
-    /// <summary>Where an extern text global lives. <see cref="IsPointer"/>: the
+    /// <summary>Where a text global lives. <see cref="IsPointer"/>: the
     /// address holds a <c>char*</c> (<c>extern char *x;</c>); else the text is
     /// at the address. <see cref="Capacity"/>: bytes the text may take with
     /// its NUL, when known.</summary>
-    internal sealed class ExternText
+    internal sealed class NativeText
     {
         public IntPtr Address;
         public bool IsPointer;
@@ -376,26 +380,28 @@ internal sealed class NativeRuntime
     internal sealed class OwnedBuffer
     {
         public readonly IntPtr Pointer;
+        public readonly int Size;
         public OwnedBuffer(int size)
         {
+            Size = size;
             Pointer = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
             for (int i = 0; i < size; i++) System.Runtime.InteropServices.Marshal.WriteByte(Pointer, i, 0);
         }
         ~OwnedBuffer() => System.Runtime.InteropServices.Marshal.FreeHGlobal(Pointer);
     }
 
-    /// <summary>The size of an unsized extern array no library exports.</summary>
-    internal const int ExternBufferSize = 64 * 1024;
+    /// <summary>The size of an unsized array no library exports.</summary>
+    internal const int UnsizedBufferSize = 64 * 1024;
 
-    /// <summary>True for an `extern` char array or char pointer of a `:- c`
-    /// region.</summary>
-    internal bool IsExternText(string name)
+    /// <summary>True for a char array of a `:- c` region, defined or
+    /// `extern`, and for an `extern` char pointer.</summary>
+    internal bool IsNativeText(string name)
     {
-        if (_nativeGlobalDecls is null || !_nativeGlobalDecls.TryGetValue(name, out var g) || !g.IsExtern)
+        if (_nativeGlobalDecls is null || !_nativeGlobalDecls.TryGetValue(name, out var g))
             return false;
         var t = ResolveTypedef(g.Type);
         if (t.Name is not ("char" or "uchar" or "schar")) return false;
-        return g.IsArray ? t.PointerDepth == 0 : t.PointerDepth == 1;
+        return g.IsArray ? t.PointerDepth == 0 : g.IsExtern && t.PointerDepth == 1;
     }
 
     private Shumway.Compiler.NativeC.CType ResolveTypedef(Shumway.Compiler.NativeC.CType t)
@@ -410,44 +416,63 @@ internal sealed class NativeRuntime
         return new Shumway.Compiler.NativeC.CType(t.Name, depth);
     }
 
-    /// <summary>The memory of an extern text global; null for one that is not,
-    /// and for a char pointer no library exports.</summary>
-    internal ExternText? ExternTextOf(string name)
+    /// <summary>The memory of a text global; null for one that is not, and
+    /// for a char pointer no library exports.</summary>
+    internal NativeText? NativeTextOf(string name)
     {
-        if (!IsExternText(name)) return null;
-        _externText ??= new();
-        if (_externText.TryGetValue(name, out var known)) return known;
+        if (!IsNativeText(name)) return null;
+        _nativeText ??= new();
+        if (_nativeText.TryGetValue(name, out var known)) return known;
         var g = _nativeGlobalDecls![name];
-        ExternText? found = null;
-        foreach (var lib in _nativeLibraries)
-            if (System.Runtime.InteropServices.NativeLibrary.TryGetExport(lib, name, out IntPtr address))
-            {
-                found = new ExternText { Address = address, IsPointer = !g.IsArray, Capacity = g.ArrayLength ?? 0 };
-                break;
-            }
+        NativeText? found = null;
+        // A definition is the program's memory, whatever a library exports
+        // under the name.
+        if (g.IsExtern)
+            foreach (var lib in _nativeLibraries)
+                if (System.Runtime.InteropServices.NativeLibrary.TryGetExport(lib, name, out IntPtr address))
+                {
+                    found = new NativeText { Address = address, IsPointer = !g.IsArray, Capacity = g.ArrayLength ?? 0 };
+                    break;
+                }
         if (found is null && g.IsArray)
         {
-            int size = g.ArrayLength is > 0 and int n ? n : ExternBufferSize;
-            var owned = new OwnedBuffer(size);
-            found = new ExternText { Address = owned.Pointer, Capacity = size, Owned = owned };
+            int size = g.ArrayLength is > 0 and int n ? n : UnsizedBufferSize;
+            var owned = OwnedTextBuffer(name, size);
+            found = new NativeText { Address = owned.Pointer, Capacity = size, Owned = owned };
         }
-        _externText[name] = found;
+        _nativeText[name] = found;
         return found;
     }
 
-    /// <summary>The <c>char*</c> an extern text global stands for in C.</summary>
-    internal static IntPtr TextPointer(ExternText x)
+    // The buffer the global had, while it holds the size asked: a module that
+    // names the array `extern` may load, and write, before the one that
+    // defines it with its size. A larger one takes the text the old one held.
+    private OwnedBuffer OwnedTextBuffer(string name, int size)
+    {
+        _ownedText ??= new();
+        if (_ownedText.TryGetValue(name, out var had) && had.Size >= size) return had;
+        var owned = new OwnedBuffer(size);
+        if (had is not null)
+            for (int i = 0; i < had.Size; i++)
+                System.Runtime.InteropServices.Marshal.WriteByte(owned.Pointer, i,
+                    System.Runtime.InteropServices.Marshal.ReadByte(had.Pointer, i));
+        _ownedText[name] = owned;
+        return owned;
+    }
+
+    /// <summary>The <c>char*</c> a text global stands for in C.</summary>
+    internal static IntPtr TextPointer(NativeText x)
         => x.IsPointer ? System.Runtime.InteropServices.Marshal.ReadIntPtr(x.Address) : x.Address;
 
-    internal string ReadExternText(ExternText x)
+    internal string ReadNativeText(NativeText x)
     {
         IntPtr p = TextPointer(x);
         return p == IntPtr.Zero ? string.Empty : NativeReftype.ReadString(p, NativeTextEncoding);
     }
 
-    /// <summary>MakeCString into an extern text global: the encoded text and a
-    /// NUL, within <paramref name="length"/> bytes (and the array's size).</summary>
-    internal void WriteExternText(ExternText x, string text, long length)
+    /// <summary>MakeCString into a text global: the encoded text and a NUL,
+    /// within <paramref name="length"/> bytes (and the array's size).</summary>
+    internal void WriteNativeText(NativeText x, string text, long length)
     {
         IntPtr p = TextPointer(x);
         if (p == IntPtr.Zero) return;
@@ -460,9 +485,9 @@ internal sealed class NativeRuntime
         System.Runtime.InteropServices.Marshal.WriteByte(p, n, 0);
     }
 
-    /// <summary>True when a block names an extern text global: it runs in the
+    /// <summary>True when a block names a text global: it runs in the
     /// interpreter, the one that reads and writes the global's memory.</summary>
-    internal bool UsesExternText(System.Collections.Generic.IReadOnlyList<Shumway.Compiler.NativeC.CStmt> stmts)
+    internal bool UsesNativeText(System.Collections.Generic.IReadOnlyList<Shumway.Compiler.NativeC.CStmt> stmts)
     {
         if (_nativeGlobalDecls is null) return false;
         var pending = new System.Collections.Generic.Stack<Shumway.Compiler.NativeC.CExpr>();
@@ -479,7 +504,7 @@ internal sealed class NativeRuntime
                 switch (pending.Pop())
                 {
                     case Shumway.Compiler.NativeC.CIdentExpr id:
-                        if (IsExternText(id.Name)) return true;
+                        if (IsNativeText(id.Name)) return true;
                         break;
                     case Shumway.Compiler.NativeC.CCallExpr call:
                         foreach (var arg in call.Args) pending.Push(arg);
@@ -619,8 +644,8 @@ internal sealed class NativeRuntime
             BlockProvider = n =>
             {
                 var e = NativeBlock(n);
-                // Not inlined: see UsesExternText.
-                return e is null || UsesExternText(e.Stmts) ? null
+                // Not inlined: see UsesNativeText.
+                return e is null || UsesNativeText(e.Stmts) ? null
                     : new Shumway.Compiler.NativeC.NativeBlockBody(e.Vars, e.Stmts, e.ScalarGlobals);
             },
             InteropResolver = ResolveNativeInterop,

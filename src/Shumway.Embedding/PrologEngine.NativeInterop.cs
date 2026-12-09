@@ -74,12 +74,12 @@ public sealed partial class PrologEngine
     internal NativeRuntime.NativeResolution ResolveNativeCall(string name, int arity)
         => _native.ResolveNativeCall(name, arity);
 
-    internal NativeRuntime.ExternText? ExternTextOf(string name) => _native.ExternTextOf(name);
-    internal string ReadExternText(NativeRuntime.ExternText x) => _native.ReadExternText(x);
-    internal void WriteExternText(NativeRuntime.ExternText x, string text, long length)
-        => _native.WriteExternText(x, text, length);
-    internal bool UsesExternText(System.Collections.Generic.IReadOnlyList<CStmt> stmts)
-        => _native.UsesExternText(stmts);
+    internal NativeRuntime.NativeText? NativeTextOf(string name) => _native.NativeTextOf(name);
+    internal string ReadNativeText(NativeRuntime.NativeText x) => _native.ReadNativeText(x);
+    internal void WriteNativeText(NativeRuntime.NativeText x, string text, long length)
+        => _native.WriteNativeText(x, text, length);
+    internal bool UsesNativeText(System.Collections.Generic.IReadOnlyList<CStmt> stmts)
+        => _native.UsesNativeText(stmts);
 
     public long GetNativeGlobalInt(string name) => _native.GetNativeGlobalInt(name);
     public void SetNativeGlobalInt(string name, long v) => _native.SetNativeGlobalInt(name, v);

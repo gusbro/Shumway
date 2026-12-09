@@ -233,10 +233,11 @@ the C string there. The encoding is the engine's for `char*` arguments.
 A block that names such a global runs in the interpreter of blocks, on every
 tier: it is neither compiled to a delegate nor inlined into a predicate's
 IL, which keep text as values. A global declared without `extern` is the
-program's own and is unchanged, and so is an `extern` the program defines in
-another module's region: the extern names that definition, whichever loads
-first, and `--native-exports` does not list it. A region of a file with no
-block declares too, as a bundle's always did.
+program's own, and so is an `extern` the program defines in another module's
+region: the extern names that definition, whichever loads first, and
+`--native-exports` does not list it. What the program's own char array is
+changed on 2026-12-09, below. A region of a file with no block declares too,
+as a bundle's always did.
 
 An array declared without its size (`char buf[];`) is a buffer, as one with
 its size is: it was taken for a `char` scalar.
@@ -244,6 +245,35 @@ its size is: it was taken for a `char` scalar.
 Tests: `ExternTextGlobalsTests` (a buffer of the engine's that a system
 library function writes into; the globals of a library compiled for the
 test, when a C compiler is at hand).
+
+## Amendment (2026-12-09): a char array the program defines is native memory
+
+The amendment of 2026-12-07 left a char array a region defines
+(`char buf[512];`) a value of the block, and took an `extern` of it in
+another module for that value too. A native function handed the array
+received a copy and what it wrote was lost, and a block of a module that
+only named the array read nothing: `MakePrologString` of it failed inside
+the engine with a null reference.
+
+A char array a region defines is native memory, as an `extern` one is: a
+buffer of the engine's, of the size the definition gives (64 KiB without
+one), kept for the engine's life. Every module that names the array `extern`
+has that buffer, whichever loads first, and text written before the
+definition loads stays. `MakeCString`, a native function given the array and
+`MakePrologString` work on it as on an `extern` array, and a block that names
+it runs in the interpreter of blocks.
+
+It is the program's memory: a registered library's export of the same name
+is not looked up, and `--native-exports` does not list it. A char pointer
+defined without `extern` (`char *p;`) stays a value of the block.
+
+`MakePrologString` of a name that holds no text raises an error that names
+it.
+
+Tests: `ExternTextGlobalsTests` (one buffer for the module that defines the
+array and the one that names it, in both load orders and on every tier; text
+written before the definition loads; a library's export of the same name;
+the error that names what was read).
 
 ## Amendment (2026-12-08): a scalar global starts at its initialiser
 
