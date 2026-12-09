@@ -64,18 +64,18 @@
   <!--
     The CLIs. Keep this list and the globs in CollectToolchain in step.
 
-    Only the three that multi-target (ADR-043) exist for net48; referencing a
+    Only the four that multi-target (ADR-043) exist for net48; referencing a
     net10.0-only project from the net48 pass is an outright build error, not a
-    skip. So the net48 toolchain is the three tools that HAVE a net48 build —
+    skip. So the net48 toolchain is the four tools that HAVE a net48 build —
     which is what ADR-043's opt-in offers.
   -->
   <ItemGroup>
     <ProjectReference Include="../../src/Shumway.Repl/Shumway.Repl.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Shumway.Compile/Shumway.Compile.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Shumway.Link/Shumway.Link.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/Shumway.Lib/Shumway.Lib.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
-    <ProjectReference Include="../../src/Shumway.Lib/Shumway.Lib.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Shumway.Disasm/Shumway.Disasm.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Shumway.Dap/Shumway.Dap.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
@@ -100,8 +100,7 @@
                        Exclude="$(ShumwayRepoRoot)src/Shumway.Compile/bin/$(Configuration)/$(TargetFramework)/publish/**" />
       <ShumwayDistFile Include="$(ShumwayRepoRoot)src/Shumway.Link/bin/$(Configuration)/$(TargetFramework)/**/*"
                        Exclude="$(ShumwayRepoRoot)src/Shumway.Link/bin/$(Configuration)/$(TargetFramework)/publish/**" />
-      <ShumwayDistFile Condition="'$(TargetFramework)' == 'net10.0'"
-                       Include="$(ShumwayRepoRoot)src/Shumway.Lib/bin/$(Configuration)/$(TargetFramework)/**/*"
+      <ShumwayDistFile Include="$(ShumwayRepoRoot)src/Shumway.Lib/bin/$(Configuration)/$(TargetFramework)/**/*"
                        Exclude="$(ShumwayRepoRoot)src/Shumway.Lib/bin/$(Configuration)/$(TargetFramework)/publish/**" />
       <ShumwayDistFile Condition="'$(TargetFramework)' == 'net10.0'"
                        Include="$(ShumwayRepoRoot)src/Shumway.Disasm/bin/$(Configuration)/$(TargetFramework)/**/*"

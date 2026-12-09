@@ -220,3 +220,9 @@ jobs:
             TestResults/parallel/*.log
             **/*.dmp
             **/Sequence_*.xml
+      # The tools a .NET Framework host builds its bundles with: compiled,
+      # packaged with the librarian, and linked, each by its net48 build.
+      - name: Toolchain (.NET Framework build)
+        run: |
+          dotnet build build/Shumway.Dist -c Release -f net48 -p:ShumwayNetFx=true -v q
+          powershell -File tests/test-net48-toolchain.ps1 -Configuration Release

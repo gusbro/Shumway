@@ -2,7 +2,7 @@
 #
 #   powershell -File tests/gate.ps1                 # level from the changed files
 #   powershell -File tests/gate.ps1 -Level step     # Core, Interpreter, Compiler, ISO, Embedding
-#   powershell -File tests/gate.ps1 -Level engine   # + the wasm tests (Release, diagnostics) and the net48 build
+#   powershell -File tests/gate.ps1 -Level engine   # + the wasm tests (Release, diagnostics), the net48 build and its toolchain
 #   powershell -File tests/gate.ps1 -Level full     # + the web build: before a push or a merge
 #   powershell -File tests/gate.ps1 -Level aot      # Native AOT alone: every two weeks, or by hand
 #   powershell -File tests/gate.ps1 -Level package  # the NuGet package alone: by hand, before it is published
@@ -90,6 +90,7 @@ if ($Level -in 'engine', 'full') {
     # them again afterwards.
     Step 'wasm (parallel)' { powershell -NoProfile -File tests/test-wasm-parallel.ps1 -Configuration Release -Diag }
     Step 'net48 build' { dotnet build -p:ShumwayNetFx=true --nologo -v q }
+    Step 'net48 toolchain' { powershell -NoProfile -File tests/test-net48-toolchain.ps1 }
 }
 if ($Level -eq 'full') {
     Step 'web build' { dotnet build src/Shumway.Web/ --nologo -v q }

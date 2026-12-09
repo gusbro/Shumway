@@ -30,7 +30,7 @@ binaries and tests needs Windows.
 | Loading `.shum` bundles, including persisted IL | ✅ link them with the **net48 toolchain** (below) |
 | Producing bundles in-process (`BundleWriter`, `SaveState`) | ✅ (always uncompressed) |
 | Reading Brotli-compressed bundles | ✅ with Shumway's own decoder |
-| `shumway-compile` / `shumway-link` (net48 builds) | ✅ |
+| `shumway-compile` / `shumway-link` / `shumway-lib` (net48 builds) | ✅ `shumway-lib create --wasm` is refused: the wasm baker is .NET 10 only |
 | `--exe` / `--dll` from the net48 toolchain | ✅ emit **Framework** apps (folder deployment, below) |
 | Native AOT, producing compressed bundles, single-file exes | ❌ .NET 10 toolchain only |
 

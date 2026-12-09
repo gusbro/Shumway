@@ -1,5 +1,7 @@
 using System.Text;
+#if !NETFRAMEWORK
 using Shumway.Compiler.Wasm;
+#endif
 using Shumway.Embedding;
 
 namespace Shumway.Lib;
@@ -34,6 +36,15 @@ internal static class LibrarianCli
     private const int ExitError = 1;
     private const int ExitUsageError = 3;
 
+    // The arguments after the first. Not args[1..]: the .NET Framework build
+    // has no ranges.
+    private static string[] After(string[] args)
+    {
+        var rest = new string[args.Length - 1];
+        Array.Copy(args, 1, rest, 0, rest.Length);
+        return rest;
+    }
+
     public static int Main(string[] args)
     {
         if (args.Length == 0)
@@ -43,7 +54,7 @@ internal static class LibrarianCli
         }
 
         string command = args[0];
-        string[] rest = args[1..];
+        string[] rest = After(args);
         try
         {
             return command switch
@@ -86,10 +97,20 @@ internal static class LibrarianCli
         string archivePath = args[0];
         bool wasm = false;
         var inputs = new List<string>();
-        foreach (string a in args[1..])
+        foreach (string a in After(args))
         {
-            if (a == "--wasm") wasm = true;
-            else if (a.StartsWith('-'))
+            if (a == "--wasm")
+            {
+#if NETFRAMEWORK
+                Console.Error.WriteLine(
+                    "shumway-lib: --wasm is not available in the .NET Framework build "
+                    + "of the toolchain.");
+                return ExitUsageError;
+#else
+                wasm = true;
+#endif
+            }
+            else if (a.StartsWith("-", StringComparison.Ordinal))
             {
                 Console.Error.WriteLine($"shumway-lib: unknown option '{a}'.");
                 return ExitUsageError;
@@ -103,10 +124,14 @@ internal static class LibrarianCli
         }
         if (!TryCollectMembers(inputs.ToArray(), out var members)) return ExitUsageError;
 
+#if NETFRAMEWORK
+        byte[] bytes = Librarian.CreateArchive(members, null);
+#else
         byte[] bytes = Librarian.CreateArchive(members,
             wasm ? b => WasmBundleTier.Bake(b, stdlib: false,
                             msg => Console.Error.WriteLine("shumway-lib: " + msg))
                  : null);
+#endif
         File.WriteAllBytes(archivePath, bytes);
         Console.Error.WriteLine(
             $"shumway-lib: created {archivePath} ({members.Count} module(s), {bytes.Length} bytes"
@@ -128,7 +153,7 @@ internal static class LibrarianCli
         }
         string archivePath = args[0];
         if (!RequireExistingArchive(archivePath)) return ExitError;
-        if (!TryCollectMembers(args[1..], out var members)) return ExitUsageError;
+        if (!TryCollectMembers(After(args), out var members)) return ExitUsageError;
 
         byte[] existing = File.ReadAllBytes(archivePath);
         WarnIfWasmDropped(existing);
@@ -153,7 +178,7 @@ internal static class LibrarianCli
         }
         string archivePath = args[0];
         if (!RequireExistingArchive(archivePath)) return ExitError;
-        string[] modules = args[1..];
+        string[] modules = After(args);
 
         byte[] existing = File.ReadAllBytes(archivePath);
         WarnIfWasmDropped(existing);
@@ -249,7 +274,7 @@ internal static class LibrarianCli
                 }
                 outDir = args[i];
             }
-            else if (a.StartsWith('-'))
+            else if (a.StartsWith("-", StringComparison.Ordinal))
             {
                 Console.Error.WriteLine($"shumway-lib: unknown option '{a}'.");
                 return ExitUsageError;

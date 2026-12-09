@@ -37,7 +37,8 @@ binaries needs Windows. The CI matrix and
 themselves.
 
 `net10.0;net48` (under the switch) on: Core, Builtins, Compiler, Interpreter,
-Compiler.Il, Embedding, TopLevel, shumway-compile, shumway-link, and five test
+Compiler.Il, Embedding, TopLevel, shumway-compile, shumway-link, shumway-lib
+(amendment of 2026-12-09), and five test
 projects (Core, Interpreter, IsoConformance, Compiler, Embedding). NOT
 multi-targeted:
 the REPL (line editor, AOT publish target), Shumway.Web (browser), the VS/DAP
@@ -182,3 +183,20 @@ a real host demands it.
 - Merge gate for this branch: the Embedding suite green on net10 (3844),
   net48/x86 (3726) and net48/x64 (3726); Core/Interpreter/ISO/Compiler
   green on all three flavors; the CI workflow runs the same matrix.
+
+## Amendment (2026-12-09): the librarian builds for .NET Framework
+
+`shumway-lib` was a .NET 10 tool alone, because `create --wasm` bakes a
+WebAssembly module and the baker is .NET 10 only. A .NET Framework host's
+toolchain had `shumway-compile` and `shumway-link` and nothing to package a
+library with.
+
+`shumway-lib` is multi-targeted like the other two, and is collected with
+them in the net48 toolchain. Its net48 build does everything but the wasm
+module: `create --wasm` is refused there with a message that says so and
+exit code 3, as `shumway-link --wasm` is.
+
+Checked by `tests/test-net48-toolchain.ps1`, a step of the engine gate and
+of the net48 CI lane: the net48 tools compile two modules, package and list
+them, extract one back byte for byte, refuse `--wasm`, and link a program
+against the archive.

@@ -4,8 +4,10 @@
     <ProjectReference Include="..\Shumway.Core\Shumway.Core.csproj" />
     <ProjectReference Include="..\Shumway.Compiler\Shumway.Compiler.csproj" />
     <ProjectReference Include="..\Shumway.Embedding\Shumway.Embedding.csproj" />
-    <!-- The baker behind the wasm option of create; this tool is net10 only, so no net48 guard. -->
-    <ProjectReference Include="..\Shumway.Compiler.Wasm\Shumway.Compiler.Wasm.csproj" />
+    <!-- The baker behind the wasm option of create. net10 only, like the backend itself: the
+         net48 librarian reports the option as unavailable. -->
+    <ProjectReference Include="..\Shumway.Compiler.Wasm\Shumway.Compiler.Wasm.csproj"
+                      Condition="'$(TargetFramework)' != 'net48'" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -20,7 +22,11 @@
          in that code, and a long one gains nothing measurable from it. -->
     <TieredPGO>false</TieredPGO>
     <RollForward>Major</RollForward>
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- Multi-targeted (ADR-043): a .NET Framework host's toolchain packages
+         its libraries with a librarian of its own. -->
+    <TargetFramework></TargetFramework>
+    <TargetFrameworks>$(ShumwayTargetFrameworks)</TargetFrameworks>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
