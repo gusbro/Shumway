@@ -210,6 +210,11 @@ public sealed partial class PrologEngine
                 // engine was not in hand, and the engine still says which
                 // builtin was running.
                 ex.CloseContext(engine);
+                if (FailsUnderArity(ex.Term))
+                {
+                    step = () => interp.Backtrack(program);
+                    continue;
+                }
                 int addr = TryCatch(engine, Ball.Of(ex), out _, IsResourceBall(ex.Term));
                 if (addr < 0) throw;
                 if (CatchDiag)
@@ -221,6 +226,11 @@ public sealed partial class PrologEngine
             {
                 MetaBuiltins.StampContext(ex, engine);
                 Term ball = MetaBuiltins.TranslateRuntimeError(ex);
+                if (FailsUnderArity(ball))
+                {
+                    step = () => interp.Backtrack(program);
+                    continue;
+                }
                 int addr = TryCatch(engine, new Ball(ball), out _,
                     lowMemory: ex.Kind == "resource_error");
                 if (addr >= 0)
@@ -232,6 +242,14 @@ public sealed partial class PrologEngine
             }
         }
     }
+
+    /// <summary>Arity has no exceptions (ADR-040): under <c>arity_compat</c> an
+    /// error one of its predicates raises for an argument it cannot take is
+    /// the failure of the call, before any catcher sees it. The machine is as
+    /// the predicate left it, so the call fails as any other does: by going
+    /// back to the last choice point.</summary>
+    private bool FailsUnderArity(Term ball)
+        => _flags.ArityCompat && ArityPredicates.FailsInstead(ball);
 
     /// <summary>Walks the catch-frame stack from the innermost frame out,
     /// trial-unifying the ball with each active frame's
@@ -2318,6 +2336,12 @@ public sealed partial class PrologEngine
                 _ => null,
             };
             if (nestedBall is null) return -1;
+            if (ex is ShumwayPrologException surfacing)
+            {
+                surfacing.CloseContext(engine);
+                nestedBall = surfacing.Term;
+            }
+            if (FailsUnderArity(nestedBall)) return Activation.NestedCallFails;
             bool nestedLowMem = ex is Shumway.Core.PrologRuntimeException
                 { Kind: "resource_error" } || IsResourceBall(nestedBall);
             Ball planted = ex is ShumwayPrologException thrown ? Ball.Of(thrown) : new Ball(nestedBall);

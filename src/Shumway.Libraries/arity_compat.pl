@@ -235,26 +235,21 @@ errcode(Old, New) :- '$arity_errcode'(Old, New).
 
 %! create_world(+World) | Arity compatibility | Creates the code world World, where no dynamic predicate has clauses until the program adds them.
 create_world(World) :-
-    must_be(atom, World),
+    atom(World),
     arity_worlds(Worlds),
-    (   memberchk(World, Worlds)
-    ->  throw(error(permission_error(create, world, World), create_world/1))
-    ;   append(Worlds, [World], Next),
-        nb_setval('$arity_worlds', Next)
-    ).
+    \+ memberchk(World, Worlds),
+    append(Worlds, [World], Next),
+    nb_setval('$arity_worlds', Next).
 
 %! code_world(?Old, +New) | Arity compatibility | Old is the current code world, main at the start, and New the one to make current. The dynamic predicates of the program then have the clauses they had when New was last left, or none in a world just created; those of the world left are kept for it.
 code_world(Old, New) :-
     arity_code_world(Current),
     Old = Current,
-    must_be(atom, New),
+    atom(New),
     (   New == Current
     ->  true
     ;   arity_worlds(Worlds),
-        (   memberchk(New, Worlds)
-        ->  true
-        ;   throw(error(existence_error(world, New), code_world/2))
-        ),
+        memberchk(New, Worlds),
         '$arity_world_keep'(Current),
         '$arity_world_take'(New),
         nb_setval('$arity_code_world', New)
@@ -262,18 +257,13 @@ code_world(Old, New) :-
 
 %! delete_world(+World) | Arity compatibility | Deletes the code world World and the clauses kept for it. The current world cannot be deleted.
 delete_world(World) :-
-    must_be(atom, World),
+    atom(World),
     arity_code_world(Current),
-    (   World == Current
-    ->  throw(error(permission_error(delete, world, World), delete_world/1))
-    ;   arity_worlds(Worlds),
-        (   arity_world_without(Worlds, World, Rest)
-        ->  true
-        ;   throw(error(existence_error(world, World), delete_world/1))
-        ),
-        '$arity_world_drop'(World),
-        nb_setval('$arity_worlds', Rest)
-    ).
+    World \== Current,
+    arity_worlds(Worlds),
+    arity_world_without(Worlds, World, Rest),
+    '$arity_world_drop'(World),
+    nb_setval('$arity_worlds', Rest).
 
 %! what_worlds(?World) | Arity compatibility | Enumerates the code worlds on backtracking, main first and then the others in the order they were created.
 what_worlds(World) :- arity_worlds(Worlds), member(World, Worlds).

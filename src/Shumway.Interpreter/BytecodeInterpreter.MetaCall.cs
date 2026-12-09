@@ -1170,7 +1170,14 @@ public sealed partial class BytecodeInterpreter
                     // frame is outside the nested goal (or matches nothing)
                     // rethrows via the filter and unwinds this driver too, which
                     // is then correct — the outer rollback discards us wholesale.
-                    _engine.SetPc(recovery);
+                    if (recovery != Activation.NestedCallFails)
+                        _engine.SetPc(recovery);
+                    else if (!TryBacktrack())
+                    {
+                        // The error is the failure of the call that raised it.
+                        result = InterpreterResult.Failed;
+                        break;
+                    }
                 }
             }
         }
@@ -1235,6 +1242,6 @@ public sealed partial class BytecodeInterpreter
         var resolver = _engine.NestedCatchResolver;
         if (resolver is null) return false;
         recovery = resolver(ex, minFrameIndex);
-        return recovery >= 0;
+        return recovery >= 0 || recovery == Activation.NestedCallFails;
     }
 }

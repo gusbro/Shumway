@@ -540,29 +540,29 @@ internal static class Prelude
         clause(H0, B) :-
             nonvar(H0), H0 = ':'(_, _), !,
             '$strip_module'(H0, M, H),
-            (   var(M) -> throw(error(instantiation_error, _))
-            ;   \+ atom(M) -> throw(error(type_error(atom, M), _))
-            ;   var(H) -> throw(error(instantiation_error, _))
-            ;   \+ callable(H) -> throw(error(type_error(callable, H), _))
+            (   var(M) -> throw(error(instantiation_error, clause/2))
+            ;   \+ atom(M) -> throw(error(type_error(atom, M), clause/2))
+            ;   var(H) -> throw(error(instantiation_error, clause/2))
+            ;   \+ callable(H) -> throw(error(type_error(callable, H), clause/2))
             ;   nonvar(B), \+ callable(B) ->
-                    throw(error(type_error(callable, B), _))
+                    throw(error(type_error(callable, B), clause/2))
             ;   true
             ),
             '$module_clause_enum'(M, H, H-B).
         clause(H, B) :-
-            (   var(H) -> throw(error(instantiation_error, _))
-            ;   \+ callable(H) -> throw(error(type_error(callable, H), _))
+            (   var(H) -> throw(error(instantiation_error, clause/2))
+            ;   \+ callable(H) -> throw(error(type_error(callable, H), clause/2))
             ;   nonvar(B), \+ callable(B) ->
-                    throw(error(type_error(callable, B), _))
+                    throw(error(type_error(callable, B), clause/2))
             ;   predicate_property(H, built_in) ->
                     functor(H, N, A),
                     throw(error(permission_error(
-                        access, private_procedure, N/A), _))
+                        access, private_procedure, N/A), clause/2))
                 % '-->'/2 is source syntax, not a procedure — reading its
                 % clauses is as private as modifying them (phrase case 25).
             ;   functor(H, -->, 2) ->
                     throw(error(permission_error(
-                        access, private_procedure, (-->)/2), _))
+                        access, private_procedure, (-->)/2), clause/2))
             ;   true
             ),
             '$clause_enum'(H, H-B).

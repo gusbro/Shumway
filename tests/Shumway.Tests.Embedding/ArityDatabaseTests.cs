@@ -52,9 +52,9 @@ public sealed class ArityDatabaseTests
             During == [a,b,c], ps(After), After == [a,n,b,c].");
 
     [Theory]
-    [InlineData(@"catch(assert(p(x), _), error(instantiation_error, _), true).")]
-    [InlineData(@"catch(assert(p(x), two), error(type_error(integer, two), _), true).")]
-    public void Assert2_WithoutAnIntegerPosition_IsAnError(string goal) => Holds(Engine(), goal);
+    [InlineData(@"\+ assert(p(x), _), ps(L), L == [a,b,c].")]
+    [InlineData(@"\+ assert(p(x), two), ps(L), L == [a,b,c].")]
+    public void Assert2_WithoutAnIntegerPosition_Fails(string goal) => Holds(Engine(), goal);
 
     [Fact]
     public void RecordedTro_WalksTheFacts_AndReplacePutsEachBack()
@@ -72,7 +72,7 @@ public sealed class ArityDatabaseTests
     [Fact]
     public void Recorded_StillWalksTheRecordedTerms()
         => Holds(Engine(), @"recordz(k, v1), recordz(k, v2), findall(V, recorded(k, V, _), L), L == [v1,v2],
-            catch(recorded(_, _, _), error(instantiation_error, _), true).");
+            \+ recorded(_, _, _).");
 
     [Fact]
     public void Recorded_OfAPredicateThatIsNotDynamic_GivesNothing()

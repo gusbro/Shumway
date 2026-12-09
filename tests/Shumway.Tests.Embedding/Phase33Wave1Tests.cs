@@ -147,21 +147,23 @@ public class Phase33Wave1Tests
     }
 
     // ---- E7: a recorded-DB key with an inner unbound variable used to store under
-    //      a never-matchable key (silent lookup failure); now instantiation_error. ----
+    //      a never-matchable key (silent lookup failure); it is refused: an
+    //      instantiation_error, and under arity_compat, where a predicate of
+    //      Arity's raises none (ADR-040), a failure that records nothing. ----
 
     [Fact]
-    public void E7_RecordedKey_InnerVariable_RaisesInstantiationError()
+    public void E7_RecordedKey_InnerVariable_IsRefused()
     {
         var e = new Shumway.Embedding.PrologEngine();
-        e.ConsultString("""
-            :- set_prolog_flag(arity_compat, true).
-            p.
-            """);
+        e.ConsultString("p.\n");
         // foo(X) with X unbound: deep-ground check fires.
         Assert.True(e.Query(
             "catch(recorda(foo(_), v, _), error(instantiation_error, _), R = caught), R == caught.").Success);
         // Ground compound keys still work end-to-end.
         Assert.True(e.Query("recorda(foo(bar), v1, _), recorded(foo(bar), V, _), V == v1.").Success);
+
+        Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
+        Assert.True(e.Query(@"\+ recorda(foo(_), v, _), findall(V, recorded(foo(bar), V, _), Vs), Vs == [v1].").Success);
     }
 
     // ---- E9: EnginePool reuse policy — FreshEngine isolates rentals; the default
@@ -228,7 +230,10 @@ public class Phase33Wave1Tests
         // Backtracks over every occurrence.
         Assert.True(e.Query(
             "findall(L, string_search(1, ab, 'ABxab', L), Ls), Ls == [0, 3].").Success);
-        // Bad case flag is a domain error.
+        // A bad case flag fails under arity_compat, where a predicate of
+        // Arity's raises no error (ADR-040), and is a domain error without it.
+        Assert.False(e.Query("string_search(2, a, b, _).").Success);
+        Assert.True(e.Query("set_prolog_flag(arity_compat, false).").Success);
         Assert.True(e.Query(
             "catch(string_search(2, a, b, _), error(domain_error(_, _), _), R = caught), R == caught.").Success);
     }

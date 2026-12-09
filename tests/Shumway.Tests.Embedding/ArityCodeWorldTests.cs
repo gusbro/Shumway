@@ -45,10 +45,10 @@ public sealed class ArityCodeWorldTests
                              retrieveh(t, k, V), V == v, recorded(key, R, _), R == val, s(x).");
 
     [Theory]
-    [InlineData("catch((code_world(_, nope), fail), error(existence_error(world, nope), _), true).")]
-    [InlineData("catch((create_world(main), fail), error(permission_error(create, world, main), _), true).")]
-    [InlineData("catch((delete_world(main), fail), error(permission_error(delete, world, main), _), true).")]
-    [InlineData("catch((delete_world(nope), fail), error(existence_error(world, nope), _), true).")]
-    [InlineData("catch((create_world(_), fail), error(instantiation_error, _), true).")]
-    public void AWorldThatCannotBe_IsAnError(string goal) => Holds(Engine(), goal);
+    [InlineData(@"\+ code_world(_, nope).")]
+    [InlineData(@"\+ create_world(main).")]
+    [InlineData(@"\+ delete_world(main).")]
+    [InlineData(@"\+ delete_world(nope).")]
+    [InlineData(@"\+ create_world(_).")]
+    public void AWorldThatCannotBe_Fails(string goal) => Holds(Engine(), goal);
 }

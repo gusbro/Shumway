@@ -49,11 +49,11 @@ public sealed class ArityLibraryPredicatesTests
     }
 
     [Theory]
-    [InlineData(@"catch((ctr_inc(_, _), fail), error(instantiation_error, _), true).")]
-    [InlineData(@"catch((ctr_set(a, 1), fail), error(type_error(integer, a), _), true).")]
-    [InlineData(@"catch((ctr_set(1, b), fail), error(type_error(integer, b), _), true).")]
-    [InlineData(@"catch((ctr_is(-1, _), fail), error(domain_error(counter, -1), _), true).")]
-    public void ACounterThatIsNoCounter_IsAnError(string goal) => Holds(Engine(), goal);
+    [InlineData(@"\+ ctr_inc(_, _).")]
+    [InlineData(@"\+ ctr_set(a, 1).")]
+    [InlineData(@"\+ ctr_set(1, b).")]
+    [InlineData(@"\+ ctr_is(-1, _).")]
+    public void ACounterThatIsNoCounter_Fails(string goal) => Holds(Engine(), goal);
 
     [Fact]
     public void Chmod_ReadsAndSetsTheAttributes()

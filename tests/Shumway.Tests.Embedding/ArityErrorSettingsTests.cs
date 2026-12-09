@@ -43,11 +43,11 @@ public sealed class ArityErrorSettingsTests : IDisposable
     }
 
     [Theory]
-    [InlineData(@"catch((fileerrors(_, maybe), fail), error(domain_error(flag_value, maybe), _), true).")]
-    [InlineData(@"catch((syntaxerrors(_, 1), fail), error(type_error(atom, 1), _), true).")]
-    [InlineData(@"catch((fileerrors(_, _), fail), error(instantiation_error, _), true).")]
-    [InlineData(@"catch((errcode(_, foo), fail), error(type_error(integer, foo), _), true).")]
-    public void ASettingThatIsNone_IsAnError(string goal) => Holds(Engine(), goal);
+    [InlineData(@"\+ fileerrors(_, maybe).")]
+    [InlineData(@"\+ syntaxerrors(_, 1).")]
+    [InlineData(@"\+ fileerrors(_, _).")]
+    [InlineData(@"\+ errcode(_, foo).")]
+    public void ASettingThatIsNone_Fails(string goal) => Holds(Engine(), goal);
 
     [Fact]
     public void TheCode_IsWhatTheProgramLeft()

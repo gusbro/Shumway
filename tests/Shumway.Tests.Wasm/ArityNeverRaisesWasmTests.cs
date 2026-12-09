@@ -1,0 +1,63 @@
+using Shumway.Embedding;
+using Xunit;
+
+namespace Shumway.Tests.Wasm;
+
+/// <summary>Arity has no exceptions (ADR-040), on the wasm tier as on the
+/// others: under <c>arity_compat</c> a predicate of Arity's called from a
+/// module fails where the standard has it raise an error for an argument it
+/// cannot take, the failure takes the choice point before it, and
+/// arithmetic still raises.</summary>
+public sealed class ArityNeverRaisesWasmTests
+{
+    private const string Corpus = """
+        mem(X, [X|_]).
+        mem(X, [_|T]) :- mem(X, T).
+        t(arg) :- arg(x, f(a), _).
+        t(functor) :- functor(_, _, _).
+        t(univ) :- _ =.. _.
+        t(name) :- name(_, _).
+        t(assert) :- assert(_).
+        t(sort) :- sort(a, _).
+        after(X) :- mem(X, [1, 2, 3]), ( X < 3 -> functor(_, _, _) ; true ).
+        guarded :- catch(arg(x, f(a), _), _, true).
+        arithmetic :- _ is foo + 1.
+        """;
+
+    private static PrologEngine Tier(bool arity)
+    {
+        var (tier, _, _) = TieredEngine.BuildWithWorld(Corpus, wasmThreshold: 1);
+        if (arity) Assert.True(tier.Query("set_prolog_flag(arity_compat, true).").Success);
+        return tier;
+    }
+
+    // Twice: the second call runs the module the first one promoted.
+    private static void HoldsTwice(PrologEngine e, string goal)
+    {
+        Assert.True(e.Query(goal).Success, $"first call: {goal}");
+        Assert.True(e.Query(goal).Success, goal);
+    }
+
+    [Theory]
+    [InlineData("arg")]
+    [InlineData("functor")]
+    [InlineData("univ")]
+    [InlineData("name")]
+    [InlineData("assert")]
+    [InlineData("sort")]
+    public void APredicateOfArity_FailsOnAnArgumentItCannotTake(string name)
+    {
+        HoldsTwice(Tier(arity: true), $@"\+ t({name}).");
+        // Without the mode the same call raises.
+        HoldsTwice(Tier(arity: false), $"catch((t({name}), fail), error(_, _), true).");
+    }
+
+    [Fact]
+    public void TheFailure_IsAFailure_AndArithmeticStillRaises()
+    {
+        var e = Tier(arity: true);
+        HoldsTwice(e, "findall(X, after(X), L), L == [3].");
+        HoldsTwice(e, @"\+ guarded.");
+        HoldsTwice(e, "catch((arithmetic, fail), error(type_error(evaluable, _), _), true).");
+    }
+}

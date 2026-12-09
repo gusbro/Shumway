@@ -549,6 +549,11 @@ public sealed partial class Activation
     /// nothing).</summary>
     public Func<Exception, int, int>? NestedCatchResolver { get; set; }
 
+    /// <summary>What <see cref="NestedCatchResolver"/> answers for an error
+    /// that is the failure of the call that raised it: the nested goal goes
+    /// back to its last choice point.</summary>
+    public const int NestedCallFails = -2;
+
     /// <summary>Last-chance resolution of a functor the address map does not hold:
     /// the host materializes a runtime-assert MetaTransform helper (compiled by a
     /// different activation's assert — see PrologEngine.TryMaterializeAssertHelper)

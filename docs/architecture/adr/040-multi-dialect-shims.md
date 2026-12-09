@@ -431,3 +431,43 @@ failure too. It took the argument for a folder to list, raised an error for
 one that was not there, and gave the time and the date as atoms.
 
 Tests: `FileSystemOpsTests`.
+
+### Arity has no exceptions
+
+Added 2026-12-08.
+
+Arity knows three kinds of error: of syntax and of files, which
+`syntaxerrors/2` and `fileerrors/2` turn into a failure or into a message, and
+of the system (memory, the database), which stop the program. An argument a
+predicate cannot take is none of them: the call fails. A program written for
+Arity has no `catch/3`, so the standard's error for such an argument stopped
+it.
+
+Under `arity_compat` an error raised for an argument is the failure of the
+call, when the predicate is one of Arity's (the listing of its help file,
+`ArityPredicates`) or one of the library's own builtins. The errors are
+`instantiation_error`, `type_error`, `domain_error`, `representation_error`,
+and an `existence_error` or a `permission_error` that is not about a file or a
+stream. The predicate is the one the error's context names.
+
+The engine does it where an error surfaces, before any catcher sees it
+(`RunStepsCatching`, and the resolver of a nested goal), which the three
+tiers share. The machine is there as the predicate left it, and goes back to
+the last choice point as after any failure.
+
+What still raises: arithmetic (`is/2` and the comparisons are not in the
+listing), a file or a syntax error whose setting is on, which is Arity's
+message and stop, a resource error, and a ball the program throws itself.
+
+The flag decides, and not the module the call is in: compiled code does not
+say in every tier which module a call comes from. The engine's own libraries
+run under the flag too, and none of them depends on catching one of these
+errors.
+
+The library's predicates written in Prolog fail the same way (`create_world/1`
+of a world that exists, `delete_world/1` of the current one), and `clause/2`
+names itself in its errors, as the builtins do, to be known for one of
+Arity's.
+
+Tests: `ArityNeverRaisesTests`, `ArityNeverRaisesWasmTests`; the library's
+tests of a wrong argument expect a failure.
