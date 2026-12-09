@@ -182,27 +182,21 @@ public static class ClausePortrayer
             return;
         }
 
-        if (goal is CompoundTerm cc)
+        // Regular compound foo(arg1, arg2, ...): each argument on its own
+        // line, aligned past the open paren. NeedsMultiLine holds of a
+        // compound only.
+        var cc = (CompoundTerm)goal;
+        string fname = Shumway.Builtins.TermRenderer.QuotedAtomName(cc.Functor, arityQuotes);
+        w.Write(fname);
+        w.Write("(");
+        int argIndent = indent + fname.Length + 1;
+        for (int i = 0; i < cc.Args.Length; i++)
         {
-            // Regular compound foo(arg1, arg2, ...) — break args
-            // each on its own line, aligned past the open paren.
-            string fname = Shumway.Builtins.TermRenderer.QuotedAtomName(cc.Functor, arityQuotes);
-            w.Write(fname);
-            w.Write("(");
-            int argIndent = indent + fname.Length + 1;
-            for (int i = 0; i < cc.Args.Length; i++)
-            {
-                if (i > 0) w.Write(new string(' ', argIndent));
-                WriteGoal(w, cc.Args[i], argIndent, arityQuotes);
-                if (i < cc.Args.Length - 1) w.WriteLine(",");
-            }
-            w.Write(")");
-            return;
+            if (i > 0) w.Write(new string(' ', argIndent));
+            WriteGoal(w, cc.Args[i], argIndent, arityQuotes);
+            if (i < cc.Args.Length - 1) w.WriteLine(",");
         }
-
-        // Fallback (should not reach: NeedsMultiLine only returns
-        // true for compounds containing `,`).
-        w.Write(AstTermRenderer.RenderQuoted(goal, 999, arityQuotes: arityQuotes));
+        w.Write(")");
     }
 
     /// <summary>The standard alternative layout for a multi-line control

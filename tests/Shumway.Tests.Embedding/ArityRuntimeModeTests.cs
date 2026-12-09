@@ -128,13 +128,14 @@ public sealed class ArityRuntimeModeTests : IDisposable
 
     // A clause of each shape the clause printer lays out, with an atom of a
     // quote and a backslash in every place: the head, a goal, a goal's name
-    // with its arguments on lines of their own, a branch, a directive, a
-    // grammar rule.
+    // with its arguments on lines of their own (H, which holds a
+    // conjunction), a branch, a directive, a grammar rule.
     [Theory]
     [InlineData("p(A)")]
     [InlineData("(p(A) :- q(A), r)")]
     [InlineData("(p(A) :- ( q(A) -> r(A, A) ; s(A) ), t)")]
     [InlineData("(p(x) :- G, t)")]
+    [InlineData("(p(x) :- H, t)")]
     [InlineData("(:- q(A))")]
     [InlineData("(p(A) --> [A], q(A))")]
     public void AClausePortrayed_UnderArityCompat_ReadsBackAsItself(string clause)
@@ -145,10 +146,23 @@ public sealed class ArityRuntimeModeTests : IDisposable
         Holds(engine, $@"atom_codes(A, [105,116,39,115,32,92,32,104,101,114,101]),
                          G =.. [A, 'a first argument long enough', 'a second argument long enough',
                                 'a third argument long enough', 'and a fourth one to pass the line'],
+                         H =.. [A, (q(A), r), A],
                          C = {clause},
                          tell('{file}'), portray_clause(C), told,
                          see('{file}'), read(R), seen,
                          R == C.");
+    }
+
+    // A clause whose body is true is printed as the fact it is.
+    [Fact]
+    public void AFactPortrayed_UnderArityCompat_ReadsBackAsItself()
+    {
+        var engine = Engine(arity: true);
+        string file = PathOf("fact.pl");
+        Holds(engine, $@"atom_codes(A, [105,116,39,115,32,92,32,104,101,114,101]),
+                         tell('{file}'), portray_clause((p(A) :- true)), told,
+                         see('{file}'), read(R), seen,
+                         R == p(A).");
     }
 
     // f($C:\x$), by its codes.
