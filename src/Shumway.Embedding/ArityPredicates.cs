@@ -66,7 +66,6 @@ internal static class ArityPredicates
         if (ball is not CompoundTerm { Functor: "error", Args.Length: 2 } error) return false;
         if (!IsOfAnArgument(error.Args[0])) return false;
         Term context = error.Args[1];
-        if (context is CompoundTerm { Functor: "context", Args.Length: 2 } named) context = named.Args[0];
         if (context is not CompoundTerm { Functor: "/", Args.Length: 2 } indicator
             || indicator.Args[0] is not AtomTerm name || indicator.Args[1] is not IntTerm arity)
             return false;
@@ -77,14 +76,14 @@ internal static class ArityPredicates
     }
 
     // A file or a stream that is not there or cannot be used is Arity's file
-    // error, which fileerrors/2 has fail or stop the program; a syntax error
-    // is syntaxerrors/2's; and what the machine ran out of stops any program.
+    // error, which fileerrors/2 has fail or stop the program (what one of
+    // these predicates finds missing is always one); a syntax error is
+    // syntaxerrors/2's; and what the machine ran out of stops any program.
     private static bool IsOfAnArgument(Term formal) => formal switch
     {
         AtomTerm { Name: "instantiation_error" } => true,
         CompoundTerm { Functor: "type_error" or "domain_error" or "representation_error"
             or "uninstantiation_error" } => true,
-        CompoundTerm { Functor: "existence_error", Args.Length: 2 } missing => !IsOfFiles(missing.Args[0]),
         CompoundTerm { Functor: "permission_error", Args.Length: 3 } denied => !IsOfFiles(denied.Args[1]),
         _ => false,
     };

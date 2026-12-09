@@ -14,6 +14,7 @@ public sealed class ArityNeverRaisesTests
     // Each goal is run from a clause of the program, so that compiled code
     // makes the call.
     private const string Program = @"
+        :- use_module(library(coroutining)).
         t(arg) :- arg(x, f(a), _).
         t(functor) :- functor(_, _, _).
         t(functor_arity) :- functor(_, foo, -1).
@@ -36,6 +37,11 @@ public sealed class ArityNeverRaisesTests
         t(erase) :- erase(a).
         t(clause) :- clause(_, _).
         t(atom_string) :- atom_string(_, _).
+        t(put) :- put(-1).
+        t(open_bound) :- open(f, read, s).
+        t(assert_builtin) :- assert(arg(1, 2, 3)).
+        t(op_comma) :- op(700, xfx, ',').
+        t(clause_builtin) :- clause(arg(_, _, _), _).
 
         % The failure is a failure: the choice point before it is taken, and
         % what the predicate bound is undone.
@@ -44,6 +50,12 @@ public sealed class ArityNeverRaisesTests
         guarded :- catch(arg(x, f(a), _), _, true).
         negated :- \+ arg(x, f(a), _).
         called :- G = arg(x, f(a), _), call(G).
+
+        % A goal a binding wakes runs inside the unification: its failure is
+        % the unification's, and a choice point it left is taken first.
+        woken :- member(Y, [1, 2]), ( Y =:= 1 -> arg(x, f(a), _) ; true ).
+        wake(R) :- freeze(X, woken), X = 1, R = done.
+        refuse(R) :- freeze(X, arg(x, f(a), _)), ( X = 1 -> R = bound ; R = refused ).
 
         % What still raises.
         arithmetic :- _ is foo + 1.
@@ -57,7 +69,8 @@ public sealed class ArityNeverRaisesTests
         {
             "arg", "functor", "functor_arity", "univ", "name", "assert", "asserta", "retract", "call", "op",
             "sort", "keysort", "string_length", "string_search", "read_stream", "close", "ctr_set", "fileerrors",
-            "errcode", "erase", "clause", "atom_string",
+            "errcode", "erase", "clause", "atom_string", "put", "open_bound", "assert_builtin", "op_comma",
+            "clause_builtin",
         };
         foreach (string tier in new[] { "default", "tier0", "tier1" })
             foreach (string name in names)
@@ -104,6 +117,51 @@ public sealed class ArityNeverRaisesTests
         // From the top level too, and inside a goal that runs goals.
         HoldsEachTime(e, @"\+ arg(x, f(a), _), \+ call(functor(_, _, _)), forall(member(_, [1, 2]), \+ name(_, _)).");
         HoldsEachTime(e, "( functor(_, _, _) -> R = raised ; R = failed ), R == failed.");
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("tier0")]
+    [InlineData("tier1")]
+    public void TheFailureOfAWokenGoal_IsTheUnifications(string tier)
+    {
+        var e = Engine(tier, arity: true);
+        for (int i = 0; i < 4; i++)
+        {
+            // The answer is read from the solution: what follows the
+            // unification in the clause ran.
+            var woke = e.Query("wake(R).");
+            Assert.True(woke.Success);
+            Assert.Equal("done", AstTermRenderer.Render(woke["R"]!));
+            var refused = e.Query("refuse(R).");
+            Assert.True(refused.Success);
+            Assert.Equal("refused", AstTermRenderer.Render(refused["R"]!));
+        }
+    }
+
+    // A goal the engine runs inside another's run (a file's initialization
+    // goal under a consult the program calls, a foreign predicate that calls
+    // back) fails there: the choice point it left is taken inside it, and
+    // what follows the outer call goes on.
+    [Theory]
+    [InlineData("default")]
+    [InlineData("tier0")]
+    [InlineData("tier1")]
+    public void TheFailureInAGoalRunInsideAnother_StaysInsideIt(string tier)
+    {
+        string file = Path.Combine(Path.GetTempPath(), "shumway_arity_nested_" + Guid.NewGuid().ToString("N") + ".pl");
+        File.WriteAllText(file,
+            ":- dynamic(ran/1).\n"
+            + ":- initialization(( member(Y, [1, 2]), ( Y =:= 1 -> arg(x, f(a), _) ; true ), assertz(ran(Y)) )).\n");
+        try
+        {
+            var e = Engine(tier, arity: true);
+            var loaded = e.Query($"consult('{file.Replace('\\', '/')}'), R = done.");
+            Assert.True(loaded.Success);
+            Assert.Equal("done", AstTermRenderer.Render(loaded["R"]!));
+            Assert.True(e.Query("findall(Y, ran(Y), L), L == [2].").Success);
+        }
+        finally { File.Delete(file); }
     }
 
     [Theory]

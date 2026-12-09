@@ -51,4 +51,12 @@ public sealed class ArityCodeWorldTests
     [InlineData(@"\+ delete_world(nope).")]
     [InlineData(@"\+ create_world(_).")]
     public void AWorldThatCannotBe_Fails(string goal) => Holds(Engine(), goal);
+
+    // A world's name is an atom: no other term names one, and an unbound
+    // one is not taken for the first world there is.
+    [Theory]
+    [InlineData(@"\+ create_world(1), \+ create_world(f(x)), findall(W, what_worlds(W), Ws), Ws == [main].")]
+    [InlineData(@"create_world(w), \+ code_world(_, _), code_world(C, C), C == main.")]
+    [InlineData(@"create_world(w), \+ delete_world(_), findall(W, what_worlds(W), Ws), Ws == [main, w].")]
+    public void AWorldsName_IsAnAtom(string goal) => Holds(Engine(), goal);
 }

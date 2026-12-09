@@ -446,8 +446,8 @@ it.
 Under `arity_compat` an error raised for an argument is the failure of the
 call, when the predicate is one of Arity's (the listing of its help file,
 `ArityPredicates`) or one of the library's own builtins. The errors are
-`instantiation_error`, `type_error`, `domain_error`, `representation_error`,
-and an `existence_error` or a `permission_error` that is not about a file or a
+`instantiation_error`, `uninstantiation_error`, `type_error`, `domain_error`,
+`representation_error`, and a `permission_error` that is not about a file or a
 stream. The predicate is the one the error's context names.
 
 The engine does it where an error surfaces, before any catcher sees it
@@ -456,8 +456,11 @@ tiers share. The machine is there as the predicate left it, and goes back to
 the last choice point as after any failure.
 
 What still raises: arithmetic (`is/2` and the comparisons are not in the
-listing), a file or a syntax error whose setting is on, which is Arity's
-message and stop, a resource error, and a ball the program throws itself.
+listing; Arity gives the atom `err` for a wrong expression, which would have a
+comparison fail both ways), a file or a syntax error whose setting is on,
+which is Arity's message and stop (what one of these predicates finds missing
+is a file or a stream), a resource error, and a ball the program throws
+itself.
 
 The flag decides, and not the module the call is in: compiled code does not
 say in every tier which module a call comes from. The engine's own libraries
