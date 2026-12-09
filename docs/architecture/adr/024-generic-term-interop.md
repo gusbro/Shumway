@@ -392,3 +392,36 @@ to any other of these is an out-parameter of that width.
 Tests: `NativeScalarTypesTests` (system functions declared at each width; a
 library compiled for the test, on 64 and on 32 bits, when a C compiler is at
 hand).
+
+## Amendment (2026-12-09): a pointer local is the address it was given
+
+A block may keep the address of a local in a pointer local and pass the
+pointer, as C does: `pw = &w; r = 'f'(a, pw)`. The address of a name was
+read as a reftype cursor whatever the name was, so the pointer held a
+cursor, and the call failed trying to put it in the out-parameter's cell.
+Only `&w` written in the call itself worked.
+
+A local the block declares, assigned the address of another local it
+declares or of a scalar global, is a pointer at that variable from there
+until it is given another value. A call that passes the pointer passes the
+variable's address. This is resolved once, where a block is registered
+(`NativePointerLocals`): the assignment is taken out and the pointer in each
+call becomes `&name`, the form the interpreter of blocks and the compiled
+block already hand to a function. A bundle registers its blocks through the
+same place.
+
+The address of anything else means what it did. Of a reftype, or of a char
+buffer of the program held as one, it is the cursor.
+
+Two cases come with it:
+
+- A `char*` parameter given the address of a local that is one character is
+  an out-parameter of one character, of the parameter's own type: signed for
+  `char`, unsigned for `unsigned char`. Given the address of a char array of
+  the program it is the array, as by its name.
+- A scalar global a function wrote through its address keeps the value, as
+  one assigned in the block does (ADR-022).
+
+Tests: `NativePointerLocalTests`, each case with the block interpreted and
+compiled to a delegate, and a library compiled for the test when a C
+compiler is at hand.

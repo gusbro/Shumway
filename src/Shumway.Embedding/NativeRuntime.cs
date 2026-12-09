@@ -172,6 +172,9 @@ internal sealed class NativeRuntime
         Shumway.Compiler.NativeC.NativeVar[] vars, Shumway.Compiler.NativeC.CStmt[] stmts,
         Shumway.Compiler.NativeC.NativeScalarGlobal[] scalarGlobals)
     {
+        // Here, and not where a block is parsed: a bundle parses its blocks
+        // again when it is loaded, and both come through this.
+        stmts = Shumway.Compiler.NativeC.NativePointerLocals.Resolve(stmts, scalarGlobals);
         _nativeBlocks[name] = new NativeBlockEntry(vars, stmts, scalarGlobals);
         _nativeBlocksByAtomId.Clear();   // re-registration invalidates the id cache
     }

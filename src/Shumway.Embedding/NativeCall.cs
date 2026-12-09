@@ -97,7 +97,9 @@ internal static class NativeCall
         if (t.Name is "reftype" or "t_reftype" or "preftype")
             return (Kind.Reftype, typeof(IntPtr), typeof(IntPtr));   // materialized t_reftype*
         if (t.PointerDepth == 1 && CScalars.IsCharacter(t.Name))
-            return (Kind.StringIn, typeof(IntPtr), typeof(IntPtr));   // `char*` input string
+            // `char*` text. Given the address of one character, the cell is
+            // of the character's own type.
+            return (Kind.StringIn, typeof(IntPtr), ClrOf(CScalars.Of(t.Name)) ?? typeof(sbyte));
         if (t.PointerDepth == 2 && CScalars.IsCharacter(t.Name))
             return (Kind.OutString, typeof(IntPtr), typeof(string));  // `char**` out-string
         if (t.PointerDepth == 1 && TryScalar(t.Name, out var elem))

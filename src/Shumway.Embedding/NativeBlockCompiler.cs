@@ -393,7 +393,7 @@ public static class NativeBlockCompiler
             var names = new string?[c.Args.Count];
             // OutScalar params: (index, the block-local to write back, the read-back
             // model type). Seeded from the local; restored after the call.
-            List<(int Index, ParameterExpression Local, Type Model)>? outLocals = null;
+            List<(int Index, ParameterExpression Local, Type Model, string Name)>? outLocals = null;
             for (int i = 0; i < c.Args.Count; i++)
             {
                 var k = sig.ParamKinds[i];
@@ -410,18 +410,28 @@ public static class NativeBlockCompiler
                     argExprs[i] = Expression.Convert(local, typeof(object));   // seed (box current value)
                     Type elem = sig.ParamElemTypes[i];
                     Type model = elem == typeof(float) || elem == typeof(double) ? typeof(double) : typeof(long);
-                    (outLocals ??= new()).Add((i, local, model));
+                    (outLocals ??= new()).Add((i, local, model, ln));
+                }
+                else if (k == NativeCall.Kind.StringIn
+                    && c.Args[i] is CAddrOfExpr { Operand: CIdentExpr { Name: var cn } }
+                    && _locals.TryGetValue(cn, out var character) && character.Type == typeof(long))
+                {
+                    // The address of one character: the function writes it there.
+                    kinds[i] = (byte)NativeCall.Kind.OutScalar;
+                    argExprs[i] = Expression.Convert(character, typeof(object));
+                    (outLocals ??= new()).Add((i, character, typeof(long), cn));
                 }
                 else if (k == NativeCall.Kind.OutString)
                 {
                     string ln = ReftypeArgName(c.Args[i]) ?? throw new NativeBlockBailException();   // &local
                     if (!_locals.TryGetValue(ln, out var local)) throw new NativeBlockBailException();
                     argExprs[i] = Expression.Constant(null, typeof(object));   // no seed (out-only)
-                    (outLocals ??= new()).Add((i, local, typeof(string)));
+                    (outLocals ??= new()).Add((i, local, typeof(string), ln));
                 }
-                else if (k == NativeCall.Kind.StringIn && c.Args[i] is CIdentExpr { Name: var tn } && IsTextGlobal(tn))
+                else if (k == NativeCall.Kind.StringIn && ReftypeArgName(c.Args[i]) is { } tn && IsTextGlobal(tn))
                 {
-                    // The global's own memory: its address is what is passed.
+                    // The global's own memory, named or by its address: its
+                    // address is what is passed.
                     argExprs[i] = Expression.Convert(TextGlobal(tn), typeof(object));
                 }
                 else
@@ -448,10 +458,17 @@ public static class NativeBlockCompiler
                 Expression.Assign(resultVar, Expression.Call(PInvokeFromIlM, _host,
                     Expression.Constant(res), argsArr, kindsC, namesC, outBox)),
             };
-            foreach (var (idx, local, model) in outLocals)
+            foreach (var (idx, local, model, name) in outLocals)
+            {
                 seq.Add(Expression.Assign(local, Coerce(
                     Expression.Convert(Expression.ArrayIndex(outBox, Expression.Constant(idx)), model),
                     local.Type)));
+                // A scalar global the function wrote through its address is
+                // kept as an assignment to it is (ADR-022).
+                if (_scalarFloat.TryGetValue(name, out bool isFloat))
+                    seq.Add(Expression.Call(_host, isFloat ? SetGlobalFloatM : SetGlobalIntM,
+                        Expression.Constant(name), local));
+            }
             seq.Add(resultVar);
             return Expression.Block(new[] { outBox, resultVar }, seq);
         }

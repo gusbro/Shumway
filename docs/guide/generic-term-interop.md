@@ -357,6 +357,25 @@ declared wider than it is reads bytes the function did not set. A `long` is
 a C `long`: 32 bits on Windows, 64 on 64-bit Linux and macOS. For a 64-bit
 value on every platform write `long long` or `int64_t`.
 
+An out-parameter takes the address of a local of the block. Write it in the
+call, or keep it in a pointer local first:
+
+```prolog
+:- c.
+typedef int *pint;
+int measure(int id, int *width, short *kind);
+:- prolog.
+measured(Id, W, K) :-
+    integer(Id),
+    { r:int; w:int; pw:pint; pw = &w; k:short;
+      r = 'measure'(Id, pw, &k);
+      W is w; K is k }.
+```
+
+The pointer may also hold the address of a scalar global, and the function
+then writes the global. A `char*` parameter given the address of a `char`
+local receives one character there.
+
 A function with a prototype is a *materializer-protocol function*: at the call site
 Shumway decides, **once and caches**, whether it resolves to a registered C# interop
 method (→ managed `Reftype` snapshot) or to an export of a native library (→

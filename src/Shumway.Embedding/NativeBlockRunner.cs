@@ -223,9 +223,11 @@ public static class NativeBlockRunner
                 // by a later statement); that goes to the local environment.
                 (prologVars.ContainsKey(b.Var) ? outputs : env)[b.Var] =
                     Eval(b.Value, host, env, outputs, resolve);
+                KeepAddressedGlobals(b.Value, host, env, scalarFloat);
                 break;
             case CAssignStmt { Target: CIdentExpr id } a:
                 env[id.Name] = Eval(a.Value, host, env, outputs, resolve);
+                KeepAddressedGlobals(a.Value, host, env, scalarFloat);
                 // ADR-022 — write-through to persistent storage for a scalar global.
                 if (scalarFloat.TryGetValue(id.Name, out bool isFloat))
                 {
@@ -241,10 +243,37 @@ public static class NativeBlockRunner
                 break;
             case CCallStmt c:
                 Eval(c.Call, host, env, outputs, resolve);   // side effect (an interop call / intrinsic)
+                KeepAddressedGlobals(c.Call, host, env, scalarFloat);
                 break;
             default:
                 throw new System.NotSupportedException($"native statement {st.GetType().Name}");
         }
+    }
+
+    // A scalar global a function was given the address of holds what the
+    // function wrote: kept as an assignment to it is (ADR-022).
+    private static void KeepAddressedGlobals(CExpr e, PrologEngine host, Dictionary<string, object?> env,
+        Dictionary<string, bool> scalarFloat)
+    {
+        if (scalarFloat.Count == 0 || e is not (CCallExpr or CBinaryExpr)) return;
+        var pending = new Stack<CExpr>();
+        pending.Push(e);
+        while (pending.Count > 0)
+            switch (pending.Pop())
+            {
+                case CCallExpr call:
+                    foreach (var arg in call.Args) pending.Push(arg);
+                    break;
+                case CBinaryExpr bin:
+                    pending.Push(bin.Left);
+                    pending.Push(bin.Right);
+                    break;
+                case CAddrOfExpr { Operand: CIdentExpr g }
+                    when scalarFloat.TryGetValue(g.Name, out bool isFloat) && env.TryGetValue(g.Name, out var value):
+                    if (isFloat) host.SetNativeGlobalFloat(g.Name, System.Convert.ToDouble(value));
+                    else host.SetNativeGlobalInt(g.Name, System.Convert.ToInt64(value));
+                    break;
+            }
     }
 
     private static object? Eval(CExpr e, PrologEngine host, Dictionary<string, object?> env,
@@ -427,10 +456,22 @@ public static class NativeBlockRunner
                     continue;
                 }
                 if (kind == NativeCall.Kind.StringIn
-                    && c.Args[i] is CIdentExpr { Name: var xname } && host.NativeTextOf(xname) is { } xtext)
+                    && ReftypeName(c.Args[i]) is { } xname && host.NativeTextOf(xname) is { } xtext)
                 {
-                    // The global's own memory: what the function writes there stays.
+                    // The global's own memory, named or by its address: what
+                    // the function writes there stays.
                     args[i] = host.ExposeText(xtext);
+                    continue;
+                }
+                if (kind == NativeCall.Kind.StringIn
+                    && c.Args[i] is CAddrOfExpr { Operand: CIdentExpr { Name: var cname } })
+                {
+                    // The address of one character: the function writes it there.
+                    Type elem = sig.ParamElemTypes[i];
+                    IntPtr ptr = host.NativeArenaAlloc(8);
+                    (outScalars ??= new()).Add((cname, ptr, elem));
+                    WriteScalar(ptr, elem, env.TryGetValue(cname, out var character) ? character : null);
+                    args[i] = ptr;
                     continue;
                 }
                 if (kind == NativeCall.Kind.StringIn)
