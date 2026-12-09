@@ -498,8 +498,7 @@ public static class NativeBlockRunner
             // ADR-024 char* return: a pointer return (char* / reftype*) comes back as
             // an IntPtr; surface it to the block as a raw pointer integer (a long) so
             // a following `Ptr \= 0` / make_prolog_string(Ptr, X) can use it.
-            if (ret is IntPtr ip) return ip.ToInt64();
-            return ret;
+            return NativeResult(ret);
         }
         finally
         {
@@ -648,8 +647,7 @@ public static class NativeBlockRunner
             if (sig.ReturnType == typeof(void)) return null;
             if (sig.ReturnType == typeof(double) || sig.ReturnType == typeof(float))
                 return System.Convert.ToDouble(ret);
-            if (ret is IntPtr ip) return ip.ToInt64();
-            return System.Convert.ToInt64(ret);
+            return System.Convert.ToInt64(NativeResult(ret));
         }
         finally
         {
@@ -676,11 +674,22 @@ public static class NativeBlockRunner
     };
 
     private static int SizeOf(Type t) =>
-        t == typeof(short) ? 2 : t == typeof(int) || t == typeof(float) ? 4 : 8;
+        t == typeof(sbyte) || t == typeof(byte) ? 1
+        : t == typeof(short) || t == typeof(ushort) ? 2
+        : t == typeof(int) || t == typeof(uint) || t == typeof(float) ? 4 : 8;
 
     private static void WriteScalar(IntPtr p, Type t, object? v)
     {
-        if (t == typeof(short)) System.Runtime.InteropServices.Marshal.WriteInt16(p, v is null ? (short)0 : System.Convert.ToInt16(v));
+        // An integer cell takes the low bytes of the value, as in C.
+        if (t == typeof(sbyte) || t == typeof(byte))
+            System.Runtime.InteropServices.Marshal.WriteByte(p, v is null ? (byte)0 : unchecked((byte)System.Convert.ToInt64(v)));
+        else if (t == typeof(ushort))
+            System.Runtime.InteropServices.Marshal.WriteInt16(p, v is null ? (short)0 : unchecked((short)System.Convert.ToInt64(v)));
+        else if (t == typeof(uint))
+            System.Runtime.InteropServices.Marshal.WriteInt32(p, v is null ? 0 : unchecked((int)System.Convert.ToInt64(v)));
+        else if (t == typeof(ulong))
+            System.Runtime.InteropServices.Marshal.WriteInt64(p, v is null ? 0L : System.Convert.ToInt64(v));
+        else if (t == typeof(short)) System.Runtime.InteropServices.Marshal.WriteInt16(p, v is null ? (short)0 : System.Convert.ToInt16(v));
         else if (t == typeof(int)) System.Runtime.InteropServices.Marshal.WriteInt32(p, v is null ? 0 : System.Convert.ToInt32(v));
         else if (t == typeof(long)) System.Runtime.InteropServices.Marshal.WriteInt64(p, v is null ? 0L : System.Convert.ToInt64(v));
         else if (t == typeof(float)) System.Runtime.InteropServices.Marshal.WriteInt32(p, BitConverter.SingleToInt32Bits(v is null ? 0f : System.Convert.ToSingle(v)));
@@ -693,6 +702,11 @@ public static class NativeBlockRunner
     // IL's unbox-to-long threw InvalidCastException. Each return boxes its own type.
     private static object ReadScalar(IntPtr p, Type t)
     {
+        if (t == typeof(sbyte)) return (long)unchecked((sbyte)System.Runtime.InteropServices.Marshal.ReadByte(p));
+        if (t == typeof(byte)) return (long)System.Runtime.InteropServices.Marshal.ReadByte(p);
+        if (t == typeof(ushort)) return (long)unchecked((ushort)System.Runtime.InteropServices.Marshal.ReadInt16(p));
+        if (t == typeof(uint)) return (long)unchecked((uint)System.Runtime.InteropServices.Marshal.ReadInt32(p));
+        if (t == typeof(ulong)) return System.Runtime.InteropServices.Marshal.ReadInt64(p);
         if (t == typeof(short)) return (long)System.Runtime.InteropServices.Marshal.ReadInt16(p);
         if (t == typeof(int)) return (long)System.Runtime.InteropServices.Marshal.ReadInt32(p);
         if (t == typeof(long)) return System.Runtime.InteropServices.Marshal.ReadInt64(p);
@@ -756,9 +770,23 @@ public static class NativeBlockRunner
         {
             if (t == typeof(int)) return unchecked((int)wide);
             if (t == typeof(short)) return unchecked((short)wide);
+            if (t == typeof(sbyte)) return unchecked((sbyte)wide);
+            if (t == typeof(byte)) return unchecked((byte)wide);
+            if (t == typeof(ushort)) return unchecked((ushort)wide);
+            if (t == typeof(uint)) return unchecked((uint)wide);
+            if (t == typeof(ulong)) return unchecked((ulong)wide);
         }
         return ConvertArg(v, t);
     }
+
+    // What a native function returned, for the block: an unsigned 64-bit
+    // value keeps its bits, as an address does.
+    private static object? NativeResult(object? ret) => ret switch
+    {
+        IntPtr pointer => pointer.ToInt64(),
+        ulong wide => unchecked((long)wide),
+        _ => ret,
+    };
 
     private static object? ConvertArg(object? v, System.Type t)
     {

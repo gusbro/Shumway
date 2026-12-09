@@ -96,9 +96,9 @@ internal static class NativeCall
     {
         if (t.Name is "reftype" or "t_reftype" or "preftype")
             return (Kind.Reftype, typeof(IntPtr), typeof(IntPtr));   // materialized t_reftype*
-        if (t.PointerDepth == 1 && t.Name is "char" or "uchar" or "schar")
+        if (t.PointerDepth == 1 && CScalars.IsCharacter(t.Name))
             return (Kind.StringIn, typeof(IntPtr), typeof(IntPtr));   // `char*` input string
-        if (t.PointerDepth == 2 && t.Name is "char" or "uchar" or "schar")
+        if (t.PointerDepth == 2 && CScalars.IsCharacter(t.Name))
             return (Kind.OutString, typeof(IntPtr), typeof(string));  // `char**` out-string
         if (t.PointerDepth == 1 && TryScalar(t.Name, out var elem))
             return (Kind.OutScalar, typeof(IntPtr), elem);           // `&local` out-scalar (short*/int*/…)
@@ -109,8 +109,8 @@ internal static class NativeCall
         if (TryScalar(t.Name, out var st))
             return (Kind.Scalar, st, st);
         throw new InvalidOperationException(
-            $":- native '{fn}': unsupported parameter type '{raw}' (supported: int/short/long/double/float, "
-            + "reftype, and scalar out-pointers).");
+            $":- native '{fn}': unsupported parameter type '{raw}' (supported: the integer types of C, "
+            + "signed or unsigned, double, float, reftype, char* and scalar out-pointers).");
     }
 
     /// <summary>A C <c>long</c>: 32 bits on Windows and on every 32-bit
@@ -122,18 +122,35 @@ internal static class NativeCall
             System.Runtime.InteropServices.OSPlatform.Windows) || IntPtr.Size == 4
             ? typeof(int) : typeof(long);
 
+    /// <summary>An <c>unsigned long</c>, as wide as <see cref="CLong"/>.</summary>
+    internal static readonly Type CULong = CLong == typeof(int) ? typeof(uint) : typeof(ulong);
+
+    // Each type at its own width and sign: the function reads that much of
+    // an argument, and of a result only that much is the function's. A
+    // `char` or `short` result read as a whole register is the value with
+    // whatever the register held above it.
+    private static Type? ClrOf(CScalar scalar) => scalar switch
+    {
+        CScalar.Char => typeof(sbyte),
+        CScalar.UChar => typeof(byte),
+        CScalar.Short => typeof(short),
+        CScalar.UShort => typeof(ushort),
+        CScalar.Int => typeof(int),
+        CScalar.UInt => typeof(uint),
+        CScalar.Long => CLong,
+        CScalar.ULong => CULong,
+        CScalar.Int64 => typeof(long),
+        CScalar.UInt64 => typeof(ulong),
+        CScalar.Size => IntPtr.Size == 4 ? typeof(uint) : typeof(ulong),
+        CScalar.SignedSize => IntPtr.Size == 4 ? typeof(int) : typeof(long),
+        CScalar.Float => typeof(float),
+        CScalar.Double => typeof(double),
+        _ => null,
+    };
+
     private static bool TryScalar(string name, out Type clr)
     {
-        clr = name switch
-        {
-            "int" or "signed" or "unsigned" => typeof(int),
-            "short" => typeof(short),
-            "long" => CLong,
-            "int64_t" or "int64" or "long long" or "__int64" => typeof(long),
-            "double" => typeof(double),
-            "float" => typeof(float),
-            _ => typeof(void),
-        };
+        clr = ClrOf(CScalars.Of(name)) ?? typeof(void);
         return clr != typeof(void);
     }
 
@@ -141,20 +158,12 @@ internal static class NativeCall
     {
         if (t.Name == "void" && t.PointerDepth == 0) return typeof(void);
         if (t.PointerDepth > 0) return typeof(IntPtr);
-        return t.Name switch
-        {
-            "int" or "short" or "signed" or "unsigned" or "char" => typeof(int),
-            "long" => CLong,
-            "int64_t" or "int64" or "long long" or "__int64" => typeof(long),
-            "double" => typeof(double),
-            "float" => typeof(float),
-            // A mistyped `:- c` return prototype must fail loudly at resolution,
-            // not silently marshal as a 32-bit int (a wrong calli signature can
-            // corrupt the stack on some ABIs).
-            _ => throw new InvalidOperationException(
-                $":- native: unsupported return type '{t}' in the ':- c' prototype "
-                + "(supported: void, int/short/char, long, float, double, and pointers)."),
-        };
+        // A mistyped `:- c` return prototype must fail loudly at resolution,
+        // not silently marshal as a 32-bit int (a wrong calli signature can
+        // corrupt the stack on some ABIs).
+        return ClrOf(CScalars.Of(t.Name)) ?? throw new InvalidOperationException(
+            $":- native: unsupported return type '{t}' in the ':- c' prototype "
+            + "(supported: void, the integer types of C, signed or unsigned, float, double, and pointers).");
     }
 
     // Emits `object? Invoke(IntPtr fn, object[] args)` doing a calli with the

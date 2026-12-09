@@ -409,7 +409,7 @@ internal sealed class NativeRuntime
         if (_nativeGlobalDecls is null || !_nativeGlobalDecls.TryGetValue(name, out var g))
             return false;
         var t = ResolveTypedef(g.Type);
-        if (t.Name is not ("char" or "uchar" or "schar")) return false;
+        if (!Shumway.Compiler.NativeC.CScalars.IsCharacter(t.Name)) return false;
         return g.IsArray ? t.PointerDepth == 0 : g.IsExtern && t.PointerDepth == 1;
     }
 

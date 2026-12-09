@@ -81,7 +81,7 @@ public static class NativeInference
             {
                 var rt = ResolveTypedef(g.Type, typedefs);
                 // An array with or without its size (`extern char buf[];`).
-                if ((rt.Name == "char" && (rt.PointerDepth >= 1 || g.ArrayLength is not null || g.IsArray))
+                if ((CScalars.IsCharacter(rt.Name) && (rt.PointerDepth >= 1 || g.ArrayLength is not null || g.IsArray))
                     || rt.Name is "reftype" or "preftype" or "t_reftype")
                     holderGlobals.Add(g.Name);
             }
@@ -370,7 +370,7 @@ public static class NativeInference
     private static bool IsCharPointer(CType t, Dictionary<string, CType> typedefs)
     {
         t = ResolveTypedef(t, typedefs);
-        return t.Name == "char" && t.PointerDepth >= 1;
+        return CScalars.IsCharacter(t.Name) && t.PointerDepth >= 1;
     }
 
     private static NativeKind? MapType(CType t, Dictionary<string, CType> typedefs)
@@ -382,14 +382,15 @@ public static class NativeInference
         if (t.Name is "reftype" or "preftype" or "t_reftype")
             return NativeKind.Reftype;
         if (t.PointerDepth >= 1)
-            return t.Name == "char" ? NativeKind.String : null;   // char* → string; others deferred
-        return t.Name switch
+            return CScalars.IsCharacter(t.Name) ? NativeKind.String : null;   // char* → string; others deferred
+        return CScalars.Of(t.Name) switch
         {
-            "int" or "short" or "unsigned" or "unsigned int" or "char" => NativeKind.Int,
-            "long" or "unsigned long" or "int64_t" => NativeKind.Long,
-            "float" => NativeKind.Float,
-            "double" => NativeKind.Double,
-            _ => null,
+            CScalar.None => null,
+            CScalar.Float => NativeKind.Float,
+            CScalar.Double => NativeKind.Double,
+            CScalar.Long or CScalar.ULong or CScalar.Int64 or CScalar.UInt64
+                or CScalar.Size or CScalar.SignedSize => NativeKind.Long,
+            _ => NativeKind.Int,
         };
     }
 

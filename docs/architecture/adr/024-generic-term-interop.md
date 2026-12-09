@@ -359,3 +359,37 @@ class returns. An empty text stays the empty atom. The interpreter of
 blocks, the delegate and the block inlined in its predicate's IL agree.
 
 Tests: `NativeNullTextTests`.
+
+## Amendment (2026-12-09): every integer type of C, at its own width
+
+A prototype of a native export took `int`, `short`, `long` and the 64-bit
+names as parameters, and read every integer result but `long` as a whole
+32-bit register. So a `char`, `unsigned int` or `size_t` parameter and an
+`unsigned long` result were refused, and a `char` or `short` result came
+back as the value with whatever the register held above it: a function that
+returns the character 0x41 gave -559038911.
+
+A prototype may name any integer type of C, signed or unsigned, spelled as
+C spells it (`unsigned long int`, `long unsigned`), as a parameter, a result
+or the cell of an out-pointer:
+
+| C type | bits |
+|---|---|
+| `char`, `signed char`, `int8_t` / `unsigned char`, `uint8_t` | 8 |
+| `short`, `int16_t` / `unsigned short`, `uint16_t` | 16 |
+| `int`, `int32_t` / `unsigned`, `unsigned int`, `uint32_t` | 32 |
+| `long` / `unsigned long` | 32 on Windows and 32-bit targets, 64 on 64-bit Unix |
+| `long long`, `__int64`, `int64_t` / `unsigned long long`, `uint64_t` | 64 |
+| `size_t`, `uintptr_t` / `ssize_t`, `ptrdiff_t`, `intptr_t` | a pointer's |
+
+An argument keeps the low bits the type has. A result is read at the type's
+width and extended by its sign: only that much of the register is the
+function's. An unsigned 64-bit value above the largest signed one reaches
+the program as the negative number with the same bits.
+
+A pointer to a character type, `unsigned char*` included, is text; a pointer
+to any other of these is an out-parameter of that width.
+
+Tests: `NativeScalarTypesTests` (system functions declared at each width; a
+library compiled for the test, on 64 and on 32 bits, when a C compiler is at
+hand).

@@ -2382,7 +2382,7 @@ public static class ShmoLinker
             if (d is Shumway.Compiler.NativeC.CGlobalVar { IsExtern: true } g && !defined.Contains(g.Name))
             {
                 var t = Shumway.Compiler.NativeC.NativeBlockTyping.ResolveTypedef(g.Type, typedefs);
-                if (t.Name is "char" or "uchar" or "schar"
+                if (Shumway.Compiler.NativeC.CScalars.IsCharacter(t.Name)
                     && (g.IsArray ? t.PointerDepth == 0 : t.PointerDepth == 1))
                     externText.Add(g.Name);
             }

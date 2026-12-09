@@ -209,7 +209,7 @@ public sealed class NativeBlockTyping
     public static Type ModelType(CType t)
     {
         if (t.PointerDepth > 0)
-            return t.Name is "char" or "uchar" or "schar" ? typeof(string)   // char* text
+            return CScalars.IsCharacter(t.Name) ? typeof(string)   // char* text
                 : t.Name is "float" or "double" ? typeof(double)   // out-scalar cell value
                 : typeof(long);                                    // out-scalar cell value
         if (t.Name is "float" or "double") return typeof(double);
