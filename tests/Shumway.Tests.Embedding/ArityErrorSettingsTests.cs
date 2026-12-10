@@ -67,9 +67,6 @@ public sealed class ArityErrorSettingsTests : IDisposable
     [InlineData(@"see('{3}')", 1004)]
     [InlineData(@"see('{0}')", 1001)]
     [InlineData(@"tell('{1}')", 1002)]
-    [InlineData(@"consult('{0}')", 1001)]
-    [InlineData(@"consult(['{0}', '{2}'])", 1001)]
-    [InlineData(@"reconsult('{1}')", 1002)]
     [InlineData(@"delete('{0}')", 1001)]
     [InlineData(@"rename('{0}', '{0}.x')", 1001)]
     [InlineData(@"rename('{2}', '{2}')", 1004)]
@@ -81,9 +78,77 @@ public sealed class ArityErrorSettingsTests : IDisposable
         var engine = Engine();
         Holds(engine, $"catch({goal}, error(_, _), true), errcode(C, 0), C == {code}.");
         Holds(engine, $"fileerrors(_, off), \\+ {goal}, errcode(C, 0), C == {code}.");
+        Assert.True(File.Exists(Path.Combine(_dir, "here.pl")));
+    }
+
+    // Arity raises nothing: a load of a file that is not there fails, and
+    // fileerrors/2 says only whether it is reported. The same goal raises
+    // without the flag.
+    [Theory]
+    [InlineData(@"consult('{0}')", 1001)]
+    [InlineData(@"consult(['{0}', '{2}'])", 1001)]
+    [InlineData(@"reconsult('{1}')", 1002)]
+    [InlineData(@"consult('{3}')", 1001)]
+    [InlineData(@"reconsult('{3}')", 1001)]
+    public void ALoadOfAFileThatIsNotThere_Fails_ReportedUnderOn(string call, int code)
+    {
+        File.WriteAllText(Path.Combine(_dir, "here.pl"), "here.\n");
+        string goal = string.Format(call, PathOf("missing.pl"), PathOf("nodir/missing.pl"), PathOf("here.pl"),
+            PathOf("missing"));
+
+        var said = new StringWriter();
+        var engine = Engine(said);
+        Holds(engine, $"\\+ catch({goal}, _, true), errcode(C, 0), C == {code}.");
+        Assert.Contains("found no file", said.ToString());
         // A list of files stops at the one that is not there.
         Holds(engine, @"\+ catch(here, _, fail).");
-        Assert.True(File.Exists(Path.Combine(_dir, "here.pl")));
+
+        var quiet = new StringWriter();
+        engine = Engine(quiet);
+        Holds(engine, $"fileerrors(_, off), \\+ catch({goal}, _, true), errcode(C, 0), C == {code}.");
+        Assert.DoesNotContain("found no file", quiet.ToString());
+
+        var plain = new PrologEngine { Warnings = new StringWriter() };
+        Assert.True(plain.Query($"catch({goal}, error(existence_error(source_sink, _), _), true).").Success);
+    }
+
+    // A name without an extension is the file of that name, else its .ari,
+    // else its .pl; the .ari only under the flag.
+    [Theory]
+    [InlineData("consult")]
+    [InlineData("reconsult")]
+    public void ANameWithoutAnExtension_IsArityFileFirst(string load)
+    {
+        File.WriteAllText(Path.Combine(_dir, "shapes.ari"), "shape(ari).\n");
+        File.WriteAllText(Path.Combine(_dir, "shapes.pl"), "shape(pl).\n");
+        File.WriteAllText(Path.Combine(_dir, "tools.pl"), "tool(pl).\n");
+        File.WriteAllText(Path.Combine(_dir, "plain"), "kind(plain).\n");
+        File.WriteAllText(Path.Combine(_dir, "plain.ari"), "kind(ari).\n");
+
+        var engine = Engine();
+        Holds(engine, $"{load}('{PathOf("shapes")}'), findall(S, shape(S), L), L == [ari].");
+        Holds(engine, $"{load}('{PathOf("tools")}'), findall(T, tool(T), L), L == [pl].");
+        Holds(engine, $"{load}('{PathOf("plain")}'), findall(K, kind(K), L), L == [plain].");
+
+        var plain = new PrologEngine { Warnings = new StringWriter() };
+        Assert.True(plain.Query($"{load}('{PathOf("shapes")}'), findall(S, shape(S), L), L == [pl].").Success);
+    }
+
+    [Fact]
+    public void AHostsLoad_OfANameWithoutAnExtension_IsArityFileFirst()
+    {
+        File.WriteAllText(Path.Combine(_dir, "shapes.ari"), "shape(ari).\n");
+        File.WriteAllText(Path.Combine(_dir, "shapes.pl"), "shape(pl).\n");
+
+        var engine = Engine();
+        engine.ConsultFile(PathOf("shapes"));
+        Holds(engine, "findall(S, shape(S), L), L == [ari].");
+        engine.ReconsultFile(PathOf("shapes"));
+        Holds(engine, "findall(S, shape(S), L), L == [ari].");
+
+        var plain = new PrologEngine { Warnings = new StringWriter() };
+        plain.ConsultFile(PathOf("shapes"));
+        Assert.True(plain.Query("findall(S, shape(S), L), L == [pl].").Success);
     }
 
     private string Terms()

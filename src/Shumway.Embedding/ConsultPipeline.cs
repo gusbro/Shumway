@@ -58,7 +58,7 @@ internal sealed class ConsultPipeline
     internal void ConsultFile(string path, string? intoModule)
     {
         ArgumentNullException.ThrowIfNull(path);
-        path = ResolveSourcePath(path);
+        path = ResolveSourcePath(path, E._flags.ArityCompat);
         if (path.EndsWith(".shum", StringComparison.OrdinalIgnoreCase))
         {
             E.LoadBundleLinkingLive(() => E.LoadBundle(path));
@@ -93,11 +93,13 @@ internal sealed class ConsultPipeline
 
     /// <summary>SWI-style extension defaulting: <c>consult(algo)</c> with no
     /// extension resolves to <c>algo.pl</c> when <c>algo</c> itself does not
-    /// exist but <c>algo.pl</c> does. An existing exact path, or any path that
-    /// already carries an extension, is untouched.</summary>
-    internal static string ResolveSourcePath(string path)
+    /// exist but <c>algo.pl</c> does; under <paramref name="arity"/>,
+    /// Arity's <c>algo.ari</c> is looked for before it. An existing exact
+    /// path, or any path that already carries an extension, is untouched.</summary>
+    internal static string ResolveSourcePath(string path, bool arity = false)
     {
         if (File.Exists(path) || Path.HasExtension(path)) return path;
+        if (arity && File.Exists(path + ".ari")) return path + ".ari";
         string withPl = path + ".pl";
         return File.Exists(withPl) ? withPl : path;
     }
@@ -1536,7 +1538,7 @@ internal sealed class ConsultPipeline
     internal void ReconsultFile(string path, string? intoModule)
     {
         ArgumentNullException.ThrowIfNull(path);
-        path = ResolveSourcePath(path);
+        path = ResolveSourcePath(path, E._flags.ArityCompat);
         if (path.EndsWith(".shum", StringComparison.OrdinalIgnoreCase))
         {
             var bundle = BundleReader.ReadFromFile(path);

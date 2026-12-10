@@ -351,11 +351,11 @@ public static partial class MetaBuiltins
                 return true;
             case Shumway.Compiler.Ast.AtomTerm a:
             {
-                string path = ConsultPipeline.ResolveSourcePath(engine.OsPath(a.Name));   // SWI-style: consult(algo) → algo.pl
+                string path = ConsultPipeline.ResolveSourcePath(   // consult(algo) → algo.pl
+                    engine.OsPath(a.Name), host._flags.ArityCompat);
                 if (!System.IO.File.Exists(path))
                 {
-                    if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(path)) == true)
-                        return false;
+                    if (MissingSourceFails(host, engine, path, a.Name, "consult/1")) return false;
                     throw new Shumway.Core.PrologRuntimeException(
                         "existence_error", "source_sink",
                         (object)new Shumway.Compiler.Ast.AtomTerm(a.Name));
@@ -753,11 +753,11 @@ public static partial class MetaBuiltins
                 "reconsult/1 requires the engine to be hosted by a PrologEngine.");
 
         string given = FileSpecAtom(engine, MaterializeRegister(engine, 0), out string? intoModule);
-        string path = ConsultPipeline.ResolveSourcePath(engine.OsPath(given));   // SWI-style: reconsult(algo) → algo.pl
+        string path = ConsultPipeline.ResolveSourcePath(   // reconsult(algo) → algo.pl
+            engine.OsPath(given), host._flags.ArityCompat);
         if (!System.IO.File.Exists(path))
         {
-            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(path)) == true)
-                return false;
+            if (MissingSourceFails(host, engine, path, given, "reconsult/1")) return false;
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(given));
@@ -765,6 +765,21 @@ public static partial class MetaBuiltins
 
         // Runtime reconsult: the rest of this query sees the file, as with consult/1.
         LoadForGoal(host, engine, () => host.ReconsultFileLive(path, engine, intoModule));
+        return true;
+    }
+
+    /// <summary>Whether a load of a file that is not there fails, its code
+    /// kept for errcode/2: under Arity's fileerrors off in silence, and under
+    /// the arity_compat flag in any case, since Arity raises nothing; with
+    /// fileerrors on the file is reported first, as a syntax error of a
+    /// consult is.</summary>
+    private static bool MissingSourceFails(PrologEngine host, Activation engine, string path,
+        string given, string loader)
+    {
+        if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(path)) == true) return true;
+        if (!host._flags.ArityCompat) return false;
+        string names = System.IO.Path.HasExtension(given) ? given : $"{given}, {given}.ari or {given}.pl";
+        host.Warn($"file error: {loader} found no file {names}");
         return true;
     }
 

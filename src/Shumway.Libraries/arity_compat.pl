@@ -219,7 +219,7 @@ create(Stream, File) :- open(File, write, Stream).
 % The error settings and the error code are the engine's, as the counters
 % are: a query finds them as the last one left them.
 
-%! fileerrors(?Old, +New) | Arity compatibility | Turns file input/output error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a file that open/3, open/4, see/1, tell/1, consult/1, reconsult/1, delete/1 or rename/2 cannot find, open or change raises its error. Off: that call fails, and errcode/2 gives the reason. `fileerrors(X, X)` checks the setting.
+%! fileerrors(?Old, +New) | Arity compatibility | Turns file input/output error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a file that open/3, open/4, see/1, tell/1, delete/1 or rename/2 cannot find, open or change raises its error, and consult/1 or reconsult/1 of a file that is not there reports it and fails. Off: that call fails without a word, and errcode/2 gives the reason. `fileerrors(X, X)` checks the setting.
 fileerrors(Old, New) :- '$arity_errors'(file, Old, New).
 
 %! syntaxerrors(?Old, +New) | Arity compatibility | Turns syntax error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a consult reports a clause that does not parse and goes on with the next one, and read/1, read/2, read_term/2 and read_term/3 raise syntax_error. Off: the consult goes on without reporting it, the read fails, and errcode/2 gives the reason. `syntaxerrors(X, X)` checks the setting.
