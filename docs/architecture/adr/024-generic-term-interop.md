@@ -425,3 +425,17 @@ Two cases come with it:
 Tests: `NativePointerLocalTests`, each case with the block interpreted and
 compiled to a delegate, and a library compiled for the test when a C
 compiler is at hand.
+
+## Amendment (2026-12-09): a prototype with no result type answers an int
+
+`count_rows(int table);` is a prototype in the C that Arity/Prolog32 reads:
+a function that names no result type answers an `int`. The reader of a
+`:- c` region took the function's name for a type with no name after it and
+dropped the line without a word. The function was then no native one, and a
+block that called it failed when it ran, looking for it in the interop
+class.
+
+Such a line is a prototype whose result is `int`, with `extern` or a calling
+convention before the name as any other.
+
+Tests: `NativeUntypedPrototypeTests`.

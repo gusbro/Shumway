@@ -344,6 +344,9 @@ char* star_label(short, short);   % a real native export
 :- prolog.
 ```
 
+A prototype that names no result type, `count_rows(int table);`, answers an
+`int`.
+
 A native export is called as cdecl. For a stdcall one, say so in the
 prototype, between the type and the name: `void __stdcall pause_ms(long);`
 (`_stdcall`, and the Windows headers' `WINAPI`, read the same). It matters on

@@ -232,6 +232,7 @@ public sealed class CParser
 
         int start = _i;
         bool isExtern = IsKw("extern");
+        if (TryParseUntypedPrototype() is { } untyped) return untyped;
         try
         {
             CType type = ParseType();
@@ -289,6 +290,38 @@ public sealed class CParser
         {
             _i = start;
             SkipDecl();
+            return null;
+        }
+    }
+
+    // `count_rows(int table);`: a prototype that names no result type
+    // answers an int, as C had it before C99. Read as a type with no name
+    // after it, it was dropped, and the function was no native one.
+    private CPrototype? TryParseUntypedPrototype()
+    {
+        int start = _i;
+        if (IsKw("extern")) Next();
+        bool stdcall = false;
+        while (Is(CTokenKind.Ident) && CallingConventionOf(Peek().Text) is { } convention)
+        {
+            stdcall = convention;
+            Next();
+        }
+        if (!Is(CTokenKind.Ident) || Peek(1).Kind != CTokenKind.LParen)
+        {
+            _i = start;
+            return null;
+        }
+        string name = Next().Text;
+        try
+        {
+            var (ps, variadic) = ParseProtoParams();
+            SkipDecl();
+            return new CPrototype(name, new CType("int"), ps, variadic, IsStdcall: stdcall && !variadic);
+        }
+        catch (CParseException)
+        {
+            _i = start;
             return null;
         }
     }
