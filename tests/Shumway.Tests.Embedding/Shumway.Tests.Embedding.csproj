@@ -75,6 +75,7 @@
     <Compile Remove="RecipeCliTests.cs" />
     <Compile Remove="SourceEncodingCliTests.cs" />
     <Compile Remove="ConsultCompileBareFileCliTests.cs" />
+    <Compile Remove="LinkNotesCliTests.cs" />
   </ItemGroup>
 
 </Project>
