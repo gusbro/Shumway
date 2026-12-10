@@ -3268,7 +3268,11 @@ internal sealed class DynKeyGroup
 
     public void AddFirst(DynChainEntry e)
     {
-        if (_start == 0) Grow(front: Math.Max(4, _count));
+        // An empty group takes its first entry at the end of its room, and
+        // the ones an asserta adds after it go before it: growing for the
+        // first was an array more for every clause with a key of its own.
+        if (_count == 0) _start = _items.Length;
+        else if (_start == 0) Grow(front: Math.Max(4, _count));
         _items[--_start] = e;
         _count++;
         e.NextLiveInGroup = FirstLive;

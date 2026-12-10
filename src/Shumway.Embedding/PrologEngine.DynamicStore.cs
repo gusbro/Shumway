@@ -3902,7 +3902,8 @@ public sealed partial class PrologEngine
         int oldHead = chain.HeadClauseAddr;
         int chainHeadTarget = oldHead >= 0 ? oldHead : engine.DynamicFailStubAddr;
 
-        var emitter = new BytecodeEmitter();
+        var emitter = _chunkEmitter ??= new BytecodeEmitter();
+        emitter.Reset();
         emitter.EmitTryMeElse(chainHeadTarget, arity);
         const int NextOperandLocal = 1;
         emitter.EmitCheckVisible(born: _dbGeneration.Value, died: long.MaxValue);
