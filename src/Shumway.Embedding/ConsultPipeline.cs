@@ -952,10 +952,9 @@ internal sealed class ConsultPipeline
         {
             if (c.Kind == ClauseKind.Directive) continue;
             int fid = HeadFunctorIdOf(c);
-            // The expansion hooks stay on their static pipeline, as with
-            // `:- dynamic`, and tabling transforms static clauses.
-            if (PrologEngine.IsGlobalHookFunctor(fid) || tabled?.Contains(fid) == true
-                || E.HasGlobalPredicate(fid))
+            // Tabling transforms static clauses. An expansion hook marked here
+            // goes back to its static pipeline at routing (IsDeclaredOnlyHook).
+            if (tabled?.Contains(fid) == true || E.HasGlobalPredicate(fid))
                 continue;
             E._dynStore.MarkDynamic(fid);
         }

@@ -152,6 +152,7 @@ public sealed class ArityConsultedDatabaseTests : IDisposable
         Holds(engine, $"consult('{m}'), findall(X, run(X), L), L == [module].");
         Holds(engine, @"\+ predicate_property(run(_), dynamic).");
         Holds(engine, $"consult('{f}').");
+        Holds(engine, @"\+ predicate_property(helper(_), dynamic).");
         Holds(engine, "findall(X, run(X), L), L == [module].");
     }
 
@@ -162,6 +163,7 @@ public sealed class ArityConsultedDatabaseTests : IDisposable
         string f = FileOf("old.ari", "old(1).\n");
         var engine = Engine();
         Holds(engine, $"consult('{hook}'), consult('{f}').");
+        Holds(engine, @"\+ predicate_property(term_expansion(_, _), dynamic).");
         Holds(engine, "new(1).");
     }
 
