@@ -1703,7 +1703,14 @@ internal sealed class ConsultPipeline
             manifest.MultifileFunctors.Remove(key);
         }
         if (E._dynStore.IsDynamic(key) || E._dynStore.HasClauses(key))
-            E.AbolishDynamic(key);
+        {
+            // Inside a query through abolish's path, as WithdrawMultifileClauses
+            // does: the query's view drops the old clauses now. Kept there, the
+            // file's own goals saw old and new, and the reconciliation at the
+            // end rebuilt the chain the load had just extended.
+            if (E._liveConsultEngine is { } live) E.AbolishDynamic(live, key);
+            else E.AbolishDynamic(key);
+        }
 
         // The trimmed manifest is caught by the per-module transform cache's
         // fingerprint at the next product build (the regenerating module

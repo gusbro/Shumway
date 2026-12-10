@@ -79,4 +79,20 @@ public sealed class ConsultInsideAQueryTests : IDisposable
         Assert.True(byHost.Query("t(1).").Success);
         Assert.True(new PrologEngine().Query($"consult('{PathOf("outer.pl")}'), t(1).").Success);
     }
+
+    /// <summary>A reconsult inside a query drops the old clauses of a dynamic
+    /// predicate from the query's view before it stores the new ones: the
+    /// file's own goals saw both while it loaded.</summary>
+    [Fact]
+    public void AReconsultInsideAQuery_ItsGoalsSeeOnlyTheNewClauses()
+    {
+        File.WriteAllText(Path.Combine(_dir, "dyn.pl"),
+            ":- dynamic d/1.\nd(one).\nd(two).\n"
+            + ":- initialization((findall(X, d(X), L), assertz(seen(L)))).\n");
+        var e = new PrologEngine();
+        Assert.True(e.Query(
+            $"consult('{PathOf("dyn.pl")}'), d(_), reconsult('{PathOf("dyn.pl")}'), "
+            + "findall(L, seen(L), S), S == [[one, two], [one, two]], "
+            + "findall(X, d(X), D), D == [one, two].").Success);
+    }
 }
