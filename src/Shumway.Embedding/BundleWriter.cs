@@ -686,6 +686,10 @@ public static class BundleWriter
         // dispatch, which the loaded engine runs via the runtime delegate.
         var prevInline = Shumway.Compiler.Il.IlPredicateCompiler.BeginNativeInline(
             engine.GetNativeInlineContext());
+        // A bundle of an arity_compat program is compiled for the mode: the
+        // engine it is built in has the mode on.
+        var prevGuard = Shumway.Compiler.Il.IlPredicateCompiler.BeginBuiltinGuard(
+            engine.Flags.ArityCompat ? ArityPredicates.IsGuarded : null);
         byte[] dllBytes;
         System.Collections.Generic.IReadOnlyList<Shumway.Compiler.Il.PersistedIlBuilder.Entry> persistedEntries;
         System.Collections.Generic.IReadOnlyList<Shumway.Compiler.Il.IlPatchSite> patches;
@@ -712,6 +716,7 @@ public static class BundleWriter
             Shumway.Compiler.Il.IlPredicateCompiler.RegionForcedRootFids = savedForcedRoots;
             Shumway.Compiler.Il.IlPredicateCompiler.RegionMemberScopeFids = savedScope;
             Shumway.Compiler.Il.IlPredicateCompiler.OneMemberRegionsOverride = savedOneMember;
+            Shumway.Compiler.Il.IlPredicateCompiler.EndBuiltinGuard(prevGuard);
             Shumway.Compiler.Il.IlPredicateCompiler.EndNativeInline(prevInline);
         }
         // Stash the patch table the LoadBundle path needs to

@@ -608,6 +608,14 @@ public sealed class IlEmit
 
     public void Call(MethodInfo method) => CallOp(OpCodes.Call, method);
 
+    /// <summary>The address of a static method, for a call made through it.</summary>
+    public void LoadFunction(MethodInfo method)
+    {
+        Begin();
+        _il.Emit(OpCodes.Ldftn, method);
+        Text("ldftn", method.ToString());
+    }
+
     /// <summary>A call whose callee the caller knows takes the <c>tail.</c>
     /// prefix before a <c>ret</c>. For a <see cref="MethodBuilder"/> of another
     /// emitter: on .NET Framework it answers no reflection before its type is

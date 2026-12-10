@@ -16,6 +16,8 @@
   <PropertyGroup>
     <TargetFramework></TargetFramework>
     <TargetFrameworks>$(ShumwayTargetFrameworks)</TargetFrameworks>
+    <!-- IlBuiltinGuard calls a builtin through the address of its method. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>

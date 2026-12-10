@@ -255,6 +255,27 @@ public sealed partial class PrologEngine
     private bool FailsUnderArity(Term ball)
         => _flags.ArityCompat && ArityPredicates.FailsInstead(ball);
 
+    /// <summary>Whether what a builtin raised is the failure of its call
+    /// (<see cref="FailsUnderArity"/>), asked where the call stands: by
+    /// compiled code, whose failure is a branch inside its method and not a
+    /// choice point this engine could go back to once the error has left the
+    /// method.</summary>
+    internal bool BuiltinErrorFails(Activation engine, Exception raised)
+    {
+        if (!_flags.ArityCompat) return false;
+        switch (raised)
+        {
+            case ShumwayPrologException ex:
+                ex.CloseContext(engine);
+                return ArityPredicates.FailsInstead(ex.Term);
+            case PrologRuntimeException ex:
+                MetaBuiltins.StampContext(ex, engine);
+                return ArityPredicates.FailsInstead(MetaBuiltins.TranslateRuntimeError(ex));
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Walks the catch-frame stack from the innermost frame out,
     /// trial-unifying the ball with each active frame's
     /// catcher. On the first match it rolls the machine back to that frame,

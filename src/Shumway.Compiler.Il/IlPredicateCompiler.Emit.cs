@@ -21,6 +21,27 @@ public sealed partial class IlPredicateCompiler
     public static void EndNativeInline(Shumway.Compiler.NativeC.NativeInlineContext? restore)
         => _nativeInline = restore;
 
+    /// <summary>The builtins whose calls the compiles on this thread make
+    /// through <see cref="IlBuiltinGuard"/>, by id: those of code compiled
+    /// for arity_compat. Null, every call is direct. Returns what was set
+    /// before, for <see cref="EndBuiltinGuard"/>.</summary>
+    public static Func<int, bool>? BeginBuiltinGuard(Func<int, bool>? guarded)
+    {
+        var prev = _builtinGuard;
+        _builtinGuard = guarded;
+        return prev;
+    }
+
+    public static void EndBuiltinGuard(Func<int, bool>? restore) => _builtinGuard = restore;
+
+    [System.ThreadStaticAttribute]
+    private static Func<int, bool>? _builtinGuard;
+
+    private static readonly MethodInfo GuardedBuiltinCallMethod =
+        typeof(IlBuiltinGuard).GetMethod(nameof(IlBuiltinGuard.Call))!;
+    private static readonly MethodInfo GuardedBuiltinCallDirectMethod =
+        typeof(IlBuiltinGuard).GetMethod(nameof(IlBuiltinGuard.CallDirect))!;
+
     /// <summary>The float-literal pool the predicate currently being compiled
     /// indexes (its own module's <c>FloatLiterals</c>), set by the driver before
     /// compiling. <c>get_float</c>/<c>put_float</c> resolve their <c>literalId</c>
@@ -278,6 +299,7 @@ public sealed partial class IlPredicateCompiler
     private static void EmitBuiltinImplCall(IlEmit emit, int builtinId)
     {
         EmitArtifactStore(emit, builtinId);
+        bool guard = _builtinGuard is { } guarded && guarded(builtinId);
         var impl = Shumway.Builtins.BuiltinsRegistry.GetById(builtinId).Impl;
         var method = impl.Method;
         if (impl.Target is null && method.IsStatic && impl.GetInvocationList().Length == 1
@@ -287,7 +309,19 @@ public sealed partial class IlPredicateCompiler
                     && _persistBuiltinAssemblies?.Contains(method.Module.Assembly) == true))
         {
             emit.LoadArgument(0);
-            EmitHelperCall(emit, method);
+            if (guard)
+            {
+                emit.LoadFunction(method);
+                EmitHelperCall(emit, GuardedBuiltinCallDirectMethod);
+            }
+            else EmitHelperCall(emit, method);
+            return;
+        }
+        if (guard)
+        {
+            emit.LoadArgument(0);
+            EmitBuiltinId(emit, builtinId);
+            EmitHelperCall(emit, GuardedBuiltinCallMethod);
             return;
         }
         EmitBuiltinId(emit, builtinId);

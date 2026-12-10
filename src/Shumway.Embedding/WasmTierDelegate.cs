@@ -895,6 +895,14 @@ public sealed class WasmTierDelegate
                 long tb = BuiltinClockStart();
                 Shumway.Core.Diagnostics.BuiltinTally.Note(builtinId, engine.CellsAllocated);
                 try { ok = entry.Impl(engine); }
+                // Under arity_compat the error of one of the mode's predicates
+                // is the failure of the call, here where it stands: the chain
+                // takes a builtin's failure as a branch of its own, as a
+                // compiled method does (IlBuiltinGuard).
+                catch (Exception raised) when (engine.Host is PrologEngine host && host.BuiltinErrorFails(engine, raised))
+                {
+                    ok = false;
+                }
                 catch (PrologRuntimeException re)
                 {
                     re.StampBuiltin(entry.Name, entry.Arity);

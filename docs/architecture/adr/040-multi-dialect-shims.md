@@ -475,6 +475,42 @@ Arity's.
 Tests: `ArityNeverRaisesTests`, `ArityNeverRaisesWasmTests`; the library's
 tests of a wrong argument expect a failure.
 
+#### The call fails where it stands (amendment of 2026-12-09)
+
+The error was turned into a failure in the loop that runs the engine, by
+going back to the last choice point. That is where the call's failure leads
+in the interpreter, which pushes a choice point for the clauses left. Code a
+predicate is compiled to takes a builtin's failure as a branch inside its
+method, to the next clause or to the else of a condition, with no choice
+point on the stack. By the time the loop saw the error the method was gone
+and its branch with it: the whole predicate failed, where the interpreter
+tried the next clause. A predicate changed its answers once it was hot.
+
+The error is turned where the call stands, in each tier that takes a
+builtin's failure so:
+
+- Tier-1 IL calls a builtin through `IlBuiltinGuard`, which answers false
+  for such an error. Only code compiled for the mode has those calls: what
+  an engine compiles while the flag is on, and the compiled code of a bundle
+  linked from a program compiled with it. Any other code calls its builtins
+  directly, as before, and pays nothing. The guard calls the builtin through
+  the address of its method, so a guarded call costs what the direct one
+  does: measured on `arg/3` in a loop, with the CPU capped and the two forms
+  alternated, 154.6 ns a turn guarded and 155.5 direct.
+- The goal of a meta-call that compiled code runs is guarded in every
+  program, at no cost: that call has a handler already.
+- The wasm tier's call of a builtin has a handler too, and turns the error
+  there.
+
+The prelude and the libraries the engine ships are not compiled for the
+mode. They were read for a call of one of the mode's predicates that stands
+where a failure has somewhere to go inside the predicate and that an
+argument of the program can reach unchecked: none was found. An error such a
+call raises leaves the library's method, and the loop turns it into the
+failure of the library's predicate, as before.
+
+Tests: `ArityFailureInCompiledCodeTests`, `ArityFailureInTheModuleTests`.
+
 ### A control character between tokens is layout
 
 Added 2026-12-09.

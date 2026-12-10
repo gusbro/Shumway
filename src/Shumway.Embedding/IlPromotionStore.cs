@@ -539,11 +539,34 @@ public sealed partial class IlPromotionStore
     /// compile worker thread so the thread-static context is established there.</summary>
     public Func<Shumway.Compiler.NativeC.NativeInlineContext?>? NativeInlineProvider { get; set; }
 
+    /// <summary>The builtins a compile calls through
+    /// <see cref="IlBuiltinGuard"/>, or null for none: asked on the engine's
+    /// thread, as the host's mode is the engine's.</summary>
+    public Func<Func<int, bool>?>? BuiltinGuardProvider { get; set; }
+
+    // What a compile reads from the thread it runs on. Taken on the engine's
+    // thread, where the providers may read the engine, and entered on the
+    // one that compiles: the engine's own, or the worker's.
+    private readonly record struct CompileAmbient(
+        Shumway.Compiler.NativeC.NativeInlineContext? Native, Func<int, bool>? Guard);
+
+    private CompileAmbient Ambient() => new(NativeInlineProvider?.Invoke(), BuiltinGuardProvider?.Invoke());
+
+    private static CompileAmbient Enter(CompileAmbient ambient)
+        => new(IlPredicateCompiler.BeginNativeInline(ambient.Native),
+            IlPredicateCompiler.BeginBuiltinGuard(ambient.Guard));
+
+    private static void Leave(CompileAmbient before)
+    {
+        IlPredicateCompiler.EndBuiltinGuard(before.Guard);
+        IlPredicateCompiler.EndNativeInline(before.Native);
+    }
+
     private T WithNativeInline<T>(Func<T> compile)
     {
-        var prev = IlPredicateCompiler.BeginNativeInline(NativeInlineProvider?.Invoke());
+        var before = Enter(Ambient());
         try { return compile(); }
-        finally { IlPredicateCompiler.EndNativeInline(prev); }
+        finally { Leave(before); }
     }
 
     /// <summary>Supplies the float-literal pool a predicate indexes; get_float/put_float
@@ -1477,7 +1500,7 @@ public sealed partial class IlPromotionStore
             // thread, and their values captured — the worker must not touch engine
             // state (List<T> reads racing an Add are unsafe).
             var pools = targetPools;
-            var nativeCtx = NativeInlineProvider?.Invoke();
+            var ambient = Ambient();
             _mutationStamp.TryGetValue(functorId, out int stamp);
             var capturedTarget = target;
             var capturedCallees = calleeMap;
@@ -1494,11 +1517,11 @@ public sealed partial class IlPromotionStore
             T WithContexts<T>(Func<T> body)
             {
                 var prevPools = EnterPools(pools);
-                var prevN = IlPredicateCompiler.BeginNativeInline(nativeCtx);
+                var before = Enter(ambient);
                 try { return WithRoots(roots, body); }
                 finally
                 {
-                    IlPredicateCompiler.EndNativeInline(prevN);
+                    Leave(before);
                     LeavePools(prevPools);
                 }
             }
@@ -1706,7 +1729,7 @@ public sealed partial class IlPromotionStore
                 // setup that finds it ready swaps it in, where this one would
                 // have. The providers read engine state, so they run here.
                 var pgoPools = PoolsFor(functorId, predicate);
-                var nativeCtx = NativeInlineProvider?.Invoke();
+                var ambient = Ambient();
                 var pgoRoots = RootsFor(functorId);
                 _mutationStamp.TryGetValue(functorId, out int stamp);
                 _pgoProfileKeys.Remove(functorId);
@@ -1715,7 +1738,7 @@ public sealed partial class IlPromotionStore
                     () =>
                     {
                         var prevPools = EnterPools(pgoPools);
-                        var prevN = IlPredicateCompiler.BeginNativeInline(nativeCtx);
+                        var before = Enter(ambient);
                         try
                         {
                             return WithRoots(pgoRoots,
@@ -1723,7 +1746,7 @@ public sealed partial class IlPromotionStore
                         }
                         finally
                         {
-                            IlPredicateCompiler.EndNativeInline(prevN);
+                            Leave(before);
                             LeavePools(prevPools);
                         }
                     },

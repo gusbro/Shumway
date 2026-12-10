@@ -61,6 +61,21 @@ internal static class ArityPredicates
     /// mode is the failure of the call that raised it: an argument a listed
     /// predicate, or one of the library's own (<c>'$arity_...'</c>), cannot
     /// take.</summary>
+    /// <summary>Whether compiled code calls builtin <paramref name="builtinId"/>
+    /// through <see cref="Shumway.Compiler.Il.IlBuiltinGuard"/>: one whose
+    /// error <see cref="FailsInstead"/> may turn into a failure.</summary>
+    public static bool IsGuarded(int builtinId)
+    {
+        var entry = Shumway.Builtins.BuiltinsRegistry.GetById(builtinId);
+        return Named(entry.Name, entry.Arity);
+    }
+
+    private static bool Named(string name, long arity)
+        // The library's assert/2 is the engine's '$assert_at'/2.
+        => name.StartsWith("$arity_", StringComparison.Ordinal)
+            || name == "$assert_at"
+            || Listed.Contains(name + "/" + arity);
+
     public static bool FailsInstead(Term ball)
     {
         if (ball is not CompoundTerm { Functor: "error", Args.Length: 2 } error) return false;
@@ -69,10 +84,7 @@ internal static class ArityPredicates
         if (context is not CompoundTerm { Functor: "/", Args.Length: 2 } indicator
             || indicator.Args[0] is not AtomTerm name || indicator.Args[1] is not IntTerm arity)
             return false;
-        // The library's assert/2 is the engine's '$assert_at'/2.
-        return name.Name.StartsWith("$arity_", StringComparison.Ordinal)
-            || name.Name == "$assert_at"
-            || Listed.Contains(name.Name + "/" + arity.Value);
+        return Named(name.Name, arity.Value);
     }
 
     // A file or a stream that is not there or cannot be used is Arity's file

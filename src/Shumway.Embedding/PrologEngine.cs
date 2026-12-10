@@ -1393,6 +1393,11 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         // their `$native_run` call sites. The provider returns null until a block
         // is registered, so non-native programs pay nothing.
         IlPromotion.NativeInlineProvider = GetNativeInlineContext;
+        // What is compiled while arity_compat is on is compiled for it: its
+        // calls to the mode's predicates fail where they stand.
+        IlPromotion.BuiltinGuardProvider = () => _flags.ArityCompat ? ArityPredicates.IsGuarded : null;
+        Shumway.Compiler.Il.IlBuiltinGuard.ErrorIsFailure ??= static (engine, raised)
+            => engine.Host is PrologEngine host && host.BuiltinErrorFails(engine, raised);
         IlPromotion.PromotabilityChanged = () =>
         {
             _staticRelinkPending = true;
