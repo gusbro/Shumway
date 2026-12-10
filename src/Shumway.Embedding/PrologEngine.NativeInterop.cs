@@ -79,6 +79,7 @@ public sealed partial class PrologEngine
     internal IntPtr ExposeText(NativeRuntime.NativeText x) => _native.ExposeText(x);
     internal string WriteNativeText(NativeRuntime.NativeText x, string text, long length)
         => _native.WriteNativeText(x, text, length);
+    internal int WriteTextAt(IntPtr p, string text, long length) => _native.WriteTextAt(p, text, length);
     internal bool IsNativeText(string name) => _native.IsNativeText(name);
 
     /// <summary>Writes <paramref name="text"/> to the memory of the char

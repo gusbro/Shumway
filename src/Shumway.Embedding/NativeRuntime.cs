@@ -174,7 +174,7 @@ internal sealed class NativeRuntime
     {
         // Here, and not where a block is parsed: a bundle parses its blocks
         // again when it is loaded, and both come through this.
-        stmts = Shumway.Compiler.NativeC.NativePointerLocals.Resolve(stmts, vars);
+        stmts = Shumway.Compiler.NativeC.NativePointerLocals.Resolve(stmts, vars, IsNativeText);
         _nativeBlocks[name] = new NativeBlockEntry(vars, stmts, scalarGlobals);
         _nativeBlocksByAtomId.Clear();   // re-registration invalidates the id cache
     }
@@ -569,16 +569,30 @@ internal sealed class NativeRuntime
             unseen.Pending = plain ? text : null;
             if (plain) return text;
         }
+        if (CopyText(p, text, room) < 0) return string.Empty;
+        return plain ? text : NativeReftype.ReadString(p, NativeTextEncoding);
+    }
+
+    /// <summary>ADR-024 (amendment of 2026-12-10): MakeCString at an address the
+    /// program holds, within <paramref name="length"/> bytes with the NUL (no
+    /// bound for 0). Answers the bytes of text written.</summary>
+    internal int WriteTextAt(IntPtr p, string text, long length)
+        => CopyText(p, text, length > 0 ? length : long.MaxValue);
+
+    // The encoded text and a NUL, within room bytes: the bytes of text, or -1
+    // when not even the NUL fits.
+    private int CopyText(IntPtr p, string text, long room)
+    {
         var enc = NativeTextEncoding;
         int max = enc.GetMaxByteCount(text.Length);
         if (_textScratch.Length < max) _textScratch = new byte[System.Math.Max(max, _textScratch.Length * 2)];
         byte[] bytes = _textScratch;
         int encoded = enc.GetBytes(text, 0, text.Length, bytes, 0);
         int n = (int)System.Math.Min(encoded, room - 1);
-        if (n < 0) return string.Empty;
+        if (n < 0) return -1;
         System.Runtime.InteropServices.Marshal.Copy(bytes, 0, p, n);
         System.Runtime.InteropServices.Marshal.WriteByte(p, n, 0);
-        return plain ? text : NativeReftype.ReadString(p, enc);
+        return n;
     }
 
     /// <summary>The cached resolution of a <c>:- native</c> call — a C# interop
@@ -714,6 +728,9 @@ internal sealed class NativeRuntime
             WriteNativeTextGlobal = typeof(PrologEngine).GetMethod(nameof(PrologEngine.WriteNativeTextGlobal))!,
             ReadNativeTextGlobal = typeof(PrologEngine).GetMethod(nameof(PrologEngine.ReadNativeTextGlobal))!,
             NativeTextToRead = typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.TextToRead))!,
+            PointerInput = typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PointerInput))!,
+            PointerText = typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PointerText))!,
+            PointerTextToRead = typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PointerTextToRead))!,
             InteropResolver = ResolveNativeInterop,
             TypedefsProvider = () => _nativeTypedefs,
             ReadRegisterAsTerm = typeof(RegisterMarshalling)

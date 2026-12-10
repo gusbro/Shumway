@@ -250,33 +250,42 @@ System.Console.WriteLine(engine.Query("swap(pair(1, 2), Q).")["Q"]); // pair(2, 
 
 ---
 
-## 8. String holders (Arity buffers)
+## 8. Text buffers and addresses (Arity)
 
-Arity programs pass C **strings** through reusable global buffers (`char par1str[]`,
-`char* buf`) using `make_c_string` / `make_prolog_string`. Shumway models a buffer
-global as a **string holder**: the same slot machinery, holding a string:
+Arity programs pass C strings through global buffers and their addresses, with
+`make_c_string` / `make_prolog_string`. A pointer is an integer to the program,
+as in Arity:
 
 ```prolog
 :- c.
-char* buf;          % a reusable string holder (a slot)
+typedef char *pchar;
+char area[100];                      % native memory
+int strlen(const char*);
 :- prolog.
-fmt(In, Out) :-
-    { H: pchar; H is buf },          % H = the holder slot
-    make_c_string(H, 100, In, _),    % holder := In        (set, a copy)
-    make_prolog_string(H, Out).      % Out = the holder    (read)
+fmt(In, Out, Len) :-
+    { P: pchar; P is area },         % P = the address of area, an integer
+    make_c_string(P, 100, In, _),    % In and a NUL at that address
+    { Len is 'strlen'(P) },          % C reads it there
+    make_prolog_string(P, Out).      % Out = the text at that address
 ```
 
-- A global declared `char*` / `char[]` in a `:- c` region is a holder slot; a
-  variable assigned from it (`H is buf`) is a holder cursor.
-- **`make_c_string(Holder, _, Value, _)`** stores `Value` into the holder (a copy:
-  successive fills of the same buffer do **not** alias their Prolog values).
-- **`make_prolog_string(Holder, Var)`** reads the holder's current value into `Var`.
-- When the first argument is a plain **atom** (a value, not a holder: e.g. a
-  predicate parameter that already holds a string), both degrade to identity
-  (`make_prolog_string(CStr, Var)` unifies `Var = CStr`). So both the buffer pattern
-  and direct value conversions work.
-
-(The max-length / actual-length arguments of `make_c_string` are vestigial in .NET.)
+- A char array, and an `extern` char pointer a native library exports, is
+  memory. A variable given one (`P is area`, `P = &area`) is its address, an
+  integer: it can go to another predicate, into the database with `assertz`,
+  and to a later block.
+- `make_c_string(Address, Length, Text, Written)` writes `Text` and a NUL at the
+  address, in at most `Length` bytes (0: no limit), and unifies `Written` with
+  the bytes of text written. `make_prolog_string(Address, Text)` reads the C
+  string at the address. Both fail on address 0.
+- Any pointer variable of a block that is not a reftype (`pchar`, `void*`, a
+  typedef of one) is an address: a function's pointer result, 0 when null.
+- A local of a block given a char array stands for the array: what a function
+  writes through it is in the array.
+- A char pointer global the program defines (`char* note;`, not `extern`) holds
+  a text: a variable given one is a holder cursor, `make_c_string` stores a copy
+  in it and `make_prolog_string` reads it.
+- When the first argument is an atom (a text, not an address or a holder), both
+  are identity: `make_prolog_string(CStr, Var)` unifies `Var = CStr`.
 
 ---
 
@@ -401,8 +410,9 @@ bundle resolves them with no source; verified end-to-end through both a native
 |---|---|---|
 | `int` / `short` / `long` / `double` | in | by value |
 | `reftype` / `preftype` | in/out | materialized to a `t_reftype*`; modified struct written back |
-| `char*` | **in** | the Prolog string → NUL-terminated native bytes (engine encoding) |
+| `char*` | **in** | an atom → NUL-terminated native bytes (engine encoding), for the call; an integer → the address, as it is; a char array → its memory |
 | `char*` | **return** | a raw pointer integer; read with `make_prolog_string(Ptr, X)` |
+| `void*`, a pointer to a pointer or to a struct | in | an address (an integer), as it is; a char array → its memory |
 | `char**` (`&local`) | out | the native side writes a (borrowed) `char*`; decoded into the block-local string, marshalled out with `MakePrologString` |
 | `short*` / `int*` / `long*` / `double*` (`&local`) | out | scalar written through the pointer, read back into the block-local |
 
@@ -422,10 +432,10 @@ star_name(Catalog, Index, Name) :-
     make_prolog_string(Ptr, Name).            % copy the native string into an atom
 ```
 
-Declared as text (`{ Ptr:pchar; Ptr is 'star_label'(Catalog, Index) }`), the
-variable is the text itself when the block ends, and the integer 0 when the
-function returned a null pointer: `Ptr \= 0` tells the two apart, and an
-empty text is the empty atom.
+Declared `{ Ptr:pchar; Ptr is 'star_label'(Catalog, Index) }`, the variable is
+the same address. An address a function returns into the copy of an atom given
+to a `char*` is not valid after the call: copy the atom into a char array first
+when the address is kept.
 
 ### 10c. Memory ownership: who frees what
 

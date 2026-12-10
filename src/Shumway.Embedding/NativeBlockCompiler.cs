@@ -77,6 +77,26 @@ public static class NativeBlockCompiler
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
     private static readonly MethodInfo TextToReadM =
         typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.TextToRead))!;
+    // ADR-024 (amendment of 2026-12-10): a pointer variable, a boxed address
+    // or a text, as the interpreter of blocks holds it.
+    private static readonly MethodInfo PointerInputM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PointerInput))!;
+    private static readonly MethodInfo PointerOutputM =
+        typeof(NativeBlockTyping).GetMethod(nameof(NativeBlockTyping.PointerOutput))!;
+    private static readonly MethodInfo PointerTextM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PointerText))!;
+    private static readonly MethodInfo PointerTextToReadM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PointerTextToRead))!;
+    private static readonly MethodInfo WriteThroughPointerM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.WriteThroughPointer),
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+    private static readonly MethodInfo TextAddressM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.TextAddress),
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+    private static readonly MethodInfo ObjectToInt64M =
+        typeof(System.Convert).GetMethod(nameof(System.Convert.ToInt64), new[] { typeof(object) })!;
+    private static readonly MethodInfo ObjectToDoubleM =
+        typeof(System.Convert).GetMethod(nameof(System.Convert.ToDouble), new[] { typeof(object) })!;
 
     /// <summary>ADR-024 — the <see cref="TermSlot"/> a register holds (a Foreign
     /// cell), or null. Shared by the Expression-compiled blocks (called from
@@ -235,6 +255,11 @@ public static class NativeBlockCompiler
                         body.Add(Expression.Assign(local, EmitGetSlot(hg.Name)));
                         break;
                     }
+                    if (local.Type == typeof(object) && AddressedTextGlobal(b.Value) is { } pointed)
+                    {
+                        body.Add(Expression.Assign(local, pointed));
+                        break;
+                    }
                     body.Add(Expression.Assign(local, Coerce(EmitExpr(b.Value), local.Type)));
                     break;
                 }
@@ -242,6 +267,11 @@ public static class NativeBlockCompiler
                 {
                     if (IsTextGlobal(id.Name)) throw new NativeBlockBailException();
                     var local = _locals[id.Name];
+                    if (local.Type == typeof(object) && AddressedTextGlobal(a.Value) is { } assigned)
+                    {
+                        body.Add(Expression.Assign(local, assigned));
+                        break;
+                    }
                     body.Add(Expression.Assign(local, Coerce(EmitExpr(a.Value), local.Type)));
                     // ADR-022 — write-through to persistent storage for a scalar global.
                     if (_scalarFloat.TryGetValue(id.Name, out bool isFloat))
@@ -294,6 +324,17 @@ public static class NativeBlockCompiler
                         _freshText.Add(buf);
                         break;
                     }
+                    if (_varIndex.ContainsKey(buf) && _locals[buf].Type == typeof(object))
+                    {
+                        // A pointer variable that holds an address: the text
+                        // goes there, which may be a text global's memory.
+                        Expression length = call.Args.Count >= 2 && call.Args[1] is not CAddrOfExpr
+                            ? Coerce(EmitExpr(call.Args[1]), typeof(long)) : Expression.Constant(0L);
+                        body.Add(Expression.Assign(_locals[buf], Expression.Call(WriteThroughPointerM,
+                            _locals[buf], _host, Coerce(_locals[str], typeof(string)), length)));
+                        _freshText.Clear();
+                        break;
+                    }
                     var dst = _locals[buf];
                     body.Add(Expression.Assign(dst, Coerce(_locals[str], dst.Type)));
                     break;
@@ -306,9 +347,15 @@ public static class NativeBlockCompiler
                     var dst = _locals[outVar];
                     Expression text = EmitExpr(src);
                     // A name nothing gave a text is an error that names it.
-                    if (src is CIdentExpr named && text.Type == typeof(string) && dst.Type == typeof(string))
+                    if (src is CIdentExpr named && text.Type == typeof(string))
                         text = Expression.Call(TextToReadM, text,
                             Expression.Constant(named.Name), Expression.Constant(call.Name));
+                    // An address: the text there now, none for 0.
+                    else if (src is CIdentExpr pointer && text.Type == typeof(object))
+                        text = Expression.Call(PointerTextToReadM, text, _host,
+                            Expression.Constant(pointer.Name), Expression.Constant(call.Name));
+                    else if (text.Type == typeof(long) || text.Type == typeof(object))
+                        text = Expression.Call(PointerTextM, Expression.Convert(text, typeof(object)), _host);
                     body.Add(Expression.Assign(dst, Coerce(text, dst.Type)));
                     break;
                 }
@@ -342,6 +389,20 @@ public static class NativeBlockCompiler
         private bool IsTextGlobal(string name) => _textGlobalNames.Contains(name);
 
         private HashSet<string> _textGlobalNames = new();
+
+        // A pointer variable given a text global (`P is area`, `P is &area`):
+        // the address of its memory, boxed.
+        private Expression? AddressedTextGlobal(CExpr value)
+        {
+            string? name = value switch
+            {
+                CIdentExpr id => id.Name,
+                CAddrOfExpr { Operand: CIdentExpr id } => id.Name,
+                _ => null,
+            };
+            if (name is null || !IsTextGlobal(name)) return null;
+            return Expression.Convert(Expression.Call(TextAddressM, _host, TextGlobal(name)), typeof(object));
+        }
         // The text globals whose local holds what their memory holds: written
         // or read by the block since the last call. A call may have changed
         // the memory, so the next read takes it again.
@@ -398,6 +459,27 @@ public static class NativeBlockCompiler
             {
                 var k = sig.ParamKinds[i];
                 kinds[i] = (byte)k;
+                // ADR-024 (amendment of 2026-12-10): a pointer variable is passed
+                // as it is, whatever it points at.
+                if (c.Args[i] is CIdentExpr pv && _varIndex.ContainsKey(pv.Name)
+                    && _locals.TryGetValue(pv.Name, out var pl) && pl.Type == typeof(object))
+                {
+                    if (k is NativeCall.Kind.OutScalar or NativeCall.Kind.OutString)
+                        kinds[i] = (byte)NativeCall.Kind.Scalar;
+                    else if (k != NativeCall.Kind.StringIn && k != NativeCall.Kind.Scalar)
+                        throw new NativeBlockBailException();
+                    argExprs[i] = pl;
+                    continue;
+                }
+                if (k != NativeCall.Kind.Reftype && NativeBlockRunner.IsPointerParam(sig, i, k)
+                    && ReftypeArgName(c.Args[i]) is { } tn && IsTextGlobal(tn))
+                {
+                    // The global's own memory, named or by its address, to any
+                    // pointer: its address is what is passed.
+                    if (k != NativeCall.Kind.StringIn) kinds[i] = (byte)NativeCall.Kind.Scalar;
+                    argExprs[i] = Expression.Convert(TextGlobal(tn), typeof(object));
+                    continue;
+                }
                 if (k == NativeCall.Kind.Reftype)
                 {
                     names[i] = ReftypeArgName(c.Args[i]) ?? throw new NativeBlockBailException();
@@ -427,12 +509,6 @@ public static class NativeBlockCompiler
                     if (!_locals.TryGetValue(ln, out var local)) throw new NativeBlockBailException();
                     argExprs[i] = Expression.Constant(null, typeof(object));   // no seed (out-only)
                     (outLocals ??= new()).Add((i, local, typeof(string), ln));
-                }
-                else if (k == NativeCall.Kind.StringIn && ReftypeArgName(c.Args[i]) is { } tn && IsTextGlobal(tn))
-                {
-                    // The global's own memory, named or by its address: its
-                    // address is what is passed.
-                    argExprs[i] = Expression.Convert(TextGlobal(tn), typeof(object));
                 }
                 else
                 {
@@ -583,6 +659,8 @@ public static class NativeBlockCompiler
             if (v.Kind == NativeKind.Reftype)
                 return Expression.Call(ReadSlotM, _engine, Expression.Constant(reg));
             var term = Expression.Call(ReadReg, _engine, Expression.Constant(reg));
+            if (v.Kind == NativeKind.Pointer)
+                return Expression.Call(PointerInputM, _host, term);
             return Expression.Call(_host,
                 FromTermGeneric.MakeGenericMethod(NativeBlockTyping.ModelType(v.Kind)), term);
         }
@@ -607,6 +685,8 @@ public static class NativeBlockCompiler
             }
             Expression term = v.Kind == NativeKind.String
                 ? Expression.Call(TextOutputM, Coerce(local, typeof(string)))
+                : v.Kind == NativeKind.Pointer
+                ? Expression.Call(PointerOutputM, Coerce(local, typeof(object)))
                 : Expression.Call(_host, ToTermGeneric.MakeGenericMethod(NativeBlockTyping.ModelType(v.Kind)),
                     Coerce(local, NativeBlockTyping.ModelType(v.Kind)));
             var unify = Expression.Call(UnifyReg, _engine, Expression.Constant(reg), term);
@@ -623,11 +703,22 @@ public static class NativeBlockCompiler
             _ => null,
         };
 
-        /// <summary>Coerce a model-typed expression (long/double/string) to a
-        /// target CLR type (a local's type or an interop parameter type).</summary>
-        private static Expression Coerce(Expression e, Type target)
+        /// <summary>Coerce a model-typed expression (long/double/string, or a
+        /// pointer variable's object) to a target CLR type (a local's type or an
+        /// interop parameter type), as the interpreter of blocks converts.</summary>
+        private Expression Coerce(Expression e, Type target)
         {
             if (e.Type == target) return e;
+            if (target == typeof(object)) return Expression.Convert(e, typeof(object));
+            if (e.Type == typeof(object))
+            {
+                if (target == typeof(string)) return Expression.Call(PointerTextM, e, _host);
+                if (NativeBlockTyping.IsIntegral(target))
+                    return Expression.Convert(Expression.Call(ObjectToInt64M, e), target);
+                if (target == typeof(double) || target == typeof(float))
+                    return Expression.Convert(Expression.Call(ObjectToDoubleM, e), target);
+                throw new NativeBlockBailException();
+            }
             if (target == typeof(string)) return e.Type == typeof(string) ? e : throw new NativeBlockBailException();
             if (NativeBlockTyping.IsNumeric(target) && NativeBlockTyping.IsNumeric(e.Type))
                 return Expression.Convert(e, target);

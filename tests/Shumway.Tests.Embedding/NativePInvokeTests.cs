@@ -117,14 +117,22 @@ public class NativePInvokeTests
     }
 
     [Fact]
-    public void FromPrototype_RejectsUnsupportedPointerParam()
+    public void FromPrototype_TakesAnyOtherPointerAsAnAddress()
     {
-        // char* (StringIn), char** (OutString), short*/int*/... (OutScalar) are all
-        // supported now; a non-char pointer-to-pointer (int**) is still deferred.
-        var proto = new CPrototype("fn", new CType("int"),
-            new[] { new CParam(new CType("int", 2), "p") });   // int** — deferred
-        Assert.Throws<InvalidOperationException>(
-            () => NativeCall.FromPrototype(proto, new Dictionary<string, CType>()));
+        // ADR-024, amendment of 2026-12-10: past char* (StringIn), char**
+        // (OutString) and a pointer to a scalar (OutScalar), a pointer is an
+        // address the program holds, passed as it is.
+        var proto = new CPrototype("fn", new CType("int"), new[]
+        {
+            new CParam(new CType("int", 2), "p"),
+            new CParam(new CType("void", 1), "q"),
+            new CParam(new CType("opaque_entry", 1), "r"),
+        });
+        var sig = NativeCall.FromPrototype(proto, new Dictionary<string, CType>());
+        Assert.Equal(
+            new[] { NativeCall.Kind.Scalar, NativeCall.Kind.Scalar, NativeCall.Kind.Scalar },
+            sig.ParamKinds);
+        Assert.Equal(new[] { typeof(IntPtr), typeof(IntPtr), typeof(IntPtr) }, sig.ParamClrTypes);
     }
 
     // ---- Full end-to-end through a real native DLL (compiled on demand; skips

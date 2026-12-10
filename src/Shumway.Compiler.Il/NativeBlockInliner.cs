@@ -25,6 +25,10 @@ internal static class NativeBlockInliner
 
     private static readonly System.Reflection.MethodInfo TextOutputM =
         typeof(NativeBlockTyping).GetMethod(nameof(NativeBlockTyping.TextOutput))!;
+    private static readonly System.Reflection.MethodInfo PointerOutputM =
+        typeof(NativeBlockTyping).GetMethod(nameof(NativeBlockTyping.PointerOutput))!;
+    private static readonly System.Reflection.MethodInfo BoxAddressM =
+        typeof(NativeBlockTyping).GetMethod(nameof(NativeBlockTyping.BoxAddress))!;
 
     /// <summary>Blocks emitted inline so far, for a test to tell this path
     /// from the delegate's.</summary>
@@ -128,6 +132,12 @@ internal static class NativeBlockInliner
             // them, decline (the block runs via the delegate/interpreter).
             if (_typing.ReftypeVars.Count > 0 && !_ctx.HasReftype)
                 throw new NativeBlockBailException();
+            // ADR-024 (amendment of 2026-12-10): pointer variables need the
+            // host's handles too.
+            foreach (var v in _block.Vars)
+                if (v.Kind == NativeKind.Pointer
+                    && (_ctx.PointerInput is null || _ctx.PointerText is null || _ctx.PointerTextToRead is null))
+                    throw new NativeBlockBailException();
 
             // ADR-022 — a scalar `:- c` global's local is typed from its declared C
             // kind, so seed/flush and the persistent storage agree.
@@ -181,8 +191,9 @@ internal static class NativeBlockInliner
             _emit.LoadArgument(0);
             _emit.LoadConstant(Reg(v.Name));
             IlPredicateCompiler.EmitHelperCall(_emit, _ctx.ReadRegisterAsTerm);
-            // local = host.FromTerm<model>(term)
-            IlPredicateCompiler.EmitHelperCall(_emit, _ctx.FromTermFor(model));
+            // local = host.FromTerm<model>(term); a pointer: PointerInput(host, term)
+            IlPredicateCompiler.EmitHelperCall(_emit,
+                v.Kind == NativeKind.Pointer ? _ctx.PointerInput! : _ctx.FromTermFor(model));
             _emit.StoreLocal(_locals[v.Name]);
         }
 
@@ -210,6 +221,11 @@ internal static class NativeBlockInliner
             {
                 _emit.LoadLocal(_locals[v.Name]);
                 IlPredicateCompiler.EmitHelperCall(_emit, TextOutputM);   // the atom, or 0 for no text
+            }
+            else if (v.Kind == NativeKind.Pointer)
+            {
+                _emit.LoadLocal(_locals[v.Name]);
+                IlPredicateCompiler.EmitHelperCall(_emit, PointerOutputM);   // the address, or the atom of a text
             }
             else
             {
@@ -258,6 +274,11 @@ internal static class NativeBlockInliner
             if (_typing.TextGlobals.Contains(target)) throw new NativeBlockBailException();
             Type targetType = _typing.ReftypeVars.Contains(target)
                 ? _ctx.TermSlotType! : _typing.Types[target];
+            // A pointer variable given a text global's address: the delegate's.
+            if (targetType == typeof(object)
+                && value is CIdentExpr or CAddrOfExpr { Operand: CIdentExpr }
+                && _typing.TextGlobals.Contains(value is CIdentExpr g ? g.Name : ((CIdentExpr)((CAddrOfExpr)value).Operand).Name))
+                throw new NativeBlockBailException();
             // ADR-024 — `H is buf` where H is a holder var and buf a holder global:
             // H = the global's slot.
             if (_typing.ReftypeVars.Contains(target) && value is CIdentExpr hg
@@ -357,6 +378,7 @@ internal static class NativeBlockInliner
                         _freshText.Add(buf);
                         break;
                     }
+                    if (_typing.Types[buf] != _typing.Types[str]) throw new NativeBlockBailException();
                     if (_emit is not null)
                     {
                         _emit.LoadLocal(_locals[str]);
@@ -373,8 +395,7 @@ internal static class NativeBlockInliner
                     if (!_typing.Types.ContainsKey(outVar)) throw new NativeBlockBailException();
                     var srcType = EmitExpr(src);
                     // A name nothing gave a text is an error that names it.
-                    if (src is CIdentExpr named && srcType == typeof(string)
-                        && _typing.Types[outVar] == typeof(string) && _ctx.NativeTextToRead is not null)
+                    if (src is CIdentExpr named && srcType == typeof(string) && _ctx.NativeTextToRead is not null)
                     {
                         if (_emit is not null)
                         {
@@ -382,6 +403,18 @@ internal static class NativeBlockInliner
                             _emit.LoadConstant(call.Name);
                             IlPredicateCompiler.EmitHelperCall(_emit, _ctx.NativeTextToRead);
                         }
+                    }
+                    // A pointer variable: the text at its address, none for 0.
+                    else if (src is CIdentExpr pointer && srcType == typeof(object))
+                    {
+                        EmitHost();
+                        if (_emit is not null)
+                        {
+                            _emit.LoadConstant(pointer.Name);
+                            _emit.LoadConstant(call.Name);
+                            IlPredicateCompiler.EmitHelperCall(_emit, _ctx.PointerTextToRead!);
+                        }
+                        srcType = typeof(string);
                     }
                     Coerce(srcType, _typing.Types[outVar]);
                     _emit?.StoreLocal(_locals[outVar]);
@@ -505,6 +538,20 @@ internal static class NativeBlockInliner
         private void Coerce(Type from, Type to)
         {
             if (from == to) return;
+            // ADR-024 (amendment of 2026-12-10): a pointer variable's object.
+            if (to == typeof(object))
+            {
+                if (from == typeof(long)) { if (_emit is not null) IlPredicateCompiler.EmitHelperCall(_emit, BoxAddressM); }
+                else if (from != typeof(string)) throw new NativeBlockBailException();
+                return;
+            }
+            if (from == typeof(object))
+            {
+                if (to != typeof(string)) throw new NativeBlockBailException();
+                EmitHost();
+                if (_emit is not null) IlPredicateCompiler.EmitHelperCall(_emit, _ctx.PointerText!);
+                return;
+            }
             if (to == typeof(string))
             {
                 if (from != typeof(string)) throw new NativeBlockBailException();

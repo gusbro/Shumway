@@ -69,6 +69,12 @@ public sealed class NativeInlineContext
     public MethodInfo? ReadNativeTextGlobal { get; init; }          // host.ReadNativeTextGlobal(string, string) -> string
     public MethodInfo? NativeTextToRead { get; init; }              // (string text, string name, string reader) -> string
 
+    // ADR-024 (amendment of 2026-12-10): a pointer variable, an object that is
+    // a boxed address or a text.
+    public MethodInfo? PointerInput { get; init; }                  // (host, Term) -> object
+    public MethodInfo? PointerText { get; init; }                   // (object, host) -> string
+    public MethodInfo? PointerTextToRead { get; init; }             // (object, host, string name, string reader) -> string
+
     // ADR-024 reftype tier — the handles for emitting reftype operations inline
     // (the TermSlot type and the engine/host methods Compiler.Il can't name).
     public Type? TermSlotType { get; init; }                        // typeof(TermSlot)

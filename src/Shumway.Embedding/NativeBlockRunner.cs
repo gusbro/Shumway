@@ -173,9 +173,140 @@ public static class NativeBlockRunner
             NativeKind.Int or NativeKind.Long => host.FromTerm<long>(term),
             NativeKind.Float or NativeKind.Double => host.FromTerm<double>(term),
             NativeKind.String => host.FromTerm<string>(term),
+            NativeKind.Pointer => PointerInput(host, term),
             _ => throw new System.NotSupportedException($"native input kind {kind}"),
         };
     }
+
+    /// <summary>ADR-024 (amendment of 2026-12-10): a pointer variable on entry
+    /// to a block. An integer is an address; a text is kept as it is, and a
+    /// <c>char*</c> it goes to gets a copy. Public for the IL a predicate's
+    /// block compiles to.</summary>
+    public static object? PointerInput(PrologEngine host, Shumway.Compiler.Ast.Term term)
+        => term is Shumway.Compiler.Ast.IntTerm address ? address.Value : host.FromTerm<string>(term);
+
+    /// <summary>The text a pointer variable stands for: the C string at its
+    /// address, none for 0, or the text it holds. Public for the IL a
+    /// predicate's block compiles to.</summary>
+    public static string? PointerText(object? value, PrologEngine host) => value switch
+    {
+        long address => address == 0 ? null
+            : NativeReftype.ReadString(new IntPtr(address), host.NativeTextEncoding),
+        string text => text,
+        null => null,
+        _ => throw new System.InvalidOperationException(
+            $"native block: {value} is neither an address nor a text."),
+    };
+
+    /// <summary><see cref="PointerText"/> for MakePrologString: a variable
+    /// nothing gave a value is an error that names it.</summary>
+    public static string? PointerTextToRead(object? value, PrologEngine host, string name, string reader)
+        => value is null ? TextToRead(null, name, reader) : PointerText(value, host);
+
+    /// <summary>MakeCString into a pointer variable: at its address, when it
+    /// holds one, and it keeps it; else it holds the text.</summary>
+    internal static object? WriteThroughPointer(object? buffer, PrologEngine host, string? text, long length)
+    {
+        if (buffer is long address && address != 0)
+        {
+            host.WriteTextAt(new IntPtr(address), text ?? string.Empty, length);
+            return buffer;
+        }
+        return text;
+    }
+
+    /// <summary>The address of a text global, for a pointer variable given
+    /// it: from here on C may read and write that memory.</summary>
+    internal static long TextAddress(PrologEngine host, NativeRuntime.TextGlobalRef global)
+        => host.NativeTextOf(global) is { } memory ? host.ExposeText(memory).ToInt64() : 0L;
+
+    // buf := the input Prolog string named by `&Str`. Apart from Eval, whose
+    // frame every expression of a block pays for.
+    private static object? MakeCString(CCallExpr mk, PrologEngine host, Dictionary<string, object?> env,
+        Dictionary<string, object?> outputs, Func<string, MethodInfo?> resolve, Dictionary<string, NativeKind> kindOf)
+    {
+        string? buf = mk.Args.OfType<CIdentExpr>().FirstOrDefault()?.Name;
+        string? str = StrArg(mk);
+        if (buf is not null && str is not null && host.NativeTextOf(buf) is { } target)
+        {
+            // ADR-022 (amendment of 2026-12-07): the text goes to the
+            // global's memory, where C reads it.
+            long length = mk.Args.Count >= 2 && mk.Args[1] is not CAddrOfExpr
+                ? System.Convert.ToInt64(Eval(mk.Args[1], host, env, outputs, resolve, kindOf) ?? 0L) : 0L;
+            host.WriteNativeText(target, SourceText(str, host, env, kindOf), length);
+            return null;
+        }
+        // A pointer variable that holds an address: the text goes there.
+        if (buf is not null && str is not null
+            && kindOf.TryGetValue(buf, out var bk) && bk == NativeKind.Pointer)
+        {
+            var store = env.ContainsKey(buf) || !outputs.ContainsKey(buf) ? env : outputs;
+            long length = mk.Args.Count >= 2 && mk.Args[1] is not CAddrOfExpr
+                ? System.Convert.ToInt64(Eval(mk.Args[1], host, env, outputs, resolve, kindOf) ?? 0L) : 0L;
+            store[buf] = WriteThroughPointer(store.GetValueOrDefault(buf), host,
+                SourceText(str, host, env, kindOf), length);
+            return null;
+        }
+        if (buf is not null && str is not null) env[buf] = env.GetValueOrDefault(str);
+        return null;
+    }
+
+    // The output Prolog string named by `&Var` := the source value.
+    private static object? MakePrologString(CCallExpr mp, PrologEngine host, Dictionary<string, object?> env,
+        Dictionary<string, object?> outputs, Func<string, MethodInfo?> resolve, Dictionary<string, NativeKind> kindOf)
+    {
+        var src = mp.Args.FirstOrDefault(a => a is not CAddrOfExpr);
+        string? outVar = StrArg(mp);
+        if (outVar is null) return null;
+        object? text = src is null ? null : Eval(src, host, env, outputs, resolve, kindOf);
+        // Nothing to make a string of: said here, by name, and not
+        // where the missing text is turned into an atom.
+        if (text is null && src is CIdentExpr unset) text = TextToRead(null, unset.Name, mp.Name);
+        // An address: the text there now, none for 0.
+        if (text is long) text = PointerText(text, host);
+        outputs[outVar] = text;
+        return null;
+    }
+
+    // A pointer variable given a text global (`P is area`, `P = &area`): its address.
+    private static bool AddressGiven(string name, CExpr value, PrologEngine host,
+        Dictionary<string, NativeKind> kindOf, out long address)
+    {
+        address = 0;
+        if (!kindOf.TryGetValue(name, out var kind) || kind != NativeKind.Pointer
+            || NamedGlobal(value) is not { } global || host.NativeTextOf(global) is not { } text)
+            return false;
+        address = host.ExposeText(text).ToInt64();
+        return true;
+    }
+
+    // The text global a pointer variable is given: `P is area`, `P is &area`.
+    private static string? NamedGlobal(CExpr value) => value switch
+    {
+        CIdentExpr id => id.Name,
+        CAddrOfExpr { Operand: CIdentExpr id } => id.Name,
+        _ => null,
+    };
+
+    // The text MakeCString copies: a pointer variable's is the text it stands
+    // for. The kind is looked up only for an integer, the one value it changes.
+    private static string SourceText(string str, PrologEngine host, Dictionary<string, object?> env,
+        Dictionary<string, NativeKind> kindOf)
+    {
+        object? v = env.GetValueOrDefault(str);
+        return v is long && kindOf.TryGetValue(str, out var k) && k == NativeKind.Pointer
+            ? PointerText(v, host) ?? string.Empty
+            : AsNativeString(v, host);
+    }
+
+    // A parameter that takes an address: a char*, an out cell, or any other
+    // pointer (passed as an IntPtr; no scalar C type is one).
+    internal static bool IsPointerParam(NativeCall.Signature sig, int i, NativeCall.Kind kind)
+        => kind is NativeCall.Kind.StringIn or NativeCall.Kind.OutScalar or NativeCall.Kind.OutString
+           || (kind == NativeCall.Kind.Scalar && i < sig.ParamClrTypes.Length && sig.ParamClrTypes[i] == typeof(IntPtr));
+
+    private static bool IsPointerVar(CExpr arg, Dictionary<string, NativeKind> kindOf)
+        => arg is CIdentExpr id && kindOf.TryGetValue(id.Name, out var k) && k == NativeKind.Pointer;
 
     private static Shumway.Compiler.Ast.Term ToTerm(PrologEngine host, NativeKind kind, object? value)
         => kind switch
@@ -190,6 +321,7 @@ public static class NativeBlockRunner
             NativeKind.String => NativeBlockTyping.TextOutput(value is long address
                 ? (address == 0 ? null : NativeReftype.ReadString(new System.IntPtr(address), host.NativeTextEncoding))
                 : (string?)value),
+            NativeKind.Pointer => NativeBlockTyping.PointerOutput(value),
             _ => throw new System.NotSupportedException($"native output kind {kind}"),
         };
 
@@ -208,13 +340,19 @@ public static class NativeBlockRunner
         {
             case CVarDeclStmt:
                 break;   // a local declaration — storage materialises on first assignment
-            // ADR-024 — `Par1 is par1str` where Par1 is a holder (the inference
-            // typed it Reftype, from a holder global): Par1 = the global's slot
+            // ADR-024 — `H is note` where H is a holder (the inference
+            // typed it Reftype, from a holder global): H = the global's slot
             // cursor, created on first reference (works in a bundle too).
             case CBindStmt { Value: CIdentExpr g } b
                 when kindOf.TryGetValue(b.Var, out var bk) && bk == NativeKind.Reftype:
                 (prologVars.ContainsKey(b.Var) ? outputs : env)[b.Var] =
                     host.GetOrCreateReftypeSlot(g.Name);
+                break;
+            // ADR-024 (amendment of 2026-12-10): a pointer variable given a
+            // text global is its address.
+            case CBindStmt { Value: CIdentExpr or CAddrOfExpr } b
+                when AddressGiven(b.Var, b.Value, host, kindOf, out long pointed):
+                (prologVars.ContainsKey(b.Var) ? outputs : env)[b.Var] = pointed;
                 break;
             case CBindStmt b:
                 // `Var is e` binds an output Prolog variable (goes to `outputs`,
@@ -222,11 +360,15 @@ public static class NativeBlockRunner
                 // block-local intermediate (e.g. `T is sum(A,B)` where T is read
                 // by a later statement); that goes to the local environment.
                 (prologVars.ContainsKey(b.Var) ? outputs : env)[b.Var] =
-                    Eval(b.Value, host, env, outputs, resolve);
+                    Eval(b.Value, host, env, outputs, resolve, kindOf);
                 KeepAddressedGlobals(b.Value, host, env, scalarFloat);
                 break;
+            case CAssignStmt { Target: CIdentExpr pt, Value: CIdentExpr or CAddrOfExpr } pa
+                when AddressGiven(pt.Name, pa.Value, host, kindOf, out long assigned):
+                env[pt.Name] = assigned;
+                break;
             case CAssignStmt { Target: CIdentExpr id } a:
-                env[id.Name] = Eval(a.Value, host, env, outputs, resolve);
+                env[id.Name] = Eval(a.Value, host, env, outputs, resolve, kindOf);
                 KeepAddressedGlobals(a.Value, host, env, scalarFloat);
                 // ADR-022 — write-through to persistent storage for a scalar global.
                 if (scalarFloat.TryGetValue(id.Name, out bool isFloat))
@@ -238,11 +380,11 @@ public static class NativeBlockRunner
             case CCallStmt { Call: CCallExpr { Name: NativeBlockTyping.BlockResult } result }:
                 if (result.Args.Count != 1)
                     throw new System.NotSupportedException("'APC$SUCCFAIL' takes one argument");
-                if (System.Convert.ToInt64(Eval(result.Args[0], host, env, outputs, resolve)) == 0)
+                if (System.Convert.ToInt64(Eval(result.Args[0], host, env, outputs, resolve, kindOf)) == 0)
                     throw BlockFailed.Instance;
                 break;
             case CCallStmt c:
-                Eval(c.Call, host, env, outputs, resolve);   // side effect (an interop call / intrinsic)
+                Eval(c.Call, host, env, outputs, resolve, kindOf);   // side effect (an interop call / intrinsic)
                 KeepAddressedGlobals(c.Call, host, env, scalarFloat);
                 break;
             default:
@@ -277,7 +419,8 @@ public static class NativeBlockRunner
     }
 
     private static object? Eval(CExpr e, PrologEngine host, Dictionary<string, object?> env,
-        Dictionary<string, object?> outputs, Func<string, MethodInfo?> resolve)
+        Dictionary<string, object?> outputs, Func<string, MethodInfo?> resolve,
+        Dictionary<string, NativeKind> kindOf)
     {
         switch (e)
         {
@@ -297,40 +440,14 @@ public static class NativeBlockRunner
                 if (host.ReftypeSlot(id.Name) is { } s2) return s2;   // a reftype global
                 return null;
             case CCallExpr { Name: "MakeCString" } mk:
-                // buf := the input Prolog string named by `&Str`.
-                {
-                    string? buf = mk.Args.OfType<CIdentExpr>().FirstOrDefault()?.Name;
-                    string? str = StrArg(mk);
-                    if (buf is not null && str is not null && host.NativeTextOf(buf) is { } target)
-                    {
-                        // ADR-022 (amendment of 2026-12-07): the text goes to the
-                        // global's memory, where C reads it.
-                        long length = mk.Args.Count >= 2 && mk.Args[1] is not CAddrOfExpr
-                            ? System.Convert.ToInt64(Eval(mk.Args[1], host, env, outputs, resolve) ?? 0L) : 0L;
-                        host.WriteNativeText(target, AsNativeString(env.GetValueOrDefault(str), host), length);
-                        return null;
-                    }
-                    if (buf is not null && str is not null) env[buf] = env.GetValueOrDefault(str);
-                    return null;
-                }
+                return MakeCString(mk, host, env, outputs, resolve, kindOf);
             case CCallExpr { Name: "MakePrologString" or "MakePrologStringEx" } mp:
-                // the output Prolog string named by `&Var` := the source value.
-                {
-                    var src = mp.Args.FirstOrDefault(a => a is not CAddrOfExpr);
-                    string? outVar = StrArg(mp);
-                    if (outVar is null) return null;
-                    object? text = src is null ? null : Eval(src, host, env, outputs, resolve);
-                    // Nothing to make a string of: said here, by name, and not
-                    // where the missing text is turned into an atom.
-                    if (text is null && src is CIdentExpr unset) text = TextToRead(null, unset.Name, mp.Name);
-                    outputs[outVar] = text;
-                    return null;
-                }
+                return MakePrologString(mp, host, env, outputs, resolve, kindOf);
             case CBinaryExpr b:
                 return EvalBinary(b.Op,
-                    Eval(b.Left, host, env, outputs, resolve), Eval(b.Right, host, env, outputs, resolve));
+                    Eval(b.Left, host, env, outputs, resolve, kindOf), Eval(b.Right, host, env, outputs, resolve, kindOf));
             case CCallExpr c:
-                return CallInterop(c, host, env, outputs, resolve);
+                return CallInterop(c, host, env, outputs, resolve, kindOf);
             default:
                 throw new System.NotSupportedException($"native expression {e.GetType().Name}");
         }
@@ -354,7 +471,8 @@ public static class NativeBlockRunner
             .FirstOrDefault(n => n is not null);
 
     private static object? CallInterop(CCallExpr c, PrologEngine host, Dictionary<string, object?> env,
-        Dictionary<string, object?> outputs, Func<string, MethodInfo?> resolve)
+        Dictionary<string, object?> outputs, Func<string, MethodInfo?> resolve,
+        Dictionary<string, NativeKind> kindOf)
     {
         // ADR-024 — a `:- native` function uses the materializer tier. Its resolution
         // (a C# interop method → managed snapshot, or a native library export →
@@ -365,7 +483,7 @@ public static class NativeBlockRunner
         {
             var res = host.ResolveNativeCall(c.Name, c.Args.Count);
             if (res.CsMethod is null)
-                return PInvokeCall(res, c, host, env, outputs, resolve);   // native C, P/Invoke
+                return PInvokeCall(res, c, host, env, outputs, resolve, kindOf);   // native C, P/Invoke
             m = res.CsMethod;
         }
         else
@@ -392,7 +510,7 @@ public static class NativeBlockRunner
                 continue;
             }
             // ADR-024 — an interop parameter of type TermSlot receives a reftype
-            // global directly (a `reftype` argument, e.g. `'i_form_exp'(.., par1ref)`):
+            // global directly (a `reftype` argument, e.g. `'fill'(.., par1ref)`):
             // resolve the name to its slot (creating it on first reference) rather
             // than marshalling a value.
             if (i < ps.Length && ps[i].ParameterType == typeof(TermSlot)
@@ -401,7 +519,10 @@ public static class NativeBlockRunner
                 args[i] = host.GetOrCreateReftypeSlot(rn);
                 continue;
             }
-            object? v = Eval(c.Args[i], host, env, outputs, resolve);
+            object? v = Eval(c.Args[i], host, env, outputs, resolve, kindOf);
+            // A pointer variable to a text parameter: the text at its address.
+            if (v is long && i < ps.Length && ps[i].ParameterType == typeof(string) && IsPointerVar(c.Args[i], kindOf))
+                v = PointerText(v, host);
             args[i] = i < ps.Length ? ConvertArg(v, ps[i].ParameterType) : v;
         }
         object? result = InvokerFor(m)(args);
@@ -420,7 +541,8 @@ public static class NativeBlockRunner
     /// (First cut: scalar + reftype params; the native function may modify the
     /// struct's scalar fields in place.)</summary>
     private static object? PInvokeCall(NativeRuntime.NativeResolution res, CCallExpr c, PrologEngine host,
-        Dictionary<string, object?> env, Dictionary<string, object?> outputs, Func<string, MethodInfo?> resolve)
+        Dictionary<string, object?> env, Dictionary<string, object?> outputs, Func<string, MethodInfo?> resolve,
+        Dictionary<string, NativeKind> kindOf)
     {
         var sig = res.Signature!;
         var enc = host.NativeTextEncoding;
@@ -447,20 +569,27 @@ public static class NativeBlockRunner
             for (int i = 0; i < c.Args.Count; i++)
             {
                 var kind = i < sig.ParamKinds.Length ? sig.ParamKinds[i] : NativeCall.Kind.Scalar;
+                // ADR-024 (amendment of 2026-12-10): a pointer variable is passed
+                // as it is, whatever it points at.
+                if (kind is NativeCall.Kind.OutString or NativeCall.Kind.OutScalar && IsPointerVar(c.Args[i], kindOf))
+                {
+                    args[i] = ConvertNativeArg(Eval(c.Args[i], host, env, outputs, resolve, kindOf), typeof(IntPtr));
+                    continue;
+                }
+                if (kind != NativeCall.Kind.Reftype && IsPointerParam(sig, i, kind)
+                    && ReftypeName(c.Args[i]) is { } xname && host.NativeTextOf(xname) is { } xtext)
+                {
+                    // The global's own memory, named or by its address, to
+                    // any pointer: what the function writes there stays.
+                    args[i] = host.ExposeText(xtext);
+                    continue;
+                }
                 if (kind == NativeCall.Kind.OutString && AddrOfLocal(c.Args[i]) is { } slocal)
                 {
                     IntPtr cell = host.NativeArenaAlloc(8);
                     (outStrings ??= new()).Add((slocal, cell));
                     System.Runtime.InteropServices.Marshal.WriteIntPtr(cell, System.IntPtr.Zero);
                     args[i] = cell;
-                    continue;
-                }
-                if (kind == NativeCall.Kind.StringIn
-                    && ReftypeName(c.Args[i]) is { } xname && host.NativeTextOf(xname) is { } xtext)
-                {
-                    // The global's own memory, named or by its address: what
-                    // the function writes there stays.
-                    args[i] = host.ExposeText(xtext);
                     continue;
                 }
                 if (kind == NativeCall.Kind.StringIn
@@ -476,10 +605,11 @@ public static class NativeBlockRunner
                 }
                 if (kind == NativeCall.Kind.StringIn)
                 {
-                    // A char* input: render the Prolog argument to a string and copy it
-                    // into NUL-terminated arena memory (call-scoped).
-                    string s = AsNativeString(Eval(c.Args[i], host, env, outputs, resolve), host);
-                    args[i] = NativeReftype.AllocString(s, enc, arena: host);
+                    // An integer is the address; a text is copied into
+                    // NUL-terminated arena memory (call-scoped).
+                    object? v = Eval(c.Args[i], host, env, outputs, resolve, kindOf);
+                    args[i] = v is long address ? new IntPtr(address)
+                        : NativeReftype.AllocString(AsNativeString(v, host), enc, arena: host);
                     continue;
                 }
                 if (kind == NativeCall.Kind.Reftype && ReftypeName(c.Args[i]) is { } rn)
@@ -512,8 +642,8 @@ public static class NativeBlockRunner
                     args[i] = ptr;
                     continue;
                 }
-                object? v = Eval(c.Args[i], host, env, outputs, resolve);
-                args[i] = ConvertNativeArg(v, i < sig.ParamClrTypes.Length ? sig.ParamClrTypes[i] : typeof(IntPtr));
+                object? scalar = Eval(c.Args[i], host, env, outputs, resolve, kindOf);
+                args[i] = ConvertNativeArg(scalar, i < sig.ParamClrTypes.Length ? sig.ParamClrTypes[i] : typeof(IntPtr));
             }
             object? ret = sig.Invoker(res.NativeFn, args);
             // Read-backs run only on a successful native call.
@@ -552,8 +682,9 @@ public static class NativeBlockRunner
         }
     }
 
-    /// <summary>Renders a native-call argument value to the string passed as a
-    /// <c>char*</c>. Atoms / strings use their text; numbers their decimal form.</summary>
+    /// <summary>Renders a value to the text MakeCString copies or a <c>char*</c>
+    /// gets a copy of. Atoms / strings use their text; numbers their decimal
+    /// form (a <c>char*</c> takes an integer as an address, as it is).</summary>
     private static string AsNativeString(object? v, PrologEngine host) => v switch
     {
         null => string.Empty,
@@ -658,12 +789,16 @@ public static class NativeBlockRunner
                             ? (host.NativeTextOf(global) is { } text
                                 ? host.ExposeText(text)
                                 : NativeReftype.AllocString(string.Empty, enc, arena: host))
+                            : args[i] is long address ? new IntPtr(address)
                             : NativeReftype.AllocString(AsNativeString(args[i], host), enc, arena: host);
                         break;
                     }
                     default:   // Scalar
-                        callArgs[i] = ConvertNativeArg(args[i],
-                            i < sig.ParamClrTypes.Length ? sig.ParamClrTypes[i] : typeof(IntPtr));
+                        // A text global given to any other pointer: its memory.
+                        callArgs[i] = args[i] is NativeRuntime.TextGlobalRef memory
+                            ? (host.NativeTextOf(memory) is { } pointed ? host.ExposeText(pointed) : IntPtr.Zero)
+                            : ConvertNativeArg(args[i],
+                                i < sig.ParamClrTypes.Length ? sig.ParamClrTypes[i] : typeof(IntPtr));
                         break;
                 }
             }
@@ -809,6 +944,7 @@ public static class NativeBlockRunner
     {
         if (v is long wide)
         {
+            if (t == typeof(IntPtr)) return new IntPtr(wide);
             if (t == typeof(int)) return unchecked((int)wide);
             if (t == typeof(short)) return unchecked((short)wide);
             if (t == typeof(sbyte)) return unchecked((sbyte)wide);

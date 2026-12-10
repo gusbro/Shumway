@@ -104,10 +104,10 @@ internal static class NativeCall
             return (Kind.OutString, typeof(IntPtr), typeof(string));  // `char**` out-string
         if (t.PointerDepth == 1 && TryScalar(t.Name, out var elem))
             return (Kind.OutScalar, typeof(IntPtr), elem);           // `&local` out-scalar (short*/int*/…)
+        // ADR-024 (amendment of 2026-12-10): any other pointer (`void*`, a
+        // struct's, a deeper one) is an address the program holds, passed as it is.
         if (t.PointerDepth > 0)
-            throw new InvalidOperationException(
-                $":- native '{fn}': unsupported pointer parameter '{raw}' (reftype, char*, char**, "
-                + "by-value scalars and scalar out-pointers are supported; deeper pointers are a follow-up).");
+            return (Kind.Scalar, typeof(IntPtr), typeof(IntPtr));
         if (TryScalar(t.Name, out var st))
             return (Kind.Scalar, st, st);
         throw new InvalidOperationException(

@@ -4,11 +4,12 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-024, amendment of 2026-12-09: a text variable a block gives
-/// no text, a <c>char*</c> function's null result above all, is the integer
-/// 0 to the program, which tells the end of an iteration by
-/// <c>Ptr \= 0</c>. It was the empty atom, which is a text a function may
-/// return too. The three ways a block runs agree.</summary>
+/// <summary>ADR-024, amendments of 2026-12-09 and 2026-12-10: a pointer
+/// variable a native function gives a null pointer is the integer 0 to the
+/// program, which tells the end of an iteration by <c>Ptr \= 0</c>, and any
+/// other pointer is its address, read with <c>make_prolog_string/2</c>. A
+/// method of the interop class has no memory: its text is the atom, its null
+/// 0. The three ways a block runs agree.</summary>
 [Collection("exclusive")]
 [Trait("Concurrency", "exclusive")]
 public sealed class NativeNullTextTests
@@ -24,19 +25,21 @@ public sealed class NativeNullTextTests
         : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "libSystem.B.dylib"
         : "libc.so.6";
 
-    // strchr answers a pointer into its text, or null. label_of and blank_of
-    // are methods of the interop class.
+    // strchr answers a pointer into the text of area, or null. label_of and
+    // blank_of are methods of the interop class.
     private const string Program = @"
         :- set_prolog_flag(arity_compat, true).
         :- public found/3, labelled/2, blank/2.
         :- c.
         typedef char *pchar;
+        char area[16];
+        char *strcpy(char*, const char*);
         char *strchr(const char*, int);
         char *label_of(int);
         char *blank_of(int);
         :- prolog.
-        found(S, C, R) :- atom(S), integer(C), { Ptr:pchar; Ptr is 'strchr'(S, C) }, !,
-            ( Ptr \= 0 -> R = text(Ptr) ; R = null(Ptr) ).
+        found(S, C, R) :- atom(S), integer(C), { 'strcpy'(area, S); Ptr:pchar; Ptr is 'strchr'(area, C) }, !,
+            ( Ptr \= 0 -> integer(Ptr), make_prolog_string(Ptr, T), R = text(T) ; R = null(Ptr) ).
         labelled(N, R) :- integer(N), { Ptr:pchar; Ptr is 'label_of'(N) }, !,
             ( Ptr \= 0 -> R = text(Ptr) ; R = null(Ptr) ).
         blank(N, R) :- integer(N), { Ptr:pchar; Ptr is 'blank_of'(N) }, !,

@@ -65,10 +65,10 @@ public sealed class NativeBlockTyping
             switch (st)
             {
                 case CVarDeclStmt d:
-                    // A holder var (already classified Reftype from the vars list,
-                    // e.g. `H: pchar` where H is assigned a holder global) keeps that
-                    // classification — don't also type its `: pchar` as a string.
-                    if (t.ReftypeVars.Contains(d.Var)) break;
+                    // A Prolog variable keeps the kind the block's analysis gave
+                    // it: a holder (`H: pchar` given a holder global) is a cursor,
+                    // a `P: pchar` an address.
+                    if (varNames.Contains(d.Var)) break;
                     // Resolve `:- c` region typedefs first: `s: pchar` under
                     // `typedef char *pchar;` is a char* (string model), not an
                     // unknown scalar. Without this the compiled path mistyped
@@ -203,8 +203,25 @@ public sealed class NativeBlockTyping
         NativeKind.Int or NativeKind.Long => typeof(long),
         NativeKind.Float or NativeKind.Double => typeof(double),
         NativeKind.String => typeof(string),
+        // A boxed long (an address) or a string (a text it was given).
+        NativeKind.Pointer => typeof(object),
         _ => throw new NativeBlockBailException(),
     };
+
+    /// <summary>ADR-024 (amendment of 2026-12-10): what a pointer variable of a
+    /// block is to the program when the block ends: its address as an integer,
+    /// 0 for none, or the atom of a text it was given.</summary>
+    public static Shumway.Compiler.Ast.Term PointerOutput(object? value) => value switch
+    {
+        null => new Shumway.Compiler.Ast.IntTerm(0),
+        string text => new Shumway.Compiler.Ast.AtomTerm(text),
+        System.IntPtr address => new Shumway.Compiler.Ast.IntTerm(address.ToInt64()),
+        _ => new Shumway.Compiler.Ast.IntTerm(System.Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture)),
+    };
+
+    /// <summary>An address as the value of a pointer variable. For the IL a
+    /// block compiles to, which has no box instruction.</summary>
+    public static object BoxAddress(long address) => address;
 
     public static Type ModelType(CType t)
     {

@@ -3,8 +3,11 @@ using Shumway.Compiler.Ast;
 namespace Shumway.Compiler.NativeC;
 
 /// <summary>The .NET-mapped type of a marshalled Prolog variable (ADR-022, the
-/// int/float/string tier). <see cref="Term"/> is the deferred whole-term tier.</summary>
-public enum NativeKind { Int, Long, Float, Double, String, Term, Reftype }
+/// int/float/string tier). <see cref="Term"/> is the deferred whole-term tier.
+/// <see cref="Pointer"/> (ADR-024, amendment of 2026-12-10): a C pointer other
+/// than a reftype, an integer address to the program; a text it was given
+/// stays a text.</summary>
+public enum NativeKind { Int, Long, Float, Double, String, Term, Reftype, Pointer }
 
 /// <summary>The direction a native block uses a Prolog variable: read on entry
 /// (<see cref="Input"/>) or unified on exit (<see cref="Output"/>).</summary>
@@ -46,13 +49,18 @@ public static class NativeInference
     private static readonly HashSet<string> TypeGuards =
         new() { "integer", "float", "atom", "string", "term" };
 
+    /// <param name="blockShared">Names that one block of the clause gives a
+    /// value with <c>is</c> and another reads: variables of the clause, though
+    /// no goal outside the blocks names them.</param>
     public static NativeBlockInfo Analyze(
         Term clauseTerm, IReadOnlyList<CStmt> block, IReadOnlyList<CDecl> cDecls,
-        IReadOnlyDictionary<string, CType>? clauseDeclHints = null)
+        IReadOnlyDictionary<string, CType>? clauseDeclHints = null,
+        IReadOnlyCollection<string>? blockShared = null)
     {
         // ----- clause context: Prolog variable names + the mode/type guards -----
         var prologVars = new HashSet<string>();
         CollectVarNames(clauseTerm, prologVars);
+        if (blockShared is not null) prologVars.UnionWith(blockShared);
         var hasVar = new HashSet<string>();
         var hasNonvar = new HashSet<string>();
         var typeGuard = new Dictionary<string, NativeKind>();
@@ -62,28 +70,37 @@ public static class NativeInference
         var typedefs = new Dictionary<string, CType>();
         var globalType = new Dictionary<string, CType>();
         var protoReturn = new Dictionary<string, CType>();
+        var protoParams = new Dictionary<string, IReadOnlyList<CParam>>();
         foreach (var d in cDecls)
         {
             switch (d)
             {
                 case CTypedef td: typedefs[td.Alias] = td.Underlying; break;
                 case CGlobalVar g: globalType[g.Name] = g.Type; break;
-                case CPrototype p: protoReturn[p.Name] = p.ReturnType; break;
+                case CPrototype p: protoReturn[p.Name] = p.ReturnType; protoParams[p.Name] = p.Params; break;
             }
         }
         // ADR-024 — global C buffers (a `char*` / `char[]` or a reftype global) are
-        // reusable holders (slots): a variable assigned from one (`Par1 is par1str`)
+        // reusable holders (slots): a variable assigned from one (`H is note`)
         // is a holder cursor, not a string value. (Resolved through typedefs, so
-        // `pchar par1str` counts.)
+        // `pchar note` counts.)
         var holderGlobals = new HashSet<string>();
+        // ADR-024 (amendment of 2026-12-10): the char globals that are native
+        // memory, as the engine finds them (a char array, an extern char
+        // pointer). A variable given one is its address.
+        var textGlobals = new HashSet<string>();
         foreach (var d in cDecls)
             if (d is CGlobalVar g)
             {
                 var rt = ResolveTypedef(g.Type, typedefs);
                 // An array with or without its size (`extern char buf[];`).
-                if ((CScalars.IsCharacter(rt.Name) && (rt.PointerDepth >= 1 || g.ArrayLength is not null || g.IsArray))
+                bool array = g.ArrayLength is not null || g.IsArray;
+                if ((CScalars.IsCharacter(rt.Name) && (rt.PointerDepth >= 1 || array))
                     || rt.Name is "reftype" or "preftype" or "t_reftype")
                     holderGlobals.Add(g.Name);
+                if (CScalars.IsCharacter(rt.Name)
+                    && (array ? rt.PointerDepth == 0 : g.IsExtern && rt.PointerDepth == 1))
+                    textGlobals.Add(g.Name);
             }
 
         // ----- block scan -----
@@ -97,13 +114,16 @@ public static class NativeInference
         var globalsUsed = new HashSet<string>();
         var lengthHint = new Dictionary<string, NativeKind>();  // MakeCString length arg → Int
         var holderVars = new HashSet<string>();            // Prolog var assigned from a holder global
+        var addressVars = new HashSet<string>();           // Prolog var assigned from a text global
+        var paramHint = new Dictionary<string, NativeKind>();   // passed as is to a prototype's parameter
         var unknownNames = new HashSet<string>();          // identifiers neither prolog-var nor declared global
         var bindIntermediates = new HashSet<string>();     // `Var is …` targets that are block-locals
+        var buffers = new HashSet<string>();               // Prolog variables a string intrinsic's memory
 
         // Kinds of Prolog variables already determined as the statements are
         // scanned (seeded from the clause's type guards). A later `Var is …` whose
         // right side reads such a variable (e.g. `RetCode is Ret`, after
-        // `Ret is 'i_product_revision'(buffer)` typed Ret from the prototype's
+        // `Ret is 'revision_of'(buffer)` typed Ret from the prototype's
         // return type) picks the type up from here.
         var prologVarKind = new Dictionary<string, NativeKind>(typeGuard);
 
@@ -125,9 +145,11 @@ public static class NativeInference
                     // intermediate — it is introduced here, so it is not an undeclared
                     // global even if a later statement reads it.
                     if (!prologVars.Contains(b.Var)) bindIntermediates.Add(b.Var);
-                    // `Par1 is par1str` where par1str is a holder global → Par1 is a
-                    // holder cursor (a slot), not a string value.
-                    if (b.Value is CIdentExpr rhsId && holderGlobals.Contains(rhsId.Name))
+                    // `Par is area` where area is native memory: Par is its
+                    // address. From another holder global: a holder cursor.
+                    if (b.Value is CIdentExpr rhsId && textGlobals.Contains(rhsId.Name))
+                        addressVars.Add(b.Var);
+                    else if (b.Value is CIdentExpr holderId && holderGlobals.Contains(holderId.Name))
                         holderVars.Add(b.Var);
                     if (InferExprKind(b.Value, localType, globalType, protoReturn, typedefs,
                             prologVarKind) is { } k)
@@ -138,6 +160,8 @@ public static class NativeInference
                     WalkExpr(b.Value, prologVars, referenced, globalType.Keys, globalsUsed,
                         intrinsicIn, intrinsicOut, unknownNames);
                     CollectLengthHints(b.Value, prologVars, lengthHint);
+                    CollectParamHints(b.Value, prologVars, protoParams, typedefs, paramHint);
+                    CollectBuffers(b.Value, prologVars, buffers, 0);
                     break;
                 case CAssignStmt a:
                     WalkExpr(a.Target, prologVars, referenced, globalType.Keys, globalsUsed,
@@ -146,14 +170,28 @@ public static class NativeInference
                         intrinsicIn, intrinsicOut, unknownNames);
                     CollectLengthHints(a.Target, prologVars, lengthHint);
                     CollectLengthHints(a.Value, prologVars, lengthHint);
+                    CollectParamHints(a.Value, prologVars, protoParams, typedefs, paramHint);
+                    CollectBuffers(a.Value, prologVars, buffers, 0);
                     break;
                 case CCallStmt c:
                     WalkExpr(c.Call, prologVars, referenced, globalType.Keys, globalsUsed,
                         intrinsicIn, intrinsicOut, unknownNames);
                     CollectLengthHints(c.Call, prologVars, lengthHint);
+                    CollectParamHints(c.Call, prologVars, protoParams, typedefs, paramHint);
+                    CollectBuffers(c.Call, prologVars, buffers, 0);
                     break;
             }
         }
+
+        // A variable that is the memory a string intrinsic writes or reads is
+        // read when it is a pointer: its value is the address.
+        foreach (var name in buffers)
+            if (!holderVars.Contains(name)
+                && (addressVars.Contains(name)
+                    || (declHint.TryGetValue(name, out var bd) && MapType(bd, typedefs) == NativeKind.Pointer)
+                    || (clauseDeclHints is not null && clauseDeclHints.TryGetValue(name, out var bc)
+                        && MapType(bc, typedefs) == NativeKind.Pointer)))
+                referenced.Add(name);
 
         // The full set of Prolog variables this block marshals.
         var touched = new SortedSet<string>(referenced);
@@ -177,7 +215,8 @@ public static class NativeInference
             NativeKind? kind = null;
             // A variable assigned from a holder global is a holder cursor; this
             // wins over its `: pchar` declaration (a holder, not a string value).
-            if (holderVars.Contains(name)) kind = NativeKind.Reftype;
+            if (addressVars.Contains(name)) kind = NativeKind.Pointer;
+            else if (holderVars.Contains(name)) kind = NativeKind.Reftype;
             if (kind is null && declHint.TryGetValue(name, out var dh)) kind = MapType(dh, typedefs);
             if (kind is null && rhsKind.TryGetValue(name, out var rk)) kind = rk;
             // A `Var: type` declaration in another block of the same clause: a
@@ -193,6 +232,9 @@ public static class NativeInference
             if (kind is null && (intrinsicIn.Contains(name) || intrinsicOut.Contains(name)))
                 kind = NativeKind.String;
             if (kind is null && typeGuard.TryGetValue(name, out var tg)) kind = tg;
+            // Last: the parameter of the prototype it is passed to. A pointer
+            // that comes from another predicate is typed so.
+            if (kind is null && paramHint.TryGetValue(name, out var ph)) kind = ph;
 
             if (kind is null)
                 diags.Add($"cannot infer the type of native variable '{name}' "
@@ -324,6 +366,17 @@ public static class NativeInference
         }
     }
 
+    // The Prolog variables a string intrinsic names as its memory: the
+    // buffer of MakeCString, the source of MakePrologString.
+    private static void CollectBuffers(CExpr e, HashSet<string> prologVars, HashSet<string> into, int depth)
+    {
+        if (depth > 64 || e is not CCallExpr c) return;
+        if (c.Name is "MakeCString" or "MakePrologString" or "MakePrologStringEx"
+            && c.Args.Count > 0 && c.Args[0] is CIdentExpr buffer && prologVars.Contains(buffer.Name))
+            into.Add(buffer.Name);
+        foreach (var arg in c.Args) CollectBuffers(arg, prologVars, into, depth + 1);
+    }
+
     private static NativeKind? InferExprKind(CExpr e,
         Dictionary<string, CType> localType, Dictionary<string, CType> globalType,
         Dictionary<string, CType> protoReturn, Dictionary<string, CType> typedefs,
@@ -340,11 +393,9 @@ public static class NativeInference
                 : globalType.TryGetValue(id.Name, out var gt) ? MapType(gt, typedefs)
                 : prologVarKind.TryGetValue(id.Name, out var pk) ? pk
                 : null,
-            // ADR-024 — a char*-returning native function yields a raw pointer (the
-            // block checks `Ptr \= 0` and converts via make_prolog_string), so the
-            // result is a pointer integer, not the string content of a char* param.
-            CCallExpr c when protoReturn.TryGetValue(c.Name, out var rt) =>
-                IsCharPointer(rt, typedefs) ? NativeKind.Long : MapType(rt, typedefs),
+            // ADR-024 — a pointer-returning function yields an address (the block
+            // checks `Ptr \= 0` and converts via make_prolog_string).
+            CCallExpr c when protoReturn.TryGetValue(c.Name, out var rt) => MapType(rt, typedefs),
             CBinaryExpr b => CombineKind(
                 InferExprKind(b.Left, localType, globalType, protoReturn, typedefs, prologVarKind),
                 InferExprKind(b.Right, localType, globalType, protoReturn, typedefs, prologVarKind)),
@@ -362,17 +413,34 @@ public static class NativeInference
         return NativeKind.Int;
     }
 
-    /// <summary>Maps a (typedef-resolved) C type to a <see cref="NativeKind"/>, or
-    /// null when it is outside the int/float/string tier (e.g. a reftype pointer —
-    /// the deferred whole-term tier).</summary>
-    /// <summary>True if <paramref name="t"/> (typedefs resolved) is <c>char*</c> —
-    /// a pointer to char, as opposed to a by-value scalar.</summary>
-    private static bool IsCharPointer(CType t, Dictionary<string, CType> typedefs)
+    /// <summary>The kind of each Prolog variable a call passes as it is to a
+    /// prototype's parameter: the parameter's type says what it is.</summary>
+    private static void CollectParamHints(CExpr e, HashSet<string> prologVars,
+        Dictionary<string, IReadOnlyList<CParam>> protoParams, Dictionary<string, CType> typedefs,
+        Dictionary<string, NativeKind> hint)
     {
-        t = ResolveTypedef(t, typedefs);
-        return CScalars.IsCharacter(t.Name) && t.PointerDepth >= 1;
+        var pending = new Stack<CExpr>();
+        pending.Push(e);
+        while (pending.Count > 0)
+            switch (pending.Pop())
+            {
+                case CCallExpr c:
+                    if (protoParams.TryGetValue(c.Name, out var ps) && ps.Count == c.Args.Count)
+                        for (int i = 0; i < ps.Count; i++)
+                            if (c.Args[i] is CIdentExpr v && prologVars.Contains(v.Name)
+                                && !hint.ContainsKey(v.Name) && MapType(ps[i].Type, typedefs) is { } k)
+                                hint[v.Name] = k;
+                    foreach (var arg in c.Args) pending.Push(arg);
+                    break;
+                case CBinaryExpr b: pending.Push(b.Left); pending.Push(b.Right); break;
+                case CAddrOfExpr a: pending.Push(a.Operand); break;
+                case CDerefExpr d: pending.Push(d.Operand); break;
+            }
     }
 
+    /// <summary>Maps a (typedef-resolved) C type to a <see cref="NativeKind"/>, or
+    /// null when it is outside the tier. A pointer other than a reftype is a
+    /// <see cref="NativeKind.Pointer"/>.</summary>
     private static NativeKind? MapType(CType t, Dictionary<string, CType> typedefs)
     {
         t = ResolveTypedef(t, typedefs);
@@ -381,8 +449,7 @@ public static class NativeInference
         // preftype = reftype* — all map to the same handle in the cursor model.
         if (t.Name is "reftype" or "preftype" or "t_reftype")
             return NativeKind.Reftype;
-        if (t.PointerDepth >= 1)
-            return CScalars.IsCharacter(t.Name) ? NativeKind.String : null;   // char* → string; others deferred
+        if (t.PointerDepth >= 1) return NativeKind.Pointer;
         return CScalars.Of(t.Name) switch
         {
             CScalar.None => null,

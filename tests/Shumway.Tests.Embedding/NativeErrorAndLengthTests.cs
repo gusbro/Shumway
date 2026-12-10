@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-// ADR-022 follow-ups from real Arity sources (windows.pl's string_buf_long/1):
+// ADR-022 follow-ups from real Arity sources:
 // (1) the MakeCString length argument types its Prolog variable as an integer, so
 // a variable that is also used elsewhere in the block no longer fails inference;
 // (2) a faulty native block's error names the predicate and the line.
@@ -19,7 +19,7 @@ public sealed class NativeErrorAndLengthTests
     [Fact]
     public void VariableDeclaredInOneBlock_UsedInAnother_KeepsType()
     {
-        // i_pfglrp.pl's i_start_rpt pattern: a variable declared `Par1: pchar` in
+        // A pattern of Arity programs: a variable declared `Par1: pchar` in
         // the first block is used in a later block (passed to a C function). The
         // declaration must carry across blocks of the same clause.
         var e = new PrologEngine();
@@ -39,7 +39,7 @@ public sealed class NativeErrorAndLengthTests
     [Fact]
     public void VariableAssignedFromTypedVariable_InheritsType()
     {
-        // i_mdlinf.pl's i_product_revision pattern: Ret is typed from a prototype's
+        // A pattern of Arity programs: Ret is typed from a prototype's
         // return type ('getcode' → int), then `RetCode is Ret` must inherit that
         // type — a variable assigned from another, already-typed, Prolog variable.
         var e = new PrologEngine();
@@ -76,7 +76,7 @@ public sealed class NativeErrorAndLengthTests
     [Fact]
     public void MakeCStringLengthArg_TypesItsVariableAsInteger()
     {
-        // string_buf_long pattern: Len is MakeCString's length arg and used in
+        // Len is MakeCString's length arg and used in
         // arithmetic. Its type is known (integer); inference must not fail.
         var e = new PrologEngine();
         e.ConsultString("""

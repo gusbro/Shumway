@@ -264,6 +264,8 @@ well beyond removing the dispatch hops alone.
 
 ## Amendment (2026-12-07): the text of a returned char*
 
+Replaced by the amendment of 2026-12-10: the variable is the address.
+
 A native library function that returns a `char*` hands the block its
 address, a pointer the block can compare with 0 or pass on. Where the block
 makes text of it (a `pchar` local it reaches a Prolog variable through,
@@ -346,6 +348,9 @@ declares its own .NET types, and nothing changes for it.
 Tests: `NativeCLongTests`.
 
 ## Amendment (2026-12-09): a null char* is 0 to the program
+
+Since the amendment of 2026-12-10 every pointer variable is an address, and a
+null one 0.
 
 A `pchar` variable of a block that reaches a Prolog variable is the text at
 the address a function returned (amendment of 2026-12-07). For a null
@@ -441,3 +446,70 @@ Such a line is a prototype whose result is `int`, with `extern` or a calling
 convention before the name as any other.
 
 Tests: `NativeUntypedPrototypeTests`.
+
+## Amendment (2026-12-10): a pointer is an address, an integer to the program
+
+In Arity/Prolog32 a pointer variable of a block is an integer to the
+program. `P is area` gives the address of the array `area`;
+`make_c_string/4` writes a text at an address and `make_prolog_string/2`
+reads one there; a program passes the integer from one predicate to
+another, keeps it in the database, and gives it to a later block. Here a
+pointer variable was text: `P is area` made `P` a holder cursor, a `pchar`
+result reached the program as the text at the address, and an integer given
+to `make_c_string/4` raised an error.
+
+A variable of a block whose type is a pointer other than a reftype (`pchar`,
+`void*`, `int*`, a typedef of one) is an address (`NativeKind.Pointer`,
+appended to the kinds a bundle records). It leaves the block as an integer,
+0 for a null pointer. A text a method of the interop class gives it leaves as
+the atom: the class has no memory to point into.
+
+- Given a char global that has memory, a char array or an `extern` char
+  pointer a library exports, by `is`, `=` or `&`: the address of that memory.
+  A char pointer the program defines, with no `extern`, stays a holder of
+  text.
+- `make_c_string(Address, Length, Text, Written)` writes the text and a NUL
+  at the address, in at most `Length` bytes (0 sets no limit), and gives the
+  bytes of text written; `make_prolog_string(Address, Text)` reads the C
+  string there. Both fail on 0. Their forms on atoms and holders do not
+  change. `MakeCString` and `MakePrologString` in a block do the same on a
+  pointer variable, one that comes into the block included.
+- A pointer variable passes its address to any pointer parameter. A char
+  global with memory passes its memory to any pointer parameter, `void*` and
+  `int*` included, as its name does in C. An integer given to a `char*` is an
+  address; an atom is copied for the call.
+- A parameter that points at neither a character nor a scalar (`void*`, a
+  pointer to a pointer or to a struct) takes an address. It was refused.
+- A local of a block declared a pointer and given a char global stands for
+  the global in the statements after it (`NativePointerLocals`): what a
+  function writes through it is in the global's memory. It held a copy of
+  the text, and a function's writes through it were lost.
+- A Prolog variable passed as it is to a parameter of a prototype has the
+  parameter's type when nothing else in the block gives it one: an address
+  that comes from another predicate is typed so.
+- A name with a variable's spelling, bound with `is` in one block of a
+  clause and read in another, is a variable of the clause, also when nothing
+  between the blocks names it.
+
+This replaces the amendment of 2026-12-07 on the text of a returned
+`char*`: the variable is the address, and `make_prolog_string/2` makes the
+text. The null pointer is 0, as the amendment of 2026-12-09 has it.
+
+Limits:
+
+- An atom given to a `char*` is copied for the call, and an address the
+  function returns into the copy is not valid after it. An Arity atom's text
+  stays where it is; here a program that keeps such an address copies the
+  atom into a char array first.
+- A char array declared again with a larger size moves to new memory, and an
+  address taken before points at the old.
+
+Costs, measured against the code before (bytes and time per call, the CPU
+held at 99%, base and new back to back): no pattern allocates more. A
+pointer returned and read with `make_prolog_string/2` takes about half the
+time in compiled code, 1060 bytes down to 428. `strlen` of an atom and of an
+array cost what they did.
+
+Tests: `NativePointerAddressTests`, each case with the block interpreted,
+compiled to a delegate and run from Tier-1 code, and a bundle;
+`NativeNullTextTests`, `NativeCharPointerReturnTests`, `NativePInvokeTests`.

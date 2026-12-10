@@ -2085,15 +2085,10 @@ internal sealed class BundleLoader
         // baked into the serialized vars); a malformed block would have failed at
         // compile, so a parse error here is a corrupt bundle — surfaced, not
         // swallowed.
-        foreach (var nb in entry.NativeBlocks)
-        {
-            var stmts = Shumway.Compiler.NativeC.CParser.ParseStatements(nb.RawText);
-            E.AddNativeBlock(nb.Name, nb.Vars.ToArray(), stmts.ToArray(), nb.ScalarGlobals.ToArray());
-        }
-
         // ADR-024 — restore the `:- native` indicators + `:- c` prototypes so a
         // source-stripped bundle resolves native calls (the directive/prototypes
-        // are not re-applied without re-consulting the source).
+        // are not re-applied without re-consulting the source). Before the
+        // blocks: a block's pointer locals are resolved against its globals.
         foreach (var pr in entry.NativeFunctions)
         {
             E.MarkNativeFunction(pr.Name, pr.Arity);
@@ -2101,6 +2096,11 @@ internal sealed class BundleLoader
         if (!string.IsNullOrEmpty(entry.NativeDecls))
             E.RegisterNativePrototypes(
                 Shumway.Compiler.NativeC.CParser.ParseDeclarations(entry.NativeDecls!));
+        foreach (var nb in entry.NativeBlocks)
+        {
+            var stmts = Shumway.Compiler.NativeC.CParser.ParseStatements(nb.RawText);
+            E.AddNativeBlock(nb.Name, nb.Vars.ToArray(), stmts.ToArray(), nb.ScalarGlobals.ToArray());
+        }
 
         // Decode + literal-remap + record (the bytecode is the definition here,
         // so register the static predicates), then offer the entry's persisted

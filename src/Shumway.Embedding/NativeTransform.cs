@@ -56,9 +56,10 @@ internal static class NativeTransform
             // its type (Arity declares e.g. `Par1: pchar` in the first block, uses
             // Par1 in a later one).
             var clauseHints = CollectClauseDeclHints(clause.Term);
+            var shared = BlockSharedNames(clause.Term, cDecls);
             result.Add(Clause.From(Rewrite(clause.Term, clause.Term, PredLabel(clause.Term),
                 clause.Position, cDecls, resolveInterop, registerBlock, namePrefix,
-                ref index, clauseHints, isNative)));
+                ref index, clauseHints, shared, isNative)));
         }
         return result;
     }
@@ -90,6 +91,72 @@ internal static class NativeTransform
         }
     }
 
+    /// <summary>ADR-024 (amendment of 2026-12-10): the names with the syntax of a
+    /// Prolog variable that one block of the clause binds with <c>is</c> and
+    /// another reads without declaring or binding it. Each is a variable of
+    /// the clause, though no goal outside the blocks names it: the later block
+    /// gets the value the earlier one gave.</summary>
+    private static List<string>? BlockSharedNames(Term clauseTerm, List<CDecl> cDecls)
+    {
+        var blocks = new List<List<CStmt>>();
+        var clauseVars = new HashSet<string>();
+        var work = new List<Term>(32) { clauseTerm };
+        while (work.Count > 0)
+        {
+            Term t = work[^1];
+            work.RemoveAt(work.Count - 1);
+            if (t is VarTerm v) { clauseVars.Add(v.Name); continue; }
+            if (t is not CompoundTerm c) continue;
+            if (c.Functor == "$native_goal" && c.Args.Length == 1 && c.Args[0] is StringTerm s)
+            {
+                try { blocks.Add(CParser.ParseStatements(s.Content)); }
+                catch (CParseException) { }
+                continue;
+            }
+            foreach (Term a in c.Args) work.Add(a);
+        }
+        if (blocks.Count < 2) return null;
+        var globals = new HashSet<string>();
+        foreach (var d in cDecls)
+            if (d is CGlobalVar g) globals.Add(g.Name);
+        var bound = new HashSet<string>[blocks.Count];
+        var declared = new HashSet<string>[blocks.Count];
+        var read = new HashSet<string>[blocks.Count];
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            bound[i] = new HashSet<string>();
+            declared[i] = new HashSet<string>();
+            read[i] = new HashSet<string>();
+            var calls = new HashSet<string>();
+            foreach (var st in blocks[i])
+                switch (st)
+                {
+                    case CBindStmt b: bound[i].Add(b.Var); break;
+                    case CVarDeclStmt d: declared[i].Add(d.Var); break;
+                }
+            CollectNames(blocks[i], calls, read[i]);
+        }
+        List<string>? shared = null;
+        for (int i = 0; i < blocks.Count; i++)
+            foreach (string name in bound[i])
+            {
+                if (!IsVariableName(name) || clauseVars.Contains(name) || globals.Contains(name)
+                    || (shared is not null && shared.Contains(name)))
+                    continue;
+                for (int j = 0; j < blocks.Count; j++)
+                    if (j != i && read[j].Contains(name) && !bound[j].Contains(name)
+                        && !declared[j].Contains(name))
+                    {
+                        (shared ??= new()).Add(name);
+                        break;
+                    }
+            }
+        return shared;
+    }
+
+    private static bool IsVariableName(string name)
+        => name.Length > 0 && (char.IsUpper(name[0]) || (name[0] == '_' && name.Length > 1));
+
     /// <summary>The predicate indicator (<c>name/arity</c>) of a clause's head, for
     /// error messages that point at the predicate carrying a faulty native block.</summary>
     private static string PredLabel(Term clauseTerm)
@@ -116,7 +183,7 @@ internal static class NativeTransform
         Shumway.Compiler.Lexer.SourcePosition clausePos, List<CDecl> cDecls,
         Func<string, System.Reflection.MethodInfo?>? resolve,
         Action<string, NativeVar[], CStmt[], NativeScalarGlobal[], string> registerBlock, string namePrefix, ref int index,
-        Dictionary<string, CType> clauseHints, Func<string, bool>? isNative)
+        Dictionary<string, CType> clauseHints, List<string>? shared, Func<string, bool>? isNative)
     {
         if (t is not CompoundTerm c) return t;
         if (c.Functor == "$native_goal" && c.Args.Length == 1 && c.Args[0] is StringTerm s)
@@ -124,12 +191,12 @@ internal static class NativeTransform
             // Prefer the block's own captured position; fall back to the clause head.
             var pos = c.Position.Line > 0 ? c.Position : clausePos;
             return TransformBlock(s.Content, clauseTerm, predLabel, pos, cDecls, resolve,
-                registerBlock, namePrefix + (index++), clauseHints, isNative);
+                registerBlock, namePrefix + (index++), clauseHints, shared, isNative);
         }
         var args = new Term[c.Args.Length];
         for (int i = 0; i < c.Args.Length; i++)
             args[i] = Rewrite(c.Args[i], clauseTerm, predLabel, clausePos, cDecls, resolve,
-                registerBlock, namePrefix, ref index, clauseHints, isNative);
+                registerBlock, namePrefix, ref index, clauseHints, shared, isNative);
         return new CompoundTerm(c.Functor, args) { Position = c.Position };
     }
 
@@ -137,7 +204,7 @@ internal static class NativeTransform
         Shumway.Compiler.Lexer.SourcePosition pos, List<CDecl> cDecls,
         Func<string, System.Reflection.MethodInfo?>? resolve,
         Action<string, NativeVar[], CStmt[], NativeScalarGlobal[], string> registerBlock, string name,
-        Dictionary<string, CType> clauseHints, Func<string, bool>? isNative)
+        Dictionary<string, CType> clauseHints, List<string>? shared, Func<string, bool>? isNative)
     {
         NativeBlockCompileException Error(string detail) => new(
             $"embedded native block in {predLabel} (line {pos.Line}): {detail}", pos.Line, pos.Column);
@@ -153,7 +220,7 @@ internal static class NativeTransform
                 + "C control flow and the term/reftype tier are not compilable yet.");
         }
 
-        var info = NativeInference.Analyze(clauseTerm, stmts, cDecls, clauseHints);
+        var info = NativeInference.Analyze(clauseTerm, stmts, cDecls, clauseHints, shared);
         if (info.Diagnostics.Count > 0)
             throw Error(info.Diagnostics[0]);
 

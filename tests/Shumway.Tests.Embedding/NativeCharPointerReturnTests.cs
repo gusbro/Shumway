@@ -5,10 +5,11 @@ using Xunit;
 namespace Shumway.Tests.Embedding;
 
 /// <summary>ADR-024: a native library function that returns a <c>char*</c>
-/// hands the block an address; where the block makes text of it (a
-/// <c>pchar</c> local, <c>MakePrologString</c>, a Prolog variable), the text is
-/// the C string at that address. <c>strerror</c> of the platform's C library
-/// stands for the program's function.</summary>
+/// hands the block an address; where the block or the program makes text of
+/// it (<c>MakePrologString</c>, <c>make_prolog_string/2</c>), the text is the
+/// C string at that address. A Prolog variable it is given holds the address.
+/// <c>strerror</c> of the platform's C library stands for the program's
+/// function.</summary>
 public sealed class NativeCharPointerReturnTests
 {
     private const string Decls = ":- c.\ntypedef char *pchar;\nchar* strerror(int);\n:- prolog.\n";
@@ -33,7 +34,11 @@ public sealed class NativeCharPointerReturnTests
     [InlineData("runner", "{ 'MakePrologString'('strerror'(X), &N) }")]
     [InlineData("delegate", "{ 'MakePrologString'('strerror'(X), &N) }")]
     [InlineData("il", "{ 'MakePrologString'('strerror'(X), &N) }")]
-    [InlineData("runner", "{ Ptr: pchar; Ptr = 'strerror'(X); N is Ptr }")]
+    // A pointer given to a variable of the clause is its address (ADR-024,
+    // amendment of 2026-12-10).
+    [InlineData("runner", "{ Ptr: pchar; Ptr = 'strerror'(X); P is Ptr }, integer(P), make_prolog_string(P, N)")]
+    [InlineData("delegate", "{ Ptr: pchar; Ptr is 'strerror'(X) }, integer(Ptr), make_prolog_string(Ptr, N)")]
+    [InlineData("il", "{ Ptr: pchar; Ptr is 'strerror'(X) }, integer(Ptr), make_prolog_string(Ptr, N)")]
     public void TheTextIsTheCStringAtTheAddress(string path, string block)
     {
         var e = Engine(path);

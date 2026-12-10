@@ -150,27 +150,56 @@ public static partial class MetaBuiltins
         return true;
     }
 
-    /// <summary>ADR-024 — <c>make_c_string(Holder, _, Value, _)</c>: store Value
+    /// <summary>ADR-024 — <c>make_c_string(Holder, Max, Value, Len)</c>: store Value
     /// into the holder slot (a reusable buffer — set, not unify, so successive
-    /// fills don't alias their Prolog values). When the first argument is a plain
-    /// atom (a value, not a holder), it degrades to identity <c>arg0 = arg2</c>.
-    /// The max-length / actual-length arguments are vestigial in .NET.</summary>
+    /// fills don't alias their Prolog values). Given an address (an integer,
+    /// amendment of 2026-12-10), the text goes to the memory there, within Max
+    /// bytes with its NUL, and Len is the bytes of text written. When the first
+    /// argument is a plain atom (a value, not a holder), it degrades to identity
+    /// <c>arg0 = arg2</c>.</summary>
     public static bool MakeCString4(Activation engine) => CStringMove(engine, holderReg: 0, valueReg: 2);
 
     /// <summary>ADR-024 — <c>make_prolog_string(Source, Var)</c> /
     /// <c>make_prolog_string_c</c>: read the source into the Prolog variable. When
-    /// Source is a holder slot, Var gets the holder's current value; when Source is
-    /// a plain atom (value), it is identity <c>arg0 = arg1</c>.</summary>
+    /// Source is a holder slot, Var gets the holder's current value; when it is an
+    /// address (an integer), the C string there; when Source is a plain atom
+    /// (value), it is identity <c>arg0 = arg1</c>.</summary>
     public static bool MakePrologString2(Activation engine) => PrologStringMove(engine, sourceReg: 0, varReg: 1);
 
     // Holder → a TermSlot wrapped as a Foreign cell; an atom → a value.
     private static bool CStringMove(Activation engine, int holderReg, int valueReg)
     {
         var holder = ReadSlot(engine, holderReg);
-        var value = RegisterMarshalling.ReadRegisterAsTerm(engine, valueReg);
-        if (holder is not null) { holder.SetValue(value); return true; }
+        if (holder is not null)
+        {
+            holder.SetValue(RegisterMarshalling.ReadRegisterAsTerm(engine, valueReg));
+            return true;
+        }
+        // An address: the memory there. 0 is no memory at all.
+        Cell target = RegisterMarshalling.DerefRegisterCell(engine, holderReg);
+        if (target.Tag == Tag.Int)
+        {
+            if (target.AsInt == 0 || engine.Host is not PrologEngine host) return false;
+            string? text = TextOfRegister(engine, host, valueReg);
+            if (text is null) return false;
+            Cell max = RegisterMarshalling.DerefRegisterCell(engine, 1);
+            int written = host.WriteTextAt(new System.IntPtr(target.AsInt), text,
+                max.Tag == Tag.Int ? max.AsInt : 0);
+            return engine.UnifyRegisterWithCell(3, Cell.Int(written));
+        }
         // value mode: identity arg0 = arg2 (one must be an atom).
         return UnifyAtomPair(engine, holderReg, valueReg);
+    }
+
+    // The text an atom, a string or a list of codes or characters holds; null
+    // for anything else.
+    private static string? TextOfRegister(Activation engine, PrologEngine host, int reg)
+    {
+        Cell c = RegisterMarshalling.DerefRegisterCell(engine, reg);
+        if (c.Tag == Tag.Atom) return AtomTable.GetById(c.AsAtomId)?.Name;
+        if (c.Tag is Tag.Int or Tag.Float or Tag.BigInt or Tag.Ref or Tag.AttVar) return null;
+        try { return host.FromTerm<string>(RegisterMarshalling.ReadRegisterAsTerm(engine, reg)); }
+        catch (System.Exception) { return null; }
     }
 
     private static bool PrologStringMove(Activation engine, int sourceReg, int varReg)
@@ -178,15 +207,15 @@ public static partial class MetaBuiltins
         var holder = ReadSlot(engine, sourceReg);
         if (holder is not null)
             return RegisterMarshalling.UnifyRegisterWithTerm(engine, varReg, holder.Materialize());
-        // ADR-024 char* return: the source is a native `char*` pointer (an integer
-        // from a `:- native` P/Invoke function whose `:- c` return type is char*).
-        // Read the NUL-terminated native string with the engine's text encoding.
-        var src = RegisterMarshalling.ReadRegisterAsTerm(engine, sourceReg);
-        if (src is IntTerm ptr)
+        // ADR-024: an address (a `char*` a native function returned, a pointer
+        // variable): the NUL-terminated string there, in the engine's text
+        // encoding.
+        Cell src = RegisterMarshalling.DerefRegisterCell(engine, sourceReg);
+        if (src.Tag == Tag.Int)
         {
             var enc = (engine.Host as PrologEngine)?.NativeTextEncoding ?? NativeReftype.DefaultEncoding;
-            string s = NativeReftype.ReadString((System.IntPtr)ptr.Value, enc);
-            return RegisterMarshalling.UnifyRegisterWithTerm(engine, varReg, new AtomTerm(s));
+            string s = NativeReftype.ReadString(new System.IntPtr(src.AsInt), enc);
+            return engine.UnifyRegisterWithCell(varReg, Cell.Atom(AtomTable.Intern(s, permanent: false).Id));
         }
         return UnifyAtomPair(engine, sourceReg, varReg);
     }

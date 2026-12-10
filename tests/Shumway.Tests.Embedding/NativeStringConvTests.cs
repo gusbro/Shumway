@@ -30,7 +30,7 @@ public sealed class NativeStringConvTests
     [Fact]
     public void HolderMode_FillThenRead_RoundTrips()
     {
-        // i_start_rpt pattern: a char* global is a reusable holder. `H is buf` gives
+        // A char* global is a reusable holder. `H is buf` gives
         // the holder slot; make_c_string sets it, make_prolog_string reads it.
         var e = new PrologEngine();
         e.ConsultString("""
