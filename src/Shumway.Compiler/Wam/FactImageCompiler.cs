@@ -61,6 +61,16 @@ public static class FactImageCompiler
             dispatchSites: s.DispatchSites.Count == 0 ? null : s.DispatchSites.ToArray());
     }
 
+    /// <summary>Where the run of the block at <paramref name="offset"/> of
+    /// <paramref name="head"/> ends, by the walk the compiler makes of one
+    /// argument: what <see cref="TermImage.BlockEnd"/> answers. For tests.</summary>
+    public static int BlockEnd(TermImage head, int offset, bool list)
+    {
+        var s = new Streams();
+        s.Begin(head, null!, 0);
+        return s.BlockEnd(offset, list);
+    }
+
     internal sealed class Streams
     {
         private TermImage _image = null!;
@@ -174,7 +184,7 @@ public static class FactImageCompiler
             int threshold = ClauseCompiler.HeadThreshold;
             if (threshold <= 0 || _image.Length - 1 - _arity < threshold) return -1;
             var cells = _image.Cells;
-            int offset = c.AsHeapIndex, end = _image.BlockEnd(offset);
+            int offset = c.AsHeapIndex, end = BlockEnd(offset, c.Tag == Tag.Lis);
             if (end - offset < threshold) return -1;
             int holes = 0;
             for (int i = offset; i < end; i++)
@@ -198,7 +208,63 @@ public static class FactImageCompiler
             // would be copied for nothing or counted toward the threshold.
             if (ReachableCells(offset, c.Tag == Tag.Lis) != end - offset) return -1;
             _knownBefore = _given;
+            _argumentEnd = end;
             return Emitter.EmitGetBlit(0, reg);
+        }
+
+        // The end of the argument under an image, from BeginArgumentImage
+        // to EndArgumentImage.
+        private int _argumentEnd;
+
+        // Where the run of the block at `at` ends: its own cells, the blocks
+        // its arguments name that are laid after it, the floats and packed
+        // strings they refer to. A block laid before the one that names it
+        // is a sub-term shared with an earlier part of the head, and no part
+        // of this run. Not TermImage.BlockEnd, which answers the same from
+        // three tables the size of the image and keeps them on it: a head is
+        // asked once, for each of its arguments, and would carry the tables
+        // for as long as the clause lives.
+        internal int BlockEnd(int at, bool list)
+        {
+            var cells = _image.Cells;
+            var blocks = _blocks;
+            NewWalk();
+            blocks.Push((at, list));
+            int end = at;
+            while (blocks.Count > 0)
+            {
+                var (b, isList) = blocks.Pop();
+                if (!Mark(b)) continue;
+                int first = isList ? b : b + 1;
+                int k = isList ? 2 : FunctorTable.Lookup(cells[b].AsFunctorId).Arity;
+                if (first + k > end) end = first + k;
+                for (int i = 0; i < k; i++)
+                {
+                    Cell x = cells[first + i];
+                    if (x.Tag is Tag.Str or Tag.Lis)
+                    {
+                        if (x.AsHeapIndex > b) blocks.Push((x.AsHeapIndex, x.Tag == Tag.Lis));
+                        continue;
+                    }
+                    if (x.Tag != Tag.Ref) continue;
+                    int p = x.AsHeapIndex;
+                    Cell target = cells[p];
+                    int e = target.Tag == Tag.Float ? p + 2
+                        : target.Tag == Tag.Pstr ? TermImage.PstrBlockEnd(p, target) : 0;
+                    if (e > end) end = e;
+                }
+            }
+            return end;
+        }
+
+        // Another walk's marks: none of the last one's holds.
+        private void NewWalk()
+        {
+            if (++_seenNow == int.MaxValue)
+            {
+                System.Array.Clear(_seenStamp, 0, _seenStamp.Length);
+                _seenNow = 1;
+            }
         }
 
         // The cells the block at `at` reaches, each once: its own, the blocks
@@ -209,11 +275,7 @@ public static class FactImageCompiler
             var blocks = _blocks;
             var visits = _visits;
             int literals = _image.Length;
-            if (++_seenNow == int.MaxValue)
-            {
-                System.Array.Clear(_seenStamp, 0, _seenStamp.Length);
-                _seenNow = 1;
-            }
+            NewWalk();
             blocks.Push((at, list));
             int count = 0;
             while (blocks.Count > 0)
@@ -259,7 +321,7 @@ public static class FactImageCompiler
         public void EndArgumentImage(int at, Cell c)
         {
             var cells = _image.Cells;
-            int offset = c.AsHeapIndex, end = _image.BlockEnd(offset);
+            int offset = c.AsHeapIndex, end = _argumentEnd;
             var image = new Cell[end - offset];
             _image.CopyBlockTo(image, 0, offset, end);
             var holes = _holes;
