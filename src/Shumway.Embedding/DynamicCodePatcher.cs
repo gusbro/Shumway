@@ -2831,20 +2831,22 @@ internal sealed class DynChainState
     public void CompactEntries()
     {
         if (RetiredCount == 0 || PendingBypass.Count > 0) return;
-        int w = 0, verifiedKept = 0;
+        int w = 0, keptBefore = 0, verifiedKept = 0;
         for (int r = 0; r < Entries.Count; r++)
         {
             if (Entries[r].Retired) continue;
             // Verification is per entry and position-independent, so a
-            // survivor from below the watermark is still verified at its new
+            // survivor of the verified range is still verified at its new
             // position -- resetting to zero here made every compaction force
             // a full re-verify at the next sweep.
-            if (r < VerifiedCount) verifiedKept++;
+            if (r < VerifiedFrom) keptBefore++;
+            else if (r < VerifiedCount) verifiedKept++;
             Entries[w++] = Entries[r];
         }
         Entries.RemoveRange(w, Entries.Count - w);
         RetiredCount = 0;
-        VerifiedCount = verifiedKept;
+        VerifiedFrom = keptBefore;
+        VerifiedCount = keptBefore + verifiedKept;
     }
 
     // Reclamation validates every entry's cached byte offsets against the live
@@ -2854,10 +2856,17 @@ internal sealed class DynChainState
     // already validated against this buffer stay valid, and only the ones
     // added since need looking at. Checking all of them per sweep was
     // O(clauses) on every fourth retract.
+    //
+    // The validated entries are those from VerifiedFrom up to VerifiedCount:
+    // a range, not a count from the first, because an entry is added at
+    // either end. One added in front moves the range up by one; counted from
+    // the first, it left none validated, and every asserta had the whole
+    // chain looked at again.
     public byte[]? VerifiedProgram;
+    public int VerifiedFrom;
     public int VerifiedCount;
 
-    public void ResetVerification() { VerifiedProgram = null; VerifiedCount = 0; }
+    public void ResetVerification() { VerifiedProgram = null; VerifiedFrom = 0; VerifiedCount = 0; }
 
     public int EntriesHolding(Clause c)
         => _entriesPerClause.TryGetValue(c, out int n) ? n : 0;
@@ -2917,9 +2926,12 @@ internal sealed class DynChainState
         FirstLive = e;
         LiveCount++;
         LiveChanges++;
-        // The new entry is at 0, so "the first N are verified" no longer
-        // describes anything; re-verify from scratch.
-        VerifiedCount = 0;
+        // The new entry is at 0 and the validated ones are each one place up.
+        if (VerifiedCount > VerifiedFrom)
+        {
+            VerifiedFrom++;
+            VerifiedCount++;
+        }
     }
 
     public void ClearEntries()

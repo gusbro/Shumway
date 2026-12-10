@@ -4035,11 +4035,17 @@ public sealed partial class PrologEngine
             chain.ResetVerification();
             return true;
         }
-        int from = ReferenceEquals(program, chain.VerifiedProgram)
-            ? chain.VerifiedCount : 0;
-        if (from > chain.Entries.Count) from = 0;
-        for (int i = from; i < chain.Entries.Count; i++)
+        // The entries from `from` up to `to` were validated against this
+        // buffer: the ones before and after them are looked at.
+        bool same = ReferenceEquals(program, chain.VerifiedProgram);
+        int from = same ? chain.VerifiedFrom : 0, to = same ? chain.VerifiedCount : 0;
+        int count = chain.Entries.Count;
+        if (to > count || from > to) { from = 0; to = 0; }
+        int looked = 0;
+        for (int i = 0; i < count; i++)
         {
+            if (i == from && to > from) { i = to - 1; continue; }
+            looked++;
             var e = chain.Entries[i];
             if (Bad(e.NextOperandAddr, length)
                 || Bad(e.DiedOperandAddr, length)
@@ -4049,9 +4055,10 @@ public sealed partial class PrologEngine
                 return true;
             }
         }
-        ChainEntriesVerified += chain.Entries.Count - from;
+        ChainEntriesVerified += looked;
         chain.VerifiedProgram = program;
-        chain.VerifiedCount = chain.Entries.Count;
+        chain.VerifiedFrom = 0;
+        chain.VerifiedCount = count;
         return false;
     }
 
