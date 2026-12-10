@@ -13,6 +13,10 @@ namespace Shumway.Tests.Embedding;
 /// branch inside its method, with no choice point on the stack, and the
 /// error was turned into a failure after it had left the method: the branch
 /// was gone, and the whole predicate failed.</summary>
+// Exclusive: the tests count on IlBuiltinGuard.Turned, a process-wide counter
+// the other Arity classes move from their own threads.
+[Collection("exclusive")]
+[Trait("Concurrency", "exclusive")]
 public sealed class ArityFailureInCompiledCodeTests
 {
     private const string Program = @"
