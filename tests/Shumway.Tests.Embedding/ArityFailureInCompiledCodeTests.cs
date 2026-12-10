@@ -1,3 +1,4 @@
+using Shumway.Builtins;
 using Shumway.Compiler.Il;
 using Shumway.Embedding;
 using Xunit;
@@ -27,7 +28,24 @@ public sealed class ArityFailureInCompiledCodeTests
         under_condition(X, T) :- ( arg(X, pair(left, right), A) -> T = got(A) ; T = other ).
         negated(X) :- \+ arg(X, pair(left, right), _).
         by_goal(X, T) :- G = arg(X, pair(left, right), A), ( call(G) -> T = got(A) ; T = none ).
+        by_goal_or(X, T) :- G = arg(X, pair(left, right), A), call(G), T = got(A).
+        by_goal_or(_, none).
+
+        unbound_text(T) :- ( atom_string(_, S) -> T = S ; T = none ).
+        by_refusal(T) :- ( '$arity_refuses_for_the_test'(no) -> T = held ; T = refused ).
         ";
+
+    // A builtin of the mode that is no static method compiled code can call
+    // by its address: a closure. It refuses any argument with an error.
+    static ArityFailureInCompiledCodeTests()
+    {
+        int[] refused = new int[1];
+        BuiltinsRegistry.Register("$arity_refuses_for_the_test", 1, engine =>
+        {
+            refused[0]++;
+            throw new Shumway.Core.PrologRuntimeException("instantiation_error");
+        });
+    }
 
     private static PrologEngine Engine(int threshold, bool background = false)
     {
@@ -87,8 +105,26 @@ public sealed class ArityFailureInCompiledCodeTests
             Assert.False(e.Query("negated(1).").Success, $"negation of a call that holds, call {i}");
             Assert.True(e.Query("by_goal(nowhere, T), T == none.").Success, $"meta-call, call {i}");
             Assert.True(e.Query("by_goal(1, T), T == got(left).").Success, $"meta-call that holds, call {i}");
+            Assert.True(e.Query("by_goal_or(nowhere, T), T == none.").Success, $"meta-call before a clause, call {i}");
         }
         AtTheGuard(threshold, turned, atLeast: 20);
+    }
+
+    // The two ways a builtin raises its error, and a builtin compiled code
+    // calls by its number, not by the address of a method.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void EachKindOfErrorAndOfBuiltin_FailsWhereItStands(int threshold)
+    {
+        var e = Engine(threshold);
+        long turned = IlBuiltinGuard.Turned;
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.True(e.Query("unbound_text(T), T == none.").Success, $"an error of the engine's core, call {i}");
+            Assert.True(e.Query("by_refusal(T), T == refused.").Success, $"a builtin that is a closure, call {i}");
+        }
+        AtTheGuard(threshold, turned, atLeast: 16);
     }
 
     // Inside a loop that is compiled too, with the call under two negations.

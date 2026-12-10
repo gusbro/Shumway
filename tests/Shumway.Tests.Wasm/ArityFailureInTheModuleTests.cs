@@ -5,10 +5,11 @@ namespace Shumway.Tests.Wasm;
 
 /// <summary>Under arity_compat a predicate of Arity/Prolog32 given an
 /// argument it cannot take fails where the standard has it raise an error,
-/// and the call fails where it stands: a module takes a builtin's failure as
-/// a branch of its own, to the next clause or the else of a condition, as a
-/// compiled method does. The mirror of the IL tier's
-/// <c>ArityFailureInCompiledCodeTests</c>; Tier-0 is the oracle.</summary>
+/// and what the predicate around it does next is what it does in the
+/// interpreter: the next clause, the else of a condition. The mirror of the
+/// IL tier's <c>ArityFailureInCompiledCodeTests</c>, where compiled code
+/// lost that; in a module the failure goes back to a choice point, and
+/// nothing was lost. Tier-0 is the oracle.</summary>
 public sealed class ArityFailureInTheModuleTests
 {
     private const string Corpus = """

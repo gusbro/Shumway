@@ -512,11 +512,6 @@ public sealed partial class IlPredicateCompiler
             {
                 return builtin.Impl(engine) ? SyncSuccess : SyncFail;
             }
-            // The goal of a meta-call fails where it stands too (IlBuiltinGuard).
-            catch (Exception raised) when (IlBuiltinGuard.ErrorIsFailure is { } fails && fails(engine, raised))
-            {
-                return SyncFail;
-            }
             catch (PrologRuntimeException re)
             {
                 re.StampBuiltin(builtin.Name, builtin.Arity);
