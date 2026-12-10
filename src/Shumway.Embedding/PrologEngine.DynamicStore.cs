@@ -1085,36 +1085,19 @@ public sealed partial class PrologEngine
     /// <paramref name="functorId"/>, across every loaded module, in module
     /// then clause order. Used by <c>clause/2</c> as the static half of the
     /// lookup; dynamic clauses come from <see cref="DynamicClausesFor"/>.
-    /// One probe of <see cref="StaticClauseIndex"/>: the walk of every
-    /// clause of every module, interning each head, was paid per call.</summary>
+    /// One probe of the index of every module's clauses
+    /// (<see cref="StaticClausesByHead"/>), built at the first question.
+    /// Not keyed on the derivation generation: every load bumps it, which
+    /// would rebuild the index from the whole program after each load.</summary>
     internal IReadOnlyList<Clause> StaticClausesFor(int functorId)
-        => StaticClauseIndex().TryGetValue(functorId, out var clauses)
-            ? clauses
-            : Array.Empty<Clause>();
-
-    /// <summary>Every module's inspectable clauses by the head functor they
-    /// define — a grammar rule under its translated head, and translated,
-    /// so clause/2 on a non-terminal reads the body the predicate runs.
-    /// Built lazily, dropped by <see cref="DropStaticClauseCaches"/> and by a
-    /// derivation bump, so it is never older than the manifests.</summary>
-    private Dictionary<int, List<Clause>> StaticClauseIndex()
     {
-        if (_staticClausesByFid is { } cached && _staticClausesByFidGen == _derivationGen)
-            return cached;
-        StaticClauseIndexBuilds++;
-        var index = new Dictionary<int, List<Clause>>();
-        foreach (var manifest in _modules.Values)
+        var index = _staticClausesByHead;
+        if (index is null)
         {
-            foreach (var c in manifest.InspectableClauses)
-            {
-                if (!TryDefinedHeadFid(c, out int fid)) continue;
-                if (!index.TryGetValue(fid, out var list)) index[fid] = list = new List<Clause>();
-                list.Add(TranslatedForListing(c));
-            }
+            StaticClauseIndexBuilds++;
+            _staticClausesByHead = index = new StaticClausesByHead(_modules.Values);
         }
-        _staticClausesByFid = index;
-        _staticClausesByFidGen = _derivationGen;
-        return index;
+        return index.For(functorId);
     }
 
     /// <summary>Drops every cache built from the module manifests' clause
@@ -1122,16 +1105,18 @@ public sealed partial class PrologEngine
     internal void DropStaticClauseCaches()
     {
         _staticHeadFunctorsCache = null;
-        _staticClausesByFid = null;
+        _staticClausesByHead = null;
     }
 
     /// <summary>A load added the clauses of <paramref name="manifest"/> from
     /// <paramref name="from"/> on and changed no other: the set of static
-    /// heads takes theirs. Not dropped: the next question would take it
-    /// again from every clause of every module, the program's size per load.</summary>
+    /// heads and the index of clauses take theirs. Not dropped: the next
+    /// question would take them again from every clause of every module, the
+    /// program's size per load.</summary>
     internal void StaticClausesAppended(ModuleManifest manifest, int from)
     {
-        _staticClausesByFid = null;
+        if (_staticClausesByHead is { } index && !index.Extend(manifest, from))
+            _staticClausesByHead = null;
         if (_staticHeadFunctorsCache is not { } set) return;
         bool isGlobal = !manifest.IsExportQualified;
         for (int i = from; i < manifest.Clauses.Count; i++)
@@ -1157,7 +1142,7 @@ public sealed partial class PrologEngine
     /// <summary>A grammar rule in the form it defines. Falls back to the rule
     /// itself when the transform does not yield one ordinary clause (a
     /// malformed body), so listing shows something rather than nothing.</summary>
-    private static Clause TranslatedForListing(Clause clause)
+    internal static Clause TranslatedForListing(Clause clause)
     {
         if (clause.Kind != ClauseKind.DcgRule) return clause;
         try
