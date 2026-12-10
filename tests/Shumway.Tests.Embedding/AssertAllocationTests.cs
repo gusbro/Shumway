@@ -14,6 +14,12 @@ public sealed class AssertAllocationTests
         big(N) :- numlist(1, N, L), assertz(big(L)).
         small(0) :- !.
         small(N) :- assertz(small(N, a)), M is N - 1, small(M).
+        front(0) :- !.
+        front(N) :- asserta(small(N, a)), M is N - 1, front(M).
+        again(0) :- !.
+        again(N) :- assertz(small(N, a)), retract(small(N, a)), M is N - 1, again(M).
+        again_front(0) :- !.
+        again_front(N) :- asserta(small(N, a)), retract(small(N, a)), M is N - 1, again_front(M).
         row(0) :- !.
         row(N) :- assertz(row(N, foo(bar, N), [a-1, b-2, c-3], lines(N, N), 'some/file/name')),
                   M is N - 1, row(M).
@@ -46,13 +52,19 @@ public sealed class AssertAllocationTests
         return (many - few) / 1800;
     }
 
-    // The bounds sit between what a fact takes with the scratch kept (1,378
-    // and 3,436 bytes) and with any part of it made anew at each assert: the
-    // set of the other activations' tables (1,554 and 3,611), the chunk's
-    // emitter (1,530 and 3,803), the compile's collections (2,002 and 5,427).
+    // Each bound sits between what the assert takes and what it takes with
+    // the nearest part made anew each time, an array for the chunk on its
+    // way to the program: 1,306 and 1,378 bytes for small, 1,578 and 1,650
+    // by asserta (front), 2,644 and 2,860 for row. again and again_front
+    // retract what they assert, so the next chunk goes to the hole the last
+    // one left: 872 and 944, 1,144 and 1,198. The head's tables of blocks,
+    // the chunk's emitter and the compile's collections cost more than that.
     [Theory]
-    [InlineData("small", 1_450)]
-    [InlineData("row", 3_520)]
+    [InlineData("small", 1_340)]
+    [InlineData("front", 1_615)]
+    [InlineData("again", 905)]
+    [InlineData("again_front", 1_170)]
+    [InlineData("row", 2_750)]
     public void AssertingAFact_AllocatesNoScratchOfItsOwn(string fill, int bound)
     {
         long each = PerAssert(fill);

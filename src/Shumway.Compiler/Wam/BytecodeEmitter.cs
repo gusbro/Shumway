@@ -21,6 +21,12 @@ public sealed class BytecodeEmitter
 
     public byte[] ToBytes() => _bytes.ToArray();
 
+    /// <summary>The emitter's own array: its first <see cref="Position"/>
+    /// bytes are the code so far, until the next emit or
+    /// <see cref="Reset"/>. For a caller that copies the code where it goes
+    /// and keeps no array of it.</summary>
+    public byte[] Buffered => _bytes.Bytes;
+
     /// <summary>Empties the emitter for another clause: a caller that
     /// compiles clause after clause keeps one.</summary>
     public void Reset()
@@ -34,6 +40,8 @@ public sealed class BytecodeEmitter
     private sealed class Buffer
     {
         private byte[] _array = new byte[64];
+
+        public byte[] Bytes => _array;
 
         public int Count { get; private set; }
 

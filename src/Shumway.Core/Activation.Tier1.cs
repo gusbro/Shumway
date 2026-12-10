@@ -386,16 +386,21 @@ public sealed partial class Activation
     /// <c>resource_error(code_space)</c> rather than append past
     /// <see cref="CodeLimit"/>, or when the process cannot allocate the
     /// grown array.</summary>
-    public int AppendCode(byte[] chunk)
+    public int AppendCode(byte[] chunk) => AppendCode(chunk, chunk.Length);
+
+    /// <summary>Appends the first <paramref name="length"/> bytes of
+    /// <paramref name="chunk"/>: the code a caller holds in an array longer
+    /// than it.</summary>
+    public int AppendCode(byte[] chunk, int length)
     {
         byte[] program = CurrentProgram ?? Array.Empty<byte>();
         int offset = ProgramLength;
-        int needed = offset + chunk.Length;
-        if (chunk.Length > CodeRoom)
+        int needed = offset + length;
+        if (length > CodeRoom)
             throw new PrologRuntimeException("resource_error", "code_space") { Origin = ErrorOrigin.Engine };
         if (needed > program.Length)
             program = MoveProgram((int)Math.Max(needed, Math.Min(program.Length * 2L, CodeLimit)));
-        Array.Copy(chunk, 0, program, offset, chunk.Length);
+        Array.Copy(chunk, 0, program, offset, length);
         _programLength = needed;
         return offset;
     }

@@ -3706,7 +3706,10 @@ public sealed partial class PrologEngine
         const int DiedOperandLocal = 5 + 9;    // retry_me_else (5) + opcode (1) + born (8)
         int bodyStartLocal = emitter.Position;
         emitter.AppendBytes(compiledClause.Bytecode);
-        byte[] chunk = emitter.ToBytes();
+        // The chunk stays in the emitter's array until it is copied where
+        // it goes: an array of its own was one more copy of the clause's
+        // code at every assert.
+        int chunkLength = emitter.Position;
 
         // try the free-list (chunks reclaimed by a prior
         // GC) before extending the program buffer. Tripwire: a reused
@@ -3714,20 +3717,20 @@ public sealed partial class PrologEngine
         // copying into it would destroy the live tail and the patch below
         // would write the chunk's own address into its own <next> operand
         // (a self-referential chain = an unbreakable dispatch cycle).
-        int chunkAddr = TryReuseFreeChunk(chainTable.FreeChunks, chunk.Length);
+        int chunkAddr = TryReuseFreeChunk(chainTable.FreeChunks, chunkLength);
         if (chunkAddr >= 0
             && chain.TailNextAddr >= chunkAddr
-            && chain.TailNextAddr < chunkAddr + chunk.Length)
+            && chain.TailNextAddr < chunkAddr + chunkLength)
         {
             ChainCorruptionRecover(
                 "assertz-chain-reuse", engine, functorId,
-                $"reused chunk [{chunkAddr}..{chunkAddr + chunk.Length}) contains tail slot {chain.TailNextAddr}");
+                $"reused chunk [{chunkAddr}..{chunkAddr + chunkLength}) contains tail slot {chain.TailNextAddr}");
             return;
         }
         if (chunkAddr >= 0)
-            Array.Copy(chunk, 0, engine.CurrentProgram!, chunkAddr, chunk.Length);
+            Array.Copy(emitter.Buffered, 0, engine.CurrentProgram!, chunkAddr, chunkLength);
         else
-            chunkAddr = engine.AppendCode(chunk);
+            chunkAddr = engine.AppendCode(emitter.Buffered, chunkLength);
         var program = engine.CurrentProgram!;
 
         // Patch call sites inside the body to absolute targets.
@@ -3746,7 +3749,7 @@ public sealed partial class PrologEngine
         // self-cycle — unreachable given the staleness check above, kept
         // as the last line of defense before the corrupting write.
         if (chain.TailNextAddr >= chunkAddr
-            && chain.TailNextAddr < chunkAddr + chunk.Length)
+            && chain.TailNextAddr < chunkAddr + chunkLength)
         {
             ChainCorruptionRecover(
                 "assertz-chain-patch", engine, functorId,
@@ -3761,10 +3764,10 @@ public sealed partial class PrologEngine
             died: chunkAddr + DiedOperandLocal,
             next: chunkAddr + NextOperandLocal,
             chunkAddr: chunkAddr,
-            chunkLength: chunk.Length));
+            chunkLength: chunkLength));
         chain.FollowStore(_dynStore.LastChange(functorId), newClause, added: true);
         chain.TailNextAddr = chunkAddr + NextOperandLocal;
-        ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunk.Length, compiledClause.Bytecode,
+        ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunkLength, compiledClause.Bytecode,
             Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
 
         // AppendCode may have reallocated the buffer;
@@ -3906,26 +3909,29 @@ public sealed partial class PrologEngine
         const int DiedOperandLocal = 9 + 9;            // try_me_else (9) + opcode (1) + born (8)
         int bodyStartLocal = emitter.Position;
         emitter.AppendBytes(compiledClause.Bytecode);
-        byte[] chunk = emitter.ToBytes();
+        // The chunk stays in the emitter's array until it is copied where
+        // it goes: an array of its own was one more copy of the clause's
+        // code at every assert.
+        int chunkLength = emitter.Position;
 
         // try the free-list before extending the program.
         // Tripwire (mirrors the assertz path): a reused chunk must not
         // contain the trampoline operand or the old head we patch below.
-        int chunkAddr = TryReuseFreeChunk(chainTable.FreeChunks, chunk.Length);
+        int chunkAddr = TryReuseFreeChunk(chainTable.FreeChunks, chunkLength);
         if (chunkAddr >= 0
             && ((chain.TrampolineExecuteOperandAddr >= chunkAddr
-                 && chain.TrampolineExecuteOperandAddr < chunkAddr + chunk.Length)
-                || (oldHead >= chunkAddr && oldHead < chunkAddr + chunk.Length)))
+                 && chain.TrampolineExecuteOperandAddr < chunkAddr + chunkLength)
+                || (oldHead >= chunkAddr && oldHead < chunkAddr + chunkLength)))
         {
             ChainCorruptionRecover(
                 "asserta-chain-reuse", engine, functorId,
-                $"reused chunk [{chunkAddr}..{chunkAddr + chunk.Length}) overlaps live patch slots");
+                $"reused chunk [{chunkAddr}..{chunkAddr + chunkLength}) overlaps live patch slots");
             return;
         }
         if (chunkAddr >= 0)
-            Array.Copy(chunk, 0, engine.CurrentProgram!, chunkAddr, chunk.Length);
+            Array.Copy(emitter.Buffered, 0, engine.CurrentProgram!, chunkAddr, chunkLength);
         else
-            chunkAddr = engine.AppendCode(chunk);
+            chunkAddr = engine.AppendCode(emitter.Buffered, chunkLength);
         var program = engine.CurrentProgram!;
 
         // Patch the body's call sites.
@@ -3963,9 +3969,9 @@ public sealed partial class PrologEngine
             died: chunkAddr + DiedOperandLocal,
             next: chunkAddr + NextOperandLocal,
             chunkAddr: chunkAddr,
-            chunkLength: chunk.Length), oldHead);
+            chunkLength: chunkLength), oldHead);
         chain.FollowStore(_dynStore.LastChange(functorId), newClause, added: true);
-        ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunk.Length, compiledClause.Bytecode,
+        ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunkLength, compiledClause.Bytecode,
             Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
         // If this was the first ever clause, the new chunk is also the tail.
         if (chain.TailNextAddr < 0)
