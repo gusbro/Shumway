@@ -1499,36 +1499,54 @@ public sealed partial class PrologEngine
         };
     }
 
-    /// <summary>The property atom ids for <paramref name="functorId"/>, as
-    /// enumerated by <c>predicate_property/2</c>. An undefined predicate yields
-    /// the empty list (so <c>predicate_property/2</c> fails for it). A defined
-    /// predicate yields exactly one of <c>built_in</c> / <c>dynamic</c> /
+    /// <summary>Writes into <paramref name="into"/> (room for three) the
+    /// property atom ids of <paramref name="functorId"/> as
+    /// <c>predicate_property/2</c> enumerates them, and returns how many. An
+    /// undefined predicate has none (so <c>predicate_property/2</c> fails for
+    /// it). A defined one has exactly one of <c>built_in</c> / <c>dynamic</c> /
     /// <c>static</c> plus <c>defined</c>. Built-in wins over dynamic wins over
     /// static (a builtin can't be redefined; a user predicate is dynamic if it
     /// was declared/asserted so, else static).</summary>
-    internal List<int> PredicatePropertyAtomIds(int functorId)
+    internal int PredicatePropertyAtomIds(int functorId, Span<int> into)
     {
-        var props = new List<int>();
-        if (!HasGlobalPredicate(functorId) && !IsControlConstructFid(functorId))
-            return props;
-        int kind;
+        bool control = IsControlConstructFid(functorId);
+        if (!control && !HasGlobalPredicate(functorId)) return 0;
         bool redefined = _redefinedFunctors.Contains(functorId);
         if (!redefined
-            && (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(functorId, out _)
-                || IsControlConstructFid(functorId)
+            && (control || Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(functorId, out _)
                 || _preludeFunctors.Contains(functorId)))
-            kind = AtomTable.Intern("built_in", permanent: true).Id;
+            into[0] = PropertyAtoms.BuiltIn;
         else if (_dynStore.IsDynamic(functorId))
-            kind = AtomTable.Intern("dynamic", permanent: true).Id;
+            into[0] = PropertyAtoms.Dynamic;
         else
-            kind = AtomTable.Intern("static", permanent: true).Id;
-        props.Add(kind);
-        props.Add(AtomTable.Intern("defined", permanent: true).Id);
-        if (redefined) props.Add(AtomTable.Intern("redefined", permanent: true).Id);
-        else if (SystemKindOf(functorId) is Shumway.Builtins.PredicateKind.Iso
-                 or Shumway.Builtins.PredicateKind.Control)
-            props.Add(AtomTable.Intern("iso", permanent: true).Id);
-        return props;
+            into[0] = PropertyAtoms.Static;
+        into[1] = PropertyAtoms.Defined;
+        if (redefined)
+        {
+            into[2] = PropertyAtoms.Redefined;
+            return 3;
+        }
+        if (SystemKindOf(functorId) is Shumway.Builtins.PredicateKind.Iso
+            or Shumway.Builtins.PredicateKind.Control)
+        {
+            into[2] = PropertyAtoms.Iso;
+            return 3;
+        }
+        return 2;
+    }
+
+    /// <summary>The atoms <c>predicate_property/2</c> answers with.</summary>
+    internal static class PropertyAtoms
+    {
+        public static readonly int BuiltIn = AtomTable.Intern("built_in", permanent: true).Id;
+        public static readonly int Dynamic = AtomTable.Intern("dynamic", permanent: true).Id;
+        public static readonly int Static = AtomTable.Intern("static", permanent: true).Id;
+        public static readonly int Defined = AtomTable.Intern("defined", permanent: true).Id;
+        public static readonly int Redefined = AtomTable.Intern("redefined", permanent: true).Id;
+        public static readonly int Iso = AtomTable.Intern("iso", permanent: true).Id;
+        public static readonly int Exported = AtomTable.Intern("exported", permanent: true).Id;
+        public static readonly int Multifile = AtomTable.Intern("multifile", permanent: true).Id;
+        public static readonly int NonTerminal = AtomTable.Intern("non_terminal", permanent: true).Id;
     }
 
     private List<Clause> GetOrCreateDynamicSlot(int fid) => _dynStore.Slot(fid);
