@@ -36,6 +36,10 @@ public sealed partial class PrologEngine
     internal void ReconsultFileLive(string path, Shumway.Core.Activation liveEngine, string? intoModule = null)
         => Consults.ReconsultFileLive(_directory.Resolve(path), liveEngine, intoModule);
 
+    /// <summary>Runs <paramref name="load"/> with the consult it starts going
+    /// into the database (Arity's consult/1 and reconsult/1).</summary>
+    internal void LoadIntoDatabase(Action load) => Consults.LoadIntoDatabase(load);
+
     /// <summary>Consults Prolog source text into this engine.</summary>
     public void ConsultString(string source) => HostChange(() => Consults.ConsultString(source));
 

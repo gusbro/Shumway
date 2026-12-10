@@ -534,3 +534,31 @@ that ends in the mark gives `end_of_file` after its last term. Inside a
 quoted token a control character stands for itself, as before.
 
 Tests: `ArityControlCharacterTests`, `ArityRuntimeModeTests`.
+
+### What `consult/1` and `reconsult/1` load is the database
+
+Added 2026-12-10.
+
+Arity's interpreter keeps what it consults in its database: a program
+asserts to a consulted predicate, retracts from it and abolishes it, and a
+reconsult after an abolish defines it again. The engine compiled a consulted
+predicate as static. Under the flag `abolish/1` and `retract/1` of it failed,
+and a predicate the program had declared dynamic came back static from the
+reconsult that followed its abolish: the next abolish failed and the old
+clauses stayed.
+
+Under `arity_compat`, what `consult/1` and `reconsult/1` load into the global
+module goes into the database. Each predicate the text defines that the
+global module does not know yet is dynamic before its clauses are stored, as
+if the text had declared it `:- dynamic`. A list of files and
+`consult(user)` load the same way. A name the engine or the program already
+defines keeps what it is: a builtin or a predicate of the library, a static
+predicate of the program or of a bundle, and a legacy module's own, which a
+global dynamic of the name would take over. The expansion hooks stay on their
+static pipeline, as with `:- dynamic`, and a tabled predicate stays tabled.
+
+The program the host loads (`ConsultFile`, `ConsultString`, a bundle) is the
+compiled program, as Arity's compiled code is, and stays static. A module's
+file and a load that the text's own goals start do not go into the database.
+
+Tests: `ArityConsultedDatabaseTests`.

@@ -113,6 +113,14 @@ and file builtins (`concat/3`, `int_text/2`, `substring/4`, `recordh/3`,
 A program that defines one of those names public or dynamic runs its own
 definition, in every module and at the top level, and the linker notes it.
 
+What `consult/1` and `reconsult/1` load while the program runs goes into the
+database, as Arity's interpreter keeps it. A predicate the text defines that
+nothing else defines is dynamic: `assert/1`, `retract/1` and `abolish/1` work
+on it, and after an `abolish/1` the next consult brings it back dynamic. A
+name the engine or the program already defines keeps what it is. The program
+the host loads (`ConsultFile`, `ConsultString`, a bundle) is the compiled
+program, and stays static.
+
 ## Introspection after a redefinition
 
 | query | result |

@@ -553,7 +553,10 @@ public static partial class MetaBuiltins
             + "also be a list of specifications, each consulted in order, or the atom "
             + "user: clauses are then read from current input until end of input or a "
             + "line reading end_of_file. A file the load refuses whole, as one whose "
-            + "clauses for a predicate are not contiguous, raises system_error(Message).");
+            + "clauses for a predicate are not contiguous, raises system_error(Message). "
+            + "Under the arity_compat flag the clauses go into the database as Arity "
+            + "keeps them: a predicate of the text that nothing else defines is dynamic, "
+            + "so assert, retract and abolish work on it.");
         BuiltinsRegistry.Register("$load_text", 2, LoadTextCore,
             Database, "'$load_text'(+TextAtom, +Options)",
             "Native core of load_text/2 (Trealla): consults TextAtom's characters "

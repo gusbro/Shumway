@@ -392,7 +392,8 @@ public static partial class MetaBuiltins
                 }
                 // Runtime consult: thread the live engine so source-declared dynamic
                 // clauses become visible to a later call in the same query.
-                LoadForGoal(host, engine, () => host.ConsultFileLive(path, engine, intoModule));
+                LoadForGoal(host, engine, IntoArityDatabase(host,
+                    () => host.ConsultFileLive(path, engine, intoModule)));
                 return true;
             }
             case Shumway.Compiler.Ast.CompoundTerm { Functor: ".", Args: [var f, var fs] }:
@@ -432,8 +433,15 @@ public static partial class MetaBuiltins
             text.Append(s).Append('\n');
             if (ch < 0) break;                        // last line without newline
         }
-        LoadForGoal(host, engine, () => host.ConsultString(text.ToString()));
+        LoadForGoal(host, engine, IntoArityDatabase(host,
+            () => host.ConsultString(text.ToString())));
     }
+
+    /// <summary>Under arity_compat, what <c>consult/1</c> and
+    /// <c>reconsult/1</c> load goes into the database (ADR-040, amendment of
+    /// 2026-12-10).</summary>
+    private static Action IntoArityDatabase(PrologEngine host, Action load)
+        => host._flags.ArityCompat ? () => host.LoadIntoDatabase(load) : load;
 
     /// <summary><c>'$timeout_push'(+Seconds)</c> — starts the deadline that
     /// <c>call_with_timeout/2</c> enforces. Seconds may be an integer or a
@@ -795,7 +803,8 @@ public static partial class MetaBuiltins
         }
 
         // Runtime reconsult: the rest of this query sees the file, as with consult/1.
-        LoadForGoal(host, engine, () => host.ReconsultFileLive(path, engine, intoModule));
+        LoadForGoal(host, engine, IntoArityDatabase(host,
+            () => host.ReconsultFileLive(path, engine, intoModule)));
         return true;
     }
 

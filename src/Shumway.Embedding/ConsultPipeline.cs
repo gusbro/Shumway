@@ -940,6 +940,27 @@ internal sealed class ConsultPipeline
             E._dynStore[fid] = new List<Clause>();
     }
 
+    /// <summary>ADR-040 (amendment of 2026-12-10): a predicate the text
+    /// defines that the global module does not know yet is dynamic, as if
+    /// the text declared it, so assert, retract and abolish work on it. A
+    /// name the engine knows keeps what it is: a builtin, a static
+    /// predicate (a global dynamic would take over a legacy module's), or
+    /// one already dynamic.</summary>
+    private void DeclareDatabasePredicates(List<Clause> clauses, HashSet<int>? tabled)
+    {
+        foreach (var c in clauses)
+        {
+            if (c.Kind == ClauseKind.Directive) continue;
+            int fid = HeadFunctorIdOf(c);
+            // The expansion hooks stay on their static pipeline, as with
+            // `:- dynamic`, and tabling transforms static clauses.
+            if (PrologEngine.IsGlobalHookFunctor(fid) || tabled?.Contains(fid) == true
+                || E.HasGlobalPredicate(fid))
+                continue;
+            E._dynStore.MarkDynamic(fid);
+        }
+    }
+
     /// <summary>Early-activation clause surgery: a <c>term_expansion/2</c>
     /// clause is renamed to <paramref name="earlyName"/> (so only the directive
     /// probe consults it); a <c>goal_expansion/2</c> or <c>term_expansion/6</c>
@@ -1765,6 +1786,20 @@ internal sealed class ConsultPipeline
     // single-threaded under DebugArmGate, cleared when the consult completes.
     private bool _pendingLibrarySource;
 
+    // Set by LoadIntoDatabase, consumed by the first consult it starts: a
+    // load that the text's own goals start is not part of it.
+    private bool _pendingIntoDatabase;
+
+    /// <summary>Runs <paramref name="load"/> with the consult it starts going
+    /// into the database: Arity's <c>consult/1</c> and <c>reconsult/1</c>
+    /// (ADR-040, amendment of 2026-12-10).</summary>
+    internal void LoadIntoDatabase(Action load)
+    {
+        _pendingIntoDatabase = true;
+        try { load(); }
+        finally { _pendingIntoDatabase = false; }
+    }
+
     // The key the consult in progress records its multifile clauses under
     // (_multifileClauses); null for the prelude and the library shims, which
     // no reload withdraws.
@@ -1803,6 +1838,8 @@ internal sealed class ConsultPipeline
         bool preludeSource = ReferenceEquals(source, Prelude.Source);
         bool librarySource = _pendingLibrarySource;
         _pendingLibrarySource = false;
+        bool intoDatabase = _pendingIntoDatabase;
+        _pendingIntoDatabase = false;
         ClauseReader? liveReader = null;
         IEnumerable<Clause> rawClauses;
         if (preludeSource)
@@ -2583,6 +2620,9 @@ internal sealed class ConsultPipeline
                 (name, vars, stmts, scalars, _) => E.AddNativeBlock(name, vars, stmts, scalars), prefix,
                 E.IsNativeFunctionName);
         }
+
+        if (intoDatabase && moduleName == PrologEngine.DefaultModuleName)
+            DeclareDatabasePredicates(clauses, tabledFunctors);
 
         // Source-declared clauses for dynamic predicates: route
         // them to the runtime _dynamicClauses store so retract / assertz
