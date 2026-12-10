@@ -176,14 +176,15 @@ public sealed class ArityNeverRaisesTests
         HoldsEachTime(e, "catch(thrown, Ball, true), Ball == mine.");
     }
 
-    // A file that is not there is a file error, which fileerrors/2 has stop
-    // the program or fail; a term that does not parse is syntaxerrors/2's.
+    // A file that is not there is a file error, which fails the call under
+    // either setting of fileerrors/2; a term that does not parse is
+    // syntaxerrors/2's, and raises under on.
     [Fact]
     public void FileAndSyntaxErrors_AreAsTheirSettingsSay()
     {
         var e = Engine("default", arity: true);
-        Assert.True(e.Query(
-            "catch((open('/no/such/folder/file.txt', read, _), fail), error(existence_error(source_sink, _), _), true).").Success);
+        e.Error = new StringWriter();
+        Assert.True(e.Query(@"\+ catch(open('/no/such/folder/file.txt', read, _), _, true).").Success);
         Assert.True(e.Query(@"fileerrors(_, off), \+ open('/no/such/folder/file.txt', read, _), fileerrors(_, on).").Success);
         Assert.True(e.Query("catch((string_term('f(', _), fail), error(syntax_error(_), _), true).").Success);
     }

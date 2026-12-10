@@ -627,7 +627,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     private StreamRegistry? _streams;
     internal StreamRegistry Streams =>
         _streams ??= new StreamRegistry(new FollowingWriter(() => Out), In,
-            new FollowingWriter(() => Error));
+            new FollowingWriter(() => Error)) { ArityCompat = () => _flags.ArityCompat };
 
     /// <summary>Activation-wide mutable flag state. Builtins
     /// <c>set_prolog_flag/2</c> and <c>current_prolog_flag/2</c> read

@@ -69,12 +69,40 @@ public sealed class StreamRegistry
     public const int PathNotFoundCode = 1002;
     public const int AccessDeniedCode = 1004;
 
+    /// <summary>Whether the arity_compat flag is on now. Read at each file
+    /// error, as the flag is set by a query, a directive or a bundle.</summary>
+    public System.Func<bool>? ArityCompat { get; set; }
+
     /// <summary>Records a file error's code; true when the call is to fail
-    /// where it would raise.</summary>
+    /// where it would raise: under fileerrors off, and under the arity_compat
+    /// flag in any case, as Arity raises nothing. Fails without a word: a
+    /// load of Arity does not report the file it did not find.</summary>
     public bool FileErrorFails(int code)
     {
         ErrorCode = code;
-        return FileErrorsOff;
+        return FileErrorsOff || ArityCompat?.Invoke() == true;
+    }
+
+    /// <summary>As <see cref="FileErrorFails(int)"/>, for a call that reports
+    /// the error on user_error first when it fails under fileerrors on.</summary>
+    public bool FileErrorFails(int code, string predicate, string path)
+    {
+        ErrorCode = code;
+        if (FileErrorsOff) return true;
+        if (ArityCompat?.Invoke() != true) return false;
+        string reason = code switch
+        {
+            FileNotFoundCode => "file not found",
+            PathNotFoundCode => "path not found",
+            _ => "access denied",
+        };
+        try
+        {
+            UserError.Writer!.WriteLine($"file error: {predicate}: {reason}: {path}");
+            UserError.Writer.Flush();
+        }
+        catch (System.Exception) { /* a sink that is gone must not turn the failure into a crash */ }
+        return true;
     }
 
     /// <summary>Records a syntax error's code; true when the read is to fail

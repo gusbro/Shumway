@@ -330,6 +330,14 @@ code, which `errcode/2` reads and sets: 1 for a syntax error, 1001 file not
 found, 1002 path not found, 1004 access denied. The library sets them
 through `'$arity_errors'/3` and `'$arity_errcode'/2`.
 
+Under the `arity_compat` flag a file error raises nothing with
+`fileerrors/2` on either: `open/3,4`, `see/1`, `tell/1`, `delete/1` and
+`rename/2` write the error on `user_error` and fail, and `consult/1` and
+`reconsult/1` fail without a word, as Arity's do. The registry of streams
+reads the flag at the error, as a query, a directive or a bundle sets it.
+A load under the flag also looks for a name without an extension as that
+name, then with Arity's `.ari`, then with `.pl`.
+
 Code worlds (`create_world/1`, `code_world/2`, `delete_world/1`,
 `what_worlds/1`) are snapshots of the dynamic database, as `save/0` takes
 one. The current world's clauses are the database; the engine keeps those
@@ -457,10 +465,9 @@ the last choice point as after any failure.
 
 What still raises: arithmetic (`is/2` and the comparisons are not in the
 listing; Arity gives the atom `err` for a wrong expression, which would have a
-comparison fail both ways), a file or a syntax error whose setting is on,
-which is Arity's message and stop (what one of these predicates finds missing
-is a file or a stream), a resource error, and a ball the program throws
-itself.
+comparison fail both ways), a syntax error whose setting is on, a file or a
+stream error of a predicate the settings above do not cover, a resource
+error, and a ball the program throws itself.
 
 The flag decides, and not the module the call is in: compiled code does not
 say in every tier which module a call comes from. The engine's own libraries

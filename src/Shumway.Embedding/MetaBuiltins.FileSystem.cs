@@ -54,7 +54,7 @@ public static partial class MetaBuiltins
         string path = RequireAtomPath(engine, register: 0, builtin: "delete/1");
         if (!System.IO.File.Exists(engine.OsPath(path)))
         {
-            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(engine.OsPath(path))) == true)
+            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(engine.OsPath(path)), "delete/1", path) == true)
                 return false;
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("source_sink", new AtomTerm(path)));
@@ -62,7 +62,7 @@ public static partial class MetaBuiltins
         try { System.IO.File.Delete(engine.OsPath(path)); }
         catch (UnauthorizedAccessException)
         {
-            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode) == true) return false;
+            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "delete/1", path) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.PermissionError("delete", "source_sink", new AtomTerm(path)));
         }
@@ -80,21 +80,21 @@ public static partial class MetaBuiltins
         string to = RequireAtomPath(engine, register: 1, builtin: "rename/2");
         if (!System.IO.File.Exists(engine.OsPath(from)))
         {
-            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(engine.OsPath(from))) == true)
+            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(engine.OsPath(from)), "rename/2", from) == true)
                 return false;
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("source_sink", new AtomTerm(from)));
         }
         if (System.IO.File.Exists(engine.OsPath(to)))
         {
-            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode) == true) return false;
+            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "rename/2", to) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.PermissionError("create", "source_sink", new AtomTerm(to)));
         }
         try { System.IO.File.Move(engine.OsPath(from), engine.OsPath(to)); }
         catch (UnauthorizedAccessException)
         {
-            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode) == true) return false;
+            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "rename/2", from) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.PermissionError("modify", "source_sink", new AtomTerm(from)));
         }

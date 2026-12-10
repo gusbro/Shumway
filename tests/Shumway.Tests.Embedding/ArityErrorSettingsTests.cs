@@ -19,9 +19,10 @@ public sealed class ArityErrorSettingsTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { }
     }
 
-    private static PrologEngine Engine(StringWriter? warnings = null)
+    private static PrologEngine Engine(StringWriter? said = null)
     {
-        var engine = new PrologEngine { Warnings = warnings ?? new StringWriter() };
+        said ??= new StringWriter();
+        var engine = new PrologEngine { Warnings = said, Error = said };
         Assert.True(engine.Query("set_prolog_flag(arity_compat, true).").Success);
         engine.ConsultString("loaded.\n");
         return engine;
@@ -60,37 +61,52 @@ public sealed class ArityErrorSettingsTests : IDisposable
     // {0} is a file that is not there, {1} one in a directory that is not
     // there, {2} a file that is, {3} a directory.
     [Theory]
-    [InlineData(@"open('{0}', read, _)", 1001)]
-    [InlineData(@"open('{1}', read, _)", 1002)]
-    [InlineData(@"open('{0}', read, _, [])", 1001)]
-    [InlineData(@"open('{3}', read, _)", 1004)]
-    [InlineData(@"see('{3}')", 1004)]
-    [InlineData(@"see('{0}')", 1001)]
-    [InlineData(@"tell('{1}')", 1002)]
-    [InlineData(@"delete('{0}')", 1001)]
-    [InlineData(@"rename('{0}', '{0}.x')", 1001)]
-    [InlineData(@"rename('{2}', '{2}')", 1004)]
-    public void AFileError_RaisesUnderOn_AndFailsUnderOff(string call, int code)
+    [InlineData(@"open('{0}', read, _)", 1001, "open/3")]
+    [InlineData(@"open('{1}', read, _)", 1002, "open/3")]
+    [InlineData(@"open('{0}', read, _, [])", 1001, "open/4")]
+    [InlineData(@"open('{3}', read, _)", 1004, "open/3")]
+    [InlineData(@"see('{3}')", 1004, "see/1")]
+    [InlineData(@"see('{0}')", 1001, "see/1")]
+    [InlineData(@"tell('{1}')", 1002, "tell/1")]
+    [InlineData(@"delete('{0}')", 1001, "delete/1")]
+    [InlineData(@"rename('{0}', '{0}.x')", 1001, "rename/2")]
+    [InlineData(@"rename('{2}', '{2}')", 1004, "rename/2")]
+    public void AFileError_FailsReportedUnderOn_AndInSilenceUnderOff(string call, int code, string predicate)
     {
         File.WriteAllText(Path.Combine(_dir, "here.pl"), "here.\n");
         string goal = string.Format(call, PathOf("missing.pl"), PathOf("nodir/missing.pl"), PathOf("here.pl"),
             _dir.Replace('\\', '/'));
-        var engine = Engine();
-        Holds(engine, $"catch({goal}, error(_, _), true), errcode(C, 0), C == {code}.");
-        Holds(engine, $"fileerrors(_, off), \\+ {goal}, errcode(C, 0), C == {code}.");
+
+        var said = new StringWriter();
+        var engine = Engine(said);
+        Holds(engine, $"\\+ catch({goal}, _, true), errcode(C, 0), C == {code}.");
+        Assert.Contains($"file error: {predicate}: ", said.ToString());
+
+        var quiet = new StringWriter();
+        engine = Engine(quiet);
+        Holds(engine, $"fileerrors(_, off), \\+ catch({goal}, _, true), errcode(C, 0), C == {code}.");
+        Assert.Equal("", quiet.ToString());
+
+        // Arity raises nothing; the standard does.
+        Assert.True(Plain().Query($"catch(({goal}, fail), error(_, _), true).").Success);
         Assert.True(File.Exists(Path.Combine(_dir, "here.pl")));
     }
 
-    // Arity raises nothing: a load of a file that is not there fails, and
-    // fileerrors/2 says only whether it is reported. The same goal raises
-    // without the flag.
+    private static PrologEngine Plain()
+    {
+        var quiet = new StringWriter();
+        return new PrologEngine { Warnings = quiet, Error = quiet };
+    }
+
+    // A load of Arity says nothing of a file that is not there, under either
+    // setting: it fails.
     [Theory]
     [InlineData(@"consult('{0}')", 1001)]
     [InlineData(@"consult(['{0}', '{2}'])", 1001)]
     [InlineData(@"reconsult('{1}')", 1002)]
     [InlineData(@"consult('{3}')", 1001)]
     [InlineData(@"reconsult('{3}')", 1001)]
-    public void ALoadOfAFileThatIsNotThere_Fails_ReportedUnderOn(string call, int code)
+    public void ALoadOfAFileThatIsNotThere_FailsWithoutAWord(string call, int code)
     {
         File.WriteAllText(Path.Combine(_dir, "here.pl"), "here.\n");
         string goal = string.Format(call, PathOf("missing.pl"), PathOf("nodir/missing.pl"), PathOf("here.pl"),
@@ -99,17 +115,12 @@ public sealed class ArityErrorSettingsTests : IDisposable
         var said = new StringWriter();
         var engine = Engine(said);
         Holds(engine, $"\\+ catch({goal}, _, true), errcode(C, 0), C == {code}.");
-        Assert.Contains("found no file", said.ToString());
         // A list of files stops at the one that is not there.
         Holds(engine, @"\+ catch(here, _, fail).");
-
-        var quiet = new StringWriter();
-        engine = Engine(quiet);
         Holds(engine, $"fileerrors(_, off), \\+ catch({goal}, _, true), errcode(C, 0), C == {code}.");
-        Assert.DoesNotContain("found no file", quiet.ToString());
+        Assert.Equal("", said.ToString());
 
-        var plain = new PrologEngine { Warnings = new StringWriter() };
-        Assert.True(plain.Query($"catch({goal}, error(existence_error(source_sink, _), _), true).").Success);
+        Assert.True(Plain().Query($"catch({goal}, error(existence_error(source_sink, _), _), true).").Success);
     }
 
     // A name without an extension is the file of that name, else its .ari,
