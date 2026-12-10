@@ -34,6 +34,7 @@ public sealed class NativePointerLocalTests
 
     private const string Program = @"
         int exp_kept;
+        pchar rest_kept;
         char tbuf[16];
         int strlen(const char*);
         double frexp(double, int*);
@@ -48,6 +49,9 @@ public sealed class NativePointerLocalTests
         number_and_rest(A, N, Rest) :- atom(A), { n:long; rest:pchar; prest:ppchar; prest = &rest; n = 'strtol'(A, prest, 10); N is n; 'MakePrologString'(rest, &Rest) }.
         to_global(X) :- float(X), { m:double; pg:pint; pg = &exp_kept; m = 'frexp'(X, pg) }.
         global(E) :- { E is exp_kept }.
+        rest_bound(A, N, Rest) :- atom(A), { Restp : ppchar; Restp is &rest_kept; N : long; N is 'strtol'(A, Restp, 10); 'MakePrologString'(rest_kept, &Rest) }.
+        rest_assigned(A, N, Rest) :- atom(A), { restp:ppchar; restp = &rest_kept; n:long; n = 'strtol'(A, restp, 10); N is n; 'MakePrologString'(rest_kept, &Rest) }.
+        rest_direct(A, N, Rest) :- atom(A), { n:long; n = 'strtol'(A, &rest_kept, 10); N is n; 'MakePrologString'(rest_kept, &Rest) }.
         to_global_in_sum(X) :- float(X), { m:double; pg:pint; pg = &exp_kept; m = 'frexp'(X, pg) + 1 }.
         to_global_bound(X, M) :- float(X), { pg:pint; pg = &exp_kept; M is 'frexp'(X, pg) }.
         to_global_called(X) :- float(X), { pg:pint; pg = &exp_kept; 'frexp'(X, pg) }.
@@ -137,6 +141,19 @@ public sealed class NativePointerLocalTests
         Assert.True(e.Query("number_and_rest('42abc', N, Rest), N =:= 42, Rest == abc.").Success);
     });
 
+    // A pointer at a char pointer of the program, bound with `is` or
+    // assigned: the function leaves a text there, and the block reads it
+    // from the global by its name, as when the address is written in the
+    // call.
+    [Fact]
+    public void APointerAtACharPointerOfTheProgram_TakesTheText()
+    {
+        var e = Engine(SystemC, Program);
+        Assert.True(e.Query("rest_direct('12tail', N, Rest), N =:= 12, Rest == tail.").Success);
+        Assert.True(e.Query("rest_bound('34other', N, Rest), N =:= 34, Rest == other.").Success);
+        Assert.True(e.Query("rest_assigned('56more', N, Rest), N =:= 56, Rest == more.").Success);
+    }
+
     // The address of a scalar global: what the function writes is the
     // global's value for the blocks and the queries after it.
     [Theory]
@@ -167,10 +184,10 @@ public sealed class NativePointerLocalTests
         Assert.True(e.Query("by_address(ab, N), N =:= 2.").Success);
     });
 
-    private static string Shape(CStmt[] stmts)
+    private static string Shape(CStmt[] stmts, params NativeVar[] vars)
     {
         var text = new System.Text.StringBuilder();
-        foreach (var st in NativePointerLocals.Resolve(stmts, System.Array.Empty<NativeScalarGlobal>()))
+        foreach (var st in NativePointerLocals.Resolve(stmts, vars))
             text.Append(st switch
             {
                 CVarDeclStmt d => $"decl {d.Var};",
@@ -192,11 +209,11 @@ public sealed class NativePointerLocalTests
         _ => "?",
     };
 
-    // What is left alone: the address of a name the block does not declare
-    // (a reftype or a buffer of the program, whose address is its cursor), a
-    // pointer given another value, and the arguments of the string intrinsics.
+    // What is left alone: a variable declared a reftype, whose value is a
+    // cursor, a pointer given another value, a name the block does not
+    // declare, and the arguments of the string intrinsics.
     [Fact]
-    public void OnlyAPointerAtALocalOfTheBlock_IsResolved()
+    public void OnlyAPointerTheBlockDeclares_IsResolved()
     {
         Assert.Equal("decl w;decl pw;r = f(1,&w);",
             Shape(CParser.ParseStatements("w:int; pw:pint; pw = &w; r = 'f'(1, pw)").ToArray()));
@@ -208,8 +225,21 @@ public sealed class NativePointerLocalTests
         // A reftype the block declares: its address is its cursor too.
         Assert.Equal("decl x;decl px;px = &x;r = f(px);",
             Shape(CParser.ParseStatements("x:reftype; px:preftype; px = &x; r = 'f'(px)").ToArray()));
-        Assert.Equal("decl pw;pw = &held;r = f(pw);",
+        // At a global: a name the block does not declare.
+        Assert.Equal("decl pw;r = f(&held);",
             Shape(CParser.ParseStatements("pw:pint; pw = &held; r = 'f'(pw)").ToArray()));
+        // Bound with `is`, as a Prolog variable of the clause is.
+        Assert.Equal("decl w;decl Pw;r = f(&w);",
+            Shape(CParser.ParseStatements("w:int; Pw:pint; Pw is &w; r = 'f'(Pw)").ToArray()));
+        Assert.Equal("decl Ptr;Ptr is &held;r = f(Ptr);",
+            Shape(CParser.ParseStatements("Ptr:preftype; Ptr is &held; r = 'f'(Ptr)").ToArray()));
+        // A reftype through a typedef: the kind the block's analysis gave
+        // the variable says so, where the type's name does not.
+        var through = CParser.ParseStatements("Ptr:holder; Ptr is &held; r = 'f'(Ptr)").ToArray();
+        Assert.Equal("decl Ptr;Ptr is &held;r = f(Ptr);",
+            Shape(through, new NativeVar("Ptr", NativeKind.Reftype, NativeMode.Output)));
+        Assert.Equal("decl Ptr;r = f(&held);",
+            Shape(through, new NativeVar("Ptr", NativeKind.String, NativeMode.Output)));
         Assert.Equal("decl w;decl pw;pw = 5;r = f(pw);",
             Shape(CParser.ParseStatements("w:int; pw:pint; pw = &w; pw = 5; r = 'f'(pw)").ToArray()));
         Assert.Equal("decl w;decl pw;MakeCString(pw,10,&w);",
@@ -221,7 +251,7 @@ public sealed class NativePointerLocalTests
             Shape(CParser.ParseStatements("w:int; q = &w; r = 'f'(q)").ToArray()));
         // A block with no pointer in it is the block as it was.
         var plain = CParser.ParseStatements("w:int; r = 'f'(&w)").ToArray();
-        Assert.Same(plain, NativePointerLocals.Resolve(plain, System.Array.Empty<NativeScalarGlobal>()));
+        Assert.Same(plain, NativePointerLocals.Resolve(plain, System.Array.Empty<NativeVar>()));
     }
 
     // The pass descends a bounded number of calls: past it the pointer is

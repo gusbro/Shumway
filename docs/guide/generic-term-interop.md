@@ -375,9 +375,11 @@ measured(Id, W, K) :-
       W is w; K is k }.
 ```
 
-The pointer may also hold the address of a scalar global, and the function
-then writes the global. A `char*` parameter given the address of a `char`
-local receives one character there.
+The pointer may be bound with `is` as well (`Pw is &w`), and may hold the
+address of a global: of a scalar one, which the function then writes, or of
+a char pointer the function leaves a text in, for `MakePrologString` to read
+after the call. A `char*` parameter given the address of a `char` local
+receives one character there.
 
 A function with a prototype is a *materializer-protocol function*: at the call site
 Shumway decides, **once and caches**, whether it resolves to a registered C# interop

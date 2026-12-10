@@ -1,37 +1,39 @@
 namespace Shumway.Compiler.NativeC;
 
-/// <summary>ADR-024, amendment of 2026-12-09: a local of a block that is
-/// pointed at a variable (<c>pw = &amp;w</c>) stands for that variable's
-/// address in the calls after it. The assignment is taken out and each call
-/// that passes the pointer passes <c>&amp;w</c>, which is what the three ways
-/// a block runs already know how to hand to a function.</summary>
+/// <summary>ADR-024, amendment of 2026-12-09: a variable of a block that is
+/// pointed at another (<c>pw = &amp;w</c>, <c>Pw is &amp;w</c>) stands for
+/// that one's address in the calls after it. The statement is taken out and
+/// each call that passes the pointer passes <c>&amp;w</c>, which is what the
+/// three ways a block runs already know how to hand to a function.</summary>
 public static class NativePointerLocals
 {
     // Deeper than any expression a block is written with; past it the rest
     // is left as it is.
     private const int MaxDepth = 64;
 
-    public static CStmt[] Resolve(CStmt[] stmts, IReadOnlyList<NativeScalarGlobal> scalarGlobals)
+    public static CStmt[] Resolve(CStmt[] stmts, IReadOnlyList<NativeVar> vars)
     {
         bool any = false;
         foreach (var st in stmts)
-            if (st is CAssignStmt { Target: CIdentExpr, Value: CAddrOfExpr { Operand: CIdentExpr } })
+            if (st is CAssignStmt { Target: CIdentExpr, Value: CAddrOfExpr { Operand: CIdentExpr } }
+                or CBindStmt { Value: CAddrOfExpr { Operand: CIdentExpr } })
             {
                 any = true;
                 break;
             }
         if (!any) return stmts;
 
-        // A pointer is a local the block declares, and it points at another
-        // such local or at a scalar global. Not at a reftype or a char buffer
-        // of the program: the address of one of those is its cursor, and the
-        // assignment keeps meaning that.
-        var locals = new HashSet<string>(StringComparer.Ordinal);
+        // A pointer is a variable the block declares with a type that is no
+        // reftype. One declared a reftype, by its type's name or through a
+        // typedef (the kind the block's analysis gave the variable), holds a
+        // cursor: the address of a reftype is that, and the statement keeps
+        // meaning it.
+        var pointers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var st in stmts)
             if (st is CVarDeclStmt d && !NativeBlockTyping.IsReftypeCType(d.Type))
-                locals.Add(d.Var);
-        var pointable = new HashSet<string>(locals, StringComparer.Ordinal);
-        foreach (var g in scalarGlobals) pointable.Add(g.Name);
+                pointers.Add(d.Var);
+        foreach (var v in vars)
+            if (v.Kind == NativeKind.Reftype) pointers.Remove(v.Name);
 
         var pointsAt = new Dictionary<string, string>(StringComparer.Ordinal);
         var result = new List<CStmt>(stmts.Length);
@@ -40,8 +42,12 @@ public static class NativePointerLocals
             switch (st)
             {
                 case CAssignStmt { Target: CIdentExpr p, Value: CAddrOfExpr { Operand: CIdentExpr x } }
-                    when locals.Contains(p.Name) && pointable.Contains(x.Name):
+                    when pointers.Contains(p.Name):
                     pointsAt[p.Name] = x.Name;
+                    break;
+                case CBindStmt { Value: CAddrOfExpr { Operand: CIdentExpr x } } bound
+                    when pointers.Contains(bound.Var):
+                    pointsAt[bound.Var] = x.Name;
                     break;
                 case CAssignStmt a:
                 {

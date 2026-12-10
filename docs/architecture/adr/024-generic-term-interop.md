@@ -401,17 +401,19 @@ read as a reftype cursor whatever the name was, so the pointer held a
 cursor, and the call failed trying to put it in the out-parameter's cell.
 Only `&w` written in the call itself worked.
 
-A local the block declares, assigned the address of another local it
-declares or of a scalar global, is a pointer at that variable from there
-until it is given another value. A call that passes the pointer passes the
-variable's address. This is resolved once, where a block is registered
-(`NativePointerLocals`): the assignment is taken out and the pointer in each
-call becomes `&name`, the form the interpreter of blocks and the compiled
-block already hand to a function. A bundle registers its blocks through the
-same place.
+A variable the block declares with a type that is no reftype, given the
+address of another variable by `=` or by `is` (`Line is &text_kept`), is a
+pointer at that variable from there until it is given another value: at a
+local of the block, at a scalar global, at a char pointer or a char array of
+the program. A call that passes the pointer passes the variable's address.
+This is resolved once, where a block is registered (`NativePointerLocals`):
+the statement is taken out and the pointer in each call becomes `&name`, the
+form the interpreter of blocks and the compiled block already hand to a
+function. A bundle registers its blocks through the same place.
 
-The address of anything else means what it did. Of a reftype, or of a char
-buffer of the program held as one, it is the cursor.
+A variable declared a reftype holds a cursor, as it did: `Ptr is &par1ref`
+with `Ptr: preftype` is untouched, whether the type is named so or reached
+through a typedef.
 
 Two cases come with it:
 
