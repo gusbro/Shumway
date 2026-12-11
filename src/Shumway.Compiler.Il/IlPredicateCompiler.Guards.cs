@@ -1444,8 +1444,10 @@ public sealed partial class IlPredicateCompiler
                     {
                         var entry = Shumway.Builtins.BuiltinsRegistry.GetById(
                             BytecodeIO.ReadInt32(code, pc + 1));
+                        // ADR-049 (point 14): no point inside an inlined body
+                        // is one the interpreter can enter after a load.
                         if (entry.IsCall || entry.IsDollarCall || entry.IsBacktrackable
-                            || entry.OpensCatchScope)
+                            || entry.OpensCatchScope || MayLoadCode(entry))
                         {
                             CpFreeGuardStats.BumpShapeDetail(
                                 $"builtin:{entry.Name}/{entry.Arity}");

@@ -977,10 +977,16 @@ public sealed partial class Activation
     public void MarkCodeRetired()
     {
         _codeRetired = true;
-        _pendingWakeups.Add((LazyAttrModuleId, 0, 0, int.MaxValue));
+        _pendingWakeups.Add((LazyAttrModuleId, 0, 0, RetirementHome));
     }
 
-    private bool _codeRetired;
+    // The home of a retirement mark: no binding, so a backtrack that undoes
+    // bindings keeps it; the retired code may be what it resumes.
+    private const int RetirementHome = int.MaxValue;
+
+    // Tier-1 IL reads it in place: a cut's drain takes the mark along with the
+    // wakes, and the code then reads this to leave for Tier-0.
+    [EditorBrowsable(EditorBrowsableState.Never)] public bool _codeRetired;
 
     /// <summary>ADR-049 (point 14): what the activation does where it leaves
     /// compiled code a load retired, for the choice points the code pushed

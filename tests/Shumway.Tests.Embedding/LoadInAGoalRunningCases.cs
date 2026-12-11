@@ -269,6 +269,86 @@ load(no).",
             new[] { "base.pl" }, LoadExtra, @"findall(X, run(X, yes), R)", @"findall(X, run(X, no), R)",
             @"run(_, no)", "user:run/2"),
 
+        // The load runs in an if-then-else's condition, whose commit is the
+        // next goal after it, and adds clauses to what the caller calls after.
+        ["a_caller_waiting_in_a_load_inside_a_condition"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- (load(Load) -> true ; true), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same inside a double negation.
+        ["a_caller_waiting_in_a_load_inside_a_double_negation"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- \+ \+ load(Load), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The builtin that loads is a goal of the condition.
+        ["a_builtin_that_loads_inside_a_condition"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- (Load == yes, " + LoadExtra + @" -> true ; true), findall(X, p(X), R).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // One branch of a soft-cut if-then-else, compiled in the clause, loads;
+        // the other calls a builtin. The cut after the join follows either.
+        ["a_cut_after_a_branch_that_loaded"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- (Load == yes *-> load(Load) ; atom_length(Load, _)), !, findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // After the load, a unification fails into the choice point the old
+        // code pushed after it: the backtrack keeps the load's mark.
+        ["a_backtrack_after_the_load_into_the_old_code"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- load(Load), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @", (yes = no *-> true ; true).
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The caller waits in the load inside a soft-cut condition, whose else
+        // choice point goes to the interpreter: the region code that pushed it
+        // is shared with predicates the load changed.
+        ["a_soft_cut_condition_waiting_in_the_load"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- (load(Load), Load = no *-> true ; true), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A cut is the goal after the builtin that loads.
+        ["a_cut_after_the_builtin_that_loads"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- load(Load), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @", !.
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
         // A caller's frame waits in a call that asserts a fact the caller
         // then collects.
         ["a_caller_waiting_in_an_assert"] = new(

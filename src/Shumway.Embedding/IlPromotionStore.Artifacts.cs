@@ -157,17 +157,27 @@ public sealed partial class IlPromotionStore
     }
 
     /// <summary>ADR-049 (point 14): the code a load retired that a compiled
-    /// choice point's delegate, or the delegate it wraps, belongs to.</summary>
-    internal Tier1Artifact? LoadRetiredOwning(System.Delegate del)
+    /// choice point's delegate, or the delegate it wraps, belongs to. The
+    /// members of a region share its code, whose points name the region: the
+    /// artifact that knows <paramref name="cursor"/> answers first.</summary>
+    internal Tier1Artifact? LoadRetiredOwning(System.Delegate del, int cursor)
     {
+        Tier1Artifact? owner = null;
         foreach (var a in _retired)
         {
-            if (!a.RetiredByLoad) continue;
-            foreach (var code in a.Codes)
-                foreach (var d in code.Delegates)
-                    if (ReferenceEquals(d, del) || ReferenceEquals(d, del.Target)) return a;
+            if (!a.RetiredByLoad || !Owns(a, del)) continue;
+            if (a.TryGetPoint(cursor, out _)) return a;
+            owner ??= a;
         }
-        return null;
+        return owner;
+    }
+
+    private static bool Owns(Tier1Artifact a, System.Delegate del)
+    {
+        foreach (var code in a.Codes)
+            foreach (var d in code.Delegates)
+                if (ReferenceEquals(d, del) || ReferenceEquals(d, del.Target)) return true;
+        return false;
     }
 
     /// <summary>ADR-049 (point 13): hands an activation resuming code a load

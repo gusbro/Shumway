@@ -17,7 +17,9 @@ variable itself, parks the wakeup, and asks the host for the interrupt at its
 boundaries (point 12).
 Amended 2026-12-03: a frame running code that a load in the goal retired
 continues on Tier-0, at the point of the bytecode the code was compiled from
-(points 13 to 17).
+(points 13 to 17). Amended 2026-12-10: in a region the caller runs on in the
+method after the load, a cut there hands retired code over, and a backtrack
+keeps the load's mark (point 14).
 
 ## Context
 
@@ -333,15 +335,25 @@ loop over engine state (P/CP/E/B), so the mapping is direct.
       activation to Tier-0 there, dropping the mark. A CP-free guard
       (ADR-031) fails to the next clause past every test, so a guard that
       calls a builtin that may load code, or a callee compiled into it that
-      does, keeps its choice point. When the builtin is the
-      clause's last goal, no code of the method runs after it, and the first
+      does (a chain of clauses included), keeps its choice point. The first
       test that finds the mark in code the load did not retire drops it and
       goes on.
+    - In a region the caller of a member runs on in the same method after the
+      member returns, so the load may have retired the code that follows. A
+      cut drains the queue at once (§5) and the drain takes the mark with
+      the wakes: after a call or a builtin that may load code, with no test
+      between that hands the activation over, the cut reads after its drain
+      whether a load retired the code, and retired code goes on in the
+      interpreter at the cut. The read is on the drain's cold path.
+    - A backtrack drops the wakes whose binding it undid. The mark has no
+      binding and stays: the backtrack may resume a choice point the retired
+      code pushed after the load, which no walk reached, and the next test
+      there hands the activation over.
 
-15. **No cost without a load.** No instruction is added to compiled code or
-    to the dispatch loop. The work happens at the load, in the resume of
-    retired code, and in one cold path after the load. Each artifact holds
-    its cursor table.
+15. **No cost without a load.** No instruction is added to the path compiled
+    code takes with an empty queue, or to the dispatch loop. The work happens
+    at the load, in the resume of retired code, and in the cold paths of the
+    tests after the load. Each artifact holds its cursor table.
 
 16. **The wasm tier does the same.** Its markers name a build address, and a
     reload drops the build: the artifact keeps the address the build was
