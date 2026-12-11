@@ -1268,6 +1268,7 @@ public sealed partial class IlPredicateCompiler
                     EmitReturn(emit);
 
                     emit.MarkLabel(metaResumeLabel);
+                    NoteResumePoint(markerOwnerFid, resumeCursor, pc + OpcodeTable.Get(op).Size);   // ADR-049
                     pc += OpcodeTable.Get(op).Size;
                     continue;
                 }

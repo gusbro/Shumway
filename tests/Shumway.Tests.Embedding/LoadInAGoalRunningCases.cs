@@ -338,6 +338,18 @@ load(no).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
+        // The caller calls the load through call/1 of a goal built as it
+        // runs: the continuation after a meta-call is a point too.
+        ["a_caller_waiting_in_a_load_it_calls_by_call_1"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- G = load(Load), call(G), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
         // A cut is the goal after the builtin that loads.
         ["a_cut_after_the_builtin_that_loads"] = new(
             new[] { "base.pl", @"
