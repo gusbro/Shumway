@@ -85,6 +85,21 @@ public class Chunk407Tests
     }
 
     [Fact]
+    public void ACutInTheThenOrElseGoal_StaysInTheWrapper()
+    {
+        // The wrapper runs the goal it is given as call/1 runs it: a cut in
+        // the goal cuts no further. Unfolded, the goal would sit in the
+        // caller's then or else branch, where a cut cuts the caller's clause.
+        var e = Make(IfThen
+            + "if_then_else(X,Y,Z) :- X -> Y ; Z.\n"
+            + "pick(1).\npick(2).\npick(3).\n"
+            + "by_then(X) :- pick(X), if_then(X >= 2, !).\n"
+            + "by_else(X) :- pick(X), if_then_else(X < 2, true, (true, !)).\n");
+        Assert.Equal(3, e.QueryAll("by_then(X).").Count());
+        Assert.Equal(3, e.QueryAll("by_else(X).").Count());
+    }
+
+    [Fact]
     public void IfThen_CommaCutVariant_SameSemantics()
     {
         var e = Make(

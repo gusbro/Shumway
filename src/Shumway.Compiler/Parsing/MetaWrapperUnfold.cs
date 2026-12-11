@@ -42,9 +42,10 @@ namespace Shumway.Compiler.Parsing;
 /// (the wrapper handles it); a number/string argument would raise
 /// <c>type_error(callable)</c> lazily at run time inside the wrapper —
 /// unfolding would move that error to a different place, so we leave it.
-/// Cut opacity is preserved: a <c>!</c> Inside a passed goal is opaque both
-/// ways (meta-called goal: cut barrier at the call; unfolded: the
-/// if-then-else condition is opaque to cut per ISO).</para>
+/// Cut opacity is preserved: the wrapper runs a passed goal as call/1 does,
+/// and a <c>!</c> in it cuts no further. Unfolded into the caller's then or
+/// else branch, the same cut would cut the caller's clause, so a call site
+/// that passes a goal with a cut is left alone.</para>
 ///
 /// <para>The wrapper's own clauses are left intact and compiled normally — a
 /// runtime-constructed goal (<c>call(ifthen(A,B))</c>, <c>=..</c>) must keep
@@ -376,9 +377,10 @@ public static class MetaWrapperUnfold
             case CompoundTerm c
                 when wrappers.TryGetValue((c.Functor, c.Args.Length), out var template):
             {
-                // Every argument must be a statically callable goal term.
+                // Every argument must be a statically callable goal term,
+                // and none may hold a cut the unfold would let out.
                 foreach (var a in c.Args)
-                    if (a is not (AtomTerm or CompoundTerm))
+                    if (a is not (AtomTerm or CompoundTerm) || HasCutInGoalPosition(a))
                         return goal;
                 Term inst = Instantiate(template, c.Args, c.Position);
                 // The instantiated control body may itself contain wrapper
@@ -388,6 +390,25 @@ public static class MetaWrapperUnfold
             default:
                 return goal;
         }
+    }
+
+    /// <summary>A <c>!</c> the goal runs as part of itself: in it, or in an
+    /// argument of its conjunctions, disjunctions and if-then-elses.</summary>
+    private static bool HasCutInGoalPosition(Term goal)
+    {
+        var work = new List<Term> { goal };
+        while (work.Count > 0)
+        {
+            Term g = work[^1];
+            work.RemoveAt(work.Count - 1);
+            if (g is AtomTerm { Name: "!" }) return true;
+            if (g is CompoundTerm { Functor: "," or ";" or "->" or "*->", Args.Length: 2 } c)
+            {
+                work.Add(c.Args[0]);
+                work.Add(c.Args[1]);
+            }
+        }
+        return false;
     }
 
     /// <summary>Clones the template body substituting each wrapper head var by
