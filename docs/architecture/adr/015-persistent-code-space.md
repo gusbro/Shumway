@@ -5,7 +5,8 @@
 Shipped ([Phase 8](../../history/phase-8-closure.md)). Amended 2026-10-31,
 2026-11-24, 2026-11-25 and 2026-12-02: the code a query links lives in the
 one buffer (see the end). Amended 2026-12-02: a static predicate a load
-turns dynamic.
+turns dynamic. Amendment proposed 2026-12-10: a load leaves the program
+linked.
 
 Implemented in chunks 114–128 (the closure doc maps them):
 
@@ -1053,6 +1054,131 @@ Tests: `DroppedCodeTests` (a clause that retracts the rest while it runs
 pays for the passes once; what a query kept is freed when it ends), and
 `EngineCodeAtomTests` (a clause that retracts itself gives its atoms up once
 its query ends).
+
+## Amendment (2026-12-10, proposed): a load leaves the program linked
+
+A load changes a few predicates of a module, and the next setup lays the
+whole program out again from the clauses. It transforms and rewrites every
+clause of each module the load touched, compiles all of that module's
+predicates, runs the cut elision (ADR-030) over the whole program and links
+everything. In `user`, which holds all of a program written without
+`:- module/2`, that is the whole program. With 80,000 clauses in 500
+predicates, `ConsultString` of one fact followed by a query takes 344 ms and
+allocates 115 MB, where the query alone takes 0.29 ms:
+
+| Phase of the layout | Time |
+|---|---|
+| Transform and rewrite of `user` | 118 ms |
+| Cut elision over the program | 87 ms |
+| Compile of 510 predicates | 92 ms |
+| Link | 33 ms |
+
+The query after a goal that loaded ten files of one fact each pays the same
+layout: 444 to 569 ms.
+
+The layout does not make the program right. A goal that loads code links
+what the load changes and runs the program as the next query runs it
+(amendment of 2026-12-03); the program it ends with is the program. The next
+setup lays the same program out again. A load from outside a goal
+(`ConsultString`, `ConsultFile`) links nothing, and leaves all of it to the
+next setup.
+
+The goal's link misses one dependency. The compiler copies the body of a
+control wrapper into its callers (`MetaWrapperUnfold`):
+
+```prolog
+w(C, T) :- (C -> T ; true).
+q :- w(true, true).            % compiled as q :- (true -> true ; true).
+p(L) :- findall(x, q, L).
+```
+
+A goal that consults a file with `w(_, _).` gets `L = [x]` from `p(L)` after
+the load, on Tier-0 and on Tier-1; the next query gets `[x, x]`. The load
+links again the code whose calls changed meaning, and no call of `q` changed:
+what changed is the code `q` copied.
+
+A load leaves the program linked, whoever makes it:
+
+- It compiles and links the predicates it gives clauses to, takes clauses
+  from or redefines, as a goal's load does now.
+- It compiles and links again the clauses that depend on what changed. A
+  clause depends on another predicate through the meaning of a name it calls
+  (a name the load makes local, imports or withdraws), which the load
+  handles now, and through code it copied from that predicate. Each compile
+  records the predicates it copied code from, today the wrappers it
+  unfolded; a load that changes the clauses of a recorded predicate compiles
+  its recorders again. The rewrite also reads the meta-argument specs of
+  what a clause calls (`:- meta_predicate`), which the setup records per
+  module (`MetaArgLookups`): the record moves to the clause, and whether a
+  goal's link follows a new spec today is checked first.
+- The cut elision of a predicate depends on its own clauses only: a
+  trailing cut goes when its clause is the predicate's last and only
+  comparisons come before it. A predicate the load changes is compiled again
+  with its elision; no other predicate's changes.
+- What the load linked stays with the host, as the code of a module a goal
+  brings in does (amendment of 2026-11-24): the code where the load put it,
+  the address maps and the switch tables. The setup's caches follow the load
+  predicate by predicate. The transformed and rewritten clauses of a module,
+  the compiled predicates, the elided set and the static link keep what the
+  load did not change and take what it linked. The next setup compiles the
+  query's own code and lays nothing out. This replaces the last paragraph of
+  that amendment, which left a goal's consult to the next setup.
+- A load from outside a goal links on the host's buffer as a goal's load
+  does, with no frame to patch.
+- A frame that runs a recorder at the load keeps the copy it runs, as it
+  keeps the clause it runs. The patch of the running code (amendment of
+  2026-12-03) compares the old and new compiles of such a clause; it must
+  leave the frame on its copy, where it now raises an error for a
+  difference that is not a call.
+
+The program is compiled and laid out at the start, and again when a global
+compile setting changes (debug codegen, debug info, inline if-then-else) or
+a debug session attaches. A change of tier lays it out again from the
+compiled predicates, compiling nothing. The layout stays the reference:
+tests compare what a load leaves with a cold engine.
+
+A compaction moves code. It runs at a setup once the buffer has doubled
+since its last layout, and leaves behind what nothing reaches: a dead clause
+chunk, and now also a version a load replaced and the old code of a caller
+it linked again. Today it lays the program out again from the compiled
+predicates: with 80,000 clauses that costs 56 ms, 40 of them a walk of every
+rewritten clause, for any amount of dead code. It copies instead the blocks
+still reached into a new buffer, with a table from each block's old address
+to its new one, and patches the addresses that name a moved block: the
+operands of the moved code (calls, switch tables, chain links,
+trampolines), the engine's address maps, and what the tiers hold of an
+address. An activation suspended on the old buffer keeps that buffer, as it
+keeps a replaced one now.
+
+To settle in review:
+
+- A long session of loads grows the buffer with replaced code. That code is
+  released as dropped code is (amendment of 2026-12-07), and a compaction
+  moves what stays once the buffer has doubled.
+- What each tier holds of an address (a Tier-1 delegate, the wasm tier's
+  copy of the code, debug information), and how a compaction patches it or
+  has the tier take the new address.
+- The WebAssembly tier reads the linked program's static predicates and a
+  version that advances with them (amendment of 2026-11-24). A load's link
+  advances the version and hands the tier its predicates, so both tiers see
+  one program.
+- A bundle loaded with `LoadBundle` keeps the layout.
+
+In four steps, each measured on the 80,000-clause case, the Logtalk suite
+and the diagrams set:
+
+1. The record of copied code, and the wrapper case: a goal that loads code
+   sees the new clauses of a wrapper its callers unfolded.
+2. The next query keeps what a goal's load linked; the setup's caches follow
+   it per predicate.
+3. A load from outside a goal links as a goal's load does.
+4. A compaction moves the blocks it keeps and patches the addresses that
+   name them.
+
+Tests: the cases of `LoadInAGoalTests` and the wrapper case, each in the
+goal, in the next query and in a cold engine, on Tier-0, Tier-1 and the wasm
+tier; and a bound on what `ConsultString` of one fact and the query after it
+allocate, the same with 100 predicates as with 5,000.
 
 ## Quick reference
 
