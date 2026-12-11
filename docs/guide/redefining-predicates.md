@@ -156,10 +156,11 @@ error: no permission to modify static procedure (between)/3 - declaration ignore
 
 ## Run-time changes
 
-`assertz/1`, `asserta/1` and `retract/1` raise `permission_error(modify,
-static_procedure, PI)` for every system predicate, whatever its kind. That
-includes a predicate the compiler expands where it is written, such as
-`not/1`, which has no clauses of its own.
+`assertz/1`, `asserta/1`, `retract/1`, `retractall/1` and `abolish/1` raise
+`permission_error(modify, static_procedure, PI)` for every system predicate,
+whatever its kind. That includes the control constructs and a predicate the
+compiler expands where it is written, such as `not/1`, which have no clauses
+of their own.
 
 ## Names the engine generates
 

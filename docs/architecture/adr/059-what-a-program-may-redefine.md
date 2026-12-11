@@ -325,7 +325,9 @@ it, in a consult, in a module and in a bundle, under `arity_compat` too.
 `:- public length/2.` in a file without a module made the name public in
 two modules, and every query after the load stopped on it. A goal the
 compiler lowers that has no clauses of its own, as `not/1`, took an
-`assertz/1` with no declaration at all.
+`assertz/1` with no declaration at all, and `retract/1`, `retractall/1` and
+`abolish/1` failed on it, and on `,/2` and `\+/1`, where a static
+procedure raises the error.
 
 ### Decision
 
@@ -360,9 +362,11 @@ compiler lowers that has no clauses of its own, as `not/1`, took an
    in C# and what the prelude documents. Of an object's clauses it drops
    only those of what no module defines; its other predicates are its
    module's own, as a named module's are in a consult.
-4. **Assert leaves alone what no program defines**: a control construct, an
-   ISO builtin and a goal the compiler lowers, with or without clauses of
-   its own.
+4. **The database leaves alone what no program defines**: a control
+   construct, an ISO builtin and a goal the compiler lowers, with or without
+   clauses of its own. `assertz/1`, `asserta/1`, `retract/1`,
+   `retractall/1` and `abolish/1` raise `permission_error(modify,
+   static_procedure, PI)` for it.
 
 ### Tests
 
@@ -381,7 +385,8 @@ compiler lowers that has no clauses of its own, as `not/1`, took an
 - `RedefinitionRulesTests`: a declaration of each kind in the global module
   is refused and assert adds nothing; a module declares engine and library
   predicates but not ISO ones; a bundle refuses the same declarations and
-  the clauses of an ISO builtin; assert leaves `not/1` alone.
+  the clauses of an ISO builtin; assert, retract, retractall and abolish
+  refuse `not/1`, the control constructs and `\+/1` with the error.
 - `ArityProgramDefinitionsTests`: a declaration of a builtin, of a lowered
   goal and of the C interface, consulted and compiled; a public builtin
   consulted.

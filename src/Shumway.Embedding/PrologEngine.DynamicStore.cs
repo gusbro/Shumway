@@ -1581,7 +1581,7 @@ public sealed partial class PrologEngine
     internal bool IsRetractAllModifiable(int fid)
     {
         if (_dynStore.IsDynamic(fid)) return true;
-        if (HasStaticDefinition(fid))
+        if (HasStaticDefinition(fid) || IsClosedSystemPredicate(fid))
             throw StaticProcedureError(fid);
         return false;   // undefined → retractall is a no-op
     }
@@ -1592,7 +1592,7 @@ public sealed partial class PrologEngine
     internal bool IsAbolishModifiable(int fid)
     {
         if (_dynStore.IsDynamic(fid)) return true;
-        if (HasStaticDefinition(fid))
+        if (HasStaticDefinition(fid) || IsClosedSystemPredicate(fid))
         {
             var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(fid);
             throw new ShumwayPrologException(IsoError.PermissionError(

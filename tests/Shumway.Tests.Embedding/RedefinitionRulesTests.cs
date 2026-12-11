@@ -232,6 +232,25 @@ public sealed class RedefinitionRulesTests
             "catch((t, fail), error(permission_error(modify, static_procedure, _), _), true).").Success);
     }
 
+    // What assert refuses, retract, retractall and abolish refuse too, with
+    // the error and not a failure: not/1, the control constructs and \+/1,
+    // none with clauses of its own.
+    [Theory]
+    [InlineData("retract(not(a))", "not/1")]
+    [InlineData("retractall(not(_))", "not/1")]
+    [InlineData("abolish(not/1)", "not/1")]
+    [InlineData("retract((a, b))", "(',')/2")]
+    [InlineData("retractall((_ ; _))", "(;)/2")]
+    [InlineData("abolish((',')/2)", "(',')/2")]
+    [InlineData("retract(\\+ a)", "(\\+)/1")]
+    public void WhatAssertRefuses_RetractAndAbolishRefuse(string goal, string pi)
+    {
+        var (e, _) = Load($"t :- {goal}.");
+        const string catcher = "error(permission_error(modify, static_procedure, PI), _)";
+        Assert.True(e.Query($"catch(({goal}, fail), {catcher}, PI == {pi}).").Success, goal);
+        Assert.True(e.Query($"catch((t, fail), {catcher}, PI == {pi}).").Success, "t :- " + goal);
+    }
+
     [Theory]
     [InlineData(":- dynamic atom_length/2.", "atom_length", "atom_length(a, b)")]
     [InlineData(":- multifile call/1.", "call", "call(a)")]
