@@ -182,6 +182,16 @@ public sealed partial class IlPredicateCompiler
             FunctorTable.Intern(AtomTable.Intern("$call_softarrow", permanent: true).Id, 3);
         private static readonly int CallNegFid =
             FunctorTable.Intern(AtomTable.Intern("$call_neg", permanent: true).Id, 1);
+        // ifthen/2 and ifthenelse/3 are control constructs too: their helpers
+        // take the barrier past their own arguments.
+        private static readonly int IfThenFid =
+            FunctorTable.Intern(AtomTable.Intern("ifthen", permanent: true).Id, 2);
+        private static readonly int IfThenElseFid =
+            FunctorTable.Intern(AtomTable.Intern("ifthenelse", permanent: true).Id, 3);
+        private static readonly int CallIfThenFid =
+            FunctorTable.Intern(AtomTable.Intern("$call_ifthen", permanent: true).Id, 3);
+        private static readonly int CallIfThenElseFid =
+            FunctorTable.Intern(AtomTable.Intern("$call_ifthenelse", permanent: true).Id, 4);
         private static readonly int MqualFid =
             FunctorTable.Intern(AtomTable.Intern("$mqual", permanent: true).Id, 2);
         // ISO module-qualified goal `Module:Goal` — same (Module, Goal) shape as
@@ -336,7 +346,8 @@ public sealed partial class IlPredicateCompiler
                     case MetaRouteKind.Builtin:
                         return InvokeBuiltinGoal(engine, route.Arg);
                     case MetaRouteKind.BarrierHelperJump:
-                        engine.SetRegister(2, Cell.Int(cutBarrier));
+                        // The barrier goes past the construct's arguments.
+                        engine.SetRegister(totalArity, Cell.Int(cutBarrier));
                         engine.SetB0(engine.B);
                         return route.Arg;
                     case MetaRouteKind.Jump:
@@ -377,6 +388,12 @@ public sealed partial class IlPredicateCompiler
             else if (functorId == NegFid || functorId == NotFid)
             {
                 functorId = CallNegFid;
+            }
+            else if (functorId == IfThenFid || functorId == IfThenElseFid)
+            {
+                engine.SetRegister(totalArity, Cell.Int(cutBarrier));
+                functorId = functorId == IfThenFid ? CallIfThenFid : CallIfThenElseFid;
+                userKind = MetaRouteKind.BarrierHelperJump;
             }
 
             // Cut as the runtime goal: commits to the call's barrier, and

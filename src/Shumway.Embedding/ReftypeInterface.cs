@@ -68,6 +68,13 @@ internal static class ReftypeInterface
         return kept;
     }
 
+    /// <summary>The rule of <see cref="DropInterfaceClauses"/> for a name the
+    /// module declares public, dynamic or multifile, which is never the
+    /// module's own.</summary>
+    public static bool RefusesDeclaration(string name, int arity)
+        => IsInterfacePredicate(name, arity) || ConsultPipeline.IsLoweredGoal(name, arity)
+            || IsBuiltin(name, arity);
+
     /// <summary>True when <paramref name="name"/>/<paramref name="arity"/> is a
     /// registered C# builtin.</summary>
     private static bool IsBuiltin(string name, int arity)

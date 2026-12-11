@@ -258,7 +258,7 @@ internal sealed class ConsultPipeline
         return kept ?? clauses;
     }
 
-    private enum HeadRule { Allow, Refuse, Drop, Redefine, Attached }
+    internal enum HeadRule { Allow, Refuse, Drop, Redefine, Attached }
 
     private HeadRule HeadVerdict(int fid, HeadContext context)
     {
@@ -267,23 +267,37 @@ internal sealed class ConsultPipeline
             return HeadRule.Attached;
         var kind = E.SystemKindOf(fid);
         if (kind is null) return HeadRule.Allow;
-        // ISO makes control constructs and its builtins static: no module,
-        // no library, no hook may add clauses to them.
+        // The global hooks are designed to be defined by user code, and a
+        // predicate the user already made dynamic is theirs (a `:- dynamic`
+        // of a protected name is refused as its clauses are).
+        return RuleOf(kind.Value, PrologEngine.IsEngineControlFunctor(fid), context,
+            E._flags.ArityCompat, E.ActiveLibraryDialect is not null,
+            userMayDefine: PrologEngine.IsGlobalHookFunctor(fid) || E._dynStore.IsDynamic(fid));
+    }
+
+    /// <summary>ADR-059 point 2's table, for a system predicate of the kind
+    /// given. A dialect-tagged library's definition of what no module
+    /// defines is dropped without a report.</summary>
+    internal static HeadRule RuleOf(Shumway.Builtins.PredicateKind kind, bool engineControl,
+        HeadContext context, bool arityCompat, bool dialect, bool userMayDefine)
+    {
         // ADR-059 (amendment of 2026-12-07): under arity_compat the program's
         // definition of anything but a control construct is the program's.
-        bool arityProgram = E._flags.ArityCompat && context == HeadContext.GlobalProgram;
-        if (kind is Shumway.Builtins.PredicateKind.Control
-            || (kind is Shumway.Builtins.PredicateKind.Iso && !arityProgram))
-            return E.ActiveLibraryDialect is null ? HeadRule.Refuse : HeadRule.Drop;
-        if (context != HeadContext.GlobalProgram) return HeadRule.Allow;
-        // The global hooks are designed to be defined by user code.
-        if (PrologEngine.IsGlobalHookFunctor(fid)) return HeadRule.Allow;
-        // A predicate the user already made dynamic is theirs (a preceding
-        // `:- dynamic` on a protected name raised its own error).
-        if (E._dynStore.IsDynamic(fid)) return HeadRule.Allow;
+        bool arityProgram = arityCompat && context == HeadContext.GlobalProgram;
+        if (NoModuleDefines(kind, engineControl, arityProgram))
+            return dialect ? HeadRule.Drop : HeadRule.Refuse;
+        if (context != HeadContext.GlobalProgram || userMayDefine) return HeadRule.Allow;
         return kind == Shumway.Builtins.PredicateKind.Library || arityProgram
             ? HeadRule.Redefine : HeadRule.Refuse;
     }
+
+    /// <summary>The table's first row: ISO makes control constructs and its
+    /// builtins static, so no module, library or hook adds clauses to
+    /// them.</summary>
+    internal static bool NoModuleDefines(Shumway.Builtins.PredicateKind kind, bool engineControl,
+        bool arityProgram)
+        => kind is Shumway.Builtins.PredicateKind.Control || engineControl
+            || (kind is Shumway.Builtins.PredicateKind.Iso && !arityProgram);
 
     // ---- ADR-055: clauses for another module ------------------------------
 
@@ -462,7 +476,7 @@ internal sealed class ConsultPipeline
         => (name, arity) is ("true", 0) or ("fail", 0) or ("false", 0) or ("\\+", 1)
             or ("call", >= 1 and <= 8) or ("findall", 3) or ("findall", 4) or ("bagof", 3)
             or ("setof", 3) or ("forall", 2) or ("catch", 3) or ("once", 1) or ("ignore", 1)
-            or ("not", 1) or ("aggregate_all", 3);
+            or ("not", 1) or ("aggregate_all", 3) or ("ifthen", 2) or ("ifthenelse", 3);
 
     /// <summary>A goal whose name means the same in every module: a builtin, a
     /// control construct, one of the ISO meta-predicates the compiler lowers
@@ -1899,6 +1913,45 @@ internal sealed class ConsultPipeline
         // updated when the :- module directive is seen below.
         E._currentLoadModule = moduleName;
         bool moduleDirectiveSeen = false;
+        // ADR-059 (amendment of 2026-12-11): a public, dynamic or multifile
+        // declaration is refused where a clause for the name would be, with
+        // the same report. Dynamic or multifile, assert would add to a system
+        // predicate; public, it would be a second public of the prelude's.
+        // Under arity_compat a declared name is never the module's own, so
+        // the rule of a public or dynamic definition applies.
+        HashSet<int>? refusedDeclarations = null;
+        bool RefusesDeclaration(int fid, string n, int a, string? target)
+        {
+            if (preludeSource) return false;
+            string? report;
+            if (E._flags.ArityCompat && ReftypeInterface.RefusesDeclaration(n, a))
+                report = ReftypeInterface.IsInterfacePredicate(n, a) ? null
+                    : $"warning: redefinition of builtin {n}/{a} ignored (arity_compat)";
+            else
+            {
+                string owner = target ?? moduleName;
+                var context = owner != PrologEngine.DefaultModuleName ? HeadContext.Module
+                    : librarySource ? HeadContext.GlobalLibrary : HeadContext.GlobalProgram;
+                switch (HeadVerdict(fid, context))
+                {
+                    case HeadRule.Refuse:
+                        report = $"error: no permission to modify static procedure ({n})/{a} — declaration ignored";
+                        break;
+                    case HeadRule.Drop:
+                        report = null;
+                        break;
+                    case HeadRule.Attached:
+                        report = E.AttachedOffering(fid) is var (module, library)
+                            ? $"error: {n}/{a} is defined by module {module} of bundle({library}); declaration ignored"
+                            : null;
+                        break;
+                    default:
+                        return false;
+                }
+            }
+            if ((refusedDeclarations ??= new HashSet<int>()).Add(fid) && report is not null) E.Warn(report);
+            return true;
+        }
         var publics = new HashSet<int>();
         // ADR-038 — a `:- module(Name, [Exports])` module is export-qualified:
         // its exports go here (mangled, importable) and not into `publics`, so it
@@ -2226,8 +2279,10 @@ internal sealed class ConsultPipeline
                 // directive precedes it, the conventional order.)
                 var target = isExportQualified ? exports : publics;
                 foreach (var (n, a) in publicSpecs)
-                    target.Add(FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a));
+                {
+                    int fid = FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a);
+                    if (!RefusesDeclaration(fid, n, a, null)) target.Add(fid);
+                }
             }
             else if (TryReadDynamicDirective(body, out _))
             {
@@ -2238,6 +2293,7 @@ internal sealed class ConsultPipeline
                 {
                     int fid = FunctorTable.Intern(
                         AtomTable.Intern(n, permanent: true).Id, a);
+                    if (RefusesDeclaration(fid, n, a, qm)) continue;
                     // term_expansion / goal_expansion stay on the static hook
                     // pipeline (same exemption as the multifile branch): SWI's
                     // record.pl declares `:- dynamic system:term_expansion/2.`,
@@ -2291,6 +2347,7 @@ internal sealed class ConsultPipeline
                 {
                     int fid = FunctorTable.Intern(
                         AtomTable.Intern(n, permanent: true).Id, a);
+                    if (RefusesDeclaration(fid, n, a, qm)) continue;
                     // term_expansion / goal_expansion are already global,
                     // static, multifile-accumulating hooks (pinned by
                     // IsGlobalHookFunctor). Marking one dynamic would route its
@@ -2537,13 +2594,17 @@ internal sealed class ConsultPipeline
                 (name, arity) =>
                 {
                     int fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
-                    return !publics.Contains(fid) && !E._dynStore.IsDynamic(fid);
+                    // A refused declaration still says the name is not the module's own.
+                    return !publics.Contains(fid) && !E._dynStore.IsDynamic(fid)
+                        && refusedDeclarations?.Contains(fid) != true;
                 },
                 droppedBuiltins);
             foreach (var (name, arity) in droppedBuiltins)
             {
-                E.Warn(
-                    $"warning: redefinition of builtin {name}/{arity} ignored (arity_compat)");
+                if (refusedDeclarations?.Contains(
+                        FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity)) != true)
+                    E.Warn(
+                        $"warning: redefinition of builtin {name}/{arity} ignored (arity_compat)");
                 // Nothing of the file's is left under the name.
                 publics.Remove(FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity));
             }

@@ -828,6 +828,22 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         }
     }
 
+    private static readonly int IfThenFunctor =
+        FunctorTable.Intern(AtomTable.Intern("ifthen", permanent: true).Id, 2);
+    private static readonly int IfThenElseFunctor =
+        FunctorTable.Intern(AtomTable.Intern("ifthenelse", permanent: true).Id, 3);
+
+    /// <summary>ifthen/2 and ifthenelse/3: control constructs of the engine,
+    /// lowered where they are written and routed by the meta-call, so no
+    /// program or module defines or declares them, under arity_compat too.
+    /// Their kind stays engine: they are not ISO's.</summary>
+    internal static bool IsEngineControlFunctor(int functorId)
+        => functorId == IfThenFunctor || functorId == IfThenElseFunctor;
+
+    /// <summary><see cref="IsEngineControlFunctor"/> by name.</summary>
+    internal static bool IsEngineControlName(string name, int arity)
+        => (name, arity) is ("ifthen", 2) or ("ifthenelse", 3);
+
     /// <summary>ADR-059 — the kind of a system predicate, or null for a
     /// predicate the system does not provide. The compiler lowers the control
     /// connectives and \+/1, which have no entry of their own; everything else
@@ -837,20 +853,46 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     internal Shumway.Builtins.PredicateKind? SystemKindOf(int functorId)
     {
         var (atomId, arity) = FunctorTable.Lookup(functorId);
-        string name = AtomTable.GetById(atomId)?.Name ?? "";
+        if (KnownKindOf(AtomTable.GetById(atomId)?.Name ?? "", arity, functorId) is { } known)
+            return known;
+        if (_libraryFunctors.Contains(functorId))
+            return Shumway.Builtins.PredicateKind.Library;
+        if (_preludeFunctors.Contains(functorId))
+            return Shumway.Builtins.PredicateKind.Engine;
+        return null;
+    }
+
+    /// <summary>The kind <see cref="SystemKindOf"/> knows without an engine:
+    /// the connectives, the builtins written in C# and the predicates the
+    /// prelude documents. What a toolchain decides a source may define.</summary>
+    internal static Shumway.Builtins.PredicateKind? StaticSystemKindOf(string name, int arity)
+        // Not permanent: asking about a name must not pin it against the atom GC.
+        => KnownKindOf(name, arity, FunctorTable.Intern(AtomTable.Intern(name).Id, arity));
+
+    private static Shumway.Builtins.PredicateKind? KnownKindOf(string name, int arity, int functorId)
+    {
         if ((name, arity) is (",", 2) or (";", 2) or ("->", 2) or ("*->", 2) or ("!", 0))
             return Shumway.Builtins.PredicateKind.Control;
         if ((name, arity) is ("\\+", 1))
             return Shumway.Builtins.PredicateKind.Iso;
         if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(functorId, out int id))
             return Shumway.Builtins.BuiltinsRegistry.GetById(id).Kind;
-        if (PredicateDoc.KindOf(name, arity) is { } documented)
-            return documented;
-        if (_libraryFunctors.Contains(functorId))
-            return Shumway.Builtins.PredicateKind.Library;
-        if (_preludeFunctors.Contains(functorId))
-            return Shumway.Builtins.PredicateKind.Engine;
-        return null;
+        return PredicateDoc.KindOf(name, arity);
+    }
+
+    /// <summary>A system predicate no program adds clauses to, whatever it
+    /// declares: a control construct, an ISO builtin, or a goal the compiler
+    /// lowers where it is written. Some have no clauses to be static by
+    /// (not/1), so the absence of a definition does not make them free for
+    /// assert to take.</summary>
+    internal bool IsClosedSystemPredicate(int functorId)
+    {
+        if (IsEngineControlFunctor(functorId)) return true;
+        var (atomId, arity) = FunctorTable.Lookup(functorId);
+        string name = AtomTable.GetById(atomId)?.Name ?? "";
+        return ConsultPipeline.IsLoweredGoal(name, arity)
+            || SystemKindOf(functorId) is Shumway.Builtins.PredicateKind.Control
+                or Shumway.Builtins.PredicateKind.Iso;
     }
 
     /// <summary>The sink that I/O builtins (<c>write/1</c>, <c>nl/0</c>,

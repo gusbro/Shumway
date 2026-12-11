@@ -701,6 +701,11 @@ public static class ShmoCompiler
                 dynamicSet.Remove(new PredicateRef(name, arity));
             }
         }
+        // After the arity rule, which reads the declarations to tell the
+        // module's own names from the program's.
+        if (moduleName != Prelude.ModuleName)
+            rawClauses = DropRefusedDefinitions(rawClauses, publicSet, dynamicSet, multifileSet,
+                arityCompat, isExportQualified, dialect, ref warnings);
 
         // ADR-022 — embedded native blocks. Rewrite each `$native_goal(Text)` to
         // the portable `'$native_run'('$nb$mod$i', Vars)` dispatch and collect the
@@ -1516,6 +1521,77 @@ public static class ShmoCompiler
             if (d.Visibility == PredicateVisibility.Public) publics.Add(d.Indicator);
         return publics;
     });
+
+    /// <summary>ADR-059 (amendment of 2026-12-11): a public, dynamic or
+    /// multifile declaration is refused where a consult refuses a clause for
+    /// the name, by the kinds a toolchain knows, and so are the clauses of
+    /// what no module defines. The object's other predicates are its
+    /// module's own, as a named module's are in a consult. One report per
+    /// name.</summary>
+    private static List<Clause> DropRefusedDefinitions(List<Clause> clauses, HashSet<PredicateRef> publicSet,
+        HashSet<PredicateRef> dynamicSet, HashSet<PredicateRef>? multifileSet, bool arityCompat,
+        bool isModule, string? dialect, ref List<ShmoCompileError>? warnings)
+    {
+        var context = isModule ? ConsultPipeline.HeadContext.Module
+            : dialect is not null ? ConsultPipeline.HeadContext.GlobalLibrary
+            : ConsultPipeline.HeadContext.GlobalProgram;
+        List<PredicateRef>? refused = null;
+        List<ShmoCompileError>? reports = warnings;
+        void Refuse(PredicateRef r, bool silent)
+        {
+            if (refused?.Contains(r) == true) return;
+            (refused ??= new List<PredicateRef>()).Add(r);
+            if (!silent)
+                (reports ??= new List<ShmoCompileError>()).Add(new ShmoCompileError(arityCompat
+                    ? $"redefinition of builtin {r.Name}/{r.Arity} ignored (arity_compat)"
+                    : $"no permission to modify static procedure ({r.Name})/{r.Arity}: ignored", 0, 0));
+        }
+        void Declared(PredicateRef r)
+        {
+            if (arityCompat && ReftypeInterface.RefusesDeclaration(r.Name, r.Arity))
+            {
+                Refuse(r, silent: ReftypeInterface.IsInterfacePredicate(r.Name, r.Arity));
+                return;
+            }
+            if (PrologEngine.StaticSystemKindOf(r.Name, r.Arity) is not { } kind) return;
+            int fid = Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern(r.Name, permanent: true).Id, r.Arity);
+            var rule = ConsultPipeline.RuleOf(kind, PrologEngine.IsEngineControlFunctor(fid), context,
+                arityCompat, dialect is not null,
+                userMayDefine: PrologEngine.IsGlobalHookFunctor(fid) || Prelude.DynamicDeclarations.Contains(r));
+            if (rule is ConsultPipeline.HeadRule.Refuse or ConsultPipeline.HeadRule.Drop)
+                Refuse(r, silent: rule == ConsultPipeline.HeadRule.Drop);
+        }
+        foreach (var r in publicSet) Declared(r);
+        foreach (var r in dynamicSet) Declared(r);
+        if (multifileSet is not null) foreach (var r in multifileSet) Declared(r);
+        List<Clause>? kept = null;
+        for (int i = 0; i < clauses.Count; i++)
+        {
+            bool drop = false;
+            if (clauses[i].Kind != ClauseKind.Directive && TryExtractHead(clauses[i]) is { } h
+                && PrologEngine.StaticSystemKindOf(h.Name, h.Arity) is { } kind)
+            {
+                int fid = Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern(h.Name, permanent: true).Id, h.Arity);
+                if (ConsultPipeline.NoModuleDefines(kind, PrologEngine.IsEngineControlFunctor(fid),
+                        arityProgram: arityCompat && !isModule))
+                {
+                    drop = true;
+                    Refuse(h, silent: dialect is not null);
+                }
+            }
+            if (drop) kept ??= clauses.GetRange(0, i);
+            else kept?.Add(clauses[i]);
+        }
+        warnings = reports;
+        if (refused is null) return clauses;
+        foreach (var r in refused)
+        {
+            publicSet.Remove(r);
+            dynamicSet.Remove(r);
+            multifileSet?.Remove(r);
+        }
+        return kept ?? clauses;
+    }
 
     private static PredicateRef? TryExtractHead(Clause c)
     {

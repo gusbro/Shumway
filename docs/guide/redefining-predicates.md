@@ -17,6 +17,14 @@ The ISO standard makes control constructs and ISO builtins static, so no
 program can add clauses to them. The kind of each predicate is in the Kind
 column of [predicates.md](predicates.md).
 
+`ifthen/2` and `ifthenelse/3`, the if-then forms of Arity/Prolog, are engine
+builtins that are control constructs too: `ifthen(C, T)` is `( C -> T ;
+true )` and `ifthenelse(C, T, E)` is `( C -> T ; E )`, so a cut in Then or
+Else cuts the clause they are written in, and a cut in the condition stays
+in it. `t(X) :- m(X), ifthen(X >= 2, !).` gives the solutions of `m/1` up to
+the first that is 2 or more. No program or module can define them, as for a
+control construct, under `arity_compat` too.
+
 ## Outside a module
 
 Predicates in a file without a `:- module` directive belong to the global
@@ -90,9 +98,12 @@ program's:
   the engine's. The compiler drops the file's clauses and warns.
 - So does a predicate the compiler expands where it is written (`call/N`,
   `not/1`, `once/1`, `ignore/1`, `forall/2`, `findall/3`, `bagof/3`,
-  `setof/3`, `aggregate_all/3`, `catch/3`), with the same warning, and so
-  do the predicates of the C interface (see
+  `setof/3`, `aggregate_all/3`, `catch/3`, `ifthen/2`, `ifthenelse/3`),
+  with the same warning, and so do the predicates of the C interface (see
   [Generic term interop](generic-term-interop.md)).
+- A `:- public`, `:- dynamic`, `:- visible` or `:- multifile` declaration
+  of one of the predicates of the last two points is dropped, with the
+  warning its clauses get, and `assertz/1` adds nothing to them.
 
 A program that defines a predicate exactly as the engine does can leave its
 definition out of the build.
@@ -130,11 +141,25 @@ program, and stays static.
 | `current_predicate(member/2)` | succeeds |
 | `clause(member(X, L), Body)` | as for any static predicate of the program |
 
+## Declarations
+
+A `:- dynamic`, `:- multifile` or `:- public` declaration is part of a
+definition. For a predicate the file could not define, it is reported and
+ignored, with the error or warning a clause for it would get, and the rest
+of the file loads. `:- dynamic between/3.` in a file without a module:
+
+```
+error: no permission to modify static procedure (between)/3 - declaration ignored
+```
+
+`shumway-compile` applies the same rules.
+
 ## Run-time changes
 
 `assertz/1`, `asserta/1` and `retract/1` raise `permission_error(modify,
-static_procedure, PI)` for every system predicate, whatever its kind. So does
-`:- dynamic` for a predicate the file could not define.
+static_procedure, PI)` for every system predicate, whatever its kind. That
+includes a predicate the compiler expands where it is written, such as
+`not/1`, which has no clauses of its own.
 
 ## Names the engine generates
 

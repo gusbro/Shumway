@@ -2105,7 +2105,8 @@ public sealed partial class PrologEngine
         switch (demangled)
         {
             case "," or ";" or "->" or "*->" when arity == 2:
-            case "$call" or "$call_conj" or "$call_disj" or "$call_arrow":
+            case "$call" or "$call_conj" or "$call_disj" or "$call_arrow"
+                or "$call_ifthen" or "$call_ifthenelse":
                 return true;
         }
         return GeneratedNames.IsHelperOfKind(demangled, "disj");

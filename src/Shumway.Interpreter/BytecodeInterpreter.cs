@@ -138,6 +138,16 @@ public sealed partial class BytecodeInterpreter
         FunctorTable.Intern(AtomTable.Intern("$call_softarrow", permanent: true).Id, 3);
     private static readonly int CallNegFunctorId =
         FunctorTable.Intern(AtomTable.Intern("$call_neg", permanent: true).Id, 1);
+    // ifthen/2 and ifthenelse/3 are control constructs too: their helpers
+    // take the barrier past their own arguments.
+    private static readonly int IfThenFunctorId =
+        FunctorTable.Intern(AtomTable.Intern("ifthen", permanent: true).Id, 2);
+    private static readonly int IfThenElseFunctorId =
+        FunctorTable.Intern(AtomTable.Intern("ifthenelse", permanent: true).Id, 3);
+    private static readonly int CallIfThenFunctorId =
+        FunctorTable.Intern(AtomTable.Intern("$call_ifthen", permanent: true).Id, 3);
+    private static readonly int CallIfThenElseFunctorId =
+        FunctorTable.Intern(AtomTable.Intern("$call_ifthenelse", permanent: true).Id, 4);
     // '$wake_call'(G) :- call(G). — how the in-engine wake runner hands a
     // control-construct goal to the full meta-call machinery.
     private static readonly int WakeCallFunctorId =

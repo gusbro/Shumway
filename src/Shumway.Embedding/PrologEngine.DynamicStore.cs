@@ -1628,7 +1628,7 @@ public sealed partial class PrologEngine
         // to live" — a registered builtin or a predicate with static
         // clauses still raises permission_error regardless of the
         // flag, matching ISO §7.12.2.h.
-        if (_flags.ImplicitDynamic && !HasStaticDefinition(fid))
+        if (_flags.ImplicitDynamic && !HasStaticDefinition(fid) && !IsClosedSystemPredicate(fid))
         {
             _dynStore.MarkDynamic(fid);
             if (!_dynStore.HasClauses(fid))
@@ -2557,7 +2557,7 @@ public sealed partial class PrologEngine
             if (_dynStore.IsDynamic(fid)) continue;
             // A builtin, static clauses, or a precompiled predicate (the
             // baked prelude's false/0 and catch/3): the assert must refuse it.
-            if (HasStaticDefinition(fid)) continue;
+            if (HasStaticDefinition(fid) || IsClosedSystemPredicate(fid)) continue;
             // Also skip if the same consult is about to define this
             // functor as a public (static) predicate — caught by
             // looking at publics + the about-to-be-added clauses.

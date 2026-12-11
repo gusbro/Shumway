@@ -1,3 +1,4 @@
+using System.Linq;
 using Shumway.Builtins;
 using Shumway.Core;
 using Shumway.Embedding;
@@ -182,5 +183,89 @@ public sealed class RedefinitionRulesTests
         declared.ExceptWith(IsoBuiltins);
         Assert.True(declared.Count == 0, "declared iso but not in the standard: "
             + string.Join(", ", declared));
+    }
+
+    // A declaration is part of a definition: public, dynamic or multifile, a
+    // name the text may not define is refused as its clauses are, the load
+    // goes on, and assert adds nothing to the predicate.
+    private const string AssertRefused =
+        "catch((assertz(H), fail), error(permission_error(modify, static_procedure, _), _), true).";
+
+    [Theory]
+    [InlineData(":- dynamic call/1.", "call/1", "call(a)")]                         // control
+    [InlineData(":- dynamic atom_length/2.", "atom_length/2", "atom_length(a, b)")] // ISO, C#
+    [InlineData(":- multifile findall/3.", "findall/3", "findall(a, b, c)")]        // ISO, prelude
+    [InlineData(":- dynamic between/3.", "between/3", "between(a, b, c)")]          // engine, C#
+    [InlineData(":- multifile length/2.", "length/2", "length(a, b)")]              // engine, prelude
+    [InlineData(":- public length/2.\nlength(_, 42).", "length/2", "length(a, b)")]
+    public void TheGlobalModuleCannotDeclareASystemPredicate(string declaration, string pi, string head)
+    {
+        var (e, w) = Load(declaration + "\nprobe.");
+        Assert.True(Refused(w, pi), $"no error for {pi}: {w}");
+        Assert.True(e.Query("probe.").Success);
+        Assert.True(e.Query("H = " + head + ", " + AssertRefused).Success, $"assertz({head})");
+    }
+
+    [Fact]
+    public void AModuleDeclaresEngineAndLibraryPredicatesButNeverIso()
+    {
+        var (e, w) = Load("""
+            :- module(m, [t/1]).
+            :- dynamic between/3, member/2, atom_length/2.
+            t(R) :- assertz(between(a, b, c)), assertz(member(a, b)), findall(X-Y, (clause(between(X, _, _), true), clause(member(Y, _), true)), R).
+            """);
+        Assert.True(Refused(w, "atom_length/2"), w);
+        Assert.DoesNotContain("between", w);
+        Assert.DoesNotContain("member", w);
+        Assert.True(e.Query("m:t(R), R == [a-a].").Success);
+        Assert.True(e.Query("H = atom_length(a, b), " + AssertRefused).Success);
+    }
+
+    // A goal the compiler lowers has no clauses to be static by; assert
+    // leaves it alone all the same, from a query and from a clause.
+    [Fact]
+    public void AGoalTheCompilerLowers_TakesNoAssert()
+    {
+        var (e, _) = Load("t :- assertz(not(a)).");
+        Assert.True(e.Query("H = not(a), " + AssertRefused).Success);
+        Assert.True(e.Query(
+            "catch((t, fail), error(permission_error(modify, static_procedure, _), _), true).").Success);
+    }
+
+    [Theory]
+    [InlineData(":- dynamic atom_length/2.", "atom_length", "atom_length(a, b)")]
+    [InlineData(":- multifile call/1.", "call", "call(a)")]
+    [InlineData(":- dynamic between/3.", "between", "between(a, b, c)")]
+    [InlineData(":- public length/2.", "length", "length(a, b)")]
+    public void ABundleCannotDeclareASystemPredicate(string declaration, string name, string head)
+    {
+        var r = ShmoCompiler.TryCompileSource(":- public probe/0.\n" + declaration + "\nprobe.\n", "decl");
+        Assert.True(r.Success, string.Join("; ", r.Errors));
+        Assert.Contains(r.Warnings, w => w.Message.Contains($"static procedure ({name})/"));
+        var link = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { r.Object! },
+            EntryPoints = new[] { new PredicateRef("probe", 0) },
+        });
+        Assert.True(link.Success, string.Join("; ", link.Diagnostics.Select(d => d.Message)));
+        var e = new PrologEngine { Out = new System.IO.StringWriter(), Warnings = new System.IO.StringWriter() };
+        e.LoadBundle(BundleReader.FromBytes(link.Bytes!));
+        Assert.True(e.Query("probe.").Success);
+        Assert.True(e.Query("H = " + head + ", " + AssertRefused).Success, $"assertz({head})");
+    }
+
+    // A clause for what no module defines goes from a bundle too; one for
+    // an engine builtin is the module's own there.
+    [Fact]
+    public void ABundleCannotDefineAControlConstructOrAnIsoBuiltin()
+    {
+        var r = ShmoCompiler.TryCompileSource(
+            ":- public probe/0.\nprobe.\natom_length(_, 42).\nbetween(_, _, own).\n", "decl");
+        Assert.True(r.Success, string.Join("; ", r.Errors));
+        Assert.Contains(r.Warnings, w => w.Message.Contains("static procedure (atom_length)/2"));
+        Assert.DoesNotContain(r.Warnings, w => w.Message.Contains("between"));
+        var defined = r.Object!.Defined.Select(d => d.Indicator).ToList();
+        Assert.DoesNotContain(new PredicateRef("atom_length", 2), defined);
+        Assert.Contains(new PredicateRef("between", 3), defined);
     }
 }

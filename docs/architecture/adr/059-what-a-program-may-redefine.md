@@ -8,7 +8,9 @@ no longer shadow an ISO builtin) and replaces the rule in
 
 Amended 2026-12-04: the predicates the engine generates for a program are
 named `$shum_...`. Amended 2026-12-07: a program under `arity_compat` keeps
-what it defines (the amendments at the end).
+what it defines. Amended 2026-12-11: `ifthen/2` and `ifthenelse/3` are
+control constructs, and a declaration is part of a definition (the
+amendments at the end).
 
 ## Context
 
@@ -303,3 +305,84 @@ module, `user`, so every definition is that module's own (point 1); a
   predicate that calls the replaced one answers as before; the predicates of
   the C interface, a public builtin and what the compiler lowers keep the
   engine's; the linker's note.
+
+## Amendment (2026-12-11): control constructs of the engine, and declarations
+
+### Context
+
+Arity/Prolog's `ifthen(C, T)` and `ifthenelse(C, T, E)` were predicates of
+the prelude, `ifthen(P, Q) :- ( P -> Q ; true )` and `ifthenelse(P, Q, R)
+:- ( P -> Q ; R )`. Called as predicates, a cut in Then or Else cut only
+them: `t(X) :- m(X), ifthen(X >= 2, !)` gave every solution of `m/1`, where
+Arity, as `( X >= 2 -> ! ; true )` does, stops at the first that reaches the
+cut. In `findall/3` the goal of the call ran in the collect loop, and the
+answer was wrong there too.
+
+A clause for a predicate a source may not define was refused, and a
+declaration of it was not. `:- dynamic atom_length/2.` or `:- multifile
+call/1.` marked the predicate dynamic, and assert then added clauses to
+it, in a consult, in a module and in a bundle, under `arity_compat` too.
+`:- public length/2.` in a file without a module made the name public in
+two modules, and every query after the load stopped on it. A goal the
+compiler lowers that has no clauses of its own, as `not/1`, took an
+`assertz/1` with no declaration at all.
+
+### Decision
+
+1. **`ifthen/2` and `ifthenelse/3` are control constructs**, as `( C -> T
+   ; true )` and `( C -> T ; E )` are: a cut in Then or Else cuts the clause
+   they are written in, and a cut in the condition stays in it. The
+   compiler writes them as those where they are written, in every goal
+   position (the goal of `findall/3`, `\+/1` and `once/1` among them). A
+   goal built at run time goes with the call's cut barrier to
+   `'$call_ifthen'/3` and `'$call_ifthenelse'/4`, as `;/2` goes to
+   `'$call_disj'/3`, on Tier-0, in compiled code and in the wasm tier, which
+   leaves such a goal to the host where it would jump to the prelude's
+   predicate of the name. The prelude keeps its clauses for the names.
+2. **No program or module defines them.** A clause for one is the error of
+   point 2's first row, inside a module too; under `arity_compat`, where
+   they are predicates of the dialect's base, it is dropped with the
+   warning of point 4 of the amendment of 2026-12-07, as the other names
+   the compiler lowers are. Their category stays engine:
+   `predicate_property/2` does not report them `iso`.
+3. **A declaration is part of a definition.** A `public`, `dynamic`,
+   `visible` or `multifile` declaration is refused where a clause for the
+   name is, by point 2's table, with the same report and the words
+   "declaration ignored". Under `arity_compat` a declared name is never the
+   module's own, so the rule of a public definition applies: a builtin
+   written in C#, a predicate of the C interface and what the compiler
+   lowers are refused with the warning of point 4 of that amendment, and a
+   predicate of the prelude is the program's (its point 3). A refused
+   declaration still marks the name declared: the module's clauses for it
+   are not taken for its own. The rule holds in a consult, in a text
+   `consult/1` loads into the database, and in `shumway-compile`, which
+   knows the kinds without an engine: the connectives, the builtins written
+   in C# and what the prelude documents. Of an object's clauses it drops
+   only those of what no module defines; its other predicates are its
+   module's own, as a named module's are in a consult.
+4. **Assert leaves alone what no program defines**: a control construct, an
+   ISO builtin and a goal the compiler lowers, with or without clauses of
+   its own.
+
+### Tests
+
+- `IfThenCutTests` (Embedding): a cut in Then or Else of each, in a clause,
+  in the goal of a `findall/3`, in a goal built at run time, nested, in an
+  asserted clause, in a module and in a bundle, one that starts from it
+  with the prelude pruned among them, on Tier-0 and compiled, the prelude's
+  helpers compiled too; a cut in the condition and a Then bound at run time
+  stay where they are; a program's definition and a module's are not taken,
+  under `arity_compat` too; a declaration of theirs is refused, once per
+  name.
+- `IfThenCutTests` (Wasm): a goal built at run time inside a module whose
+  world has the prelude's predicates of the names.
+- `Adr035ControlTransparencyTests`: the debugger steps through a goal built
+  at run time onto its condition and its Then.
+- `RedefinitionRulesTests`: a declaration of each kind in the global module
+  is refused and assert adds nothing; a module declares engine and library
+  predicates but not ISO ones; a bundle refuses the same declarations and
+  the clauses of an ISO builtin; assert leaves `not/1` alone.
+- `ArityProgramDefinitionsTests`: a declaration of a builtin, of a lowered
+  goal and of the C interface, consulted and compiled; a public builtin
+  consulted.
+

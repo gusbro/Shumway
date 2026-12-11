@@ -6490,6 +6490,26 @@ public static class WasmPredicateCompiler
             OpenElse();
             {
                 EmitConstructCall(tagged: false);
+                // ifthen/2 and ifthenelse/3 are control constructs: the host
+                // runs them with the barrier, as it does ;/2. The prelude's
+                // predicate of the name has a marker, and jumping to it would
+                // keep a cut in Then or Else inside it.
+                if (appended == 0)
+                {
+                    Op(new LocalGet(LC1));
+                    Op(new Int64Constant(_env.FunctorCell(ControlIfThenFid)));
+                    Op(new Int64Equal());
+                    Op(new LocalGet(LC1));
+                    Op(new Int64Constant(_env.FunctorCell(ControlIfThenElseFid)));
+                    Op(new Int64Equal());
+                    Op(new Int32Or());
+                    OpenIf();
+                    {
+                        MetaGuard(52);
+                        GoSlow();
+                    }
+                    CloseNested();
+                }
                 // Not wrapped: the callee is the goal, so there are not two
                 // arities to reconcile.
                 Op(new Int32Constant(0));
@@ -12987,6 +13007,8 @@ public static class WasmPredicateCompiler
             (Fid("*->", 2), Fid("$call_softarrow", 3)),
         };
         private static readonly int IfThenFid = Fid("->", 2);
+        private static readonly int ControlIfThenFid = Fid("ifthen", 2);
+        private static readonly int ControlIfThenElseFid = Fid("ifthenelse", 3);
         private static readonly int SoftIfThenFid = Fid("*->", 2);
         private static int Fid(string name, int arity)
             => FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);

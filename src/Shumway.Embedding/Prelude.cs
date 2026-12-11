@@ -227,6 +227,8 @@ internal static class Prelude
         :- public '$call_arrow'/3.
         :- public '$call_softarrow'/3.
         :- public '$call_neg'/1.
+        :- public '$call_ifthen'/3.
+        :- public '$call_ifthenelse'/4.
         :- public '$wake_call'/1.
         :- public '$consult_goal'/1.
         :- public '$wake_driver'/1.
@@ -308,6 +310,10 @@ internal static class Prelude
         % the commit, so C's non-determinism drives T (each solution of C runs T).
         '$call_softarrow'(C, T, K) :- call(C), '$call'(T, K).
         '$call_neg'(G) :- ( call(G) -> fail ; true ).
+        % ifthen/2 and ifthenelse/3 are control constructs as well: Then and
+        % Else pass K on, as the then/else of ->/2 do.
+        '$call_ifthen'(C, T, K) :- ( call(C) -> '$call'(T, K) ; true ).
+        '$call_ifthenelse'(C, T, E, K) :- ( call(C) -> '$call'(T, K) ; '$call'(E, K) ).
 
         % The in-engine wake runner (verify_attributes goals, frozen goals)
         % dispatches predicates only; a control construct (;/->/*->/\+/!)

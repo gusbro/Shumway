@@ -80,7 +80,7 @@ public static class MetaTransform
                 && ruleTerm.Args.Length == 2)
             {
                 Term head = ruleTerm.Args[0];
-                Term body = ruleTerm.Args[1];
+                Term body = LowerControlPredicates(ruleTerm.Args[1]);
                 _staticWitnessBagofs!.Clear();
                 MarkStaticWitnessBagofs(head, body, _staticWitnessBagofs);
                 // ISO 7.8.8 cut transparency. A `!` inside a
@@ -153,6 +153,90 @@ public static class MetaTransform
         AtomTerm a => new AtomTerm(a.Name) { Position = position },
         _ => term,
     };
+
+    /// <summary><c>ifthen/2</c> and <c>ifthenelse/3</c> are the engine's control
+    /// constructs <c>(C -&gt; T ; true)</c> and <c>(C -&gt; T ; E)</c>: a <c>!</c>
+    /// in Then or Else cuts the clause they are written in. Rewritten in every
+    /// goal position before anything below reads the body (the branch-cut
+    /// capture among them). A call whose argument is not a goal keeps the
+    /// predicate, which raises the error when it runs.</summary>
+    private static Term LowerControlPredicates(Term goal)
+    {
+        Shumway.Core.RecursionGuard.EnsureRoom();
+        if (goal is not CompoundTerm c) return goal;
+        switch (c.Functor, c.Args.Length)
+        {
+            case (",", 2):
+            {
+                // Along the right spine iteratively: it is as long as the
+                // program wrote it.
+                var spine = new List<CompoundTerm>();
+                Term rest = goal;
+                while (rest is CompoundTerm { Functor: ",", Args.Length: 2 } link)
+                {
+                    spine.Add(link);
+                    rest = link.Args[1];
+                }
+                Term acc = LowerControlPredicates(rest);
+                bool changed = !ReferenceEquals(acc, rest);
+                var lefts = new Term[spine.Count];
+                for (int i = 0; i < spine.Count; i++)
+                {
+                    lefts[i] = LowerControlPredicates(spine[i].Args[0]);
+                    changed |= !ReferenceEquals(lefts[i], spine[i].Args[0]);
+                }
+                if (!changed) return goal;
+                for (int i = spine.Count - 1; i >= 0; i--)
+                    acc = new CompoundTerm(",", new[] { lefts[i], acc }) { Position = spine[i].Position };
+                return acc;
+            }
+            case (";" or "->" or "*->", 2):
+            case ("forall", 2):
+                return LowerArgs(c, 0, 1);
+            case ("\\+" or "not" or "once" or "ignore" or "call", 1):
+                return LowerArgs(c, 0);
+            case ("findall", 3 or 4):
+            case ("aggregate_all", 3):
+            case ("bagof" or "setof", 3):
+                return LowerArgs(c, 1);
+            case ("catch", 3):
+                return LowerArgs(c, 0, 2);
+            case ("^", 2):
+                // The goal of a bagof/setof, under its existential variables.
+                return LowerArgs(c, 1);
+            case ("ifthen", 2) when IsGoalArgument(c.Args[0]) && IsGoalArgument(c.Args[1]):
+                return IfThenElse(c, LowerControlPredicates(c.Args[0]),
+                    LowerControlPredicates(c.Args[1]), new AtomTerm("true"));
+            case ("ifthenelse", 3) when IsGoalArgument(c.Args[0]) && IsGoalArgument(c.Args[1])
+                                        && IsGoalArgument(c.Args[2]):
+                return IfThenElse(c, LowerControlPredicates(c.Args[0]),
+                    LowerControlPredicates(c.Args[1]), LowerControlPredicates(c.Args[2]));
+            default:
+                return goal;
+        }
+
+        static bool IsGoalArgument(Term t)
+            => t is VarTerm or AtomTerm or CompoundTerm && !HasNumberInGoalPosition(t);
+
+        static Term IfThenElse(CompoundTerm call, Term cond, Term then, Term otherwise)
+            => new CompoundTerm(";", new[]
+            {
+                (Term)new CompoundTerm("->", new[] { cond, then }) { Position = call.Position },
+                otherwise,
+            }) { Position = call.Position };
+
+        static Term LowerArgs(CompoundTerm c, int first, int second = -1)
+        {
+            Term a = LowerControlPredicates(c.Args[first]);
+            Term b = second < 0 ? c.Args[0] : LowerControlPredicates(c.Args[second]);
+            if (ReferenceEquals(a, c.Args[first]) && (second < 0 || ReferenceEquals(b, c.Args[second])))
+                return c;
+            var args = (Term[])c.Args.Clone();
+            args[first] = a;
+            if (second >= 0) args[second] = b;
+            return new CompoundTerm(c.Functor, args) { Position = c.Position };
+        }
+    }
 
     private static Term TransformGoal(Term goal, ref int counter, List<Clause> helpers,
         string? cutK = null)

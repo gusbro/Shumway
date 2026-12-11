@@ -30,9 +30,10 @@ namespace Shumway.Core;
 public enum MetaRouteKind : byte
 {
     /// <summary>Goal is a cut-transparent control construct
-    /// (<c>,/2</c>, <c>;/2</c>, <c>-&gt;/2</c>): store the cut barrier in
-    /// X2, then jump to <see cref="MetaRoute.Arg"/> — the resolved address
-    /// of the <c>$call_conj/disj/arrow</c> prelude helper.</summary>
+    /// (<c>,/2</c>, <c>;/2</c>, <c>-&gt;/2</c>, <c>ifthen/2</c>,
+    /// <c>ifthenelse/3</c>): store the cut barrier in the register past the
+    /// goal's arguments, then jump to <see cref="MetaRoute.Arg"/>, the
+    /// resolved address of the construct's <c>$call_*</c> prelude helper.</summary>
     BarrierHelperJump = 1,
 
     /// <summary>Jump to <see cref="MetaRoute.Arg"/> — a user predicate's

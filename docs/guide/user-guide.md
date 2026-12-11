@@ -1235,7 +1235,9 @@ The linker performs three checks:
    graph. A goal written as an argument of `call/N`, `findall/3`,
    `catch/3` and the like is followed too, and so is one given to a
    predicate the prelude declares with `meta_predicate`, in each argument
-   declared a goal: `ifthenelse/3`, `ifthen/2`, `setup_call_cleanup/3`.
+   declared a goal (`setup_call_cleanup/3`), and one in `ifthen/2` and
+   `ifthenelse/3`, which are control constructs: a cut in their Then or
+   Else cuts the clause they are written in.
    Each edge resolves against, in order:
    - Module-local definitions (any visibility; an export-qualified
      module's dynamics are among them).

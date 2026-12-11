@@ -84,6 +84,29 @@ public class Adr035ControlTransparencyTests
     }
 
     [Fact]
+    public void AnIfThenBuiltAtRunTime_IsTransparent_SteppingLandsOnItsGoals()
+    {
+        //  2: top(A) :-
+        //  3:     G = ifthenelse(cond(A), used(A), other(A)),
+        //  4:     call(G).
+        //  5: cond(1). 6: used(1). 7: other(0).
+        var engine = DebugEngine("""
+            top(A) :-
+                G = ifthenelse(cond(A), used(A), other(A)),
+                call(G).
+            cond(1).
+            used(1).
+            other(0).
+            """);
+        var stops = Walk(engine, bpLine: 3, "top(A).", StepMode.Into);
+
+        Assert.Contains(stops, s => s.Goal == "cond/1");
+        Assert.Contains(stops, s => s.Goal == "used/1");
+        Assert.DoesNotContain(stops, s => s.Goal.StartsWith("$call") || s.Goal.StartsWith("ifthen"));
+        Assert.DoesNotContain(stops, s => s.Frames.Any(f => f.Name.StartsWith("$call")));
+    }
+
+    [Fact]
     public void APlainUserDisjunction_IsTransparent_SteppingLandsOnTheBranchGoal()
     {
         //  2: pick(X) :-

@@ -678,7 +678,8 @@ public sealed partial class BytecodeInterpreter
                 case Shumway.Core.MetaRouteKind.Builtin:
                     return InvokeBuiltinGoal(route.Arg);
                 case Shumway.Core.MetaRouteKind.BarrierHelperJump:
-                    _engine.SetRegister(2, Cell.Int(barrier));
+                    // The barrier goes past the construct's arguments.
+                    _engine.SetRegister(totalArity, Cell.Int(barrier));
                     goto case Shumway.Core.MetaRouteKind.Jump;
                 case Shumway.Core.MetaRouteKind.Jump:
                     return JumpToUserGoal(code, pc, route.Arg);
@@ -725,6 +726,13 @@ public sealed partial class BytecodeInterpreter
         {
             Shumway.Core.Profiler.Note("meta_dispatch: control construct");
             functorId = CallNegFunctorId;
+        }
+        else if (functorId == IfThenFunctorId || functorId == IfThenElseFunctorId)
+        {
+            Shumway.Core.Profiler.Note("meta_dispatch: control construct");
+            _engine.SetRegister(totalArity, Cell.Int(barrier));
+            functorId = functorId == IfThenFunctorId ? CallIfThenFunctorId : CallIfThenElseFunctorId;
+            userKind = Shumway.Core.MetaRouteKind.BarrierHelperJump;
         }
 
         // ! as the whole goal: commit to the barrier the enclosing call

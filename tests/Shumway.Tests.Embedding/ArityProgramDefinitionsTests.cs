@@ -333,4 +333,51 @@ public sealed class ArityProgramDefinitionsTests
         engine.ConsultString(goal.StartsWith("own") ? Own : Defs + Uses);
         Assert.Equal(expected, Ask(engine, goal + "."));
     }
+
+    // ---- a declaration of what stays the engine's ----
+
+    // A declaration is part of a definition: public, dynamic or multifile,
+    // what stays the engine's is refused with the warning of its clauses,
+    // consulted or compiled, and assert adds nothing to it. The C interface
+    // goes without a warning, as its clauses do.
+    private const string NothingAdded =
+        "\\+ catch(assertz(H), _, fail), \\+ catch(clause(H, _), _, fail).";
+
+    [Theory]
+    [InlineData(":- dynamic atom_length/2.", "atom_length/2", "atom_length(a, b)")]       // a builtin
+    [InlineData(":- visible findall/3.", "findall/3", "findall(a, b, c)")]               // lowered
+    [InlineData(":- multifile call/1.", "call/1", "call(a)")]                            // lowered
+    [InlineData(":- public once/1.", "once/1", "once(a)")]                               // lowered
+    [InlineData(":- dynamic make_prolog_string/2.", null, "make_prolog_string(a, b)")]   // C interface
+    public void ADeclarationOfWhatStaysTheEngines_IsRefused(string declaration, string? pi, string head)
+    {
+        var warnings = new System.IO.StringWriter();
+        var consulted = new PrologEngine { Out = new System.IO.StringWriter(), Warnings = warnings };
+        Assert.True(consulted.Query("set_prolog_flag(arity_compat, true).").Success);
+        consulted.ConsultString(declaration + "\nprobe.");
+        if (pi is null) Assert.DoesNotContain(head.Split('(')[0], warnings.ToString());
+        else Assert.Contains($"redefinition of builtin {pi} ignored", warnings.ToString());
+        Assert.True(consulted.Query("probe.").Success);
+        Assert.True(consulted.Query($"H = {head}, {NothingAdded}").Success, "consulted");
+
+        var compiled = Compile("decl", ":- public probe/0.\n" + declaration + "\nprobe.\n");
+        if (pi is null) Assert.DoesNotContain(compiled.Warnings, w => w.Message.Contains(head.Split('(')[0]));
+        else Assert.Contains(compiled.Warnings, w => w.Message.Contains($"redefinition of builtin {pi} ignored"));
+        var engine = Load(Link(false, "probe", 0, compiled));
+        Assert.True(engine.Query("probe.").Success);
+        Assert.True(engine.Query($"H = {head}, {NothingAdded}").Success, "compiled");
+    }
+
+    // Consulted the same: the refused declaration still says the name is the
+    // program's, not the module's own, so its clauses go too.
+    [Fact]
+    public void APublicBuiltin_Consulted_StaysTheEngines()
+    {
+        var warnings = new System.IO.StringWriter();
+        var engine = new PrologEngine { Out = new System.IO.StringWriter(), Warnings = warnings };
+        Assert.True(engine.Query("set_prolog_flag(arity_compat, true).").Success);
+        engine.ConsultString(":- public append/3.\nappend(_, _, mine).\nanswer(R) :- append([1], [2], R).\n");
+        Assert.Contains("redefinition of builtin append/3 ignored", warnings.ToString());
+        Assert.True(engine.Query("answer(R), R == [1, 2].").Success, "the module's call");
+    }
 }

@@ -1194,6 +1194,8 @@ public static class ShmoLinker
                     keep.Add(new PredicateRef("$call_disj", 3));
                     keep.Add(new PredicateRef("$call_arrow", 3));
                     keep.Add(new PredicateRef("$call_neg", 1));
+                    keep.Add(new PredicateRef("$call_ifthen", 3));
+                    keep.Add(new PredicateRef("$call_ifthenelse", 4));
                     keep.Add(new PredicateRef("$catch_run", 1));
                     keep.Add(new PredicateRef("catch", 3));
                     keep.Add(new PredicateRef("forall", 2));
