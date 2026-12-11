@@ -47,69 +47,64 @@ public sealed partial class IlPredicateCompiler
 
     private static void EnterWakeState(WakeEntry entry)
     {
-        if (entry == WakeEntry.Clean)
-        {
-            _wakeClean = true;
-            _loadSinceTest = false;
-        }
+        if (entry == WakeEntry.Clean) _wakeClean = true;
         else if (entry == WakeEntry.Dirty) _wakeClean = false;
     }
 
-    // Along the code being emitted, a call or a builtin that may load code ran
-    // since the last wake test that hands a retired method over. Inlined code
-    // loads nothing (ADR-049, point 14): what it holds comes from its call site.
-    [ThreadStatic] private static bool _loadSinceTest;
-
-    /// <summary>Whether an instruction in [from, to) runs code that may load:
-    /// a call, or a builtin that loads.</summary>
-    private static bool MayRunALoad(byte[] code, int from, int to)
-    {
-        for (int p = from; p < to;)
-        {
-            var op = (Opcode)code[p];
-            if (op == Opcode.Meta) { p += 6; continue; }
-            if (op is Opcode.Call or Opcode.CallIl or Opcode.CallBytecode
-                || (op == Opcode.CallBuiltin
-                    && MayLoadCode(Shumway.Builtins.BuiltinsRegistry.GetById(BytecodeIO.ReadInt32(code, p + 1)))))
-                return true;
-            int size = OpcodeTable.Get((byte)op).Size;
-            if (size <= 0) return true;
-            p += size;
-        }
-        return false;
-    }
-
-    /// <summary>The drain in front of a cut. A load in what ran since the last
-    /// test retired the method the code is in and queued its mark; the drain
-    /// takes the mark with the wakes, so the code reads the retirement after
-    /// it and goes on in the interpreter from the cut (ADR-049, point 14).</summary>
+    /// <summary>The drain in front of a cut (ADR-049, §5). The queue may hold
+    /// a load's mark, or a woken goal may load: the method names itself as
+    /// running for the drain, and after it reads whether a load retired it and
+    /// goes on in the interpreter from the cut (point 14). All of it is on the
+    /// drain's cold path.</summary>
     private static void EmitCutDrain(IlEmit emit, IlLabel failLabel, int pc)
     {
-        if (!_loadSinceTest || !WakePoints || !DeoptWakes || _scope is not null)
+        if (!DrainHandsOver)
         {
             emit.LoadArgument(0);
             EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
             emit.BranchIfFalse(failLabel);
             return;
         }
-        _loadSinceTest = false;
         var skip = emit.DefineLabel($"cut_drain_skip_{NextLabelSeq()}");
         emit.LoadArgument(0);
         EmitHasPendingWakeups(emit);
         emit.BranchIfFalse(skip);
+        EmitDrainHandingOver(emit, failLabel, pc);
+        emit.MarkLabel(skip);
+    }
+
+    /// <summary>Whether a drain emitted here can hand the activation over: the
+    /// code has bytecode and nothing inlined keeps state of its own.</summary>
+    private static bool DrainHandsOver
+        => WakePoints && DeoptWakes && _scope is null && CodeFid != 0;
+
+    /// <summary>A drain from compiled code with wakes pending, and the hand-over
+    /// to the interpreter at <paramref name="pc"/> of the code's bytecode when
+    /// a load retired the code before or during it (ADR-049, point 14).</summary>
+    private static void EmitDrainHandingOver(IlEmit emit, IlLabel failLabel, int pc)
+    {
+        var goOn = emit.DefineLabel($"drain_go_on_{NextLabelSeq()}");
+        EnterBytecode(CodeFid);
         emit.LoadArgument(0);
-        EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
-        emit.BranchIfFalse(failLabel);
-        emit.LoadArgument(0);
-        emit.LoadField(CodeRetiredField);
-        emit.BranchIfFalse(skip);
-        emit.LoadArgument(0);
-        EmitBytecodeFid(emit, CodeFid);
+        if (_persistPatches is not null)
+        {
+            // A bundle's code names its predicate, negated (ADR-049, point
+            // 17): one patch serves both, a second would cost its name again.
+            EmitFunctorId(emit, CodeFid);
+            emit.Duplicate();
+            emit.Negate();
+        }
+        else
+        {
+            emit.LoadConstant(CodeFid);
+            emit.LoadConstant(_artifact?.Id ?? 0);
+        }
         emit.LoadConstant(pc);
-        EmitHelperCall(emit, EngineDeoptToMethod);
+        EmitHelperCall(emit, EngineDrainAtMethod);
+        emit.Switch(failLabel, goOn);
         emit.LoadConstant(true);
         EmitReturn(emit);
-        emit.MarkLabel(skip);
+        emit.MarkLabel(goOn);
     }
 
     /// <summary>Whether the wake test about to be emitted can be left out.
@@ -125,11 +120,7 @@ public sealed partial class IlPredicateCompiler
     /// <summary>After a wake test that drains or interrupts: the queue is
     /// empty where the code goes on. Not after an arithmetic wake point,
     /// which lets a wake on another variable pend.</summary>
-    private static void WakeTested()
-    {
-        _wakeClean = true;
-        _loadSinceTest = false;
-    }
+    private static void WakeTested() => _wakeClean = true;
 
     /// <summary>Whether the opcodes in [from, to) can queue no wake: none
     /// binds an existing variable and none calls. Everything not listed may.</summary>
@@ -216,10 +207,15 @@ public sealed partial class IlPredicateCompiler
     /// <summary>The functor id of a predicate whose bytecode the code enters.</summary>
     private static void EmitBytecodeFid(IlEmit emit, int fid)
     {
+        EnterBytecode(fid);
+        EmitFunctorId(emit, fid);
+    }
+
+    private static void EnterBytecode(int fid)
+    {
         if (_bytecodeShipped?.Contains(fid) == false)
             throw new NotSupportedException("ADR-049: a wake would enter bytecode the bundle does not carry.");
         _bytecodeEntered?.Add(fid);
-        EmitFunctorId(emit, fid);
     }
 
     /// <summary>Without continuation methods (regions, and the delegates of
@@ -252,7 +248,7 @@ public sealed partial class IlPredicateCompiler
     /// them.</summary>
     private readonly struct CodeScope : IDisposable
     {
-        private readonly bool _prev, _prevLoad;
+        private readonly bool _prev;
         private readonly int _prevOpaque, _prevArith;
         private readonly InlineScope? _prevScope;
 
@@ -263,7 +259,6 @@ public sealed partial class IlPredicateCompiler
             _prevOpaque = _opaqueDepth;
             _prevScope = _scope;
             _prevArith = _arithDepth;
-            _prevLoad = _loadSinceTest;
             ResetWakeEmission();
         }
 
@@ -273,7 +268,6 @@ public sealed partial class IlPredicateCompiler
             _opaqueDepth = _prevOpaque;
             _scope = _prevScope;
             _arithDepth = _prevArith;
-            _loadSinceTest = _prevLoad;
         }
     }
 
@@ -458,7 +452,6 @@ public sealed partial class IlPredicateCompiler
         _opaqueDepth = 0;
         _scope = null;
         _arithDepth = 0;
-        _loadSinceTest = false;
     }
 
     // The depth of the RPN stack where an a_eval sequence emitted op by op
@@ -1213,6 +1206,8 @@ public sealed partial class IlPredicateCompiler
         typeof(Activation).GetMethod(nameof(Activation.CodeAddressOf))!;
     private static readonly System.Reflection.MethodInfo EngineDeoptToMethod =
         typeof(Activation).GetMethod(nameof(Activation.DeoptTo))!;
+    private static readonly System.Reflection.MethodInfo EngineDrainAtMethod =
+        typeof(Activation).GetMethod(nameof(Activation.DrainAt))!;
     private static readonly System.Reflection.MethodInfo EngineEnvPrevMethod =
         typeof(Activation).GetMethod(nameof(Activation.EnvPrev))!;
     private static readonly System.Reflection.MethodInfo EngineRetargetFrameMethod =

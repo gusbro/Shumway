@@ -426,8 +426,6 @@ public sealed partial class IlPredicateCompiler
         // resume label (a cursor-switch target) is marked at the trust_me.
         Dictionary<int, IlLabel>? jumpLabels = null;
         Dictionary<int, IlLabel>? iteElseLabels = null;
-        // The joins a branch reaches after a call or a load with no test since.
-        HashSet<int>? loadJumps = null;
         // ADR-060: a window of instructions cannot span a pc a branch lands on.
         bool LabelAt(int p) => (jumpLabels?.ContainsKey(p) ?? false)
             || (iteElseLabels?.ContainsKey(p) ?? false);
@@ -438,7 +436,6 @@ public sealed partial class IlPredicateCompiler
             // The instruction before may have queued a wake: a binding, a
             // builtin, a callee's return. Its test sites read the state first.
             if (wakePrev >= 0 && !WakeNeutral(code, wakePrev, pc)) _wakeClean = false;
-            if (wakePrev >= 0 && MayRunALoad(code, wakePrev, pc)) _loadSinceTest = true;
             wakePrev = pc;
             if (jumpLabels is not null && jumpLabels.Remove(pc, out var joinLabel))
             {
@@ -448,7 +445,6 @@ public sealed partial class IlPredicateCompiler
                 emit.MarkLabel(joinLabel);
                 regZeroAtom = -1;
                 _wakeClean = false;
-                if (loadJumps?.Remove(pc) == true) _loadSinceTest = true;
                 CloseResumeWindow();
             }
             AdvanceResumeWindow(op);   // ADR-049
@@ -987,7 +983,6 @@ public sealed partial class IlPredicateCompiler
                     endLabel = emit.DefineLabel($"ite_end_{target}_{NextLabelSeq()}");
                     jumpLabels[target] = endLabel;
                 }
-                if (_loadSinceTest) (loadJumps ??= new HashSet<int>()).Add(target);
                 emit.Branch(endLabel);
                 pc += OpcodeTable.Get(op).Size;
                 continue;

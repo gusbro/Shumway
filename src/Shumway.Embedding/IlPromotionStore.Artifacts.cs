@@ -324,20 +324,30 @@ public sealed partial class IlPromotionStore
                 activation.MarkCodeRetired();
                 continue;
             }
-            // A bundle's code names its predicate, negated (ADR-049, point 17).
-            if (activation.RunningArtifact is int bundled and < 0)
-            {
-                if (-bundled == artifact.FunctorId) activation.MarkCodeRetired();
-                continue;
-            }
-            if (activation.RunningArtifact is int id and not 0)
-                foreach (var code in artifact.Codes)
-                    if (code.Id == id)
-                    {
-                        activation.MarkCodeRetired();
-                        break;
-                    }
+            if (Names(artifact, activation.RunningArtifact)) activation.MarkCodeRetired();
+            for (int i = 0; i < activation.DrainOwnerCount; i++)
+                if (Names(artifact, activation.DrainOwner(i))) activation.MarkDrainOwnerRetired(i);
         }
+    }
+
+    // Whether a method naming itself by id runs code of the artifact. A
+    // bundle's code names its predicate, negated (ADR-049, point 17).
+    private static bool Names(Tier1Artifact artifact, int id)
+    {
+        if (id < 0) return -id == artifact.FunctorId;
+        if (id == 0) return false;
+        foreach (var code in artifact.Codes)
+            if (code.Id == id) return true;
+        return false;
+    }
+
+    // The ids of the compiled code a method of which is on the activation's
+    // stack: the one running a builtin, and those under drains in progress.
+    private static void AddRunning(Activation activation, HashSet<int> running)
+    {
+        if (activation.RunningArtifact is int id and not 0) running.Add(id);
+        for (int i = 0; i < activation.DrainOwnerCount; i++)
+            if (activation.DrainOwner(i) is int owner and not 0) running.Add(owner);
     }
 
     /// <summary>ADR-049 (point 17): the functor of code with no wake points
@@ -411,7 +421,7 @@ public sealed partial class IlPromotionStore
         foreach (var activation in live())
         {
             activation.MarkReachedMarkers(fidArray, reachedFid);
-            if (activation.RunningArtifact is int id and not 0) running.Add(id);
+            AddRunning(activation, running);
             activation.CollectIlChoicePointDelegates(held);
         }
         HashSet<CompiledPredicate>? sources = null;
@@ -450,7 +460,7 @@ public sealed partial class IlPromotionStore
                 foreach (var activation in live())
                 {
                     activation.MarkReachedMarkers(fidArray, reachedFid);
-                    if (activation.RunningArtifact is int id and not 0) running.Add(id);
+                    AddRunning(activation, running);
                     activation.CollectIlChoicePointDelegates(held);
                 }
             int kept = 0;

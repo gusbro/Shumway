@@ -19,7 +19,9 @@ Amended 2026-12-03: a frame running code that a load in the goal retired
 continues on Tier-0, at the point of the bytecode the code was compiled from
 (points 13 to 17). Amended 2026-12-10: in a region the caller runs on in the
 method after the load, a cut there hands retired code over, and a backtrack
-keeps the load's mark (point 14).
+keeps the load's mark (point 14). Amended 2026-12-11: a goal a drain wakes
+may load; the drain keeps the code under it named, and every cut and guard
+commit reads after its drain whether a load retired the code (point 14).
 
 ## Context
 
@@ -340,11 +342,19 @@ loop over engine state (P/CP/E/B), so the mapping is direct.
       goes on.
     - In a region the caller of a member runs on in the same method after the
       member returns, so the load may have retired the code that follows. A
-      cut drains the queue at once (§5) and the drain takes the mark with
-      the wakes: after a call or a builtin that may load code, with no test
-      between that hands the activation over, the cut reads after its drain
-      whether a load retired the code, and retired code goes on in the
-      interpreter at the cut. The read is on the drain's cold path.
+      cut drains the queue at once (§5), the drain takes the mark with the
+      wakes, and a goal the drain wakes may run a load itself. While the
+      woken goals run, each drain in progress keeps the code under it named
+      (`DrainAt`): a load that retires that code marks it, and the mark is
+      set again when the drain returns to the code. After its drain every
+      cut reads whether a load retired the code, before the drain or in it,
+      and retired code goes on in the interpreter at the cut. The commit of
+      a CP-free guard drains the same way, its choice point pushed; that
+      choice point names the clause's alternative, or the index node of a
+      bucket, and the artifact records these with the other alternatives.
+      A load in the drain does not release the code under it. All of it is
+      on the drain's cold path: one call that names the predicate and the
+      point.
     - A backtrack drops the wakes whose binding it undid. The mark has no
       binding and stays: the backtrack may resume a choice point the retired
       code pushed after the load, which no walk reached, and the next test
@@ -396,7 +406,9 @@ Tests: `CodeRunningAtTheLoadAnswersAsTheProgramIs` on Tier-0, in regions and
 as one method per predicate (`LoadInAGoalRunningTests`), and on the wasm tier
 (`LoadInAGoalWasmTests`), over the same cases: a frame waiting in a load
 inside a guard, a region, a disjunction and a dynamic predicate's snapshot,
-an inlined fact's alternative, an else branch, a builtin's redo.
+an inlined fact's alternative, an else branch, a builtin's redo, and a
+goal a binding wakes that loads at a cut, a neck cut, a soft cut and a
+guard's commit, in a bucket too.
 `LoadInAGoalNoHandOverTests` covers a bundle's code and code compiled for
 the debugger. The deterministic
 metric (`--alloc`) and an A/B against main show no change in a run without a

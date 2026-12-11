@@ -350,6 +350,120 @@ load(no).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
+        // A goal a binding wakes loads code in the drain in front of a cut,
+        // with no call before it: the code under the drain goes on in the
+        // interpreter.
+        ["a_goal_a_binding_wakes_loads_at_a_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), V = 1, !, findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same, the load redefining the predicate whose clause cuts: the
+        // clause goes on as it was.
+        ["a_woken_goal_reloads_the_clause_at_its_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), V = 1, !, findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2).
+run(R, _) :- R = new." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A woken goal loads at the neck cut of a callee.
+        ["a_woken_goal_loads_at_a_neck_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(V), findall(X, p(X), R).
+g(1) :- !.
+g(_).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same at the commit of a guard with no choice point.
+        ["a_woken_goal_loads_at_a_guard_commit"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(V, W), W == a, findall(X, p(X), R).
+g(1, W) :- W = a, !.
+g(_, b).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same at the commit of a guard in an index bucket.
+        ["a_woken_goal_loads_at_a_bucket_guard_commit"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(a, V, W), W == x, findall(X, p(X), R).
+g(a, V, W) :- V = 1, W = x, !.
+g(a, _, y).
+g(b, _, z).
+g(c, _, z).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A woken goal loads at a callee's cut after a call, the clause's
+        // alternative pending.
+        ["a_woken_goal_loads_at_a_cut_after_a_call"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(V), findall(X, p(X), R).
+g(X) :- h, X = 1, !.
+g(_).
+h.
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same at a callee's second cut, past the drain of the first.
+        ["a_woken_goal_loads_at_a_second_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(V), findall(X, p(X), R).
+g(X) :- !, X = 1, !.
+g(_).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A woken goal loads at a soft cut.
+        ["a_woken_goal_loads_at_a_soft_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), (V = 1 *-> true ; true), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
         // A cut is the goal after the builtin that loads.
         ["a_cut_after_the_builtin_that_loads"] = new(
             new[] { "base.pl", @"

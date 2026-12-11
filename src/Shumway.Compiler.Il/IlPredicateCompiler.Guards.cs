@@ -2042,9 +2042,16 @@ public sealed partial class IlPredicateCompiler
             LoadMark(hb, CpsGuardHbField);
             emit.StoreLocal(rareHb);
         }
-        emit.LoadArgument(0);
-        EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
-        emit.BranchIfFalse(failLabel);
+        // ADR-049 (point 14): a woken goal may load; the choice point is
+        // pushed, so the interpreter can go on from the cut.
+        if (DrainHandsOver)
+            EmitDrainHandingOver(emit, failLabel, g.CutPc);
+        else
+        {
+            emit.LoadArgument(0);
+            EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
+            emit.BranchIfFalse(failLabel);
+        }
         EmitTheCut();
         if (g.NeedsSnapshot)
         {

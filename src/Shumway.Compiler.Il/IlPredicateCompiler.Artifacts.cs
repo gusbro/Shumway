@@ -112,9 +112,6 @@ public sealed partial class IlPredicateCompiler
     private static readonly FieldInfo IlArtifactField =
         typeof(Activation).GetField(nameof(Activation._ilArtifact))!;
 
-    private static readonly FieldInfo CodeRetiredField =
-        typeof(Activation).GetField(nameof(Activation._codeRetired))!;
-
     // A compile's artifact, opened at its entry: the outermost scope creates
     // it, or joins the one given (continuation methods join their delegate's).
     private readonly struct ArtifactScope : IDisposable

@@ -431,6 +431,7 @@ public sealed partial class IlPredicateCompiler
         Row(EngineSetCpMethod, MachineRegs.None, MachineRegs.Cp);
         Row(EngineCodeAddressOfMethod, MachineRegs.All, MachineRegs.All);
         Row(EngineDeoptToMethod, MachineRegs.All, MachineRegs.All);
+        Row(EngineDrainAtMethod, MachineRegs.All, MachineRegs.All);
         Row(EngineEnvPrevMethod, MachineRegs.StackArray, MachineRegs.None);
         Row(EngineRetargetFrameMethod, MachineRegs.StackArray, MachineRegs.None);
         Row(EngineGuardContOkAtMethod, MachineRegs.None, MachineRegs.None);
