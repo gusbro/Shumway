@@ -227,8 +227,9 @@ internal sealed class BundleLoader
     /// mode too; a host with standard files to consult sets the flag off.</summary>
     private void ApplyArityRuntimeFlags()
     {
-        E._flags.Unknown = "fail";
-        E._flags.ArityCompat = true;
+        // As set_prolog_flag(arity_compat, true) does.
+        E._flags.TurnOnArityCompat();
+        E.UseArityStreamDefaults(true);
         E._arityProgramLoaded = true;
     }
 

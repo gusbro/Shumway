@@ -558,7 +558,10 @@ public sealed class ClauseReader
             if (valueName.Name is not ("true" or "false"))
                 return;                     // bogus value: runtime domain_error
             bool on = valueName.Name == "true";
-            _flags.ArityCompat = on;
+            // The rest of the file reads double-quoted text as the builtin
+            // will have it: codes.
+            if (on) _flags.TurnOnArityCompat();
+            else _flags.ArityCompat = false;
             _parser.CurrentLexer.ArityCompat = on;
             if (on) DefineArityCompatOperators(_operators);
         }

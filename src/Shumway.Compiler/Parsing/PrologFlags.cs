@@ -139,6 +139,19 @@ public sealed class PrologFlags
     /// <c>Activation.OnUnknown</c>.</summary>
     public string Unknown { get; set; } = "error";
 
+    /// <summary>Turns <c>arity_compat</c> on with the defaults Arity programs
+    /// assume: an undefined predicate fails and double-quoted text is a code
+    /// list. Every place that turns the mode on goes through here (the
+    /// builtin, a reader's directive, <c>shumway-compile --arity</c>, a
+    /// bundle's load), so they cannot disagree; a later
+    /// <c>set_prolog_flag</c> of either still overrides.</summary>
+    public void TurnOnArityCompat()
+    {
+        ArityCompat = true;
+        Unknown = "fail";
+        DoubleQuotes = DoubleQuotesMode.Codes;
+    }
+
     /// <summary>ISO <c>occurs_check</c> flag. <c>false</c> (the
     /// default and what Shumway implements) means unification skips
     /// the occurs check; <c>true</c> would enable it, <c>error</c>

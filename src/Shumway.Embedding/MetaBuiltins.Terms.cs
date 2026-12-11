@@ -238,29 +238,18 @@ public static partial class MetaBuiltins
             if (valueName != "true" && valueName != "false")
                 throw new ShumwayPrologException(
                     IsoError.DomainError("flag_value", FlagValuePair()));
-            host.Flags.ArityCompat = valueName == "true";
             if (valueName == "true")
             {
-                // Arity call semantics: undefined predicates FAIL. An
-                // explicit set_prolog_flag(unknown, _) afterwards overrides.
-                host.Flags.Unknown = "fail";
+                // Undefined predicates fail and double-quoted text is codes
+                // (the engine's default is chars, ADR-047 decision 4).
+                host.Flags.TurnOnArityCompat();
                 if (live is not null) live.OnUnknown = Shumway.Core.UnknownAction.Fail;
-                // Arity's double-quoted literals are code lists. The engine
-                // default went to chars (ADR-047 decision 4), so the dialect
-                // has to say so — and its DCGs pack just the same, since both
-                // presentations are packed.
-                host.Flags.DoubleQuotes =
-                    Shumway.Compiler.Parsing.DoubleQuotesMode.Codes;
-                // Arity has no exceptions: programs retry reads past eof and
-                // expect end_of_file forever, so streams opened under the
-                // dialect default to eof_action(eof_code) instead of
-                // eof_action(error). Set on the HOST's registry — it outlives
-                // this query.
-                host.Streams.DefaultEofAction = "eof_code";
+                host.UseArityStreamDefaults(true);
             }
             else
             {
-                host.Streams.DefaultEofAction = "error";
+                host.Flags.ArityCompat = false;
+                host.UseArityStreamDefaults(false);
             }
             return true;
         }

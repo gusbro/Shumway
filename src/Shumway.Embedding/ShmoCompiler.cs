@@ -241,8 +241,8 @@ public static class ShmoCompiler
         // `shumway-compile --arity` pre-enables the Arity
         // compatibility mode for the whole file (the in-file
         // set_prolog_flag(arity_compat, _) directive can still flip it).
-        var readerFlags = new Shumway.Compiler.Parsing.PrologFlags
-        { ArityCompat = arityCompat };
+        var readerFlags = new Shumway.Compiler.Parsing.PrologFlags();
+        if (arityCompat) readerFlags.TurnOnArityCompat();
         if (sourceEncoding is not null) readerFlags.DefaultTextEncoding = sourceEncoding;
         // record whether Arity mode was ever on during the
         // compile (the --arity pre-enable, or an in-file

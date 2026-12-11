@@ -1,3 +1,4 @@
+using System.Linq;
 using Shumway.Embedding;
 using Xunit;
 
@@ -85,5 +86,63 @@ public class ArityBundleSemanticsTests
         var engine = new PrologEngine();
         engine.LoadBundle(result.Bundle!);
         Assert.True(engine.Query("current_prolog_flag(unknown, error).").Success);
+    }
+
+    // ---- the defaults of the mode: double-quoted text is codes ----
+
+    private static PrologEngine LoadProgram(string source, bool arityCompat, bool startFromIt)
+    {
+        var r = ShmoCompiler.TryCompileSource(source, "dq", arityCompat: arityCompat);
+        Assert.True(r.Success, string.Join("; ", r.Errors));
+        var result = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { r.Object! },
+            EntryPoints = new[] { new PredicateRef("dq", 1) },
+        });
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+        var bundle = BundleReader.FromBytes(BundleWriter.ToBytes(result.Bundle!));
+        if (startFromIt) return PrologEngine.FromBundle(bundle);
+        var engine = new PrologEngine();
+        engine.LoadBundle(bundle);
+        return engine;
+    }
+
+    // Compiled with the mode on, by the option or by the file's directive, a
+    // literal is a code list; the file's own double_quotes still decides.
+    [Theory]
+    [InlineData(true, ":- public dq/1.\ndq(\"R\").", "[82]")]
+    [InlineData(false, ":- set_prolog_flag(arity_compat, true).\n:- public dq/1.\ndq(\"R\").", "[82]")]
+    [InlineData(true, ":- set_prolog_flag(double_quotes, chars).\n:- public dq/1.\ndq(\"R\").", "['R']")]
+    public void ADoubleQuotedLiteral_CompiledUnderTheMode_IsACodeList(
+        bool arityCompat, string source, string expected)
+    {
+        foreach (bool startFromIt in new[] { false, true })
+        {
+            var engine = LoadProgram(source, arityCompat, startFromIt);
+            Assert.True(engine.Query($"dq(X), X == {expected}.").Success,
+                startFromIt ? "started from the bundle" : "loaded");
+        }
+    }
+
+    // What the program reads at run time, a query, a consult and a stream,
+    // follows the defaults of the mode, as after set_prolog_flag(arity_compat, true).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnArityBundle_RunsWithTheDefaultsOfTheMode(bool startFromIt)
+    {
+        var engine = LoadProgram(":- public dq/1.\ndq(\"R\").", arityCompat: true, startFromIt);
+        Assert.True(engine.Query("current_prolog_flag(double_quotes, codes).").Success, "the flag");
+        Assert.True(engine.Query("X = \"ab\", X == [97, 98].").Success, "a query");
+        engine.ConsultString("more(\"ab\").");
+        Assert.True(engine.Query("more(X), X == [97, 98].").Success, "a consult");
+        string file = System.IO.Path.GetTempFileName();
+        try
+        {
+            string path = file.Replace('\\', '/');
+            Assert.True(engine.Query($"open('{path}', read, S), stream_property(S, eof_action(A)), "
+                + "close(S), A == eof_code.").Success, "a stream");
+        }
+        finally { System.IO.File.Delete(file); }
     }
 }

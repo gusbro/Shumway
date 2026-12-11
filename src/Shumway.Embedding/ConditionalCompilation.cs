@@ -199,10 +199,7 @@ internal sealed class ConditionalCompilation
                 flags.Verbose = v;
                 break;
             case "arity_compat" when v == "true":
-                // As the builtin: Arity's undefined predicates fail and its
-                // double-quoted text is codes.
-                flags.Unknown = "fail";
-                flags.DoubleQuotes = DoubleQuotesMode.Codes;
+                flags.TurnOnArityCompat();
                 break;
         }
     }

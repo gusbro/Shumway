@@ -629,6 +629,12 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         _streams ??= new StreamRegistry(new FollowingWriter(() => Out), In,
             new FollowingWriter(() => Error)) { ArityCompat = () => _flags.ArityCompat };
 
+    /// <summary>Arity has no exceptions: its programs read past the end of a
+    /// file and expect end_of_file again, so a stream opened under the mode
+    /// defaults to eof_action(eof_code).</summary>
+    internal void UseArityStreamDefaults(bool on)
+        => Streams.DefaultEofAction = on ? "eof_code" : "error";
+
     /// <summary>Activation-wide mutable flag state. Builtins
     /// <c>set_prolog_flag/2</c> and <c>current_prolog_flag/2</c> read
     /// and write here. The parser instances created during ConsultString
