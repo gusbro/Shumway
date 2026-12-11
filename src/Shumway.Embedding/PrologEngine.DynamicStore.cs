@@ -1833,6 +1833,10 @@ public sealed partial class PrologEngine
     /// (ConsultPipeline.ShadowedCallers).</summary>
     internal long ShadowHeadScans;
 
+    /// <summary>Modules whose clauses a load read for the callers of a
+    /// meta-predicate whose template it changed.</summary>
+    internal long MetaCallerScans;
+
     /// <summary>Static entries <see cref="RedirectStaticEntry"/> turned into a
     /// jump to a trampoline. For tests.</summary>
     internal long StaticEntriesRedirected;
@@ -1980,6 +1984,31 @@ public sealed partial class PrologEngine
     /// forward references to predicates a later batch defines are re-patched
     /// as those addresses become known.</para>
     /// </summary>
+    /// <summary>ADR-015 (amendment of 2026-12-10): by module, the predicates
+    /// whose compiled code may hold a copy of one of the module's wrappers
+    /// (<see cref="MetaWrapperUnfold"/>), by wrapper. A load that changes a
+    /// wrapper's clauses links them again. Only grows: a predicate linked
+    /// again from its clauses is right with the copy gone too.</summary>
+    private readonly Dictionary<string, Dictionary<int, HashSet<int>>> _unfoldedCallers = new();
+
+    internal Dictionary<int, HashSet<int>>? UnfoldedCallersOf(string module)
+        => _unfoldedCallers.TryGetValue(module, out var record) ? record : null;
+
+    /// <summary>Unfolds the wrappers of <paramref name="clauses"/>, clauses of
+    /// <paramref name="module"/>, recording the predicates that copied each
+    /// one in.</summary>
+    internal IReadOnlyList<Clause> UnfoldWrappers(string module, IReadOnlyList<Clause> clauses)
+    {
+        _unfoldedCallers.TryGetValue(module, out var record);
+        return MetaWrapperUnfold.Apply(clauses, (caller, name, arity) =>
+        {
+            if (record is null) _unfoldedCallers[module] = record = new Dictionary<int, HashSet<int>>();
+            int wrapper = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+            if (!record.TryGetValue(wrapper, out var callers)) record[wrapper] = callers = new HashSet<int>();
+            callers.Add(ConsultPipeline.HeadFunctorIdOf(caller));
+        });
+    }
+
     /// <summary>The batch a live link compiles: a predicate the consult extends
     /// brings the clauses earlier sources gave it, in the manifest's order,
     /// since consult/1 appends. Linked from the new clauses alone, the running
@@ -2049,7 +2078,7 @@ public sealed partial class PrologEngine
         bool opaqueModule = _nonDebuggableModules.Contains(moduleName);
         var unfolded = (_flags.DebugCodegen && !opaqueModule)
             ? newStaticClauses
-            : MetaWrapperUnfold.Apply(newStaticClauses);
+            : UnfoldWrappers(moduleName, newStaticClauses);
         var transformed = TransformClauses(unfolded, moduleName, EnableInlineIte);
         // Body-call mangling locals: the batch's own head functors, and below
         // the module's other predicates.

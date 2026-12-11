@@ -100,6 +100,37 @@ public sealed class LoadInAGoalCostTests : IDisposable
         Assert.True(e.ShadowHeadScans > 0, "the load of a name called before did not look at the module's heads");
     }
 
+    /// <summary>A load that declares a meta-predicate looks for its callers
+    /// in the modules whose code called it, and in no other. Declared again
+    /// as it was, it looks nowhere.</summary>
+    [Fact]
+    public void AMetaPredicateDeclaration_ReadsOnlyTheModulesThatCalledIt()
+    {
+        string At(string name) => Path.Combine(_dir, name).Replace(Path.DirectorySeparatorChar, '/');
+        File.WriteAllText(Path.Combine(_dir, "m.pl"), ":- module(m, [mp/1]).\nmp(G) :- call(G).\ng(m).\n");
+        File.WriteAllText(Path.Combine(_dir, "c.pl"),
+            $":- module(c, [t/1]).\n:- use_module('{At("m.pl")}').\ng(c).\nt(X) :- mp(g(X)).\n");
+        File.WriteAllText(Path.Combine(_dir, "k.pl"),
+            ":- module(k, [kp/1]).\n:- meta_predicate kp(0).\nkp(G) :- call(G).\n");
+        var e = new PrologEngine();
+        e.ConsultString($":- use_module('{At("c.pl")}').\n");
+        Assert.True(e.Query("t(m).").Success);
+
+        // Nobody called kp/1.
+        Assert.True(e.Query($"use_module('{At("k.pl")}'), kp(true).").Success);
+        Assert.Equal(0, e.MetaCallerScans);
+
+        // c called mp/1.
+        File.WriteAllText(Path.Combine(_dir, "m.pl"),
+            ":- module(m, [mp/1]).\n:- meta_predicate mp(0).\nmp(G) :- call(G).\ng(m).\n");
+        Assert.True(e.Query($"reconsult('{At("m.pl")}'), t(c).").Success);
+        long scans = e.MetaCallerScans;
+        Assert.True(scans > 0, "the declaration did not look for mp/1's callers");
+
+        Assert.True(e.Query($"reconsult('{At("m.pl")}'), t(c).").Success);
+        Assert.Equal(scans, e.MetaCallerScans);
+    }
+
     private static PrologEngine EngineWithStatics(int predicates)
     {
         var program = new StringBuilder();

@@ -1213,10 +1213,11 @@ public sealed partial class PrologEngine
                 // runtime meta-dispatch). Runs before the pipeline so MetaTransform
                 // lowers the inserted control constructs. manifest.Clauses is the
                 // static clause set (dynamic-head clauses were routed to
-                // _dynamicClauses), so a detected wrapper is immutable by invariant.
+                // _dynamicClauses). A load that changes a wrapper relinks the
+                // callers this records as having copied it in.
                 var unfolded = (_flags.DebugCodegen && !opaqueModule)
                     ? manifest.Clauses
-                    : MetaWrapperUnfold.Apply(manifest.Clauses);
+                    : UnfoldWrappers(name, manifest.Clauses);
                 var usedTransforms = new HashSet<string>();
                 var transformed = TransformClauses(unfolded, name, EnableInlineIte, usedTransforms);
                 PruneRuleTransforms(name, usedTransforms);
@@ -2759,6 +2760,19 @@ public sealed partial class PrologEngine
         foreach (var (fid, seen) in lookups)
             if (IsVisibleGlobalFunctor(fid) != seen) return false;
         return true;
+    }
+
+    /// <summary>Whether code of <paramref name="module"/> may call one of the
+    /// meta-predicates <paramref name="fids"/>: its last rewrite asked for one's
+    /// template. A module that rewrite did not see has code only from a load
+    /// in the running goal.</summary>
+    internal bool MayCallMetaPredicate(string module, HashSet<int> fids)
+    {
+        if (!_moduleTransformCache.TryGetValue(module, out var mte)) return _liveConsultEngine is not null;
+        if (mte.MetaArgLookups is not { } lookups) return false;
+        foreach (var (key, _) in lookups)
+            if (fids.Contains(key.Fid)) return true;
+        return false;
     }
 
     private bool MetaArgLookupsStillValid(Dictionary<(int Fid, string? Local), int[]?>? lookups)

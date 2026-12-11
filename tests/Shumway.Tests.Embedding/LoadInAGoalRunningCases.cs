@@ -34,6 +34,42 @@ run(R, Load) :- ( Load == yes -> " + LoadExtra + @" ; true ), last([a, b], R).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
+        // A caller that copied a wrapper in (MetaWrapperUnfold) waits in the
+        // copy while the load gives the wrapper a clause: it goes on with its
+        // copy, and the code it calls after calls the wrapper.
+        ["a_caller_waiting_in_a_wrapper_the_load_changes"] = new(
+            new[] { "base.pl", @"
+w(C, T) :- (C -> T ; true).
+q :- w(true, true).
+n(N) :- findall(x, q, L), length(L, N).
+run(R, Load) :- w(true, load(Load)), n(R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"w(_, _)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // Another file declares a meta-predicate a compiled caller calls: its
+        // goal argument runs in the caller's module (ADR-056).
+        ["a_caller_of_a_meta_predicate_another_file_declares"] = new(
+            new[] { "m.pl", @"
+:- module(m, [mp/1]).
+mp(G) :- call(G).
+g(m).",
+                "c.pl", @"
+:- module(c, [t/1]).
+:- use_module('$/m.pl').
+g(c).
+t(X) :- mp(g(X)).",
+                "base.pl", @"
+:- use_module('$/c.pl').
+run(R, Load) :- load(Load), t(R).
+load(yes) :- consult('$/d.pl').
+load(no).",
+                "d.pl", @":- meta_predicate m:mp(0)." },
+            new[] { "base.pl" }, @"consult('$/d.pl')", @"run(R, yes)", @"run(R, no)",
+            @"t(_)", "c:t/1"),
+
         // A caller's frame waits in a call that loads.
         ["a_caller_waiting_in_the_load"] = new(
             new[] { "base.pl", @"

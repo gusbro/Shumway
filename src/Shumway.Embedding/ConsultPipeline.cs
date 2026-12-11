@@ -637,6 +637,13 @@ internal sealed class ConsultPipeline
             if (c.Kind is ClauseKind.Directive or ClauseKind.Fact || IsDynamicHead(module, c)) continue;
             if (CallsAny(c.Term, names, pending)) (statics ??= new List<Clause>()).Add(c);
         }
+        return (statics, DynamicCallersIn(module, names, pending), names);
+    }
+
+    /// <summary>The dynamic predicates whose rules compile in
+    /// <paramref name="module"/> and name one of <paramref name="names"/>.</summary>
+    private List<int>? DynamicCallersIn(string module, HashSet<string> names, Stack<Term> pending)
+    {
         List<int>? dynamics = null;
         foreach (var (fid, clauses) in E._dynStore.Slots)
         {
@@ -649,7 +656,7 @@ internal sealed class ConsultPipeline
                     break;
                 }
         }
-        return (statics, dynamics, names);
+        return dynamics;
     }
 
     /// <summary>What a load changes in the code that calls a name: the
@@ -688,6 +695,81 @@ internal sealed class ConsultPipeline
             if (dynamics is not null)
                 foreach (int fid in dynamics)
                     if (!(_dynamics ??= new List<int>()).Contains(fid)) _dynamics.Add(fid);
+        }
+
+        /// <summary>ADR-015 (amendment of 2026-12-10): the predicates of
+        /// <paramref name="module"/> whose code holds a copy of a wrapper whose
+        /// clauses the load changed (<paramref name="added"/> defines it, or
+        /// <paramref name="changed"/> names it), linked again from their
+        /// clauses, their compiled code gone. The wrapper is no changed name:
+        /// a frame running such a copy at the load goes on with it.</summary>
+        public void AddUnfoldedCallers(string module, IReadOnlyList<Clause>? added,
+            IEnumerable<int>? changed)
+        {
+            if (E.UnfoldedCallersOf(module) is not { Count: > 0 } record
+                || !E._modules.TryGetValue(module, out var manifest))
+                return;
+            HashSet<int>? callerFids = null;
+            void Changed(int fid)
+            {
+                if (record.TryGetValue(fid, out var callers) && callers.Count > 0)
+                    (callerFids ??= new HashSet<int>()).UnionWith(callers);
+            }
+            if (added is not null)
+                foreach (var c in added)
+                    if (c.Kind != ClauseKind.Directive) Changed(HeadFunctorIdOf(c));
+            if (changed is not null)
+                foreach (int fid in changed) Changed(fid);
+            if (callerFids is null) return;
+            var statics = new List<Clause>();
+            var heads = E.HeadsOf(manifest);
+            foreach (int fid in callerFids) heads.AppendClausesOf(fid, statics);
+            AddCallers(module, statics);
+        }
+
+        /// <summary>ADR-015 (amendment of 2026-12-10): the code that calls a
+        /// meta-predicate whose template the load changed (ADR-056: the
+        /// template says which arguments take the caller's module), in the
+        /// modules whose last rewrite asked for it, the clauses of
+        /// <paramref name="loaded"/> from <paramref name="firstAdded"/> aside.
+        /// Not changed names: a frame running such a caller at the load goes
+        /// on with its code.</summary>
+        public void AddMetaPredicateCallers(HashSet<int> changed, string loaded, int firstAdded)
+        {
+            HashSet<string>? names = null;
+            foreach (int fid in changed)
+                if (AtomTable.GetById(FunctorTable.Lookup(fid).Item1)?.Name is { } name)
+                    (names ??= new HashSet<string>()).Add(name);
+            if (names is null) return;
+            var pending = new Stack<Term>();
+            foreach (var (module, manifest) in E._modules)
+            {
+                // The load's own clauses link with the new templates.
+                int end = module == loaded ? Math.Min(firstAdded, manifest.Clauses.Count) : manifest.Clauses.Count;
+                if ((end == 0 && module == loaded) || !E.MayCallMetaPredicate(module, changed)) continue;
+                E.MetaCallerScans++;
+                var statics = new List<Clause>();
+                for (int i = 0; i < end; i++)
+                {
+                    var c = manifest.Clauses[i];
+                    if (c.Kind is ClauseKind.Directive or ClauseKind.Fact || _pipeline.IsDynamicHead(module, c)) continue;
+                    if (CallsAny(c.Term, names, pending)) statics.Add(c);
+                }
+                AddCallers(module, statics);
+                if (_pipeline.DynamicCallersIn(module, names, pending) is { } dynamics)
+                    foreach (int fid in dynamics)
+                        if (!(_dynamics ??= new List<int>()).Contains(fid)) _dynamics.Add(fid);
+            }
+        }
+
+        private void AddCallers(string module, List<Clause> statics)
+        {
+            if (statics.Count == 0) return;
+            _callers ??= new Dictionary<string, List<Clause>>();
+            if (!_callers.TryGetValue(module, out var known)) _callers[module] = statics;
+            else
+                foreach (var c in statics)
+                    if (!known.Contains(c)) known.Add(c);
         }
 
         /// <summary>ADR-038 (fifth amendment): text without module/2 calls what
@@ -1959,6 +2041,7 @@ internal sealed class ConsultPipeline
         HashSet<int>? pendingDiscontiguous = null;
         HashSet<int>? pendingMultifile = null;
         List<(string Owner, int Key)>? pendingMultifileKeys = null;
+        HashSet<int>? metaTemplatesChanged = null;
         HashSet<int>? tabledFunctors = null;
         Dictionary<int, List<Shumway.Compiler.Modes.ModeDeclaration>>? pendingModes = null;
         List<Term>? initializationGoals = null;
@@ -2366,7 +2449,7 @@ internal sealed class ConsultPipeline
                 // goal argument needs wrapping for the calling context. Execution
                 // still ignores it: our meta-call resolution already threads the
                 // caller's module through variable meta-args ($mqual + MetaTransform).
-                RecordMetaPredicateTemplates(metaDir.Args[0], moduleName);
+                RecordMetaPredicateTemplates(metaDir.Args[0], moduleName, ref metaTemplatesChanged);
             }
             else if (body is CompoundTerm { Functor: "autoload" } autoDir
                      && (autoDir.Args.Length == 1 || autoDir.Args.Length == 2))
@@ -3082,6 +3165,12 @@ internal sealed class ConsultPipeline
         var shadow = new ShadowRelink(this);
         string? runningCodeError = null;
         shadow.Add(moduleName, consultBaseOffset, reloadedHeads, newImports, removedHeads);
+        // And the callers that copied in a wrapper whose clauses changed.
+        shadow.AddUnfoldedCallers(moduleName, clauses, null);
+        if (touched is not null)
+            foreach (var (target, fids) in touched) shadow.AddUnfoldedCallers(target, null, fids);
+        if (metaTemplatesChanged is not null)
+            shadow.AddMetaPredicateCallers(metaTemplatesChanged, moduleName, consultBaseOffset);
         if (newImports is not null && moduleName == PrologEngine.DefaultModuleName)
             shadow.AddUserImportsElsewhere(newImports, reimports);
         // A module file loaded directly gave user its exports.
@@ -3258,6 +3347,7 @@ internal sealed class ConsultPipeline
             string? rewriteError = null;
             var rewriteShadow = new ShadowRelink(this);
             rewriteShadow.Add(moduleName, consultBaseOffset, reloadedHeads, null, rewrittenHeads);
+            rewriteShadow.AddUnfoldedCallers(moduleName, null, rewrittenHeads);
             if (E._liveConsultEngine is { } rewriteEng)
             {
                 // With the rest of the file's predicates: one that calls a
@@ -3314,33 +3404,42 @@ internal sealed class ConsultPipeline
     /// single template, a <c>','</c>-conjunction of them, or a
     /// <c>Module:Template</c> (stored under the bare name: that is the form a
     /// <c>predicate_property/2</c> query resolves). A malformed element is
-    /// skipped rather than failing the consult — the directive is advisory.</summary>
-    private void RecordMetaPredicateTemplates(Term spec, string moduleName)
+    /// skipped rather than failing the consult — the directive is advisory.
+    /// <paramref name="changed"/> gets each functor whose callers now compile
+    /// otherwise: its arguments' specification, or its declarers, changed.</summary>
+    private void RecordMetaPredicateTemplates(Term spec, string moduleName, ref HashSet<int>? changed)
     {
         switch (spec)
         {
             case CompoundTerm { Functor: ",", Args.Length: 2 } conj:
-                RecordMetaPredicateTemplates(conj.Args[0], moduleName);
-                RecordMetaPredicateTemplates(conj.Args[1], moduleName);
+                RecordMetaPredicateTemplates(conj.Args[0], moduleName, ref changed);
+                RecordMetaPredicateTemplates(conj.Args[1], moduleName, ref changed);
                 break;
             case CompoundTerm { Functor: ":", Args.Length: 2 } qual:
                 RecordMetaPredicateTemplates(qual.Args[1],
-                    qual.Args[0] is AtomTerm qm ? qm.Name : moduleName);
+                    qual.Args[0] is AtomTerm qm ? qm.Name : moduleName, ref changed);
                 break;
             case CompoundTerm template:
             {
                 int fid = FunctorTable.Intern(
                     AtomTable.Intern(template.Functor, permanent: true).Id,
                     template.Args.Length);
+                bool differs = !E._metaPredicateTemplates.TryGetValue(fid, out var old)
+                    || !SameArgSpec(ModuleRewrite.MetaArgSpecOfTemplate(old, system: false),
+                        ModuleRewrite.MetaArgSpecOfTemplate(template, system: false));
                 E._metaPredicateTemplates[fid] = template;
                 // ADR-056: whose predicate the template describes.
                 if (!E._metaPredicateDeclarers.TryGetValue(fid, out var declarers))
                     E._metaPredicateDeclarers[fid] = declarers = new HashSet<string>();
-                declarers.Add(moduleName);
+                if (declarers.Add(moduleName)) differs = true;
+                if (differs) (changed ??= new HashSet<int>()).Add(fid);
                 break;
             }
         }
     }
+
+    private static bool SameArgSpec(int[]? a, int[]? b)
+        => a is null ? b is null : b is not null && System.MemoryExtensions.SequenceEqual<int>(a, b);
 
     /// <summary>Consult with parse-error recovery (issue #109): a clause that
     /// does not parse is a per-clause diagnostic on the warning sink, not the

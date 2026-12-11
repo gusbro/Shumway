@@ -92,6 +92,72 @@ c(X) :- p(X), X > 1, !.",
             new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
             @"[p(_), q(_), c(_)]", @"[[p(1), p(2)], [q([1, 2])], [c(2)]]", "user:q/1"),
 
+        // A wrapper whose body its callers copied in (MetaWrapperUnfold) gains
+        // a clause: the callers call it again.
+        ["wrapper_gains_a_clause"] = new(
+            new[] { "base.pl", @"
+w(C, T) :- (C -> T ; true).
+q :- w(true, true).
+n(N) :- findall(x, q, L), length(L, N).",
+                "extra.pl", @"w(_, _)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[n(_)]", @"[[n(2)]]", "user:n/1"),
+
+        // A reconsult gives the wrapper another body.
+        ["wrapper_redefined"] = new(
+            new[] { "f.pl", @"w(C, T) :- (C -> T ; true).",
+                "base.pl", @"
+q :- w(true, true).
+n(N) :- findall(x, q, L), length(L, N)." },
+            new[] { "base.pl", "f.pl" }, new[] { "f.pl", @"w(C, T) :- (C -> fail ; T)." },
+            @"reconsult('$/f.pl')", @"[n(_)]", @"[[n(0)]]", "user:n/1"),
+
+        // The goal itself linked the caller that copied the wrapper in.
+        ["wrapper_linked_by_the_goal"] = new(
+            new[] { "base.pl", @"n(N) :- findall(x, q, L), length(L, N).",
+                "a.pl", @"
+w(C, T) :- (C -> T ; true).
+q :- w(true, true).",
+                "extra.pl", @"w(_, _)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/a.pl'), consult('$/extra.pl')",
+            @"[n(_)]", @"[[n(2)]]", "user:n/1"),
+
+        // Another file redefines a module's wrapper (ADR-055).
+        ["wrapper_of_a_module_redefined"] = new(
+            new[] { "m.pl", @"
+:- module(m, [n/1]).
+w(C, T) :- (C -> T ; true).
+q :- w(true, true).
+n(N) :- findall(x, q, L), length(L, N).",
+                "base.pl", @":- use_module('$/m.pl').",
+                "extra.pl", @"m:w(C, T) :- (C -> fail ; T)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[n(_)]", @"[[n(0)]]", "m:n/1"),
+
+        // The file's own expansion hook makes the wrapper's new clause.
+        ["wrapper_gains_a_clause_from_a_hook"] = new(
+            new[] { "base.pl", @"
+w(C, T) :- (C -> T ; true).
+q :- w(true, true).
+n(N) :- findall(x, q, L), length(L, N).",
+                "extra.pl", @"
+term_expansion(make_w, w(_, _)).
+make_w." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"consult('$/extra.pl')",
+            @"[n(_)]", @"[[n(2)]]", "user:n/1"),
+
+        // The load runs inside a caller that copied the wrapper in: the
+        // caller's frame goes on with its copy, the program calls the wrapper.
+        ["wrapper_caller_running_at_the_load"] = new(
+            new[] { "base.pl", @"
+w(C, T) :- (C -> T ; true).
+q :- w(true, true).
+n(N) :- findall(x, q, L), length(L, N).
+t :- w(true, true), consult('$/extra.pl').",
+                "extra.pl", @"w(_, _)." },
+            new[] { "base.pl" }, Array.Empty<string>(), @"t",
+            @"[n(_)]", @"[[n(2)]]", "user:n/1"),
+
         // A clause for another module (ADR-055), called from that module.
         ["clause_for_a_module"] = new(
             new[] { "m.pl", @"
@@ -227,6 +293,45 @@ old(X) :- t(X)." },
 t(two)." },
             @"reconsult('$/m.pl')",
             @"[old(_), t(_), m:t(_)]", @"[[old(two)], [t(two)], [m:t(two)]]", "user:old/1"),
+
+        // A module reloaded with a meta-predicate declaration: an importing
+        // module's goal argument runs in that module.
+        ["module_reloaded_with_a_meta_predicate"] = new(
+            new[] { "m.pl", @"
+:- module(m, [mp/1]).
+mp(G) :- call(G).
+g(m).",
+                "c.pl", @"
+:- module(c, [t/1]).
+:- use_module('$/m.pl').
+g(c).
+t(X) :- mp(g(X)).",
+                "base.pl", @":- use_module('$/c.pl')." },
+            new[] { "base.pl" }, new[] { "m.pl", @"
+:- module(m, [mp/1]).
+:- meta_predicate mp(0).
+mp(G) :- call(G).
+g(m)." },
+            @"reconsult('$/m.pl')",
+            @"[t(_)]", @"[[t(c)]]", "c:t/1"),
+
+        // The goal loads the importing module, then another file declares
+        // the meta-predicate.
+        ["meta_predicate_declared_after_a_caller_loaded_by_the_goal"] = new(
+            new[] { "m.pl", @"
+:- module(m, [mp/1]).
+mp(G) :- call(G).
+g(m).",
+                "c.pl", @"
+:- module(c, [t/1]).
+:- use_module('$/m.pl').
+g(c).
+t(X) :- mp(g(X)).",
+                "base.pl", @":- use_module('$/m.pl').",
+                "d.pl", @":- meta_predicate m:mp(0)." },
+            new[] { "base.pl" }, Array.Empty<string>(),
+            @"use_module('$/c.pl'), consult('$/d.pl')",
+            @"[c:t(_)]", @"[[c:t(c)]]", null),
 
         // A module reloaded without an export and without a local predicate.
         ["module_reloaded_without_predicates"] = new(
