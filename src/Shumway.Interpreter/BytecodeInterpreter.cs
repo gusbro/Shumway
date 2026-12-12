@@ -668,9 +668,19 @@ public sealed partial class BytecodeInterpreter
                         // definition, as the link does; the bare name of a
                         // predicate of user's is an alias for meta-calls.
                         var addrMap = _engine.CurrentFunctorAddresses;
-                        if (addrMap is not null
-                            && Shumway.Core.LayeredIntMap<int>.TryGetDefined(addrMap, functorId, out int addr)
-                            && !Shumway.Core.CallTarget.IsUnresolved(addr))
+                        int addr = -1;
+                        bool defined = addrMap is not null
+                            && Shumway.Core.LayeredIntMap<int>.TryGetDefined(addrMap, functorId, out addr)
+                            && !Shumway.Core.CallTarget.IsUnresolved(addr);
+                        // ADR-038 (amendment): a module's own name the compile
+                        // could not place, resolved in the module's context now,
+                        // as a call from bytecode resolves it.
+                        if (!defined)
+                        {
+                            addr = _engine.ResolveModuleFallback?.Invoke(functorId) ?? -1;
+                            defined = addr >= 0;
+                        }
+                        if (defined)
                         {
                             // A forward call is a dispatch and must count as
                             // one: entering the callee's bytecode directly
