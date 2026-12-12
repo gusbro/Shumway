@@ -166,4 +166,27 @@ public sealed partial class IndexedDynamicChurnTests
         int fid = FunctorTable.Intern(AtomTable.Intern("f", permanent: true).Id, 0);
         Assert.True(e.JitIndexing.CompileDecision(fid));
     }
+
+    /// <summary>A call site of the static region that a promotion made a
+    /// CallIl holds the callee's functor. The flip leaves it as it is, and the
+    /// caller reaches the version.</summary>
+    [Fact]
+    public void ACallerPromotedBeforeTheFlipReachesTheVersion()
+    {
+        var e = new PrologEngine();
+        e.ConsultString(@":- module(late, [all_late/1]).
+all_late(R) :- catch(findall(X, late_fact(X), R), error(R, _), true).");
+        e.ConsultString(@"warm_late :- forall(between(1, 3000, _), all_late(_)).");
+        Assert.True(e.Query("warm_late.").Success);
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        Assert.True(e.Query("assertz(late:late_fact(5)).").Success);
+        Assert.True(e.Query("all_late(R), R == [5].").Success);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.True(e.Query("warm_late.").Success);
+            Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+            Assert.True(e.Query("all_late(R), R == [5].").Success);
+        }
+        Assert.True(e.HotnessFlipsInPlace > 0, "the predicate was not laid out in place");
+    }
 }
