@@ -1012,18 +1012,29 @@ program linked. Built so far:
     it for the code around it.
   - A module whose exports user imports. The goal links the import into its
     buffer, and the mark of the import waits with the load's.
-  - A predicate of user with static clauses that the load declares dynamic.
-    The goal's trampoline joins the layout, and what a tier finds at the
-    entry of the static code is the dynamic predicate.
+  - The imports a file declares, and the files it loads for them: a load
+    inside a deferred one waits with it, and the setup adopts them once the
+    outermost has ended.
+  - Clauses a file gives another module, or takes from it (ADR-055).
+  - A predicate with static clauses that the load declares dynamic, of user
+    or of a module loaded again. The goal's trampoline joins the layout,
+    and what a tier finds at the entry of the static code is the dynamic
+    predicate.
   - A load that compiles the view of a dynamic predicate again.
-- **What is not**, and lays the program out at the next setup: the imports
-  a file declares, meta-predicate declarations, clauses for another module,
-  expansion hooks, attached libraries; a predicate of another module turned
-  dynamic; a withdrawn predicate that a load of a goal had put at its entry;
+
+  A predicate that leaves the static program at an adopted load, withdrawn
+  or declared dynamic, leaves the static heads of the derivation the
+  adoption keeps: the snapshot of a dynamic predicate starts with the source
+  clauses a module has for it, and those were the earlier load's.
+- **What is not**, and lays the program out at the next setup: a library
+  that comes from a bundle, meta-predicate declarations, expansion hooks,
+  attached libraries; a predicate turned dynamic by a reconsult into a
+  module; a withdrawn predicate that a load of a goal had put at its entry;
   a load after which a module's cached transform would resolve a name
   differently (`ModuleTransformsStillResolve`: a public a module took for
-  its own); a setup during a load, and any other stale mark before the next
-  setup. A refusal marks what has not been compared with a cold engine.
+  its own); a load an exception left, a setup during a load, and any other
+  stale mark before the next setup. A refusal marks what has not been
+  compared with a cold engine.
 
 The layout stays the reference: every test compares what a load leaves, in
 the goal and in the queries after it, with a cold engine, on Tier-0, Tier-1
