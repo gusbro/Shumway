@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-024, amendment of 2026-12-10: a pointer variable of a block,
+/// <summary>ADR-024, Arity amendment: a pointer variable of a block,
 /// other than a reftype, is an address, an integer to the program. Given a
 /// char array it is the address of its memory: <c>make_c_string/4</c> writes
 /// there, <c>make_prolog_string/2</c> reads there, and a <c>char*</c> or

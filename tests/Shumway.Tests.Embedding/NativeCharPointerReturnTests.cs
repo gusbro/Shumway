@@ -35,7 +35,7 @@ public sealed class NativeCharPointerReturnTests
     [InlineData("delegate", "{ 'MakePrologString'('strerror'(X), &N) }")]
     [InlineData("il", "{ 'MakePrologString'('strerror'(X), &N) }")]
     // A pointer given to a variable of the clause is its address (ADR-024,
-    // amendment of 2026-12-10).
+    // Arity amendment).
     [InlineData("runner", "{ Ptr: pchar; Ptr = 'strerror'(X); P is Ptr }, integer(P), make_prolog_string(P, N)")]
     [InlineData("delegate", "{ Ptr: pchar; Ptr is 'strerror'(X) }, integer(Ptr), make_prolog_string(Ptr, N)")]
     [InlineData("il", "{ Ptr: pchar; Ptr is 'strerror'(X) }, integer(Ptr), make_prolog_string(Ptr, N)")]

@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-024, amendment of 2026-12-07: a function with a prototype in
+/// <summary>ADR-024, Arity amendment: a function with a prototype in
 /// a <c>:- c</c> region is a native function without a <c>:- native</c>
 /// declaration. The order a call resolves in does not change: a string
 /// intrinsic, a method of the interop class, an export of a native library.</summary>

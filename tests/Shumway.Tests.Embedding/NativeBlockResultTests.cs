@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-022, amendment of 2026-12-07: <c>'APC$SUCCFAIL'(E)</c> in a
+/// <summary>ADR-022, Arity amendment: <c>'APC$SUCCFAIL'(E)</c> in a
 /// native block fails the block there when E is zero: the statements after it
 /// do not run, and nothing later in the block takes the failure back. Any
 /// other value goes on. The three ways a block runs agree: the interpreter of

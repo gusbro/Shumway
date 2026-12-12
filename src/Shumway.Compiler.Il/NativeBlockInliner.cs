@@ -132,7 +132,7 @@ internal static class NativeBlockInliner
             // them, decline (the block runs via the delegate/interpreter).
             if (_typing.ReftypeVars.Count > 0 && !_ctx.HasReftype)
                 throw new NativeBlockBailException();
-            // ADR-024 (amendment of 2026-12-10): pointer variables need the
+            // ADR-024 (Arity amendment): pointer variables need the
             // host's handles too.
             foreach (var v in _block.Vars)
                 if (v.Kind == NativeKind.Pointer
@@ -339,7 +339,7 @@ internal static class NativeBlockInliner
             {
                 case NativeBlockTyping.BlockResult:
                 {
-                    // ADR-022 (amendment of 2026-12-07): zero fails the block there.
+                    // ADR-022 (Arity amendment): zero fails the block there.
                     if (call.Args.Count != 1) throw new NativeBlockBailException();
                     Coerce(EmitExpr(call.Args[0]), typeof(long));
                     if (_emit is not null)
@@ -538,7 +538,7 @@ internal static class NativeBlockInliner
         private void Coerce(Type from, Type to)
         {
             if (from == to) return;
-            // ADR-024 (amendment of 2026-12-10): a pointer variable's object.
+            // ADR-024 (Arity amendment): a pointer variable's object.
             if (to == typeof(object))
             {
                 if (from == typeof(long)) { if (_emit is not null) IlPredicateCompiler.EmitHelperCall(_emit, BoxAddressM); }

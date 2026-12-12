@@ -951,29 +951,21 @@ with the hook in an earlier file and in the loaded file itself.
 
 ## Amendment (2026-12-07): a clause between two others
 
-A running query changed a dynamic predicate at its ends only: `assertz` links
-a chunk behind the tail, `asserta` in front of the head. Two operations put
-a clause between two others: `replace/2` with a clause reference, which puts
-a clause of the same predicate where the referenced one stood, and the
-positional assert of `library(arity_compat)` (`'$assert_at'/2`, ADR-040).
+`replace/2` with a clause reference, and the positional assert of
+`library(arity_compat)` (`'$assert_at'/2`, ADR-040), put a clause between two
+others while a query runs. Both are a removal and an insertion under the
+logical update view:
 
-Both are removals and insertions under the logical update view. The store
-takes the clause at its position and the code links a chunk for it in place:
-
-- The chunk goes right before the live entry that is to follow it, behind
-  the last link that leads there. Between that entry and its live
-  predecessor there can be retired entries whose bypass is still pending
-  (addendum "unlinking dead entries"); the sweep re-makes those links by
-  reading the `next` of the last one, which then names the new chunk. Linked
-  from the live predecessor, the chunk would be bypassed by that sweep.
-- The chunk's born generation is the current one. A goal that entered the
-  predicate before skips it, and a choice point already past the patched
-  link never reaches it.
-- A replacement retires the old clause as `retract` does and inserts the
-  new one where it stood. The reference names the replacement from then on.
-- A clause at either end goes through `asserta` or `assertz`. Code that is not
-  a chain this can follow (the indexed layout, a stale chain) is rebuilt from
-  the store, once: the rebuilt code is a chain.
+- The new chunk is linked right before the live entry that follows it, behind
+  the last link that leads there, retired entries included. Linked from the
+  live predecessor, the pending sweep would bypass it.
+- Its born generation is the current one: a goal already in the predicate
+  does not see it.
+- A replacement retires the old clause as `retract` does. The reference names
+  the new clause from then on.
+- A clause at either end goes through `asserta` or `assertz`. Code that is
+  not a plain chain (the indexed layout, a stale chain) is rebuilt from the
+  store first.
 
 Tests: `ReplaceClauseTests`, `ArityDatabaseTests`.
 

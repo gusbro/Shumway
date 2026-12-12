@@ -11,7 +11,7 @@ public sealed partial class PrologEngine
     internal long[] _arityCounters = Array.Empty<long>();
 }
 
-// What library(arity_compat) is built on (ADR-040, amendment of 2026-12-07). The
+// What library(arity_compat) is built on (ADR-040, Arity amendment). The
 // predicates a program calls are the library's; these have no other caller.
 public static partial class MetaBuiltins
 {

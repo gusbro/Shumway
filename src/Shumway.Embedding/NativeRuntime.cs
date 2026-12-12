@@ -220,7 +220,7 @@ internal sealed class NativeRuntime
     /// <summary>True if <paramref name="name"/>/<paramref name="arity"/> is a
     /// native function: declared <c>:- native</c>, or given a prototype in a
     /// <c>:- c</c> region, which names one function whatever a call passes
-    /// (ADR-024, amendment of 2026-12-07).</summary>
+    /// (ADR-024, Arity amendment).</summary>
     internal bool IsNativeFunction(string name, int arity)
         => (_nativeFunctions.Count > 0
             && _nativeFunctions.Contains(FunctorTable.Intern(AtomTable.Intern(name).Id, arity)))
@@ -573,7 +573,7 @@ internal sealed class NativeRuntime
         return plain ? text : NativeReftype.ReadString(p, NativeTextEncoding);
     }
 
-    /// <summary>ADR-024 (amendment of 2026-12-10): MakeCString at an address the
+    /// <summary>ADR-024 (Arity amendment): MakeCString at an address the
     /// program holds, within <paramref name="length"/> bytes with the NUL (no
     /// bound for 0). Answers the bytes of text written.</summary>
     internal int WriteTextAt(IntPtr p, string text, long length)

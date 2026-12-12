@@ -14,7 +14,7 @@ internal static class LibraryBundles
     public const string Clpr = "clpr";
     public const string Coroutining = "coroutining";
     public const string Reif = "reif";
-    /// <summary>ADR-040 (amendment of 2026-12-07): the predicates a program
+    /// <summary>ADR-040 (Arity amendment): the predicates a program
     /// under arity_compat imports without asking.</summary>
     public const string Arity = "arity_compat";
 

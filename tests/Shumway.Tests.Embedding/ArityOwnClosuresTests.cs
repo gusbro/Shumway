@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-059, amendment of 2026-12-07: under <c>arity_compat</c> a call
+/// <summary>ADR-059, Arity amendment: under <c>arity_compat</c> a call
 /// to a predicate the module defines passes its closures as written. The
 /// module's clauses run its own predicate, public or not, and a
 /// <c>meta_predicate</c> template the prelude declared for its predicate of

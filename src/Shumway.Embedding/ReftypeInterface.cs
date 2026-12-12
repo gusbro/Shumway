@@ -34,7 +34,7 @@ internal static class ReftypeInterface
     public static bool IsInterfacePredicate(string name, int arity)
         => Predicates.TryGetValue(name, out var arities) && arities.Contains(arity);
 
-    /// <summary>ADR-059 (amendment of 2026-12-07): the clauses a program under
+    /// <summary>ADR-059 (Arity amendment): the clauses a program under
     /// arity_compat may not define. The predicates of the C interface are the
     /// engine's, and so is a builtin written in C# that the module declares
     /// public or dynamic: a call to it is bound where it is compiled, and the

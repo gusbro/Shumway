@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-040, amendment of 2026-12-07: <c>library(arity_compat)</c> holds the
+/// <summary>ADR-040, Arity amendment: <c>library(arity_compat)</c> holds the
 /// predicates of the dialect, and a program under <c>arity_compat</c> imports
 /// it without asking. Its <c>string/1</c> is true of an atom, which is what a
 /// <c>$text$</c> reads as there, and hides the builtin for the importers

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-024, amendment of 2026-12-09: a C <c>long</c> of a native
+/// <summary>ADR-024, Arity amendment: a C <c>long</c> of a native
 /// function is as wide as the platform makes it, 32 bits on Windows and 64 on
 /// the 64-bit Unix targets. It was read as 64 bits everywhere: on Windows a
 /// function that returned a negative <c>long</c> gave a large positive

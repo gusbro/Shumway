@@ -583,7 +583,7 @@ public static class ShmoCompiler
         if (errors.Count > 0)
             return new ShmoCompileResult(null, errors, warnings) { GoalsLeftOut = goalsLeftOut };
 
-        // ADR-040 (amendment of 2026-12-07): a module compiled under
+        // ADR-040 (Arity amendment): a module compiled under
         // arity_compat imports library(arity_compat). The engine has the library, so
         // the import is resolved here and the linker has nothing to compile
         // again; a name the module imported itself stays that import.
@@ -1024,7 +1024,7 @@ public static class ShmoCompiler
         Func<int, string?, int[]?> metaSpec = metaArgSpec ?? ModuleRewrite.DefaultMetaArgSpec;
         if (arityCompat)
         {
-            // ADR-059 (amendment of 2026-12-07): a call to a predicate the
+            // ADR-059 (Arity amendment): a call to a predicate the
             // module defines passes its closures as written, public ones too:
             // the clauses that receive them run in this module, and a
             // template the prelude declared for its own predicate of the name
@@ -1522,7 +1522,7 @@ public static class ShmoCompiler
         return publics;
     });
 
-    /// <summary>ADR-059 (amendment of 2026-12-11): a public, dynamic or
+    /// <summary>ADR-059 (Arity amendment): a public, dynamic or
     /// multifile declaration is refused where a consult refuses a clause for
     /// the name, by the kinds a toolchain knows, and so are the clauses of
     /// what no module defines. The object's other predicates are its

@@ -183,7 +183,7 @@ public sealed class NativeBlockTyping
     public static bool IsIntrinsic(string name) =>
         name is "MakeCString" or "MakePrologString" or "MakePrologStringEx";
 
-    /// <summary>ADR-022 (amendment of 2026-12-07): the statement a block
+    /// <summary>ADR-022 (Arity amendment): the statement a block
     /// fails with. Its argument is an integer: zero fails the block there,
     /// and the statements after it do not run; anything else goes on.</summary>
     public const string BlockResult = "APC$SUCCFAIL";
@@ -208,7 +208,7 @@ public sealed class NativeBlockTyping
         _ => throw new NativeBlockBailException(),
     };
 
-    /// <summary>ADR-024 (amendment of 2026-12-10): what a pointer variable of a
+    /// <summary>ADR-024 (Arity amendment): what a pointer variable of a
     /// block is to the program when the block ends: its address as an integer,
     /// 0 for none, or the atom of a text it was given.</summary>
     public static Shumway.Compiler.Ast.Term PointerOutput(object? value) => value switch

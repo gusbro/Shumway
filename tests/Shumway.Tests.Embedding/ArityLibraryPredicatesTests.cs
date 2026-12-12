@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-040, amendment of 2026-12-07: what <c>library(arity_compat)</c>
+/// <summary>ADR-040, Arity amendment: what <c>library(arity_compat)</c>
 /// exports besides <c>string/1</c>: the counters, <c>chmod/2</c> and
 /// <c>read_line/2</c>.</summary>
 public sealed class ArityLibraryPredicatesTests

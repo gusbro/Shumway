@@ -7,7 +7,7 @@ namespace Shumway.Tests.Embedding;
 /// into the database, as Arity's interpreter keeps it: a predicate the text
 /// defines that the engine does not know yet is dynamic, so assert, retract
 /// and abolish work on it, and a later consult brings an abolished one back
-/// dynamic again (ADR-040, amendment of 2026-12-10).</summary>
+/// dynamic again (ADR-040, Arity amendment).</summary>
 public sealed class ArityConsultedDatabaseTests : IDisposable
 {
     private readonly string _dir = Path.Combine(

@@ -69,7 +69,7 @@ public sealed class NativeInlineContext
     public MethodInfo? ReadNativeTextGlobal { get; init; }          // host.ReadNativeTextGlobal(string, string) -> string
     public MethodInfo? NativeTextToRead { get; init; }              // (string text, string name, string reader) -> string
 
-    // ADR-024 (amendment of 2026-12-10): a pointer variable, an object that is
+    // ADR-024 (Arity amendment): a pointer variable, an object that is
     // a boxed address or a text.
     public MethodInfo? PointerInput { get; init; }                  // (host, Term) -> object
     public MethodInfo? PointerText { get; init; }                   // (object, host) -> string

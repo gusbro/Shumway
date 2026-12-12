@@ -124,7 +124,7 @@ public static class NativeBlockRunner
         }
 
         var outputs = new Dictionary<string, object?>();
-        // ADR-022 (amendment of 2026-12-07): 'APC$SUCCFAIL'(0) fails the block
+        // ADR-022 (Arity amendment): 'APC$SUCCFAIL'(0) fails the block
         // where it stands, from any depth of its statements.
         try
         {
@@ -178,7 +178,7 @@ public static class NativeBlockRunner
         };
     }
 
-    /// <summary>ADR-024 (amendment of 2026-12-10): a pointer variable on entry
+    /// <summary>ADR-024 (Arity amendment): a pointer variable on entry
     /// to a block. An integer is an address; a text is kept as it is, and a
     /// <c>char*</c> it goes to gets a copy. Public for the IL a predicate's
     /// block compiles to.</summary>
@@ -229,7 +229,7 @@ public static class NativeBlockRunner
         string? str = StrArg(mk);
         if (buf is not null && str is not null && host.NativeTextOf(buf) is { } target)
         {
-            // ADR-022 (amendment of 2026-12-07): the text goes to the
+            // ADR-022 (Arity amendment): the text goes to the
             // global's memory, where C reads it.
             long length = mk.Args.Count >= 2 && mk.Args[1] is not CAddrOfExpr
                 ? System.Convert.ToInt64(Eval(mk.Args[1], host, env, outputs, resolve, kindOf) ?? 0L) : 0L;
@@ -348,7 +348,7 @@ public static class NativeBlockRunner
                 (prologVars.ContainsKey(b.Var) ? outputs : env)[b.Var] =
                     host.GetOrCreateReftypeSlot(g.Name);
                 break;
-            // ADR-024 (amendment of 2026-12-10): a pointer variable given a
+            // ADR-024 (Arity amendment): a pointer variable given a
             // text global is its address.
             case CBindStmt { Value: CIdentExpr or CAddrOfExpr } b
                 when AddressGiven(b.Var, b.Value, host, kindOf, out long pointed):
@@ -569,7 +569,7 @@ public static class NativeBlockRunner
             for (int i = 0; i < c.Args.Count; i++)
             {
                 var kind = i < sig.ParamKinds.Length ? sig.ParamKinds[i] : NativeCall.Kind.Scalar;
-                // ADR-024 (amendment of 2026-12-10): a pointer variable is passed
+                // ADR-024 (Arity amendment): a pointer variable is passed
                 // as it is, whatever it points at.
                 if (kind is NativeCall.Kind.OutString or NativeCall.Kind.OutScalar && IsPointerVar(c.Args[i], kindOf))
                 {

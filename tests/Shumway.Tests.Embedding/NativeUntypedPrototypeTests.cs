@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-024, amendment of 2026-12-09: a prototype of a <c>:- c</c>
+/// <summary>ADR-024, Arity amendment: a prototype of a <c>:- c</c>
 /// region that names no result type (<c>count_rows(int table);</c>) answers
 /// an <c>int</c>. The line was dropped without a word, the function was no
 /// native one, and a block that called it failed when it ran.</summary>

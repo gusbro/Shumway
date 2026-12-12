@@ -4,7 +4,7 @@ namespace Shumway.Compiler.NativeC;
 
 /// <summary>The .NET-mapped type of a marshalled Prolog variable (ADR-022, the
 /// int/float/string tier). <see cref="Term"/> is the deferred whole-term tier.
-/// <see cref="Pointer"/> (ADR-024, amendment of 2026-12-10): a C pointer other
+/// <see cref="Pointer"/> (ADR-024, Arity amendment): a C pointer other
 /// than a reftype, an integer address to the program; a text it was given
 /// stays a text.</summary>
 public enum NativeKind { Int, Long, Float, Double, String, Term, Reftype, Pointer }
@@ -85,7 +85,7 @@ public static class NativeInference
         // is a holder cursor, not a string value. (Resolved through typedefs, so
         // `pchar note` counts.)
         var holderGlobals = new HashSet<string>();
-        // ADR-024 (amendment of 2026-12-10): the char globals that are native
+        // ADR-024 (Arity amendment): the char globals that are native
         // memory, as the engine finds them (a char array, an extern char
         // pointer). A variable given one is its address.
         var textGlobals = new HashSet<string>();

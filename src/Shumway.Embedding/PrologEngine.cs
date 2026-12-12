@@ -719,12 +719,12 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// module defined; a subset of <see cref="_preludeFunctors"/>.</summary>
     internal readonly HashSet<int> _libraryFunctors = new();
 
-    /// <summary>ADR-059 (amendment of 2026-12-07): a program linked from
+    /// <summary>ADR-059 (Arity amendment): a program linked from
     /// modules compiled under arity_compat is loaded. Not the flag itself,
     /// which is how text is read.</summary>
     internal bool _arityProgramLoaded;
 
-    /// <summary>ADR-059 (amendment of 2026-12-07): prelude predicates a
+    /// <summary>ADR-059 (Arity amendment): prelude predicates a
     /// module of an arity program defines public or dynamic. The bare name is
     /// the program's, for every caller.</summary>
     internal readonly HashSet<int> _replacedPreludeFunctors = new();
@@ -756,7 +756,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// calls by the bare name a predicate that is no longer the prelude's.</summary>
     internal bool _preludeCodeWithheld;
 
-    // ADR-059 (amendment of 2026-12-07): the prelude goes on calling its
+    // ADR-059 (Arity amendment): the prelude goes on calling its
     // own. Its predicate of the name moves to the prelude's private name for
     // it, as a module's local has, and the prelude's predicates that call
     // the bare name call that one. Only a prelude loaded from its compiled

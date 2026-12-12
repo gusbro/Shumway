@@ -6,7 +6,7 @@ using Xunit.Abstractions;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-024, amendment of 2026-12-09: a local of a block pointed at a
+/// <summary>ADR-024, Arity amendment: a local of a block pointed at a
 /// variable (<c>pe = &amp;e</c>) and handed to a native function is that
 /// variable's address, as <c>&amp;e</c> written in the call is. The pointer
 /// was given a reftype cursor instead, and the call failed converting the

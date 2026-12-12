@@ -236,11 +236,8 @@ pins the image of a fixed bundle, recipe included.
 `shumway-compile --encoding` reads the sources in an encoding other than
 UTF-8 where nothing in them says. The recipe records it, in a field of its
 own under rules 1, and a rebuild reads the sources in it: the file beside,
-the copy an object carries, and what they include, compiled file by file
-or by consult. A rebuild read a carried copy as UTF-8 whatever it was, and
-kept it again as that text in UTF-8; it reads it now as the file is read
-(a byte order mark and a leading `:- encoding/1` are honoured), and keeps
-the bytes it was given.
+the copy an object carries, and what they include. A carried copy is kept as
+the bytes it was given and read as the file is: a byte order mark and a
+leading `:- encoding/1` are honoured.
 
-Tests: `SourceEncodingOptionTests`; `BundleRecipeTests` reads the field
-back.
+Tests: `SourceEncodingOptionTests`, `BundleRecipeTests`.

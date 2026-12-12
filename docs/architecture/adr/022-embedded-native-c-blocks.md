@@ -207,137 +207,51 @@ only *references* the class.
   resolution path this design reuses and extends.
 - ADR-011 (IL compiler architecture) — where the block-routine emit lives.
 
-## Amendment (2026-12-07): an extern char global is native memory
+## Amendment (2026-12): Arity compatibility, globals and blocks
 
-A char buffer or char pointer global of a `:- c` region was a value the
-block kept: `MakeCString` assigned it text, and a native function it was
-passed to received a copy. What the C code wrote went nowhere, whether into
-the buffer it was handed or into a global of its own the program then read.
+What a program written for Arity/Prolog32 expects of a `:- c` region and of
+its blocks.
 
-An `extern` char array (`extern char buf[];`, sized or not) or char pointer
-(`extern char *name;`) is native memory, shared with the C code:
+**A char global is native memory, shared with the C code.**
 
-- the data a registered native library exports under the name, when one
-  does; a char pointer is the pointer stored there. The library has to
-  export it (its `.def` file, or `__declspec(dllexport)`), as it exports its
-  functions;
-- else, for an array, a buffer of the engine's, of the declared size or 64 KiB,
-  kept for the engine's life. A char pointer no library exports stays as it
-  was.
+- An `extern` char array or char pointer is the data a registered native
+  library exports under the name. The library has to export it, as it
+  exports its functions.
+- A char array the program defines (`char buf[512];`, `char buf[];`), and an
+  `extern` array no library exports, is a buffer of the engine's, of the
+  declared size or 64 KiB, kept for the engine's life. Every module that
+  names the array has that buffer, whichever loads first.
+- An array the program defines is the program's: a library's export of the
+  same name is not looked up, and `--native-exports` does not list it.
+- A char pointer defined without `extern` (`char *p;`) stays a value of the
+  block.
+- `MakeCString` writes the text and a NUL there, within the length it is
+  given and the array's size. A native function given the global receives
+  its address and writes in place. `MakePrologString` reads the C string
+  there, and raises an error that names a global that holds no text.
 
-`MakeCString` writes the encoded text and a NUL there, within the length it
-is given and the array's size; a native function given the global receives
-its address and writes in place; `MakePrologString` and any other read take
-the C string there. The encoding is the engine's for `char*` arguments.
+**A block that names a text global is compiled as any other**: to a delegate,
+and into its predicate's IL when every function it calls is a method of the
+interop class. The three ways a block runs agree:
 
-A block that names such a global runs in the interpreter of blocks, on every
-tier: it is neither compiled to a delegate nor inlined into a predicate's
-IL, which keep text as values. A global declared without `extern` is the
-program's own, and so is an `extern` the program defines in another module's
-region: the extern names that definition, whichever loads first, and
-`--native-exports` does not list it. What the program's own char array is
-changed on 2026-12-09, below. A region of a file with no block declares too,
-as a bundle's always did.
+- a compiled block keeps the text it wrote in a local, and reads the memory
+  again after any function call, which may have written it;
+- a buffer of the engine's whose address no native function has received
+  may keep an ASCII text that fits as the string it is. The first native
+  call that receives the address finds the text in the memory, and every
+  later write goes there. A library's export is written at once.
 
-An array declared without its size (`char buf[];`) is a buffer, as one with
-its size is: it was taken for a `char` scalar.
+**A scalar global starts at its initialiser.** `int n = 41;` declares `n`
+with that value. A value a block already wrote stays when the region is read
+again. An initialiser that is no integer declares the global at zero.
 
-Tests: `ExternTextGlobalsTests` (a buffer of the engine's that a system
-library function writes into; the globals of a library compiled for the
-test, when a C compiler is at hand).
+**A block can fail.** `'APC$SUCCFAIL'(Expr)` is an intrinsic statement: with
+`Expr` zero the block fails there, the statements after it do not run and
+none of its variables is unified. Any other value goes on.
 
-## Amendment (2026-12-09): a char array the program defines is native memory
+**A module the linker compiles again keeps its blocks**: they come with it
+from its object. A region of a file with no block declares its globals too.
 
-The amendment of 2026-12-07 left a char array a region defines
-(`char buf[512];`) a value of the block, and took an `extern` of it in
-another module for that value too. A native function handed the array
-received a copy and what it wrote was lost, and a block of a module that
-only named the array read nothing: `MakePrologString` of it failed inside
-the engine with a null reference.
-
-A char array a region defines is native memory, as an `extern` one is: a
-buffer of the engine's, of the size the definition gives (64 KiB without
-one), kept for the engine's life. Every module that names the array `extern`
-has that buffer, whichever loads first, and text written before the
-definition loads stays. `MakeCString`, a native function given the array and
-`MakePrologString` work on it as on an `extern` array.
-
-It is the program's memory: a registered library's export of the same name
-is not looked up, and `--native-exports` does not list it. A char pointer
-defined without `extern` (`char *p;`) stays a value of the block.
-
-`MakePrologString` of a name that holds no text raises an error that names
-it.
-
-A block that names a text global, defined or `extern`, is compiled as any
-other: to a delegate, and into its predicate's IL when every function it
-calls is a method of the interop class. The rule of 2026-12-07 that sent it
-to the interpreter of blocks is withdrawn: it made a block over a defined
-array several times slower than the block over a value it replaced. The
-compiled block does what the interpreter does:
-
-- `MakeCString` writes the global and keeps the text in a local of the
-  block; a read uses that local until the block calls a function, which may
-  have written the memory, and then takes the text from the memory again;
-- a native function given the global receives its address, with no copy.
-
-A buffer of the engine's whose address no native function has been handed
-is seen by nothing but the engine. Until then a text that fits whole, of
-characters below 0x80 and with no NUL, is kept as the string it is and the
-memory is not written; any other text is written at once. The first native
-call that receives the address finds the text there, and from then on
-every write goes to the memory. A library's export is written at once
-always.
-
-Tests: `ExternTextGlobalsTests` (one buffer for the module that defines the
-array and the one that names it, in both load orders and on every tier; text
-written before the definition loads; a library's export of the same name;
-the error that names what was read), `NativeTextBlockTests` (the delegate,
-the inlined block and the interpreter of blocks agree; the memory is written
-when its address first leaves, and at once for a text it would change).
-
-## Amendment (2026-12-08): a scalar global starts at its initialiser
-
-`int n = 41;` in a `:- c` region was skipped as a declaration with an
-initialiser, and a block that named `n` was refused: an undeclared global. A
-scalar global declared with an integer initialiser, negative or not, is
-declared and starts at that value: a block reads it, `GetNativeGlobalInt`
-gives it to the host, and a block that writes it changes it, as before. A
-value a block already wrote stays when the region is read again. Another
-initialiser declares the global at zero.
-
-Tests: `NativeGlobalInitializerTests`.
-
-## Amendment (2026-12-07): a module compiled again keeps its blocks
-
-The linker compiles a module again from the clauses its object carries (a
-redundant cut removed, a meta-wrapper unfolded, an entry point promoted, a
-library's exports resolved). Those clauses call the module's blocks by name
-(`'$native_run'('$nb$Module$N', Vars)`), the blocks themselves having been
-taken out when the module was first compiled, so the compile again found
-none and the bundle had no block for the calls: the first one failed as a
-block that is not registered. The module's blocks now come with it from
-its object.
-
-Tests: `LinkedNativeDeclarationsTests`.
-
-## Amendment (2026-12-07): a block can fail
-
-A block succeeded unless a variable it bound failed to unify. Arity gives a
-block a statement to fail with, `'APC$SUCCFAIL'(Expr)`, which programs use
-after a native call that returns a status: the goal fails when the call did.
-
-`'APC$SUCCFAIL'(Expr)` is an intrinsic statement of a block. `Expr` is an
-integer. Zero fails the block there: the statements after it do not run,
-none of its variables is unified, and nothing later in the block takes the
-failure back. What follows the statement usually reads what the call
-produced, which a call that failed did not produce. Any other value goes on
-to the next statement.
-
-The three ways a block runs agree on it: the interpreter of blocks, the
-delegate a block compiles to, and the block inlined in its predicate's IL.
-Its argument types a Prolog variable as an integer, as the length of
-`MakeCString` does, and the name is not a function to look for in the
-interop class.
-
-Tests: `NativeBlockResultTests`.
+Tests: `ExternTextGlobalsTests`, `NativeTextBlockTests`,
+`NativeGlobalInitializerTests`, `NativeBlockResultTests`,
+`LinkedNativeDeclarationsTests`.

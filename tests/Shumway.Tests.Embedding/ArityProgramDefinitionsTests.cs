@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-059, amendment of 2026-12-07: under <c>arity_compat</c> what
+/// <summary>ADR-059, Arity amendment: under <c>arity_compat</c> what
 /// a program defines is the program's. A predicate a module keeps to itself
 /// runs in that module whatever the engine provides under the name; a public
 /// one that the prelude defines is the program's for the whole program, while

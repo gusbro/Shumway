@@ -9,7 +9,7 @@ using Xunit.Abstractions;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-024, amendment of 2026-12-09: a native prototype may name any
+/// <summary>ADR-024, Arity amendment: a native prototype may name any
 /// integer type of C, signed or unsigned, as a parameter, a result or the
 /// cell of an out-pointer, and each is marshalled at its own width and sign.
 /// A <c>char</c> parameter, an <c>unsigned int</c> or <c>size_t</c> one and

@@ -1,13 +1,13 @@
 namespace Shumway.Compiler.NativeC;
 
-/// <summary>ADR-024, amendment of 2026-12-09: a variable of a block that is
+/// <summary>ADR-024, Arity amendment: a variable of a block that is
 /// pointed at another (<c>pw = &amp;w</c>, <c>Pw is &amp;w</c>) stands for
 /// that one's address in the calls after it. The statement is taken out and
 /// each call that passes the pointer passes <c>&amp;w</c>, which is what the
 /// three ways a block runs already know how to hand to a function. A local
 /// given a char global with memory (<c>p = area</c>) stands for that global
 /// wherever it is read, the string intrinsics included: what is written
-/// through it is in the global's memory (amendment of 2026-12-10).</summary>
+/// through it is in the global's memory.</summary>
 public static class NativePointerLocals
 {
     // Deeper than any expression a block is written with; past it the rest

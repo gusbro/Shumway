@@ -153,7 +153,7 @@ public static partial class MetaBuiltins
     /// <summary>ADR-024 — <c>make_c_string(Holder, Max, Value, Len)</c>: store Value
     /// into the holder slot (a reusable buffer — set, not unify, so successive
     /// fills don't alias their Prolog values). Given an address (an integer,
-    /// amendment of 2026-12-10), the text goes to the memory there, within Max
+    /// Arity amendment), the text goes to the memory there, within Max
     /// bytes with its NUL, and Len is the bytes of text written. When the first
     /// argument is a plain atom (a value, not a holder), it degrades to identity
     /// <c>arg0 = arg2</c>.</summary>

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-040, amendment of 2026-12-07: library(arity_compat)'s
+/// <summary>ADR-040, Arity amendment: library(arity_compat)'s
 /// database. assert/2 adds a clause at a position; recorded/3 and
 /// recorded_tro/3 walk the terms recorded under a key and then the clauses of
 /// the dynamic predicate with the key's name and arity, whose references go

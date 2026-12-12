@@ -77,7 +77,7 @@ public static class NativeBlockCompiler
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
     private static readonly MethodInfo TextToReadM =
         typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.TextToRead))!;
-    // ADR-024 (amendment of 2026-12-10): a pointer variable, a boxed address
+    // ADR-024 (Arity amendment): a pointer variable, a boxed address
     // or a text, as the interpreter of blocks holds it.
     private static readonly MethodInfo PointerInputM =
         typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PointerInput))!;
@@ -300,7 +300,7 @@ public static class NativeBlockCompiler
             {
                 case NativeBlockTyping.BlockResult:
                 {
-                    // ADR-022 (amendment of 2026-12-07): zero fails the block there.
+                    // ADR-022 (Arity amendment): zero fails the block there.
                     if (call.Args.Count != 1) throw new NativeBlockBailException();
                     body.Add(Expression.IfThen(
                         Expression.Equal(Coerce(EmitExpr(call.Args[0]), typeof(long)), Expression.Constant(0L)),
@@ -459,7 +459,7 @@ public static class NativeBlockCompiler
             {
                 var k = sig.ParamKinds[i];
                 kinds[i] = (byte)k;
-                // ADR-024 (amendment of 2026-12-10): a pointer variable is passed
+                // ADR-024 (Arity amendment): a pointer variable is passed
                 // as it is, whatever it points at.
                 if (c.Args[i] is CIdentExpr pv && _varIndex.ContainsKey(pv.Name)
                     && _locals.TryGetValue(pv.Name, out var pl) && pl.Type == typeof(object))

@@ -104,7 +104,7 @@ internal static class NativeCall
             return (Kind.OutString, typeof(IntPtr), typeof(string));  // `char**` out-string
         if (t.PointerDepth == 1 && TryScalar(t.Name, out var elem))
             return (Kind.OutScalar, typeof(IntPtr), elem);           // `&local` out-scalar (short*/int*/…)
-        // ADR-024 (amendment of 2026-12-10): any other pointer (`void*`, a
+        // ADR-024 (Arity amendment): any other pointer (`void*`, a
         // struct's, a deeper one) is an address the program holds, passed as it is.
         if (t.PointerDepth > 0)
             return (Kind.Scalar, typeof(IntPtr), typeof(IntPtr));

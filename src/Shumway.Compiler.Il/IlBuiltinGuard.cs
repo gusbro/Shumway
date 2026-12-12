@@ -2,7 +2,7 @@ using Shumway.Core;
 
 namespace Shumway.Compiler.Il;
 
-/// <summary>ADR-040, amendment of 2026-12-09: the call of a builtin whose
+/// <summary>ADR-040, Arity amendment: the call of a builtin whose
 /// error may be the failure of the call (arity_compat). Compiled code takes a
 /// builtin's failure as a branch inside its method, to the next clause or the
 /// else of a condition, with no choice point on the stack: an error turned

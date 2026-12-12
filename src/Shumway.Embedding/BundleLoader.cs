@@ -1605,7 +1605,7 @@ internal sealed class BundleLoader
         if (entry.CompiledIl is null || entry.CompiledIl.Length == 0
             || !Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
             return;
-        // ADR-059 (amendment of 2026-12-07): the prelude was linked again.
+        // ADR-059 (Arity amendment): the prelude was linked again.
         if (E._preludeCodeWithheld && entry.ModuleName == Prelude.ModuleName) return;
         if (entry.CompiledIlEntries is not { Length: > 0 } table)
         {
@@ -1880,7 +1880,7 @@ internal sealed class BundleLoader
             // seeds loop below adds the ones that ship initial clauses.
             if (isPrelude && d.Visibility != PredicateVisibility.Dynamic)
                 E._preludeFunctors.Add(fid);
-            // ADR-059 (amendment of 2026-12-07): an arity program's public or
+            // ADR-059 (Arity amendment): an arity program's public or
             // dynamic predicate of a prelude name is the program's.
             if (!isPrelude && E._arityProgramLoaded
                 && d.Visibility is PredicateVisibility.Public or PredicateVisibility.Dynamic

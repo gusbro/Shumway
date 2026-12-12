@@ -717,7 +717,7 @@ public static class ShmoLinker
             if (queue.Count == 0) break;
         }
 
-        // ADR-059 (amendment of 2026-12-07): what an arity program defines
+        // ADR-059 (Arity amendment): what an arity program defines
         // public or dynamic under a name of the prelude is the program's.
         // Said once for each: a name either side gains later shows here.
         foreach (var obj in objects)
@@ -2337,7 +2337,7 @@ public static class ShmoLinker
         return result;
     }
 
-    /// <summary>ADR-040 (amendment of 2026-12-07): a name the program defines
+    /// <summary>ADR-040 (Arity amendment): a name the program defines
     /// public or dynamic is the program's in every module. A module compiled
     /// under arity_compat imported library(arity_compat)'s predicate of that
     /// name without seeing the other modules: the import is taken out and

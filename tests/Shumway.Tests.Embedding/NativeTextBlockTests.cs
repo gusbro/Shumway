@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-022, amendment of 2026-12-09: a block that names a char array
+/// <summary>ADR-022, Arity amendment: a block that names a char array
 /// is compiled as any other, to a delegate and into its predicate's IL, and
 /// the three ways a block runs agree on what the array holds. The text a
 /// block writes is kept as it is until the array's address is first handed

@@ -119,7 +119,7 @@ public class NativePInvokeTests
     [Fact]
     public void FromPrototype_TakesAnyOtherPointerAsAnAddress()
     {
-        // ADR-024, amendment of 2026-12-10: past char* (StringIn), char**
+        // ADR-024, Arity amendment: past char* (StringIn), char**
         // (OutString) and a pointer to a scalar (OutScalar), a pointer is an
         // address the program holds, passed as it is.
         var proto = new CPrototype("fn", new CType("int"), new[]

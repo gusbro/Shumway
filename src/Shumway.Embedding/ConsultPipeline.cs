@@ -281,7 +281,7 @@ internal sealed class ConsultPipeline
     internal static HeadRule RuleOf(Shumway.Builtins.PredicateKind kind, bool engineControl,
         HeadContext context, bool arityCompat, bool dialect, bool userMayDefine)
     {
-        // ADR-059 (amendment of 2026-12-07): under arity_compat the program's
+        // ADR-059 (Arity amendment): under arity_compat the program's
         // definition of anything but a control construct is the program's.
         bool arityProgram = arityCompat && context == HeadContext.GlobalProgram;
         if (NoModuleDefines(kind, engineControl, arityProgram))
@@ -954,7 +954,7 @@ internal sealed class ConsultPipeline
             E._dynStore[fid] = new List<Clause>();
     }
 
-    /// <summary>ADR-040 (amendment of 2026-12-10): a predicate the text
+    /// <summary>ADR-040 (Arity amendment): a predicate the text
     /// defines that the global module does not know yet is dynamic, as if
     /// the text declared it, so assert, retract and abolish work on it. A
     /// name the engine knows keeps what it is: a builtin, a static
@@ -1812,7 +1812,7 @@ internal sealed class ConsultPipeline
 
     /// <summary>Runs <paramref name="load"/> with the consult it starts going
     /// into the database: Arity's <c>consult/1</c> and <c>reconsult/1</c>
-    /// (ADR-040, amendment of 2026-12-10).</summary>
+    /// (ADR-040, Arity amendment).</summary>
     internal void LoadIntoDatabase(Action load)
     {
         _pendingIntoDatabase = true;
@@ -1913,7 +1913,7 @@ internal sealed class ConsultPipeline
         // updated when the :- module directive is seen below.
         E._currentLoadModule = moduleName;
         bool moduleDirectiveSeen = false;
-        // ADR-059 (amendment of 2026-12-11): a public, dynamic or multifile
+        // ADR-059 (Arity amendment): a public, dynamic or multifile
         // declaration is refused where a clause for the name would be, with
         // the same report. Dynamic or multifile, assert would add to a system
         // predicate; public, it would be a second public of the prelude's.
@@ -2565,11 +2565,11 @@ internal sealed class ConsultPipeline
         // tier — `->`, `..`, getargp, newreftype — that we deliberately do not
         // compile) are dropped here, before the native transform sees their blocks.
         // Also drops a public or dynamic definition of a builtin, with a warning
-        // (ADR-059, amendment of 2026-12-07). Gated on arity_compat so a non-Arity
+        // (ADR-059, Arity amendment). Gated on arity_compat so a non-Arity
         // program defining one of these names is unaffected.
         if (E._flags.ArityCompat)
         {
-            // ADR-040 (amendment of 2026-12-07): the predicates of the dialect
+            // ADR-040 (Arity amendment): the predicates of the dialect
             // come with the flag, as if the text had asked for the library.
             if (!preludeSource && !librarySource)
             {
@@ -2627,7 +2627,7 @@ internal sealed class ConsultPipeline
             : librarySource ? HeadContext.GlobalLibrary
             : HeadContext.GlobalProgram);
 
-        // ADR-059 (amendment of 2026-12-07): what a program under
+        // ADR-059 (Arity amendment): what a program under
         // arity_compat defines public or dynamic under a name of the prelude
         // is the program's, for every caller.
         if (E._flags.ArityCompat && !preludeSource && !librarySource)

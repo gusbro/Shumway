@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-040, amendment of 2026-12-07: a name the program defines
+/// <summary>ADR-040, Arity amendment: a name the program defines
 /// public or dynamic is the program's, not <c>library(arity_compat)</c>'s:
 /// in the module that defines it, in the others, in a meta-call and at the
 /// top level. The names it does not define stay the library's.</summary>

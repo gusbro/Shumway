@@ -379,7 +379,7 @@ public static class BundleWriter
         Shumway.Embedding.PrologEngine engine;
         // The engine libraries the code calls load first, as at run time.
         // An arity program loads as one: what it replaces of the prelude is
-        // its own here too (ADR-059, amendment of 2026-12-07).
+        // its own here too (ADR-059, Arity amendment).
         var warm = new Bundle(bare, foreignAssemblies: null, snapshot: null,
             engineLibraries: engineLibraries, arityCompat: arityCompat);
         if (bare.Any(e => e.ModuleName == Prelude.ModuleName))

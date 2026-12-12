@@ -91,7 +91,7 @@ internal static class NativeTransform
         }
     }
 
-    /// <summary>ADR-024 (amendment of 2026-12-10): the names with the syntax of a
+    /// <summary>ADR-024 (Arity amendment): the names with the syntax of a
     /// Prolog variable that one block of the clause binds with <c>is</c> and
     /// another reads without declaring or binding it. Each is a variable of
     /// the clause, though no goal outside the blocks names it: the later block

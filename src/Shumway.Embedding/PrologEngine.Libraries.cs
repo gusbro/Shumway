@@ -88,7 +88,7 @@ public sealed partial class PrologEngine
         if (name == LibraryBundles.Arity) KeepProgramNamesFromArityLibrary();
     }
 
-    /// <summary>ADR-040 (amendment of 2026-12-07): a name the program defines
+    /// <summary>ADR-040 (Arity amendment): a name the program defines
     /// public or dynamic is the program's, so <c>user</c> stops importing
     /// library(arity_compat)'s predicate of that name. An import comes before
     /// a public, which is how the library hides a builtin and why its hold on
