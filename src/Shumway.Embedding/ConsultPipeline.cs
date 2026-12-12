@@ -1840,11 +1840,14 @@ internal sealed class ConsultPipeline
                 manifest.DiscontiguousFunctors.Remove(key);
                 manifest.MultifileFunctors.Remove(key);
             }
-            // A dynamic predicate that goes marks the program stale, in a
-            // deferred load too: the goal rebuilds its chain behind a new
-            // trampoline, and that has not been compared with a cold engine
-            // once the predicate is laid out indexed in place.
-            if (E._dynStore.IsDynamic(key) || E._dynStore.HasClauses(key))
+            if (!E._dynStore.IsDynamic(key) && !E._dynStore.HasClauses(key)) continue;
+            // In a deferred load a predicate that stays dynamic loses its
+            // clauses in the goal's chain, and the layout stays. One that
+            // stops being dynamic marks the program stale.
+            if (E._dynStore.IsDynamic(key) && E.DefersLoad(E._consultDepth)
+                && E._liveConsultEngine is { } goal)
+                E.ClearDynamicClauses(goal, key, keepLayout: true);
+            else
                 E.AbolishDynamic(key);
         }
 

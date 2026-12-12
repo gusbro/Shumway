@@ -1016,8 +1016,9 @@ program linked. Built so far:
     inside a deferred one waits with it, and the setup adopts them once the
     outermost has ended.
   - Clauses a file gives another module, or takes from it (ADR-055).
-  - A reconsult that replaces static predicates: the goal links the new
-    version behind each entry, as it does for a module loaded again.
+  - A reconsult: the goal links the new version of a static predicate behind
+    its entry, as it does for a module loaded again, and a predicate that
+    stays dynamic loses its clauses in the goal's chain, in place.
   - A predicate with static clauses that the load declares dynamic: of
     user, of a module loaded again, or of a module a file is loaded into
     (its static clauses become its first clauses there too). The goal's
@@ -1039,8 +1040,9 @@ program linked. Built so far:
   laid out again, and nothing is written at a listed place inside one.
 - **What is not**, and lays the program out at the next setup: a library
   that comes from a bundle, meta-predicate declarations, expansion hooks,
-  attached libraries; a reconsult that replaces a dynamic predicate (the
-  goal rebuilds its chain behind a new trampoline); what a goal changes
+  attached libraries; a reconsult that gives a dynamic predicate laid out
+  indexed a clause under a first-argument key it did not have (the append
+  lays the predicate out again); what a goal changes
   outside a load, after one (an import into user); a withdrawn predicate
   that a load of a goal had put at its entry;
   a load after which a module's cached transform would resolve a name

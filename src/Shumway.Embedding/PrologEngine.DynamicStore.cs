@@ -844,12 +844,14 @@ public sealed partial class PrologEngine
     /// Mid-query correct — patches the live chains' <c>died</c> slots (this
     /// engine + suspended siblings) and runs the full invalidation funnel
     /// (caches, IL eviction, the ADR-034 mutated-fids set).</summary>
-    internal void ClearDynamicClauses(Activation engine, int functorId)
+    internal void ClearDynamicClauses(Activation engine, int functorId, bool keepLayout = false)
     {
         DropPendingClauses(functorId);
         _dynStore.ClearClauses(functorId);
         InvalidateDynamicCache(functorId);
-        InvalidatePersistent();
+        // A load whose marks wait keeps the layout: the goal's chain loses
+        // the clauses in place (ADR-015, clause selection amendment).
+        if (!keepLayout) InvalidatePersistent();
         AbolishDynamicInChain(engine, functorId);
         if (OtherLiveEnginesByTable(engine) is { } others)
             foreach (var other in others)
