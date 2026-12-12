@@ -205,17 +205,20 @@ public sealed partial class PrologEngine
             && e.Count == count && ReferenceEquals(e.Last, last)
             && e.Publics == m.PublicFunctors.Count && e.Bundle == bundle)
             return e.Locals;
+        // From the index of heads, which follows a load's append: the
+        // module's predicates are read, not its clauses.
+        var heads = HeadsOf(m).Heads;
+        LocalsHeadReads += heads.Count;
         var locals = new HashSet<int>();
-        foreach (var c in clauses)
-        {
-            if (c.Kind == ClauseKind.Directive) continue;
-            int head = HeadFunctorIdOf(c);
+        foreach (int head in heads)
             if (!m.PublicFunctors.Contains(head) && !IsGlobalHookFunctor(head)) locals.Add(head);
-        }
         if (bundleLocals is not null) locals.UnionWith(bundleLocals);
         _localsByManifest[module] = (clauses, count, last, m.PublicFunctors.Count, bundle, locals);
         return locals;
     }
+
+    /// <summary>Predicates or clauses read to take a module's locals. For tests.</summary>
+    internal long LocalsHeadReads;
 
     /// <summary>The setup rewrote <paramref name="module"/> with
     /// <paramref name="locals"/>: they are the module's while its clauses

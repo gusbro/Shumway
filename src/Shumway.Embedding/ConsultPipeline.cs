@@ -672,6 +672,11 @@ internal sealed class ConsultPipeline
 
         public ShadowRelink(ConsultPipeline pipeline) => _pipeline = pipeline;
 
+        /// <summary>Whether it compiles no view of a dynamic predicate again:
+        /// what else it changes is in the links it publishes, and in the code
+        /// running at the load, which the next query does not run.</summary>
+        public bool KeepsDynamicViews => _dynamics is null;
+
         private PrologEngine E => _pipeline.E;
 
         public void Add(string module, int firstAdded, HashSet<int>? had, List<int>? imported,
@@ -1939,10 +1944,15 @@ internal sealed class ConsultPipeline
         // each manifest at the next product build and drops exactly the
         // changed modules' predicates — an unchanged library keeps its
         // compiled code across another file's consult. The merged view and
-        // the ADR-015 cached static linked region do go stale.
+        // the ADR-015 cached static linked region do go stale, unless a goal
+        // that owns the buffer runs the load: the host adopts its link at the
+        // end (ADR-015, amendment of 2026-12-10).
         E._skipCompileMergedCache = null;
-        E._staticLink = null;
-        E.InvalidatePersistent();
+        if (!E.TryDeferLoad(E._consultDepth))
+        {
+            E._staticLink = null;
+            E.InvalidatePersistent();
+        }
         // The clause stream. Incremental consult — like `:- op`, a directive
         // takes effect for every clause that follows it in the same source: the
         // stream is consumed lazily (below) so a `:- use_module` /
@@ -3222,7 +3232,9 @@ internal sealed class ConsultPipeline
         // reports as defined). The start-of-consult InvalidatePersistent can't
         // cover it: the clauses land only now. In a goal too: a hook the goal's
         // consult ran is such a setup, and the query after the goal reads it.
-        E.InvalidatePersistent();
+        // A deferred load made no setup (a setup ends the deferral).
+        bool deferred = E.DefersLoad(E._consultDepth);
+        if (!deferred) E.InvalidatePersistent();
 
         // Mid-query consult (consult/1 from a live query): live-link the
         // just-added predicates into the running query's code space so a
@@ -3315,6 +3327,13 @@ internal sealed class ConsultPipeline
                         E.IlPromotion.StaticClausesChanged(fid);
                     }
         FinishLiveRelink(changedHeads, runningCodeError);
+        // Step 2 adopts a load that adds static clauses and links callers
+        // again; the others lay the program out.
+        if (deferred)
+            E.EndDeferredLoad(E._consultDepth, adopt: removedHeads is null && touched is null
+                && staticTurnedDynamic is null && pendingImports is null && importedIntoUser is null
+                && newImports is null && metaTemplatesChanged is null && foreignAddedFrom is null
+                && pendingAttachedLibraries is null && !earlyHooksActive && shadow.KeepsDynamicViews);
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them
         // before the initialization goals run — those goals are the program, and a breakpoint

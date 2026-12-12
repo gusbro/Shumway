@@ -6,7 +6,7 @@ Shipped ([Phase 8](../../history/phase-8-closure.md)). Amended 2026-10-31,
 2026-11-24, 2026-11-25 and 2026-12-02: the code a query links lives in the
 one buffer (see the end). Amended 2026-12-02: a static predicate a load
 turns dynamic. Amendment proposed 2026-12-10: a load leaves the program
-linked.
+linked; step 1 implemented 2026-12-10, step 2a 2026-12-11.
 
 Implemented in chunks 114–128 (the closure doc maps them):
 
@@ -1115,14 +1115,19 @@ A load leaves the program linked, whoever makes it:
   trailing cut goes when its clause is the predicate's last and only
   comparisons come before it. A predicate the load changes is compiled again
   with its elision; no other predicate's changes.
-- What the load linked stays with the host, as the code of a module a goal
-  brings in does (amendment of 2026-11-24): the code where the load put it,
-  the address maps and the switch tables. The setup's caches follow the load
-  predicate by predicate. The transformed and rewritten clauses of a module,
-  the compiled predicates, the elided set and the static link keep what the
-  load did not change and take what it linked. The next setup compiles the
-  query's own code and lays nothing out. This replaces the last paragraph of
-  that amendment, which left a goal's consult to the next setup.
+- What a goal's loads linked stays with the host, as the code of a module a
+  goal brings in does (amendment of 2026-11-24): the code where the loads put
+  it, the address maps and the switch tables. The next setup takes the links
+  of all the goal's loads at once, with one copy of the address maps, lays
+  nothing out and compiles the query's own code. The locals the rewrite of
+  the query reads follow the loads: those of each module they gave clauses
+  to, taken from the module's index of heads. The caches only a layout reads
+  stay as they were: the transformed and rewritten clauses of a module, the
+  compiled predicates, the elided set. The derivation of the program is
+  marked stale, and the next build of the compiled program transforms the
+  changed modules again and lays the program out, both links with it. This
+  replaces the last paragraph of that amendment, which left a goal's consult
+  to the next setup.
 - A load from outside a goal links on the host's buffer as a goal's load
   does, with no frame to patch.
 - A frame that runs a recorder at the load keeps the copy it runs, as it
@@ -1169,8 +1174,27 @@ and the diagrams set:
 
 1. The record of copied code, and the wrapper case: a goal that loads code
    sees the new clauses of a wrapper its callers unfolded.
-2. The next query keeps what a goal's load linked; the setup's caches follow
-   it per predicate.
+2. The next query keeps what a goal's load linked; the locals its rewrite
+   reads follow, and the caches only a layout reads are taken again at the
+   next layout. In two parts:
+   - 2a, implemented 2026-12-11: loads that give static predicates clauses,
+     new or added to, and link again the callers of a name they make local.
+     With the 80,000 clauses, the query after a goal that consults one file
+     takes 0.5 ms (374 ms before) and allocates 0.2 MB (130 MB), one copy of
+     the address maps; after a goal that adds a clause to a predicate of
+     another file, 0.6 ms (383 ms). With 8,000 and with 320,000 clauses it
+     takes the same time.
+   - 2b: the rest of what a goal's load links again: reloads and withdrawn
+     clauses, imports, meta-predicate declarations, the views of dynamic
+     predicates, clauses for another module, expansion hooks, attached
+     libraries, and the modules a setup would transform again because a
+     name they looked up means something else after the load (a public a
+     module took for its own). Until then such a load lays the program out
+     at the next setup, and so does a setup during a load or any other stale
+     mark before the next setup. Of the checks that keep these loads out,
+     only the last has a test that fails without it: the Embedding suite
+     passes with every other load adopted. 2b takes them out one at a time,
+     each case adopted and compared with a cold engine.
 3. A load from outside a goal links as a goal's load does.
 4. A compaction moves the blocks it keeps and patches the addresses that
    name them.
@@ -1179,6 +1203,10 @@ Tests: the cases of `LoadInAGoalTests` and the wrapper case, each in the
 goal, in the next query and in a cold engine, on Tier-0, Tier-1 and the wasm
 tier; and a bound on what `ConsultString` of one fact and the query after it
 allocate, the same with 100 predicates as with 5,000.
+`LoadInAGoalAdoptionTests` checks that the query after a goal's loads lays
+nothing out, on Tier-0, in regions and as one method per predicate, through
+a later layout too; `LoadInAGoalCostTests` that it reads the predicates of
+the module and not its clauses.
 
 ## Quick reference
 

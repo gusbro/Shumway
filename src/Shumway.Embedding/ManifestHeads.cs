@@ -61,6 +61,16 @@ internal sealed class ManifestHeads
         return _byHead.ContainsKey(fid);
     }
 
+    /// <summary>The predicates the module's clauses define.</summary>
+    public Dictionary<int, object>.KeyCollection Heads
+    {
+        get
+        {
+            Sync();
+            return _byHead.Keys;
+        }
+    }
+
     /// <summary>Whether the module has a clause of <paramref name="fid"/>
     /// that is not one of <paramref name="clauses"/>.</summary>
     public bool HasClauseOutside(int fid, HashSet<Clause> clauses)

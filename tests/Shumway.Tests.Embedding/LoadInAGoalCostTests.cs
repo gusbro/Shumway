@@ -196,6 +196,29 @@ public sealed class LoadInAGoalCostTests : IDisposable
         Assert.True(e.Query($"s0(1), s{Loads - 1}(2).").Success, "the loads defined nothing");
     }
 
+    /// <summary>The query after a goal's loads takes the names the module
+    /// defines, for its rewrite: from the index of the module's heads, which
+    /// followed the loads, and not from every clause of the module.</summary>
+    [Fact]
+    public void TheQueryAfterTheLoads_ReadsTheModulesPredicatesNotItsClauses()
+    {
+        var program = new StringBuilder();
+        for (int i = 0; i < 100; i++)
+            for (int j = 0; j < 50; j++) program.Append($"t{i}({j}).\n");
+        var e = new PrologEngine();
+        e.ConsultString(program.ToString());
+        Assert.True(e.Query("t0(0).").Success);
+        var goal = new StringBuilder();
+        for (int k = 0; k < Loads; k++) goal.Append(Load(k)).Append(", ");
+        goal.Append("t1(1).");
+        Assert.True(e.Query(goal.ToString()).Success);
+        long reads = e.LocalsHeadReads;
+        Assert.True(e.Query($"s0(1), s{Loads - 1}(2), t99(49).").Success, "the loads defined nothing");
+        Assert.Equal(1, e.LoadsAdopted);
+        Assert.True(e.LocalsHeadReads - reads <= 100 + 2 * Loads,
+            $"the query after the loads read {e.LocalsHeadReads - reads} heads of a module of 100 predicates and 5,000 clauses");
+    }
+
     /// <summary>Linking a file's predicates into the running goal read every
     /// clause of the module for the clauses each predicate had before. It
     /// asks the module's index of heads, taken once from the module and

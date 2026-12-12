@@ -2069,6 +2069,9 @@ public sealed partial class PrologEngine
         }
         // capture buffer ownership before AppendCode below.
         bool ownsHost = EngineOwnsHostBuffer(engine);
+        // A load whose link the host may adopt (ADR-015, amendment of 2026-12-10).
+        var deferred = ownsHost && _deferredLoads is { Cancelled: false, Depth: > 0 } loads
+            && ReferenceEquals(loads.Engine, engine) ? loads : null;
         newStaticClauses = WithEarlierClauses(manifest, newStaticClauses);
 
         // --- same transform pipeline as the setup static branch --------
@@ -2117,6 +2120,7 @@ public sealed partial class PrologEngine
                 _literalPools, dynamicFunctors: _dynStore.Functors,
                 failStubAddr: failStubAddr);
             (loadOffset, tableBase, reserved) = PlaceLiveLink(engine, module.Predicates, switchTables);
+            if (deferred is not null) tableBase = AdoptableTableBase(module.Predicates, switchTables, tableBase);
             link = new Shumway.Compiler.Wam.Linker().Link(
                 module.Predicates, loadOffset,
                 externalSymbols: new OutlivingSymbols(engine, addrMap),
@@ -2135,7 +2139,8 @@ public sealed partial class PrologEngine
         }
 
         var source = new VersionSource(moduleName, newStaticClauses);
-        PublishLiveLink(engine, link, loadOffset, tableBase, addrMap, switchTables, ownsHost, source);
+        var published = PublishLiveLink(engine, link, loadOffset, tableBase, addrMap, switchTables, ownsHost, source);
+        if (deferred is { Cancelled: false }) deferred.Publishes.Add(published);
     }
 
     /// <summary>Gives a running goal what a load did to predicates outside the
@@ -2328,6 +2333,20 @@ public sealed partial class PrologEngine
     /// the adopted code's.</summary>
     internal const int AdoptedTableGap = 1024;
 
+    // Code the host may adopt takes its tables past the gap after the dynamic
+    // region's, which grow in place when a predicate turns hot.
+    private int AdoptableTableBase(IReadOnlyList<Shumway.Compiler.Wam.CompiledPredicate> preds,
+        List<Shumway.Core.SwitchTable> switchTables, int placed)
+    {
+        int tables = 0;
+        foreach (var pred in preds) tables += pred.SwitchTables.Count;
+        if (tables == 0 || _staticLink is null || _dynamicLink is null) return placed;
+        int at = FreeTableRun(switchTables, tables,
+            _staticLink.SwitchTables.Count + _dynamicLink.SwitchTables.Count + AdoptedTableGap);
+        while (switchTables.Count < at) switchTables.Add(null!);
+        return at;
+    }
+
     private static int FreeTableRun(List<Shumway.Core.SwitchTable> tables, int count, int from = 0)
     {
         if (from >= tables.Count) return from;
@@ -2380,7 +2399,7 @@ public sealed partial class PrologEngine
             DynamicCodePatcher.FreeBytes(GetOrCreateChainTable(engine).FreeChunks, offset, reserved);
     }
 
-    private void PublishLiveLink(Activation engine, Shumway.Compiler.Wam.Linker.LinkResult link,
+    private LivePublish PublishLiveLink(Activation engine, Shumway.Compiler.Wam.Linker.LinkResult link,
         int loadOffset, int tableBase, Shumway.Core.LayeredIntMap<int> addrMap,
         List<Shumway.Core.SwitchTable> switchTables, bool ownsHost, VersionSource? source = null)
     {
@@ -2498,8 +2517,9 @@ public sealed partial class PrologEngine
         SyncOrInvalidateAfterMutation(engine, ownsHost);
         RefreshLiteralPoolsIfChanged(engine);
         engine.BumpProgramGeneration();
-        if (_captureLivePublish)
-            _lastLivePublish = new LivePublish(engine, link, tableBase, entries, retargeted is not null);
+        var published = new LivePublish(engine, link, tableBase, entries, retargeted, source?.Module);
+        if (_captureLivePublish) _lastLivePublish = published;
+        return published;
     }
 
     /// <summary>

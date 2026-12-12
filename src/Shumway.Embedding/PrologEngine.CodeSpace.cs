@@ -356,6 +356,134 @@ public sealed partial class PrologEngine
         if (!dropped) ResetDynChains();
     }
 
+    // ---- a goal's load that leaves the program linked (ADR-015, amendment
+    // of 2026-12-10, step 2) ----
+    //
+    // A load in a goal that owns the host's buffer marks nothing stale when it
+    // starts: it links what it loads into that buffer, and the next setup
+    // adopts the links of the goal's loads, all at once (one copy of the
+    // address maps). A setup during a load, a load the adoption does not
+    // cover, or any other mark of a stale program in between, and the program
+    // is laid out again as after any load. Only a setup builds the links and
+    // the product, and it settles the loads first: a dynamic link still in
+    // place at the adoption means nothing marked the program stale since.
+
+    /// <summary>The loads of a goal whose marks of a stale program wait for
+    /// the next setup.</summary>
+    internal sealed class DeferredLoads
+    {
+        public required Activation Engine { get; init; }
+        // The consult depth of the load in progress, or 0 between loads.
+        public int Depth;
+        public bool Cancelled;
+        public readonly List<LivePublish> Publishes = new();
+    }
+
+    internal DeferredLoads? _deferredLoads;
+
+    /// <summary>Loads whose link the host adopted, with no layout after. For tests.</summary>
+    internal long LoadsAdopted;
+
+    /// <summary>At the start of a load at <paramref name="depth"/>: whether
+    /// its marks of a stale program can wait for the next setup. The goal owns
+    /// the host's buffer, the program is linked, no other load is in progress,
+    /// and no debug session keeps a record of the buffer.</summary>
+    internal bool TryDeferLoad(int depth)
+    {
+        if (_liveConsultEngine is not { } goal) return false;
+        if (_deferredLoads is { } loads)
+        {
+            if (loads.Cancelled || loads.Depth != 0 || !ReferenceEquals(loads.Engine, goal))
+                return false;
+            loads.Depth = depth;
+            return true;
+        }
+        if (!LinkedProgramAdopts(goal) || _staticRewriteModuleLocals is null) return false;
+        _deferredLoads = new DeferredLoads { Engine = goal, Depth = depth };
+        return true;
+    }
+
+    /// <summary>Whether the load at <paramref name="depth"/> defers its marks.</summary>
+    internal bool DefersLoad(int depth) => _deferredLoads is { Cancelled: false } loads && loads.Depth == depth;
+
+    /// <summary>The load at <paramref name="depth"/> ends. With
+    /// <paramref name="adopt"/> its link waits for the next setup; otherwise
+    /// the deferred marks are made now. Nothing when that load deferred none.</summary>
+    internal void EndDeferredLoad(int depth, bool adopt)
+    {
+        if (_deferredLoads is not { } loads || loads.Depth != depth) return;
+        loads.Depth = 0;
+        if (!adopt) CancelDeferredLoads();
+    }
+
+    // The deferred marks of a stale program, made.
+    private void CancelDeferredLoads()
+    {
+        if (_deferredLoads is not { Cancelled: false } loads) return;
+        loads.Cancelled = true;
+        _staticLink = null;
+        InvalidatePersistent();
+    }
+
+    /// <summary>At a setup: the links of a goal's loads become part of the
+    /// program, or the program is laid out again. A load still in progress,
+    /// or one an exception left, makes its marks now and defers no more: only
+    /// a load whose end checked what it changed is adopted.</summary>
+    private void SettleDeferredLoads()
+    {
+        if (_deferredLoads is not { } loads) return;
+        if (loads.Depth != 0 || !AdoptLoads(loads)) CancelDeferredLoads();
+        _deferredLoads = null;
+    }
+
+    // The derivation of the program goes stale: the next build of a product
+    // transforms the changed modules again, and lays the program out (the
+    // regeneration drops both links). Until then the product and the links
+    // stay, with the loads' code adopted, and the locals the rewrite of a
+    // query reads take the loads' heads.
+    private bool AdoptLoads(DeferredLoads loads)
+    {
+        if (loads.Cancelled || !LinkedProgramAdopts(loads.Engine)
+            || _staticRewriteModuleLocals is not { } moduleLocals)
+            return false;
+        // A module compiled against what a name meant before the loads (a
+        // global it looked up, a public it qualified) is transformed again,
+        // which only a layout does.
+        if (!ModuleTransformsStillResolve()) return false;
+        if (loads.Publishes.Count > 0 && !AdoptLiveLinks(loads.Engine, loads.Publishes, retargets: true))
+            return false;
+        // New sets: a set's identity keys the rewrite of dynamic clauses.
+        Dictionary<string, HashSet<int>>? updated = null;
+        var done = new HashSet<string>();
+        foreach (var published in loads.Publishes)
+        {
+            if (published.Module is not { } module || !done.Add(module)) continue;
+            var locals = moduleLocals.TryGetValue(module, out var had) ? new HashSet<int>(had) : new HashSet<int>();
+            locals.UnionWith(CurrentLocalsOf(module));
+            (updated ??= new Dictionary<string, HashSet<int>>(moduleLocals))[module] = locals;
+            if (module == DefaultModuleName) _staticRewriteUserLocals = locals;
+        }
+        if (updated is not null) _staticRewriteModuleLocals = updated;
+        _derivationGen++;
+        _programProduct!.DerivationGen = _derivationGen;
+        LoadsAdopted++;
+        return true;
+    }
+
+    /// <summary>Whether every module's cached transform still resolves its
+    /// names as when it was made: the checks a setup makes before it reuses
+    /// one.</summary>
+    private bool ModuleTransformsStillResolve()
+    {
+        foreach (var mte in _moduleTransformCache.Values)
+            if (!QualifiedResolutionsStillValid(mte.QualifiedResolutions)
+                || !MetaArgLookupsStillValid(mte.MetaArgLookups)
+                || !GlobalLookupsStillValid(mte.GlobalLookups)
+                || !UserImportLookupsStillValid(mte.UserImportLookups))
+                return false;
+        return true;
+    }
+
     // ---- static code added to the linked program (ADR-015, amendment) ----
     //
     // The code of a module a running goal brought in is linked into the
@@ -367,6 +495,10 @@ public sealed partial class PrologEngine
     internal readonly Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate> _adoptedStatics = new();
     internal readonly Dictionary<int, int> _adoptedAddresses = new();
     internal readonly List<(int Index, Shumway.Core.SwitchTable Table)> _adoptedTables = new();
+    // An entry a load made a trampoline, and the version it leads to. Not in
+    // _adoptedStatics: a tier compiles a predicate against the address of its
+    // code, and the entry holds only the jump.
+    internal readonly Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate> _adoptedEntries = new();
 
     /// <summary>Advances when the static predicates of the linked program
     /// change: a link of the static region, and code adopted into the buffer.
@@ -376,12 +508,14 @@ public sealed partial class PrologEngine
     /// <summary>Links of the whole program a module brought in did without.</summary>
     internal long AdoptedLinks;
 
-    /// <summary>The static predicates of the linked program, by address: the
-    /// static region's and the adopted ones.</summary>
+    /// <summary>The static predicates of the linked program, by the address
+    /// of their code: the static region's and the adopted ones, but a version
+    /// a load replaced.</summary>
     internal IEnumerable<KeyValuePair<int, Shumway.Compiler.Wam.CompiledPredicate>> LinkedStatics()
     {
         if (_staticLink is not { } link) yield break;
-        foreach (var kv in link.PredicatesByAddress) yield return kv;
+        foreach (var kv in link.PredicatesByAddress)
+            if (!_adoptedEntries.ContainsKey(kv.Key)) yield return kv;
         foreach (var kv in _adoptedStatics) yield return kv;
     }
 
@@ -406,35 +540,40 @@ public sealed partial class PrologEngine
     internal bool DynamicSnapshotsBlocked
         => _debugEvalDepth > 0 || DebugSession is not null || _flags.EmitDebugInfo || _flags.DebugCodegen;
 
+    /// <summary>Whether code <paramref name="engine"/> links into the host's
+    /// buffer can become part of the linked program: the engine owns the
+    /// buffer, the program is linked, and no debug session keeps a record of
+    /// what is linked in the buffer.</summary>
+    private bool LinkedProgramAdopts(Activation engine)
+        => _persistentProgram is not null && _staticLink is not null && _dynamicLink is not null
+           && _programProduct is not null && _persistentAddressesCache is not null
+           && _persistentAddressBaseCache is not null && _persistentPredsByAddressCache is not null
+           && EngineOwnsHostBuffer(engine) && !DynamicSnapshotsBlocked;
+
     /// <summary>Makes what <paramref name="engine"/> just linked into the
     /// host's buffer part of the linked program. False, and nothing changed,
     /// when it cannot be: the caller lays the program out again.</summary>
     internal bool AdoptLiveLink(Activation engine, LivePublish published)
         => AdoptLiveLinks(engine, new[] { published });
 
-    /// <summary>The same for several links at once, with one copy of the maps.</summary>
-    internal bool AdoptLiveLinks(Activation engine, IReadOnlyList<LivePublish> publishes)
+    /// <summary>The same for several links at once, with one copy of the maps.
+    /// With <paramref name="retargets"/>, a link may have put a new version
+    /// behind the entry of a predicate the program had: the entry names it.</summary>
+    internal bool AdoptLiveLinks(Activation engine, IReadOnlyList<LivePublish> publishes, bool retargets = false)
     {
-        if (_persistentProgram is null || _staticLink is null || _dynamicLink is null
-            || _programProduct is null
-            || _persistentAddressesCache is null || _persistentAddressBaseCache is null
-            || _persistentPredsByAddressCache is null)
-            return false;
-        if (!EngineOwnsHostBuffer(engine)) return false;
+        if (!LinkedProgramAdopts(engine)) return false;
         foreach (var published in publishes)
-            if (!ReferenceEquals(published.Engine, engine) || published.Retargeted) return false;
-        // A debug session keeps a record per buffer of what is linked in it.
-        if (_debugEvalDepth > 0 || DebugSession is not null || _flags.EmitDebugInfo || _flags.DebugCodegen)
-            return false;
+            if (!ReferenceEquals(published.Engine, engine) || (published.Retargeted is not null && !retargets))
+                return false;
 
         // New maps, not the ones in use: an activation suspended on this
         // buffer reads them, and it has neither these tables in its list nor
         // a reason to see a predicate appear under it.
-        var addresses = new Dictionary<int, int>(_persistentAddressesCache);
-        var baseMap = new Dictionary<int, int>(_persistentAddressBaseCache);
+        var addresses = new Dictionary<int, int>(_persistentAddressesCache!);
+        var baseMap = new Dictionary<int, int>(_persistentAddressBaseCache!);
         var aliasBase = _persistentAliasBaseCache is null
             ? new Dictionary<int, int>() : new Dictionary<int, int>(_persistentAliasBaseCache);
-        var byAddress = new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache);
+        var byAddress = new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!);
         AdoptionMapCopies++;
         var entries = publishes.Count == 1 ? publishes[0].Entries : new Dictionary<int, int>();
         foreach (var published in publishes)
@@ -452,6 +591,15 @@ public sealed partial class PrologEngine
                 byAddress[at] = pred;
                 _adoptedStatics[at] = pred;
             }
+            // A trampoline's address names the version it leads to, as in the
+            // goal's own map (PublishLiveLink).
+            if (published.Retargeted is { } behindEntries)
+                foreach (var (entry, pred) in behindEntries)
+                {
+                    byAddress[entry] = pred;
+                    _adoptedStatics.Remove(entry);
+                    _adoptedEntries[entry] = pred;
+                }
             for (int i = 0; i < published.Link.SwitchTables.Count; i++)
                 _adoptedTables.Add((published.TableBase + i, published.Link.SwitchTables[i]));
         }
@@ -464,8 +612,8 @@ public sealed partial class PrologEngine
         // there was anything to call: they name them now, as a link of the
         // region would have them (TryFlipHotnessInPlace does the same).
         var aliases = BareLibraryAliases();
-        byte[] program = _persistentProgram;
-        foreach (var (offset, callee) in _staticLink.UnresolvedSites)
+        byte[] program = _persistentProgram!;
+        foreach (var (offset, callee) in _staticLink!.UnresolvedSites)
         {
             if (!entries.TryGetValue(callee, out int target)
                 && !(aliases is not null && aliases.TryGetValue(callee, out int named)
@@ -485,7 +633,8 @@ public sealed partial class PrologEngine
     /// <summary>What a live link published, for <see cref="AdoptLiveLink"/>:
     /// the link, where its switch tables went, and each predicate's entry.</summary>
     internal sealed record LivePublish(Activation Engine, Shumway.Compiler.Wam.Linker.LinkResult Link,
-        int TableBase, Dictionary<int, int> Entries, bool Retargeted);
+        int TableBase, Dictionary<int, int> Entries,
+        Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? Retargeted, string? Module);
 
     internal LivePublish? _lastLivePublish;
     internal bool _captureLivePublish;

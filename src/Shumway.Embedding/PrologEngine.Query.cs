@@ -890,6 +890,7 @@ public sealed partial class PrologEngine
                  Residues? posted)
     {
         long profPl0 = LoadProfEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        SettleDeferredLoads();
         // auto-compaction, at query setup (the safe point: no in-flight
         // choice point holds an address into the buffer). Every CompactWatermark
         // mutations the buffer's growth is checked: it is laid out again once it
@@ -1149,6 +1150,9 @@ public sealed partial class PrologEngine
             var staticHeadsBefore = _staticRewriteHeadFids;
             _skipCompileMergedCache = null;
             _staticLink = null;
+            // The buffer goes with the static link: a load the host adopted
+            // left the dynamic link in place (ADR-015, amendment of 2026-12-10).
+            _dynamicLink = null;
             // The IL tier's promoted delegates are deliberately not evicted
             // here: a delegate compiled under the previous derivation calls
             // that derivation's '$shum_disj_N' helper ids, and those stay
@@ -1888,6 +1892,7 @@ public sealed partial class PrologEngine
             IlPromotion.Wasm?.OnPersistentRebuilt();
             // And the adopted code, which this build linked with the static region.
             _adoptedStatics.Clear();
+            _adoptedEntries.Clear();
             _adoptedAddresses.Clear();
             _adoptedTables.Clear();
             int dynamicLoadOffset = prefix.Length + staticLink.Bytecode.Length;
@@ -1957,6 +1962,7 @@ public sealed partial class PrologEngine
             var pba = CollectionsCompat.Copy(staticLink.PredicatesByAddress);
             foreach (var (a, p) in _dynamicLink.PredicatesByAddress) pba[a] = p;
             foreach (var (a, p) in _adoptedStatics) pba[a] = p;
+            foreach (var (a, p) in _adoptedEntries) pba[a] = p;
             _persistentPredsByAddressCache = pba;
         }
         var persistentAddresses = _persistentAddressesCache;
