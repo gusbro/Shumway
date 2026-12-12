@@ -333,6 +333,8 @@ internal sealed partial class DynamicCodePatcher
                 // into whatever the bytes hold by then.
                 if (table.LiveConsultUnresolved is { Count: > 0 } pending)
                     pending.RemoveAll(site => site.AbsPos >= old.Start && site.AbsPos < old.End);
+                // And the ones the static region's link lists, by range.
+                if (ReferenceEquals(table, Chains)) E.NoteStaticCodeGone(old.Start, old.End);
                 Drop(table, new DroppedCode(trampoline ? old.Start + TrampolineSize : old.Start,
                     old.End, old.Literals, old.Atoms, recycle: true, Forget(old, trampoline), old));
             }

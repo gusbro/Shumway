@@ -1895,6 +1895,7 @@ public sealed partial class PrologEngine
             _adoptedEntries.Clear();
             _adoptedAddresses.Clear();
             _adoptedTables.Clear();
+            _staticCodeGone = null;
             int dynamicLoadOffset = prefix.Length + staticLink.Bytecode.Length;
             _dynamicLink = new Linker { Aliases = BareLibraryAliases() }.Link(
                 dynamicPreds,

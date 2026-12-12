@@ -1029,6 +1029,14 @@ program linked. Built so far:
   or declared dynamic, leaves the static heads of the derivation the
   adoption keeps: the snapshot of a dynamic predicate starts with the source
   clauses a module has for it, and those were the earlier load's.
+
+  The static region's link lists the calls it left unresolved, by place, and
+  what defines a callee later writes its address at each: an adoption, a
+  goal's trampoline, a predicate laid out indexed in place. A predicate a
+  load replaced, withdrew or turned dynamic has no call at its places any
+  more: its entry is a jump, and the bytes of a replaced version are free
+  for other code. The host keeps the ranges that left until the region is
+  laid out again, and nothing is written at a listed place inside one.
 - **What is not**, and lays the program out at the next setup: a library
   that comes from a bundle, meta-predicate declarations, expansion hooks,
   attached libraries; a reconsult that replaces a dynamic predicate (the

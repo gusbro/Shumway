@@ -1864,6 +1864,7 @@ public sealed partial class PrologEngine
             return;
         prog[entry] = (byte)Opcode.Execute;
         Shumway.Core.BytecodeIO.WriteInt32(prog, entry + 1, trampoline);
+        if (EngineOwnsHostBuffer(engine)) NoteStaticCodeGone(entry, entry + 5);
         // Compiled code of the static predicate, and code that copied its
         // clauses in, leaves new calls.
         InvalidateIlForFunctor(fid);
@@ -1949,7 +1950,8 @@ public sealed partial class PrologEngine
                 // would (TryFlipHotnessInPlace does the same).
                 if (_staticLink is { } link)
                     foreach (var (offset, callee) in link.UnresolvedSites)
-                        if (_liveDeclaredDynamics.Contains(callee) && addresses.TryGetValue(callee, out int target))
+                        if (_liveDeclaredDynamics.Contains(callee) && addresses.TryGetValue(callee, out int target)
+                            && !StaticSiteGone(_persistentPrefixLength + offset))
                             BytecodeIO.WriteInt32(_persistentProgram!, _persistentPrefixLength + offset + 1, target);
             }
         }
@@ -2222,6 +2224,7 @@ public sealed partial class PrologEngine
         (table.StableEntries ??= new Dictionary<int, int>())[fid] = entry;
         (table.UnlinkedEntries ??= new HashSet<int>()).Add(entry);
         (table.UnlinkedFids ??= new HashSet<int>()).Add(fid);
+        if (EngineOwnsHostBuffer(engine)) NoteStaticCodeGone(entry, entry + 5);
         NoteWithdrawnByLoad(engine, entry, fid);
         engine.LiveConsultVisibleFids?.Remove(fid);
         InvalidateIlForFunctor(fid, load: true);

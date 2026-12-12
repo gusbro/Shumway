@@ -573,6 +573,29 @@ public sealed partial class PrologEngine
     // code, and the entry holds only the jump.
     internal readonly Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate> _adoptedEntries = new();
 
+    // Ranges of the static region that no longer hold the code its link laid:
+    // a version a load replaced, whose bytes are recycled, and an entry that
+    // became a jump. A site the link lists inside one is not a call site any
+    // more: a write there lands in other code (ADR-015, clause selection
+    // amendment).
+    private List<(int Start, int End)>? _staticCodeGone;
+
+    internal void NoteStaticCodeGone(int start, int end)
+    {
+        if (_staticLink is null || start < _persistentPrefixLength
+            || start >= _persistentPrefixLength + _staticLink.Bytecode.Length)
+            return;
+        (_staticCodeGone ??= new()).Add((start, end));
+    }
+
+    private bool StaticSiteGone(int site)
+    {
+        if (_staticCodeGone is not { } gone) return false;
+        foreach (var (start, end) in gone)
+            if (site >= start && site < end) return true;
+        return false;
+    }
+
     /// <summary>Advances when the static predicates of the linked program
     /// change: a link of the static region, and code adopted into the buffer.
     /// What a tier compares to know whether there is anything new.</summary>
@@ -692,6 +715,7 @@ public sealed partial class PrologEngine
                 && !(aliases is not null && aliases.TryGetValue(callee, out int named)
                      && entries.TryGetValue(named, out target)))
                 continue;
+            if (StaticSiteGone(_persistentPrefixLength + offset)) continue;
             Shumway.Core.BytecodeIO.WriteInt32(program, _persistentPrefixLength + offset + 1, target);
         }
         StaticProgramVersion++;
