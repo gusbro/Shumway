@@ -157,7 +157,7 @@ side(square, 4).
 side(triangle, 3).
 inner(X) :- side(X, _)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"findall(S-N, side(S, N), R)", @"side(_, _)",
-            System.Array.Empty<string>(), Adopted: false),
+            System.Array.Empty<string>()),
 
         // The module's exports called by code linked before the load.
         ["a_module_whose_export_code_linked_before_calls"] = new(
@@ -165,7 +165,15 @@ inner(X) :- side(X, _)." },
 side(square, 4).
 side(triangle, 3)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"sides(R)", @"sides(_)",
-            System.Array.Empty<string>(), Adopted: false),
+            System.Array.Empty<string>(), Before: new[] { @"sides(_)" }),
+
+        // An export with the name of a library predicate that code of user
+        // linked and compiled before calls: user's import hides the library's.
+        ["a_module_whose_export_hides_a_library_name"] = new(
+            new[] { "base.pl", @"run(R) :- last([a, b], R).", "extra.pl", @":- module(mylast, [last/2]).
+last(_, mine)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"run(A), last([a, b], B), R = A-B", @"run(_)",
+            System.Array.Empty<string>(), Before: new[] { @"run(_)" }),
 
         // A module loaded again from another file, without one of its
         // predicates and with another changed.
@@ -299,7 +307,7 @@ old(1).", "two.pl", @":- module(gain, [old/1, fresh/1]).
 old(1).
 fresh(2)." },
             new[] { "base.pl", "one.pl" }, new[] { "two.pl" }, @"uses(R)", @"uses(_)",
-            System.Array.Empty<string>(), Adopted: false, Before: new[] { @"uses(_)" }),
+            System.Array.Empty<string>(), Before: new[] { @"uses(_)" }),
 
         // Loaded twice by the goal: a predicate goes, and comes back with
         // other clauses.
