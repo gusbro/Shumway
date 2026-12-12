@@ -3339,8 +3339,7 @@ internal sealed class ConsultPipeline
             E.NoteTurnedDynamic(E._consultDepth, staticTurnedDynamic!);
         if (deferred)
             E.EndDeferredLoad(E._consultDepth, adopt: (staticTurnedDynamic is null || turnedInUser)
-                && pendingImports is null
-                && newImports is null && metaTemplatesChanged is null
+                && metaTemplatesChanged is null
                 && pendingAttachedLibraries is null && !earlyHooksActive);
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them

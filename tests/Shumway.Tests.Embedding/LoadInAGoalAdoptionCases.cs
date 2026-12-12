@@ -194,6 +194,94 @@ ends(L, X) :- last(L, X)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"ends([a, b, c], R)", @"ends([a], _)",
             System.Array.Empty<string>()),
 
+        // ---- the imports a file declares ----
+
+        // A file of user that loads a module file and calls its export.
+        ["a_file_that_imports_a_module_file"] = new(
+            new[] { "base.pl", @"x.", "mod.pl", @":- module(imp_a, [from_a/1]).
+from_a(1).
+from_a(2).", "extra.pl", @":- use_module('$/mod.pl').
+takes_a(R) :- findall(X, from_a(X), R)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"takes_a(A), findall(X, from_a(X), B), R = A-B", @"takes_a(_)",
+            System.Array.Empty<string>()),
+
+        // A module file that imports another, both new.
+        ["a_module_that_imports_another_module"] = new(
+            new[] { "base.pl", @"x.", "inner.pl", @":- module(imp_inner, [deep_of/1]).
+deep_of(1).
+deep_of(2).", "extra.pl", @":- module(imp_outer, [outer_of/1]).
+:- use_module('$/inner.pl').
+outer_of(X) :- deep_of(X)." },
+            new[] { "base.pl" }, new[] { "extra.pl" },
+            @"findall(X, outer_of(X), A), catch(findall(X, deep_of(X), B), error(E, _), B = E), R = A-B", @"outer_of(_)",
+            System.Array.Empty<string>()),
+
+        // Three files deep: a file of user imports a module that imports
+        // another, and each calls the next.
+        ["a_file_that_imports_a_module_that_imports_another"] = new(
+            new[] { "base.pl", @"x.", "low.pl", @":- module(imp_low, [low_of/1]).
+low_of(1).
+low_of(2).", "mid.pl", @":- module(imp_mid, [mid_of/1]).
+:- use_module('$/low.pl').
+mid_of(X) :- low_of(Y), X is Y * 10.", "extra.pl", @":- use_module('$/mid.pl').
+top_of(R) :- findall(X, mid_of(X), R)." },
+            new[] { "base.pl" }, new[] { "extra.pl" },
+            @"top_of(A), catch(findall(X, low_of(X), B), error(E, _), B = E), R = A-B", @"top_of(_)",
+            System.Array.Empty<string>()),
+
+        // A module there before, which a file of user imports now: code of
+        // user linked and compiled before called its export and found nothing.
+        ["a_file_that_imports_a_module_there_before"] = new(
+            new[] { "base.pl", @"wants(R) :- catch(findall(X, kept_in(X), R), error(R, _), true).", "mod.pl", @":- module(imp_kept, []).
+:- public kept_in/1.
+kept_in(1).
+kept_in(2).", "extra.pl", @":- use_module(imp_kept, [kept_in/1]).
+also(R) :- findall(X, kept_in(X), R)." },
+            new[] { "base.pl", "mod.pl" }, new[] { "extra.pl" }, @"wants(A), also(B), R = A-B", @"wants(_), also(_)",
+            System.Array.Empty<string>(), Before: new[] { @"wants(_)" }),
+
+        // An import that hides a library's name code of user compiled before
+        // calls: the file imports a module that exports it.
+        ["a_file_whose_import_hides_a_library_name"] = new(
+            new[] { "base.pl", @"run_l(R) :- last([a, b], R).", "mod.pl", @":- module(imp_last, [last/2]).
+last(_, mine).", "extra.pl", @":- use_module('$/mod.pl').
+run_m(R) :- last([c, d], R)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"run_l(A), run_m(B), last([e], C), R = A/B/C", @"run_l(_), run_m(_)",
+            System.Array.Empty<string>(), Before: new[] { @"run_l(_)" }),
+
+        // A module that imports only some of another's exports.
+        ["a_module_that_imports_some_exports"] = new(
+            new[] { "base.pl", @"x.", "inner.pl", @":- module(imp_some, [one_of/1, two_of/1]).
+one_of(1).
+two_of(2).", "extra.pl", @":- module(imp_picks, [picked/1]).
+:- use_module('$/inner.pl', [one_of/1]).
+picked(R) :- findall(X, one_of(X), A), catch(findall(X, two_of(X), B), error(E, _), B = E), R = A-B." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"picked(R)", @"picked(_)",
+            System.Array.Empty<string>()),
+
+        // A library not loaded before, which the file imports. The library
+        // comes from a bundle, which lays the program out.
+        ["a_file_that_imports_a_library_not_loaded"] = new(
+            new[] { "base.pl", @"x.", "extra.pl", @":- use_module(library(clpfd)).
+three_more(X, R) :- R #= X + 3." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"three_more(1, A), three_more(2, B), R = A-B", @"three_more(1, _)",
+            System.Array.Empty<string>(), Adopted: false),
+
+        // The grammar library, and a grammar of the file.
+        ["a_file_that_imports_the_grammar_library"] = new(
+            new[] { "base.pl", @"x.", "extra.pl", @":- use_module(library(dcgs)).
+ab --> [a], [b].
+is_ab(L) :- phrase(ab, L)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"(is_ab([a, b]) -> A = yes ; A = no), (is_ab([a]) -> B = yes ; B = no), R = A-B",
+            @"is_ab([a, b])",
+            System.Array.Empty<string>()),
+
+        // The goal itself imports a library, and calls it.
+        ["a_goal_that_imports_a_library"] = new(
+            new[] { "base.pl", @"x." },
+            new[] { "base.pl" }, System.Array.Empty<string>(), @"#=(X, 2 * 3), R = X", @"#=(_, 2 * 3)",
+            System.Array.Empty<string>(), Adopted: false, Load: @"use_module(library(clpfd))"),
+
         // A meta-predicate the load declares, called by code linked before.
         ["a_meta_predicate_declared_by_the_load"] = new(
             new[] { "base.pl", @"twice_of(X, R) :- findall(X, twice(member(X, [a, b])), R).", "extra.pl", @":- meta_predicate twice(0).

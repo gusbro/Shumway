@@ -375,6 +375,8 @@ public sealed partial class PrologEngine
         public required Activation Engine { get; init; }
         // The consult depth of the load in progress, or 0 between loads.
         public int Depth;
+        // The depths of the loads that one is inside of, outermost first.
+        public List<int>? Outer;
         public bool Cancelled;
         public readonly List<LivePublish> Publishes = new();
         // The predicates of user the loads turned from static to dynamic:
@@ -413,15 +415,17 @@ public sealed partial class PrologEngine
 
     /// <summary>At the start of a load at <paramref name="depth"/>: whether
     /// its marks of a stale program can wait for the next setup. The goal owns
-    /// the host's buffer, the program is linked, no other load is in progress,
-    /// and no debug session keeps a record of the buffer.</summary>
+    /// the host's buffer, the program is linked, the loads in progress defer
+    /// theirs, and no debug session keeps a record of the buffer.</summary>
     internal bool TryDeferLoad(int depth)
     {
         if (_liveConsultEngine is not { } goal) return false;
         if (_deferredLoads is { } loads)
         {
-            if (loads.Cancelled || loads.Depth != 0 || !ReferenceEquals(loads.Engine, goal))
-                return false;
+            if (loads.Cancelled || !ReferenceEquals(loads.Engine, goal)) return false;
+            // A load inside a deferred one waits with it. One an exception
+            // left stays in the list, and its depth is never 0 again.
+            if (loads.Depth != 0) (loads.Outer ??= new()).Add(loads.Depth);
             loads.Depth = depth;
             return true;
         }
@@ -440,6 +444,11 @@ public sealed partial class PrologEngine
     {
         if (_deferredLoads is not { } loads || loads.Depth != depth) return;
         loads.Depth = 0;
+        if (loads.Outer is { Count: > 0 } outer)
+        {
+            loads.Depth = outer[outer.Count - 1];
+            outer.RemoveAt(outer.Count - 1);
+        }
         if (!adopt) CancelDeferredLoads();
     }
 
