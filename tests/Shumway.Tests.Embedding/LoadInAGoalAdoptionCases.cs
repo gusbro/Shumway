@@ -209,7 +209,7 @@ store:more(3)." },
 all_seen(R) :- findall(X, seen(X), R).", "extra.pl", @":- dynamic seen/1.
 seen(2)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"all_seen(R)", @"all_seen(_)",
-            new[] { @"assertz(seen(3)), R = ok", @"all_seen(R)" }, Adopted: false),
+            new[] { @"assertz(seen(3)), R = ok", @"all_seen(R)" }),
 
         // A dynamic predicate the load declares, with clauses.
         ["a_dynamic_predicate_with_clauses"] = new(
@@ -309,7 +309,7 @@ all_seen(R) :- findall(X, seen(X), R).", "extra.pl", @":- dynamic seen/1.
 seen(2)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"all_seen(R)", @"all_seen(_)",
             new[] { @"retract(seen(1)), R = ok", @"all_seen(R)", @"assertz(seen(9)), R = ok", @"all_seen(R)" },
-            Adopted: false, Before: new[] { @"all_seen(_)", @"seen(_)" }),
+            Before: new[] { @"all_seen(_)", @"seen(_)" }),
 
         // Declared dynamic with no clause added.
         ["a_static_predicate_declared_dynamic_and_no_clause"] = new(
@@ -319,7 +319,19 @@ all_seen(R) :- findall(X, seen(X), R).", "extra.pl", @":- dynamic seen/1.
 other(1)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"all_seen(R)", @"all_seen(_)",
             new[] { @"retract(seen(1)), R = ok", @"all_seen(R)" },
-            Adopted: false, Before: new[] { @"all_seen(_)" }),
+            Before: new[] { @"all_seen(_)" }),
+
+        // A caller that calls it directly, compiled before the load with the
+        // predicate itself; clauses come and go after.
+        ["a_static_predicate_declared_dynamic_called_directly"] = new(
+            new[] { "base.pl", @"seen(1).
+seen(2).
+first_seen(X) :- seen(X), X > 0.", "extra.pl", @":- dynamic seen/1.
+seen(3)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"findall(X, first_seen(X), R)", @"first_seen(_), seen(_)",
+            new[] { @"asserta(seen(0)), retract(seen(2)), assertz(seen(4)), R = ok", @"findall(X, first_seen(X), R)",
+                @"findall(X, seen(X), R)" },
+            Before: new[] { @"first_seen(_)", @"seen(_)" }),
 
         // ---- a dynamic predicate's view compiled again ----
 

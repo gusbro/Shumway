@@ -3331,7 +3331,7 @@ internal sealed class ConsultPipeline
         // again; the others lay the program out.
         if (deferred)
             E.EndDeferredLoad(E._consultDepth, adopt: removedHeads is null && touched is null
-                && staticTurnedDynamic is null && pendingImports is null && importedIntoUser is null
+                && pendingImports is null && importedIntoUser is null
                 && newImports is null && metaTemplatesChanged is null && foreignAddedFrom is null
                 && pendingAttachedLibraries is null && !earlyHooksActive && shadow.KeepsDynamicViews);
 
