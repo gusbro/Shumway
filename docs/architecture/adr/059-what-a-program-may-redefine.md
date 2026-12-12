@@ -217,6 +217,13 @@ applied to the program:
 1. **A predicate the module does not declare public is the module's own**,
    whatever the engine provides under that name (ADR-008's order, local
    before builtin). Every other module, and the engine, keep the engine's.
+   It is also apart from the database predicate of the same name and arity:
+   the rest of the program asserts to that one, retracts from it and
+   abolishes it, and the module's calls go on running the module's own. This
+   holds for a linked program, whose modules run from bytecode under their
+   own names. A module loaded from source is still as ADR-056 has it: a
+   global dynamic of the name would take its private over, so the database
+   refuses the name.
 2. **A public predicate the engine defines in Prolog is the program's**, for
    the whole program, in a call and in a meta-call. One declared
    `:- visible`, which is dynamic here, is the same. The prelude goes on
@@ -282,5 +289,6 @@ or without clauses of its own, `assertz/1`, `asserta/1`, `retract/1`,
 static_procedure, PI)`.
 
 Tests: `ArityProgramDefinitionsTests`, `ArityOwnClosuresTests`,
+`ArityLocalAndDatabaseNameTests`,
 `IfThenCutTests` (Embedding and Wasm), `Adr035ControlTransparencyTests`,
 `RedefinitionRulesTests`.

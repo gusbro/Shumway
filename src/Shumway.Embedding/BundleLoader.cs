@@ -1824,6 +1824,7 @@ internal sealed class BundleLoader
             manifest = new ModuleManifest(entry.ModuleName);
             E._modules[entry.ModuleName] = manifest;
         }
+        if (compiledUnderArity) manifest.PrivatesAreApart = true;
 
         // ADR-040 — restore the module's source dialect so a source-stripped
         // linked library keeps its dialect-sensitive builtin behaviour at runtime.

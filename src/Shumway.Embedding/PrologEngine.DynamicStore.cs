@@ -2663,17 +2663,23 @@ public sealed partial class PrologEngine
             // take over a legacy module's, whose calls skip the mangle for a
             // dynamic (ADR-056 point 3, kept for the legacy world).
             if (manifest.OwnsDynamics) continue;
-            foreach (var c in manifest.InspectableClauses)
-            {
-                if (TryExtractDefinedHead(c, out string n, out int a))
-                {
-                    int cfid = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
-                    if (cfid == fid) return true;
-                }
-            }
+            if (DefinesHead(manifest.Clauses, fid)) return true;
+            // A private of a module that runs from bytecode compiled under
+            // arity_compat is reached under its mangled name alone: no global
+            // dynamic takes it over, and it is not the predicate asked about.
+            if (manifest.PrivatesAreApart && !manifest.PublicFunctors.Contains(fid)) continue;
+            if (DefinesHead(manifest.ShippedClauses, fid)) return true;
         }
         return false;
+
+        static bool DefinesHead(List<Clause> clauses, int fid)
+        {
+            foreach (var c in clauses)
+                if (TryExtractDefinedHead(c, out string n, out int a)
+                    && FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a) == fid)
+                    return true;
+            return false;
+        }
     }
 
     private static int ExtractHeadFunctorId(Clause clause)

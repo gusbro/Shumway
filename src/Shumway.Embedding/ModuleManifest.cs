@@ -46,6 +46,12 @@ public sealed class ModuleManifest
     }
     public HashSet<int> PublicFunctors { get; }
 
+    /// <summary>The module runs from bytecode compiled under
+    /// <c>arity_compat</c>: a predicate it does not declare public is its
+    /// own, under its mangled name, and the database predicate of the same
+    /// name and arity is another (ADR-059, Arity amendment).</summary>
+    public bool PrivatesAreApart { get; set; }
+
     /// <summary>ADR-040 — the source dialect this module was loaded as
     /// (<c>"swi"</c>, <c>"scryer"</c>, …), or <c>null</c> for Shumway/ISO. Set
     /// from the active library dialect at consult time. Consulted at runtime by
