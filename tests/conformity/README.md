@@ -112,15 +112,17 @@ Per-engine notes:
 
 The site's pages grow: these are the rows it had on this date.
 
-| Suite | Shumway | SWI 10.0.2 |
-|---|---|---|
-| syntax (380) | **380** | 282 |
-| number_chars (89) | **89** | 66 |
-| variable_names (63) | **63** | 39 |
-| dif (26) | **26** | 25 |
-| length (37) | **37** | 24 (+1 skip) |
-| phrase (58) | **58** | 45 |
-| cleanup (23) | **23** | 23 |
+| Suite | Shumway | Scryer 0.10.0 (e7ac3ae) | GNU Prolog 1.5.0 | SWI 10.0.2 |
+|---|---|---|---|---|
+| syntax (380) | **380** | 370 | 371 | 282 |
+| number_chars (89) | **89** | 89 | 80 (+1 crash-skip) | 66 |
+| variable_names (63) | **63** | 61 | 58 | 39 |
+| dif (26) | **26** | 25 | n/a | 25 |
+| length (37) | **37** | 36 (+1 skip) | 26 (+5 crash-skips) | 24 (+1 skip) |
+| phrase (58) | **58** | 57 | 52 | 45 |
+| cleanup (23) | **23** | 23 | 12 | 23 |
+
+The same engines and versions as the table below, and the same skips.
 
 A number_chars row may accept several outcomes: its expected cell lists
 the first on its own line and each other on a line `| Outcome`. The
