@@ -1051,6 +1051,17 @@ program linked. Built so far:
   stale mark before the next setup. A refusal marks what has not been
   compared with a cold engine.
 
+- **A load the host asks for runs as a goal.** `ConsultFile`,
+  `ConsultString` and their reconsult forms, called once the program is
+  linked, run the load in an activation on the host's buffer
+  (`'$host_load'`): the load links what it changes there, the goals of the
+  file run in that activation, and the next setup adopts it, as it adopts
+  the load of `consult/1`. The host gets what the load threw as the load
+  threw it, and a goal of the file that halts leaves its code. Before the
+  first query, after a change that lays the program out, with a load in
+  progress, with a query open, from inside a running goal and under a debug
+  session, the load marks the program stale and the next setup lays it out.
+
 The layout stays the reference: every test compares what a load leaves, in
 the goal and in the queries after it, with a cold engine, on Tier-0, Tier-1
 and the wasm tier. An adopted load leaves the product and the layout as
@@ -1059,8 +1070,6 @@ they were at the first query after the goal.
 Not built:
 
 - Adopting the loads left out above.
-- A load from outside a goal (`ConsultString`, `ConsultFile`) linking on the
-  host's buffer as a goal's load does.
 - A compaction that moves the blocks still reached and patches the
   addresses that name them, where it now lays the program out again. It
   needs each tier's hold on an address settled: a Tier-1 delegate, the wasm
@@ -1077,7 +1086,8 @@ leaves the buffer at the end of its query.
 
 Tests: `StaticTurnedDynamicTests`, `DynamicChainSnapshotTests`,
 `LoadInAGoalTests`, `LoadInAGoalAdoptionTests`, `LoadInAGoalWasmTests`,
-`LoadInAGoalCostTests`, `DroppedCodeTests`, `EngineCodeAtomTests`.
+`LoadInAGoalCostTests`, `LoadReplacedCallSiteTests`, `HostLoadTests`,
+`DroppedCodeTests`, `EngineCodeAtomTests`.
 
 ## Quick reference
 

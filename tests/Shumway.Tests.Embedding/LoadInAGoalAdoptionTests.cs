@@ -119,6 +119,86 @@ public sealed class LoadInAGoalAdoptionTests : LoadInAGoalBase
         }
     }
 
+    // The cases a host can load: the files in order with ConsultFile, or one
+    // file with ReconsultFile.
+    private static bool HostLoads(Adoption c, out string? reconsulted)
+    {
+        reconsulted = null;
+        if (c.Load is null) return true;
+        const string head = "reconsult('$/", tail = "')";
+        if (!c.Load.StartsWith(head, System.StringComparison.Ordinal)
+            || !c.Load.EndsWith(tail, System.StringComparison.Ordinal))
+            return false;
+        reconsulted = c.Load.Substring(head.Length, c.Load.Length - head.Length - tail.Length);
+        return !reconsulted.Contains("'");
+    }
+
+    public static IEnumerable<object[]> FromTheHost()
+    {
+        foreach (var (name, c) in Cases)
+        {
+            if (!HostLoads(c, out _)) continue;
+            yield return new object[] { name, "tier0" };
+            yield return new object[] { name, "regions" };
+        }
+    }
+
+    /// <summary>The host loads the files itself, between two queries, with the
+    /// program linked: each load runs as a goal on the host's buffer, and the
+    /// queries after it answer as an engine that loaded the files first. A
+    /// case a goal's load adopts lays nothing out here either.</summary>
+    [Theory]
+    [MemberData(nameof(FromTheHost))]
+    public void TheQueryAfterAHostLoad_KeepsWhatTheLoadLinked(string name, string tier)
+    {
+        try
+        {
+            var c = Cases[name];
+            Assert.True(HostLoads(c, out string? reconsulted));
+            Directory.CreateDirectory(CaseDir);
+            WriteFiles(c.Files);
+            bool tier1 = tier != "tier0";
+
+            var cold = Started(c, tier1, withLoaded: true);
+            foreach (string q in c.Before ?? System.Array.Empty<string>())
+                Assert.True(cold.Query($"warm([{q}]).").Success);
+            List<string> expected = After(cold, c, out _);
+
+            var e = Started(c, tier1, withLoaded: false);
+            Assert.True(e.Query("true.").Success);
+            foreach (string q in c.Before ?? System.Array.Empty<string>())
+            {
+                Assert.True(e.Query($"warm([{q}]).").Success);
+                Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+            }
+            // Read once the first load has run: its setup builds what the
+            // queries before it left stale, and nothing after it does.
+            long asGoals = e.HostLoadsAsGoals, builds = 0, layouts = 0;
+            int loads = reconsulted is not null ? 1 : c.Loaded.Length;
+            for (int i = 0; i < loads; i++)
+            {
+                if (reconsulted is not null) e.ReconsultFile(Path.Combine(CaseDir, reconsulted));
+                else e.ConsultFile(Path.Combine(CaseDir, c.Loaded[i]));
+                if (i == 0) (builds, layouts) = (e.ProgramProductBuilds, e.PersistentInvalidations);
+            }
+            List<string> after = After(e, c, out var atFirst);
+            for (int i = 0; i < expected.Count; i++)
+                Assert.True(after[i] == expected[i],
+                    $"query {i} after the load: expected {expected[i]}, answered {after[i]}");
+            if (c.Adopted)
+            {
+                Assert.Equal(asGoals + loads, e.HostLoadsAsGoals);
+                Assert.Equal(builds, atFirst.Builds);
+                Assert.Equal(layouts, atFirst.Layouts);
+            }
+        }
+        finally
+        {
+            foreach (var started in _engines) started.IlPromotion.WaitForPendingPromotions(60_000);
+            _engines.Clear();
+        }
+    }
+
     /// <summary>The switch tables of code the host adopts go past a gap after
     /// the dynamic region's: a dynamic predicate that turns hot after the
     /// adoption is laid out indexed in place, its tables after the region's.</summary>
