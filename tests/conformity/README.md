@@ -112,7 +112,7 @@ Per-engine notes:
 
 The site's pages grow: these are the rows it had on this date.
 
-| Suite | Shumway | Scryer 0.10.0 (e7ac3ae) | GNU Prolog 1.5.0 | SWI 10.0.2 |
+| Suite | Shumway | Scryer 0.10.0 (e7ac3ae) | GNU Prolog 1.5.0 | SWI 11.0.2 |
 |---|---|---|---|---|
 | syntax (380) | **380** | 370 | 371 | 282 |
 | number_chars (89) | **89** | 89 | 80 (+1 crash-skip) | 66 |
@@ -122,7 +122,8 @@ The site's pages grow: these are the rows it had on this date.
 | phrase (58) | **58** | 57 | 52 | 45 |
 | cleanup (23) | **23** | 23 | 12 | 23 |
 
-The same engines and versions as the table below, and the same skips.
+Each engine at its latest release, which for Scryer and GNU Prolog is the
+one of the table below, and with the same skips.
 
 A number_chars row may accept several outcomes: its expected cell lists
 the first on its own line and each other on a line `| Outcome`. The
