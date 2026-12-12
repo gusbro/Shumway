@@ -3335,7 +3335,7 @@ internal sealed class ConsultPipeline
         if (deferred && turnedInUser)
             E.NoteTurnedDynamic(E._consultDepth, staticTurnedDynamic!);
         if (deferred)
-            E.EndDeferredLoad(E._consultDepth, adopt: removedHeads is null && touched is null
+            E.EndDeferredLoad(E._consultDepth, adopt: touched is null
                 && (staticTurnedDynamic is null || turnedInUser)
                 && pendingImports is null && importedIntoUser is null
                 && newImports is null && metaTemplatesChanged is null && foreignAddedFrom is null

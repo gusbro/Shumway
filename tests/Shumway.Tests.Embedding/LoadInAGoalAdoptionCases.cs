@@ -177,7 +177,7 @@ turn(2).
 turn(3)." },
             new[] { "base.pl", "one.pl" }, new[] { "two.pl" },
             @"findall(X, turn(X), A), (catch(gone(_), _, fail) -> G = yes ; G = no), R = A-G", @"turn(_)",
-            System.Array.Empty<string>(), Adopted: false),
+            System.Array.Empty<string>()),
 
         // A file that imports a library, and calls what it imports.
         ["a_file_that_imports_a_library"] = new(
@@ -261,7 +261,7 @@ turn(1).
 gone(1).", "two.pl", @":- module(wd, [turn/1]).
 turn(2)." },
             new[] { "base.pl", "one.pl" }, new[] { "two.pl" }, @"uses(R)", @"uses(_)",
-            System.Array.Empty<string>(), Adopted: false, Before: new[] { @"uses(_)" }),
+            System.Array.Empty<string>(), Before: new[] { @"uses(_)" }),
 
         // A predicate of the module that its own code calls changes its
         // clauses; another one goes.
@@ -275,7 +275,7 @@ all(R) :- findall(X, item(X), R).
 item(7)." },
             new[] { "base.pl", "one.pl" }, new[] { "two.pl" },
             @"all(A), (catch(helper_gone(_), _, fail) -> G = yes ; G = no), R = A-G", @"all(_)",
-            System.Array.Empty<string>(), Adopted: false, Before: new[] { @"all(_)" }),
+            System.Array.Empty<string>(), Before: new[] { @"all(_)" }),
 
         // An indexed predicate that comes back with one clause.
         ["an_indexed_predicate_loaded_again_with_one_clause"] = new(
@@ -300,6 +300,33 @@ old(1).
 fresh(2)." },
             new[] { "base.pl", "one.pl" }, new[] { "two.pl" }, @"uses(R)", @"uses(_)",
             System.Array.Empty<string>(), Adopted: false, Before: new[] { @"uses(_)" }),
+
+        // Loaded twice by the goal: a predicate goes, and comes back with
+        // other clauses.
+        ["a_predicate_that_goes_and_comes_back_in_one_goal"] = new(
+            new[] { "base.pl", @"x.", "one.pl", @":- module(back, [keep/1, wander/1]).
+keep(1).
+wander(a).
+wander(b).", "two.pl", @":- module(back, [keep/1]).
+keep(2).", "three.pl", @":- module(back, [keep/1, wander/1]).
+keep(3).
+wander(c)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl", "three.pl" },
+            @"findall(X, keep(X), A), findall(X, wander(X), B), R = A-B", @"keep(_), wander(_)",
+            System.Array.Empty<string>(), Adopted: false, Before: new[] { @"keep(_)", @"wander(_)" }),
+
+        // Loaded twice by the goal: a predicate changes, and then goes.
+        ["a_predicate_that_changes_and_goes_in_one_goal"] = new(
+            new[] { "base.pl", @"x.", "one.pl", @":- module(leave, [keep/1, fade/1]).
+keep(1).
+fade(a).", "two.pl", @":- module(leave, [keep/1, fade/1]).
+keep(2).
+fade(b).
+fade(c).", "three.pl", @":- module(leave, [keep/1]).
+keep(3)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl", "three.pl" },
+            @"findall(X, keep(X), A), catch(findall(X, fade(X), B), error(E, _), B = E), R = A-B", @"keep(_), fade(_)",
+            System.Array.Empty<string>(), Adopted: false, Before: new[] { @"keep(_)", @"fade(_)" }),
 
         // ---- a static predicate turned dynamic ----
 

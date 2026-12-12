@@ -381,6 +381,16 @@ public sealed partial class PrologEngine
         // the entry of the static code leads to the trampoline in the goal's
         // buffer. The bare name, with the name of user's local.
         public Dictionary<int, int>? TurnedDynamic;
+        // The entries of the static predicates the loads withdrew.
+        public List<int>? Withdrawn;
+    }
+
+    /// <summary>A load of <paramref name="engine"/> withdrew the static
+    /// predicate whose code is at <paramref name="entry"/>.</summary>
+    internal void NoteWithdrawnByLoad(Activation engine, int entry)
+    {
+        if (_deferredLoads is { Cancelled: false } loads && loads.Depth != 0 && ReferenceEquals(loads.Engine, engine))
+            (loads.Withdrawn ??= new()).Add(entry);
     }
 
     /// <summary>The load at <paramref name="depth"/> declared dynamic
@@ -469,6 +479,17 @@ public sealed partial class PrologEngine
         if (!ModuleTransformsStillResolve()) return false;
         if (loads.Publishes.Count > 0 && !AdoptLiveLinks(loads.Engine, loads.Publishes, retargets: true))
             return false;
+        // A predicate of the static region a load withdrew is no longer at
+        // its entry for a tier that asks. One a goal's load put at the entry,
+        // before or after it went, has not been compared with a cold engine.
+        if (loads.Withdrawn is { } withdrawn)
+        {
+            foreach (int entry in withdrawn)
+                if (_adoptedStatics.ContainsKey(entry) || _adoptedEntries.ContainsKey(entry)) return false;
+            var byAddress = new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!);
+            foreach (int entry in withdrawn) byAddress.Remove(entry);
+            _persistentPredsByAddressCache = byAddress;
+        }
         // New sets: a set's identity keys the rewrite of dynamic clauses.
         Dictionary<string, HashSet<int>>? updated = null;
         var done = new HashSet<string>();
