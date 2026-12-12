@@ -10,6 +10,11 @@ namespace Shumway.Tests.Compiler.Wam;
 /// each clause compiles as a compiler of its own would compile it, allocates
 /// little past what it is, and leaves the compiler holding none of its terms
 /// and nothing it grew.</summary>
+// Alone in the process: an atom's number and the bytes a compile allocates are
+// the process's, and another class's tests move both (a collection takes the
+// transient atoms, the JIT's tiers change what a method allocates).
+[Collection(nameof(ClauseCompileAllocationTests))]
+[CollectionDefinition(nameof(ClauseCompileAllocationTests), DisableParallelization = true)]
 public sealed class ClauseCompileAllocationTests
 {
     private const string Fact = "p(a, 1, X).";
@@ -69,6 +74,30 @@ public sealed class ClauseCompileAllocationTests
         return clauses[0];
     }
 
+    // The clause with its atoms made permanent: a transient atom lives while
+    // something holds it, and one a collection took between two compiles is
+    // made again by the second, with another number in the code and bytes
+    // that would count as the compile's.
+    private static Clause ReadPinned(string source)
+    {
+        Clause clause = Read(source);
+        void Pin(Term t)
+        {
+            switch (t)
+            {
+                case AtomTerm a:
+                    Shumway.Core.AtomTable.Intern(a.Name, permanent: true);
+                    break;
+                case CompoundTerm c:
+                    Shumway.Core.AtomTable.Intern(c.Functor, permanent: true);
+                    foreach (Term x in c.Args) Pin(x);
+                    break;
+            }
+        }
+        Pin(clause.Term);
+        return clause;
+    }
+
     private sealed class Pools
     {
         public readonly LiteralPool<Shumway.Core.TextLiteral> Strings = new();
@@ -110,7 +139,7 @@ public sealed class ClauseCompileAllocationTests
     {
         var alone = new Dictionary<string, string>();
         foreach (string shape in Shapes)
-            alone[shape] = new Pools().Shown(new ClauseCompiler { DebugCodegen = debug }, Read(shape));
+            alone[shape] = new Pools().Shown(new ClauseCompiler { DebugCodegen = debug }, ReadPinned(shape));
         Assert.Equal(Shapes.Length, alone.Values.Distinct().Count());
 
         var kept = new ClauseCompiler { DebugCodegen = debug };
@@ -122,12 +151,12 @@ public sealed class ClauseCompileAllocationTests
                 {
                     // Pools of its own for each: a literal's number is the pool's count.
                     Pools onePools = new(), twoPools = new();
-                    CompiledClause one = onePools.Compile(kept, Read(first));
-                    string two = twoPools.Shown(kept, Read(second));
+                    CompiledClause one = onePools.Compile(kept, ReadPinned(first));
+                    string two = twoPools.Shown(kept, ReadPinned(second));
                     // The first, looked at after the second: what it was given is its own.
                     Assert.StartsWith(Shown(one), alone[first]);
                     Assert.Equal(alone[second], two);
-                    Assert.Equal(alone[first], onePools.Shown(kept, Read(first)));
+                    Assert.Equal(alone[first], onePools.Shown(kept, ReadPinned(first)));
                 }
             }
         }
@@ -213,29 +242,6 @@ public sealed class ClauseCompileAllocationTests
     }
 
 #if !NETFRAMEWORK   // the sizes are the .NET runtime's
-    // The clause with its atoms made permanent: a transient atom lives while
-    // something holds it, and one a collection took between two compiles is
-    // made again by the second, which would count as the compile's.
-    private static Clause ReadPinned(string source)
-    {
-        Clause clause = Read(source);
-        void Pin(Term t)
-        {
-            switch (t)
-            {
-                case AtomTerm a:
-                    Shumway.Core.AtomTable.Intern(a.Name, permanent: true);
-                    break;
-                case CompoundTerm c:
-                    Shumway.Core.AtomTable.Intern(c.Functor, permanent: true);
-                    foreach (Term x in c.Args) Pin(x);
-                    break;
-            }
-        }
-        Pin(clause.Term);
-        return clause;
-    }
-
     private static long Allocated(ClauseCompiler compiler, Pools pools, Clause clause)
     {
         long before = GC.GetAllocatedBytesForCurrentThread();
