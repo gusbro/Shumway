@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-041, amendment of 2026-12-02: once the selector has offered a
+/// <summary>ADR-041, clause selection amendment: once the selector has offered a
 /// dynamic predicate's calls K times its clauses since the chain last changed,
 /// its calls go through the index a static predicate with its heads would
 /// have, built over the clauses the chain holds. Every answer is checked
@@ -133,7 +133,7 @@ public sealed class DynamicChainSnapshotTests : IDisposable
         Assert.True(run.Calls >= 2, "the goal did not go through the snapshot");
     }
 
-    // ADR-015, amendment of 2026-12-06: a goal that loads a file goes on
+    // ADR-015, clause selection amendment: a goal that loads a file goes on
     // owning the buffer it runs on, so the table it works on gets its index.
     [Theory]
     [InlineData(@"consult('$/small.pl'), fill, warm")]              // the load, then the table

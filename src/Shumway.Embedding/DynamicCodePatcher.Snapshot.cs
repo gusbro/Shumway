@@ -4,7 +4,7 @@ using Shumway.Core;
 
 namespace Shumway.Embedding;
 
-// ADR-041, amendment of 2026-12-02: a quiet dynamic predicate's calls go
+// ADR-041, clause selection amendment: a quiet dynamic predicate's calls go
 // through the index a static predicate with its heads would have, built over
 // the clauses its chain already holds.
 internal sealed partial class DynamicCodePatcher
@@ -137,7 +137,7 @@ internal sealed partial class DynamicCodePatcher
     }
 }
 
-/// <summary>ADR-041, amendment of 2026-12-02: the index a dynamic predicate's
+/// <summary>ADR-041, clause selection amendment: the index a dynamic predicate's
 /// calls go through while its chain does not change. It holds no clause code:
 /// its leaves jump to the clauses' entries in the chain, onto their
 /// <c>check_visible</c>.</summary>

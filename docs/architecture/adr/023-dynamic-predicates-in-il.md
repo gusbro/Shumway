@@ -137,7 +137,7 @@ only ever be correct-for-its-snapshot or absent.
   eviction counter + re-armable Tier-0 pin, and `EvictDelegate(fid)`.
 - The IL compiler is unchanged — it only ever sees the static-style snapshot
   `CompiledPredicate`, never the `enter_dynamic` layout.
-- On Tier 0, ADR-041 (amendment of 2026-12-02) indexes a quiet dynamic
+- On Tier 0, ADR-041 (clause selection amendment) indexes a quiet dynamic
   predicate over the clauses its chain already holds, without compiling them
   again. This snapshot is still the one Tier-1 runs.
 
@@ -162,26 +162,12 @@ A dispatcher keeps what it decided for a call by the address called: the
 compiled code to run, or that the bytecode runs. An eviction cannot reach
 those, so the store keeps a stamp (`EvictionStamp`), and a dispatcher that
 finds it moved drops all it holds. The query's call sites are linked by the
-same stamp: a query that finds it where the last one left it reuses that
-link.
+same stamp.
 
-The stamp moved at every call of `EvictDelegate`, and every `assertz` and
-`retract` of a program comes through it, whether the predicate has compiled
-code or not. A program that asserts as it runs dropped the whole cache at
-each assert and asked again for every predicate it called; each query after
-a mutation linked its call sites again.
+The stamp moves only when an eviction takes something away: a delegate, an
+offer of a bundle's code, continuation methods. Every `assertz` and
+`retract` comes through `EvictDelegate`; one of a predicate with no compiled
+code leaves the stamp where it was, since "run the bytecode" is right
+whatever its clauses are.
 
-The stamp moves when the eviction takes something away: a delegate, an
-offer of a bundle's code, continuation methods. A predicate with none of
-them leaves it where it was, and nothing a dispatcher holds for it is stale:
-"run the bytecode" is right whatever its clauses are.
-
-- A load that asserts and retracts as it compiles, run with promotions on,
-  moved the stamp 55,717 times and came to the store 590,000 times for
-  predicates it had already asked about; it moves it three times.
-- 4,000 queries that each assert and retract a fact, over a program of 6,000
-  predicates: 120 s, and 94 s with the stamp left alone.
-
-Tests: `DynamicIlPromotionTests`
-(`Mutation_OfAPredicateWithNoCompiledCode_LeavesTheEvictionStamp`,
-`Mutation_OfAPromotedPredicate_MovesTheEvictionStamp`).
+Tests: `DynamicIlPromotionTests`.

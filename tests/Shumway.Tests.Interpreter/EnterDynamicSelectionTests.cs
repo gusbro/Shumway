@@ -5,7 +5,7 @@ using Xunit;
 namespace Shumway.Tests.Interpreter;
 
 /// <summary>ADR-041: <c>enter_dynamic</c> asks the host's selection hook where
-/// the call goes. Since the amendment of 2026-12-02 the hook may build the
+/// the call goes. Since the clause selection amendment the hook may build the
 /// predicate's snapshot index at that call, appending to the program.</summary>
 public class EnterDynamicSelectionTests
 {

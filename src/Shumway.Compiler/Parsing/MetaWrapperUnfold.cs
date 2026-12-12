@@ -53,7 +53,7 @@ namespace Shumway.Compiler.Parsing;
 /// drivers run this over the static clause set; dynamic-head clauses are
 /// routed elsewhere before the pipeline). A load can still change a static
 /// wrapper's clauses: a caller that copied it in is compiled again then
-/// (ADR-015, amendment of 2026-12-10).</para>
+/// (ADR-015, clause selection amendment).</para>
 ///
 /// <para>Runs before <see cref="ClausePipeline"/> (the unfold inserts
 /// <c>-&gt;</c>/<c>;</c>/<c>\+</c> that <see cref="MetaTransform"/> then
@@ -153,7 +153,7 @@ public static class MetaWrapperUnfold
     /// <summary>The module-local unfold, telling <paramref name="unfolded"/>
     /// each clause that took a wrapper's body and the wrapper's name and arity:
     /// that clause's code holds a copy of the wrapper's clauses (ADR-015,
-    /// amendment of 2026-12-10).</summary>
+    /// clause selection amendment).</summary>
     public static IReadOnlyList<Clause> Apply(
         IReadOnlyList<Clause> clauses, Action<Clause, string, int> unfolded)
     {

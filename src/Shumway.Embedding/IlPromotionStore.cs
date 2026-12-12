@@ -915,7 +915,7 @@ public sealed partial class IlPromotionStore
 
     /// <summary>Dispatches that came as far as the count and found promotions
     /// suspended: the suspension decided their answer. Asked once by address
-    /// while it lasts (ADR-011, amendment of 2026-12-06).</summary>
+    /// while it lasts (ADR-011, clause selection amendment).</summary>
     internal long SuspendedRecords;
 
     /// <summary>True while a tracer is attached (ADR-035): a call is

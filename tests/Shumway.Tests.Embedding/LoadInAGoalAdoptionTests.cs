@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-015 (amendment of 2026-12-10, step 2): the query after a goal
+/// <summary>ADR-015 (clause selection amendment, step 2): the query after a goal
 /// whose loads add or extend static predicates keeps what the goal linked, and
 /// lays nothing out. It answers as an engine that consulted the same files
 /// before any query, on Tier-0, in regions and as one method per predicate,

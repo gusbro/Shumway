@@ -2103,7 +2103,7 @@ internal sealed partial class DynamicCodePatcher
         var prog = engine.CurrentProgram;
         if (prog is null) return -2;
 
-        // Amendment of 2026-12-02: a predicate's calls go through the index
+        // ADR-041, clause selection amendment: a predicate's calls go through the index
         // built over its chain, but for a call that may match a clause added
         // since: the snapshot does not hold it, and the call is selected on
         // the chain.
@@ -2497,7 +2497,7 @@ internal sealed class DynChainState
     private readonly DynKeyGroup _matchAnything = new();
     private readonly List<DynChainEntry> _retiredInGroups = new();
 
-    /// <summary>Amendment of 2026-12-02: the index the predicate's calls go
+    /// <summary>ADR-041, clause selection amendment: the index the predicate's calls go
     /// through, and the clauses the selector has offered calls past each
     /// call's first since one was last built, which decide when to build the
     /// next. Refused: the chain's shape or its heads rule one out until it

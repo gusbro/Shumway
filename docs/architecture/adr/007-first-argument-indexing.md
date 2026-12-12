@@ -250,7 +250,7 @@ Implementation strategy: when a predicate is declared `:- dynamic`, the compiler
 
 The bytecode encoding leaves room for this: the dynamic predicate.s Phase-1 bytecode is just `try_me_else` chains; in later work a separate code path or runtime decision can dispatch to an indexed version.
 
-ADR-041 (amendment of 2026-12-02) gives this intent its run-time form on Tier 0: once a predicate's calls have gone through many of its clauses since it last changed, an index over its chain is built at a call, and its calls go through it until an `assertz`, an `asserta` or the sweep changes the chain.
+ADR-041 (clause selection amendment) gives this intent its run-time form on Tier 0: once a predicate's calls have gone through many of its clauses since it last changed, an index over its chain is built at a call, and its calls go through it until an `assertz`, an `asserta` or the sweep changes the chain.
 
 ### Auto-declaration of dynamic predicates
 
@@ -343,100 +343,51 @@ PSTR and FOREIGN as first arguments in clause heads are treated as variable-like
 
 ## Amendment (2026-11-30): a key no clause has goes to `fail`
 
-The example above sends a list, a compound and an atom the table does not
-have to `FailLabel`. The compiler never did: with no clause that has a
-variable at the indexed argument, each of them went to the chain of every
-clause, and every head was tried and failed. A table of 2,000 facts tried
-2,002 clauses for a key it does not have, and a call into a group of 100
-tried 102 for a member that is not there.
-
 **The rule.** A call whose key a level has no clause for can match only the
 clauses with a variable at that argument. With one such clause the call goes
-to it, with several to a chain of them, as before. With none it goes to
-`fail`. The rule holds at each indexed argument on its own: with two indexed
-arguments, a miss on the first goes on to look the second up when the first
-has a variable clause, and fails when it has none.
+to it, with several to a chain of them, and with none to `fail`. The rule
+holds at each indexed argument on its own.
 
 **What counts as a miss.** The argument is bound, and no clause of the level
 can unify with it: an atom, an integer or a functor the table does not have,
-or a term of a kind no clause has (a list where every clause has an atom).
-An argument that is unbound, or an attributed variable, is never a miss and
-runs every clause. A clause whose argument is a float, a big integer or a
-string is kept with the variable clauses, so it is tried on every call.
+or a term of a kind no clause has. An argument that is unbound, or an
+attributed variable, is never a miss and runs every clause. A clause whose
+argument is a float, a big integer or a string is kept with the variable
+clauses.
 
-**The instruction.** `fail` is a new opcode, one byte, with no operand. It
-backtracks, and pushes or pops nothing. A predicate that needs it has one, in
-its dispatch area, before the first clause. The targets that reach it are
-ordinary addresses of the predicate: the linker moves them with the others,
-and a stored bundle holds them as it holds any other.
+**The instruction.** `fail` is an opcode of one byte with no operand: it
+backtracks, and pushes or pops nothing. A predicate that needs it has one,
+in its dispatch area, and the targets that reach it are ordinary addresses
+of the predicate. The fail stub of the launcher (ADR-015) is not this: it
+starts with `trust_me`, which pops a choice point, and a jump to it from an
+index would pop a choice point of the caller.
 
-The fail stub of the launcher (ADR-015) is not this. It starts with
-`trust_me`, which pops a choice point: it is the alternative a dynamic chain
-leaves, and a jump to it from an index would pop a choice point of the
-caller.
+**The tiers.** Tier-0 runs the instruction. Tier-1 IL gives such a target
+the entry cursor `IlIndexedDispatch.FailCursor`, which is no node, and
+branches to the method's fail label. The wasm tier makes the instruction a
+place of its own that fails. The three decide a nested switch's fall-back
+by the same rule (`SwitchTable.ForUnkeyed`).
 
-**The tiers.**
+**Inside a bucket.** A nested switch (ADR-027, ADR-028) has two addresses:
 
-- Tier-0 runs the instruction.
-- Tier-1 IL gives a target that is a `fail` the entry cursor
-  `IlIndexedDispatch.FailCursor`, which is no node. The inline index
-  branches to the method's fail label, and the code after the run-time
-  resolver, which already fell to that label for an entry out of range,
-  does so for this one. The stored index graph keeps the cursor as it keeps
-  any other.
-- The wasm tier makes the instruction a place of its own that fails.
+- `DefaultAddress`, for a discriminator that is not bound yet, or that
+  `switch_on_term` does not classify: the whole bucket runs, which is
+  always sound.
+- `MissAddress`, for a discriminator that is bound and has no clause in the
+  bucket: the call goes to the bucket's clauses with a variable there, or to
+  `fail` when there is none.
 
-The three tiers decide a nested switch's fall-back by the same rule
-(`SwitchTable.ForUnkeyed`). The inline index of the IL tier now looks a
-list up where a structure switch on a path reaches one: it went to the
-default before, since ADR-028. The wasm tier does not read a string, and
-steps aside for one, as it does in the rest of the index: the interpreter
-runs the instruction.
-
-**A bundle's tables.** A bundle stores the keys of a table by name, atoms
-or functors, by the instruction that reads it. The structure switch on a
-path (ADR-028) was missing there, so its functor ids were stored raw and
-no key was found in another process. Every call ran the whole bucket: the
-right answers, with no index. With a miss that fails those calls would
-fail, which is how it was found, in the library of constraints over the
-reals. The keys are stored by name.
-
-**Inside a bucket.** A nested switch (ADR-027, ADR-028) picks among the
-clauses of one bucket by a second argument, or by a term inside the first.
-It had one default for two cases that want opposite things, and ran the
-whole bucket for both. They are apart now:
-
-- The discriminator is not bound yet. It can become any key of the bucket,
-  so the whole bucket runs. This is the default, as before.
-- The discriminator is bound, and the bucket has no clause for it. Only the
-  clauses of the bucket with a variable there can match: the call goes to
-  the one, to a chain of them, or to `fail` when there is none. This is the
-  miss.
-
-A call into a bucket of 100 clauses for a member that is not there tried 102
-clauses, and tries none.
-
-What is taken for bound is what `switch_on_term` classifies: an atom, an
-integer, a float, a compound, a list, a string that is not empty. Anything
-else takes the default, an attributed variable and a big integer among
-them, and so does a path into the argument that cannot be followed. The
-default is always sound, since it has every clause of the bucket.
-
-A switch table has the two addresses, `DefaultAddress` and `MissAddress`.
-They are the same in a table of the first level, which the index reaches
-only with its argument bound. The table is stored with both, and so is a
-node of the IL tier's index graph: the wire form of a bundle changed, and
-its stamp was raised.
+They are the same in a table of the first level. A bundle stores both, and
+stores the keys of every table by name, the structure switch on a path
+included.
 
 **Left as it was.** A dynamic predicate with a compiled index
 (`CompileIndexedDynamic`) keeps the chain as its miss, at both levels: its
 layout takes clauses in place.
 
-**Tests.** `Shumway.Tests.Compiler.Wam.IndexMissTests` pins where a miss
-goes, on the bytecode. `Shumway.Tests.Embedding.IndexMissTests` has the
-answers in Tier-0 and in Tier-1 with and without the WAM, and
-`Shumway.Tests.Wasm.WasmIndexMissTests` in the wasm tier, with Tier-0 as the
-oracle.
+Tests: `Shumway.Tests.Compiler.Wam.IndexMissTests` (where a miss goes, on
+the bytecode), `Shumway.Tests.Embedding.IndexMissTests` (Tier-0 and Tier-1,
+with and without the WAM), `Shumway.Tests.Wasm.WasmIndexMissTests`.
 
 ## Related ADRs
 

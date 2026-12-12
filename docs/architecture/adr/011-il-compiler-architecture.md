@@ -481,53 +481,25 @@ worker count rule), and `RegionInstalledRootsTests`, unchanged, which pin what
 one worker emits: red with free emission, and with turns but completions in
 any order.
 
-## Amendment (2026-12-06): a dispatch while a load suspends promotions
+## Amendment (2026-12): clause selection, promotions while a load runs
 
 No predicate is promoted while program text is loading: a predicate the load
 is still extending must not be compiled from the clauses it has so far. An
-expansion hook runs under that suspension. (A goal the load runs, an
-initialization goal among them, ran under it too until the amendment of
-2026-12-08.)
+expansion hook runs under that suspension.
 
-A call of a predicate with compiled code is answered from the dispatch cache,
-by address. A call of one without it was asked again at every call: whether
-it has an offer, whether it stays on bytecode, whether it is unpromotable,
-and then the count, which the suspension refuses. Nothing of that changes
-while the suspension lasts, so the answer is kept by address while it does:
-
-- the answer is "run the bytecode at this address", which is right whatever
-  the address holds;
-- a dynamic predicate's calls are still counted for its index, as a waiting
-  offer's are;
-- the answers are dropped when the suspension ends, and the counts go on from
-  where they were.
-
-A loop of 20,000 calls an expansion hook runs came to the count 40,000 times,
-and comes to it twice.
-
-Tests: `SuspendedPromotionDispatchTests`.
-
-## Amendment (2026-12-08): the goals of a load promote
-
-The suspension covered every goal a load runs: its directives and its
-initialization goals. A program whose entry point is an initialization goal,
-or whose loader files load everything from theirs, ran all of it on
-bytecode: a static call from an initialization goal took 0.60 microseconds
-where it takes 0.02 compiled.
-
-Those goals run once the file's clauses are in place, after the load has
-committed them; what they call is the program as it is, which is what a
-promotion compiles. So a goal of a load runs with promotions on. The load
-puts the suspension back as it found it when it ends: a load that one of
-those goals makes leaves the outer load's next expansion hook suspended,
-and leaves the goal that made it promoting.
-
-It waited for a predicate promoted at run time to have to earn its code
-(ADR-061, A predicate promoted at run time pays for its code). Without that
-rule the load of a large program from the goals of its loader files
-compiled about 700 predicates, and its thread took some 40% longer than
-with the goals suspended. With it the same load takes 3% longer, and the
-work that follows it takes the same.
+- **The goals of a load promote.** Its directives and its initialization
+  goals run once the file's clauses are in place, so what they call is the
+  program as it is. They run with promotions on, and the load puts the
+  suspension back as it found it when it ends. This relies on a predicate
+  promoted at run time having to earn its code (ADR-061): without that rule
+  a large program loaded from the goals of its loader files compiles
+  hundreds of predicates it calls once.
+- **A dispatch under the suspension is decided once.** A call of a predicate
+  with no compiled code is answered "run the bytecode at this address", and
+  the answer is kept by address while the suspension lasts. A dynamic
+  predicate's calls are still counted for its index. The answers are
+  dropped when the suspension ends, and the counts go on from where they
+  were.
 
 Tests: `SuspendedPromotionDispatchTests`.
 

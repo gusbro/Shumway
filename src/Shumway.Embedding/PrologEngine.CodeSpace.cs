@@ -529,7 +529,7 @@ public sealed partial class PrologEngine
         return at;
     }
 
-    /// <summary>ADR-041, amendment of 2026-12-02: the first slot a dynamic
+    /// <summary>ADR-041, clause selection amendment: the first slot a dynamic
     /// predicate's snapshot index may put its tables in, for an activation
     /// whose list holds <paramref name="listCount"/>: past them and past every
     /// adopted one, so the slots are the same in every query after.</summary>

@@ -702,7 +702,7 @@ internal sealed class ConsultPipeline
                     if (!(_dynamics ??= new List<int>()).Contains(fid)) _dynamics.Add(fid);
         }
 
-        /// <summary>ADR-015 (amendment of 2026-12-10): the predicates of
+        /// <summary>ADR-015 (clause selection amendment): the predicates of
         /// <paramref name="module"/> whose code holds a copy of a wrapper whose
         /// clauses the load changed (<paramref name="added"/> defines it, or
         /// <paramref name="changed"/> names it), linked again from their
@@ -732,7 +732,7 @@ internal sealed class ConsultPipeline
             AddCallers(module, statics);
         }
 
-        /// <summary>ADR-015 (amendment of 2026-12-10): the code that calls a
+        /// <summary>ADR-015 (clause selection amendment): the code that calls a
         /// meta-predicate whose template the load changed (ADR-056: the
         /// template says which arguments take the caller's module), in the
         /// modules whose last rewrite asked for it, the clauses of
@@ -1946,7 +1946,7 @@ internal sealed class ConsultPipeline
         // compiled code across another file's consult. The merged view and
         // the ADR-015 cached static linked region do go stale, unless a goal
         // that owns the buffer runs the load: the host adopts its link at the
-        // end (ADR-015, amendment of 2026-12-10).
+        // end (ADR-015, clause selection amendment).
         E._skipCompileMergedCache = null;
         if (!E.TryDeferLoad(E._consultDepth))
         {
@@ -3638,7 +3638,7 @@ internal sealed class ConsultPipeline
     private void RunConsultGoal(Term goal, string what, string described)
     {
         // The file's clauses are in place: its goal is the program running,
-        // and promotes as any other (ADR-011, amendment of 2026-12-08). The
+        // and promotes as any other (ADR-011, clause selection amendment). The
         // load puts the suspension back as it found it when it ends.
         E.IlPromotion.PromotionsSuspended = false;
         bool ok;

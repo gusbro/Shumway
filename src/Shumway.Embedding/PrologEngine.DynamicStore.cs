@@ -1987,7 +1987,7 @@ public sealed partial class PrologEngine
     /// forward references to predicates a later batch defines are re-patched
     /// as those addresses become known.</para>
     /// </summary>
-    /// <summary>ADR-015 (amendment of 2026-12-10): by module, the predicates
+    /// <summary>ADR-015 (clause selection amendment): by module, the predicates
     /// whose compiled code may hold a copy of one of the module's wrappers
     /// (<see cref="MetaWrapperUnfold"/>), by wrapper. A load that changes a
     /// wrapper's clauses links them again. Only grows: a predicate linked
@@ -2072,7 +2072,7 @@ public sealed partial class PrologEngine
         }
         // capture buffer ownership before AppendCode below.
         bool ownsHost = EngineOwnsHostBuffer(engine);
-        // A load whose link the host may adopt (ADR-015, amendment of 2026-12-10).
+        // A load whose link the host may adopt (ADR-015, clause selection amendment).
         var deferred = ownsHost && _deferredLoads is { Cancelled: false, Depth: > 0 } loads
             && ReferenceEquals(loads.Engine, engine) ? loads : null;
         newStaticClauses = WithEarlierClauses(manifest, newStaticClauses);

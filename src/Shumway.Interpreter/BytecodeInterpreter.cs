@@ -1584,7 +1584,7 @@ public sealed partial class BytecodeInterpreter
                         int sel = select(_engine, pc);
                         if (sel >= 0)
                         {
-                            // ADR-041, amendment of 2026-12-02: building a
+                            // ADR-041, clause selection amendment: building a
                             // snapshot at this call appended to the program,
                             // and the view must be read again before it runs.
                             _engine.SetPc(sel);

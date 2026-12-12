@@ -116,7 +116,7 @@ public sealed class PredicateCompiler
         return result;
     }
 
-    /// <summary>ADR-041, amendment of 2026-12-02: the index a static predicate
+    /// <summary>ADR-041, clause selection amendment: the index a static predicate
     /// with these clauses' heads gets, whose leaf for clause i is a <c>jump</c>
     /// to <paramref name="targets"/>[i], an absolute address the link leaves as
     /// it is (the jump is no dispatch site). Only the arguments in

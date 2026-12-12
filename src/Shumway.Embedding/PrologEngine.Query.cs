@@ -1151,7 +1151,7 @@ public sealed partial class PrologEngine
             _skipCompileMergedCache = null;
             _staticLink = null;
             // The buffer goes with the static link: a load the host adopted
-            // left the dynamic link in place (ADR-015, amendment of 2026-12-10).
+            // left the dynamic link in place (ADR-015, clause selection amendment).
             _dynamicLink = null;
             // The IL tier's promoted delegates are deliberately not evicted
             // here: a delegate compiled under the previous derivation calls

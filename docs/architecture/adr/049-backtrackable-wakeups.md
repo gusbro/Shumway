@@ -17,11 +17,10 @@ variable itself, parks the wakeup, and asks the host for the interrupt at its
 boundaries (point 12).
 Amended 2026-12-03: a frame running code that a load in the goal retired
 continues on Tier-0, at the point of the bytecode the code was compiled from
-(points 13 to 17). Amended 2026-12-10: in a region the caller runs on in the
-method after the load, a cut there hands retired code over, and a backtrack
-keeps the load's mark (point 14). Amended 2026-12-11: a goal a drain wakes
-may load; the drain keeps the code under it named, and every cut and guard
-commit reads after its drain whether a load retired the code (point 14).
+(points 13 to 17). Amended 2026-12, clause selection: in a region the
+caller runs on in the same method after a load, so every cut and guard
+commit reads after its drain whether a load retired the code, a goal the
+drain wakes included (point 14).
 
 ## Context
 
