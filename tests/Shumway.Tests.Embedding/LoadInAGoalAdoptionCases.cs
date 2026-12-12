@@ -282,6 +282,19 @@ is_ab(L) :- phrase(ab, L)." },
             new[] { "base.pl" }, System.Array.Empty<string>(), @"#=(X, 2 * 3), R = X", @"#=(_, 2 * 3)",
             System.Array.Empty<string>(), Adopted: false, Load: @"use_module(library(clpfd))"),
 
+        // The goal imports into user after its load, outside any load: the
+        // import marks the program stale, and the load is laid out with it.
+        ["a_goal_that_imports_after_its_load"] = new(
+            new[] { "base.pl", @":- module(imp_first, [first_of/1]).
+:- use_module('$/mod.pl').
+first_of(X) :- late_of(X).", "mod.pl", @":- module(imp_late, [late_of/1]).
+late_of(1).
+late_of(2).", "user.pl", @"wants_late(R) :- catch(findall(X, late_of(X), R), error(R, _), true).", "extra.pl", @"other_fact(1)." },
+            new[] { "base.pl", "user.pl" }, new[] { "extra.pl" },
+            @"wants_late(A), findall(X, other_fact(X), B), R = A-B", @"wants_late(_)",
+            System.Array.Empty<string>(), Adopted: false,
+            Before: new[] { @"wants_late(_)" }, Load: @"consult('$/extra.pl'), use_module(imp_late, [late_of/1])"),
+
         // A meta-predicate the load declares, called by code linked before.
         ["a_meta_predicate_declared_by_the_load"] = new(
             new[] { "base.pl", @"twice_of(X, R) :- findall(X, twice(member(X, [a, b])), R).", "extra.pl", @":- meta_predicate twice(0).
@@ -564,6 +577,104 @@ all_wa(R) :- catch(findall(X, left_wa(X), R), error(R, _), true)." },
             new[] { "base.pl", "one.pl" }, new[] { "two.pl" }, @"all_wa(R)", @"all_wa(_)",
             new[] { @"assertz(wa:left_wa(5)), R = ok", @"all_wa(R)", @"findall(X, wa:left_wa(X), R)" },
             Before: new[] { @"all_wa(_)" }),
+
+        // A file loaded into a module with consult/1, which declares dynamic
+        // a predicate of the module that had static clauses: they are its
+        // first clauses.
+        ["a_file_loaded_into_a_module_that_declares_a_predicate_dynamic"] = new(
+            new[] { "base.pl", @":- module(holder, [all_held/1]).
+held(1).
+held(2).
+all_held(R) :- findall(X, held(X), R).", "extra.pl", @":- dynamic held/1.
+held(3)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"all_held(R)", @"all_held(_)",
+            new[] { @"assertz(holder:held(4)), R = ok", @"all_held(R)", @"retract(holder:held(1)), R = ok", @"all_held(R)" },
+            Before: new[] { @"all_held(_)" }, Load: @"holder:consult('$/extra.pl')"),
+
+        // The same file loaded into the module again with reconsult/1: the
+        // clauses it gave before go, and the predicate stays dynamic.
+        ["a_file_reconsulted_into_a_module_that_declares_a_predicate_dynamic"] = new(
+            new[] { "base.pl", @":- module(holder2, [all_held2/1]).
+held2(1).
+held2(2).
+all_held2(R) :- findall(X, held2(X), R).", "extra.pl", @":- dynamic held2/1.
+held2(3)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"all_held2(R)", @"all_held2(_)",
+            new[] { @"assertz(holder2:held2(4)), R = ok", @"all_held2(R)" },
+            Adopted: false, Before: new[] { @"all_held2(_)" }, Load: @"holder2:reconsult('$/extra.pl')"),
+
+        // ---- reconsult/1: the predicates the file defines are replaced ----
+        // One that replaces a dynamic predicate lays the program out.
+
+        // A static predicate another file defined, with its callers compiled
+        // before, and a predicate new to the program.
+        ["a_reconsult_that_replaces_a_static_predicate"] = new(
+            new[] { "base.pl", @"n(1).
+n(2).
+uses_n(R) :- findall(X, n(X), R).", "two.pl", @"n(7).
+n_too(8)." },
+            new[] { "base.pl" }, new[] { "two.pl" }, @"uses_n(A), findall(X, n_too(X), B), R = A-B", @"uses_n(_), n(_)",
+            System.Array.Empty<string>(),
+            Before: new[] { @"uses_n(_)", @"n(_)" }, Load: @"reconsult('$/two.pl')"),
+
+        // The same file again, with clauses asserted since its first load:
+        // they go.
+        ["a_reconsult_of_the_same_file_after_an_assert"] = new(
+            new[] { "base.pl", @"x.", "extra.pl", @":- dynamic k/1.
+k(1).
+uses_k(R) :- findall(X, k(X), R)." },
+            new[] { "base.pl", "extra.pl" }, new[] { "extra.pl" }, @"uses_k(R)", @"uses_k(_)",
+            new[] { @"assertz(k(3)), R = ok", @"uses_k(R)" },
+            Adopted: false, Before: new[] { @"uses_k(_)" }, Load: @"assertz(k(2)), reconsult('$/extra.pl')"),
+
+        // A dynamic predicate another file declared and gave clauses to.
+        ["a_reconsult_that_replaces_a_dynamic_predicate"] = new(
+            new[] { "base.pl", @":- dynamic d/1.
+d(1).
+d(2).
+uses_d(R) :- findall(X, d(X), R).", "two.pl", @":- dynamic d/1.
+d(7)." },
+            new[] { "base.pl" }, new[] { "two.pl" }, @"uses_d(R)", @"uses_d(_), d(_)",
+            new[] { @"assertz(d(8)), R = ok", @"uses_d(R)", @"retract(d(7)), R = ok", @"uses_d(R)" },
+            Adopted: false, Before: new[] { @"uses_d(_)", @"d(_)" }, Load: @"reconsult('$/two.pl')"),
+
+        // A static predicate the reconsulted file declares dynamic.
+        ["a_reconsult_that_declares_a_static_predicate_dynamic"] = new(
+            new[] { "base.pl", @"s(1).
+s(2).
+uses_s(R) :- findall(X, s(X), R).", "two.pl", @":- dynamic s/1.
+s(5)." },
+            new[] { "base.pl" }, new[] { "two.pl" }, @"uses_s(R)", @"uses_s(_), s(_)",
+            new[] { @"assertz(s(6)), R = ok", @"uses_s(R)" },
+            Adopted: false, Before: new[] { @"uses_s(_)", @"s(_)" }, Load: @"reconsult('$/two.pl')"),
+
+        // An indexed static predicate replaced by another indexed one.
+        ["a_reconsult_that_replaces_an_indexed_predicate"] = new(
+            new[] { "base.pl", @"ix(a, 1).
+ix(b, 2).
+ix(c, 3).
+ix(d, 4).
+ix(e, 5).
+ix(f, 6).
+at_ix(K, V) :- ix(K, V).", "two.pl", @"ix(c, 30).
+ix(d, 40).
+ix(g, 70).
+ix(h, 80).
+ix(i, 90).
+ix(j, 100)." },
+            new[] { "base.pl" }, new[] { "two.pl" },
+            @"findall(K-V, at_ix(K, V), A), findall(V, at_ix(c, V), B), findall(V, at_ix(a, V), C), R = A/B/C", @"at_ix(c, _)",
+            System.Array.Empty<string>(),
+            Before: new[] { @"at_ix(c, _)", @"at_ix(a, _)" }, Load: @"reconsult('$/two.pl')"),
+
+        // Two reconsults of the same file in one goal.
+        ["two_reconsults_in_one_goal"] = new(
+            new[] { "base.pl", @"t(1).
+uses_t(R) :- findall(X, t(X), R).", "two.pl", @"t(2).
+t(3)." },
+            new[] { "base.pl" }, new[] { "two.pl" }, @"uses_t(R)", @"uses_t(_)",
+            System.Array.Empty<string>(),
+            Before: new[] { @"uses_t(_)" }, Load: @"reconsult('$/two.pl'), reconsult('$/two.pl')"),
 
         // ---- a dynamic predicate's view compiled again ----
 

@@ -440,8 +440,11 @@ public sealed partial class PrologEngine
         return true;
     }
 
-    /// <summary>Whether the load at <paramref name="depth"/> defers its marks.</summary>
-    internal bool DefersLoad(int depth) => _deferredLoads is { Cancelled: false } loads && loads.Depth == depth;
+    /// <summary>Whether the load at <paramref name="depth"/> defers its marks.
+    /// Not between loads: what a goal changes outside a load marks the
+    /// program stale.</summary>
+    internal bool DefersLoad(int depth)
+        => depth != 0 && _deferredLoads is { Cancelled: false } loads && loads.Depth == depth;
 
     /// <summary>The load at <paramref name="depth"/> ends. With
     /// <paramref name="adopt"/> its link waits for the next setup; otherwise

@@ -1016,10 +1016,13 @@ program linked. Built so far:
     inside a deferred one waits with it, and the setup adopts them once the
     outermost has ended.
   - Clauses a file gives another module, or takes from it (ADR-055).
-  - A predicate with static clauses that the load declares dynamic, of user
-    or of a module loaded again. The goal's trampoline joins the layout,
-    and what a tier finds at the entry of the static code is the dynamic
-    predicate.
+  - A reconsult that replaces static predicates: the goal links the new
+    version behind each entry, as it does for a module loaded again.
+  - A predicate with static clauses that the load declares dynamic: of
+    user, of a module loaded again, or of a module a file is loaded into
+    (its static clauses become its first clauses there too). The goal's
+    trampoline joins the layout, and what a tier finds at the entry of the
+    static code is the dynamic predicate.
   - A load that compiles the view of a dynamic predicate again.
 
   A predicate that leaves the static program at an adopted load, withdrawn
@@ -1028,8 +1031,10 @@ program linked. Built so far:
   clauses a module has for it, and those were the earlier load's.
 - **What is not**, and lays the program out at the next setup: a library
   that comes from a bundle, meta-predicate declarations, expansion hooks,
-  attached libraries; a predicate turned dynamic by a reconsult into a
-  module; a withdrawn predicate that a load of a goal had put at its entry;
+  attached libraries; a reconsult that replaces a dynamic predicate (the
+  goal rebuilds its chain behind a new trampoline); what a goal changes
+  outside a load, after one (an import into user); a withdrawn predicate
+  that a load of a goal had put at its entry;
   a load after which a module's cached transform would resolve a name
   differently (`ModuleTransformsStillResolve`: a public a module took for
   its own); a load an exception left, a setup during a load, and any other

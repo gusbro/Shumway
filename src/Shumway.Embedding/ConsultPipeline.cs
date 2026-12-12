@@ -1840,6 +1840,10 @@ internal sealed class ConsultPipeline
                 manifest.DiscontiguousFunctors.Remove(key);
                 manifest.MultifileFunctors.Remove(key);
             }
+            // A dynamic predicate that goes marks the program stale, in a
+            // deferred load too: the goal rebuilds its chain behind a new
+            // trampoline, and that has not been compared with a cold engine
+            // once the predicate is laid out indexed in place.
             if (E._dynStore.IsDynamic(key) || E._dynStore.HasClauses(key))
                 E.AbolishDynamic(key);
         }
@@ -1847,8 +1851,11 @@ internal sealed class ConsultPipeline
         // The trimmed manifest is caught by the per-module transform cache's
         // fingerprint at the next product build (the regenerating module
         // drops its old head fids, trimmed ones included) — only the merged
-        // view and the static link need to drop here.
+        // view and the static link need to drop here. A deferred load keeps
+        // both: the goal links what the load defines in their place (ADR-015,
+        // clause selection amendment).
         E._skipCompileMergedCache = null;
+        if (E.DefersLoad(E._consultDepth)) return;
         E._staticLink = null;
         E.InvalidatePersistent();
     }
@@ -2776,8 +2783,9 @@ internal sealed class ConsultPipeline
             // A consult adds clauses: a predicate this source declares dynamic
             // keeps the static clauses an earlier load gave it, as its first.
             // A load that replaces (reconsult, a module) has abolished them.
+            // A file loaded into a module adds to it as one of user does.
             if (declaredDynamic is not null && !reconsult && !moduleDirectiveSeen
-                && moduleName == PrologEngine.DefaultModuleName)
+                && (moduleName == PrologEngine.DefaultModuleName || intoModule))
                 MoveStaticClausesToDynamic(declaredDynamic, moduleName, MultifileCtx,
                     ref staticTurnedDynamic);
 
@@ -3332,17 +3340,13 @@ internal sealed class ConsultPipeline
         FinishLiveRelink(changedHeads, runningCodeError);
         // Step 2 adopts a load that adds static clauses and links callers
         // again; the others lay the program out.
-        // A predicate of user turned dynamic is adopted; one of another
-        // module has not been compared with a cold engine.
-        bool turnedInUser = staticTurnedDynamic is not null && moduleName == PrologEngine.DefaultModuleName;
-        if (deferred && turnedInUser)
-            E.NoteTurnedDynamic(E._consultDepth, moduleName, staticTurnedDynamic!);
+        if (deferred && staticTurnedDynamic is not null)
+            E.NoteTurnedDynamic(E._consultDepth, moduleName, staticTurnedDynamic);
         // And one a module's new load declares dynamic.
         if (deferred && removedHeads is not null)
             E.NoteTurnedDynamic(E._consultDepth, moduleName, removedHeads);
         if (deferred)
-            E.EndDeferredLoad(E._consultDepth, adopt: (staticTurnedDynamic is null || turnedInUser)
-                && metaTemplatesChanged is null
+            E.EndDeferredLoad(E._consultDepth, adopt: metaTemplatesChanged is null
                 && pendingAttachedLibraries is null && !earlyHooksActive);
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them
