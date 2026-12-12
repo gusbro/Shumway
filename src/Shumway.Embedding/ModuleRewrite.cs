@@ -24,6 +24,16 @@ public static class ModuleRewrite
     {
         public string ModuleName { get; }
         public HashSet<int> LocalFunctors { get; }
+
+        /// <summary>The module's other locals, where
+        /// <see cref="LocalFunctors"/> holds only those of the clauses being
+        /// rewritten: a load in a running goal asks the module's index of
+        /// heads.</summary>
+        internal Func<int, bool>? AlsoLocal { get; init; }
+
+        internal bool IsLocal(int functorId)
+            => LocalFunctors.Contains(functorId) || (AlsoLocal is { } also && also(functorId));
+
         public ISet<int> DynamicFunctors { get; }
 
         /// <summary>ADR-038 (sixth amendment): the dynamics only the consult's
@@ -788,7 +798,7 @@ public static class ModuleRewrite
         // namespace (its clauses get appended at runtime via assertz from any
         // module), so its head and its callers are never mangled.
         if (!ctx.OwnsDynamics && ctx.DynamicFunctors.Contains(functorId)) return null;
-        if (ctx.LocalFunctors.Contains(functorId)) return build();
+        if (ctx.IsLocal(functorId)) return build();
         // A clause of the module's own dynamic predicate, kept bare in the
         // store, takes the module's name here. Any other non-local head is
         // bare by design: a global hook, a public the module gave the global
@@ -814,7 +824,7 @@ public static class ModuleRewrite
     {
         int functorId = FunctorTable.Intern(
             AtomTable.Intern(name, permanent: true).Id, arity);
-        return ctx.LocalFunctors.Contains(functorId);
+        return ctx.IsLocal(functorId);
     }
 
     private static string MangledName(string name, Context ctx) => ctx.ModuleName + "$" + name;

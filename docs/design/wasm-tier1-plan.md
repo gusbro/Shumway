@@ -651,6 +651,90 @@ so a one-predicate module's fixed cost is what it uses: 3.4 KB on average
 over clpfd's thousand predicates, against 7.2 KB with every helper in every
 module.
 
+## A large predicate: several functions, and its keys by halving
+
+The budget cut a module between its members, so a member was one function
+however large. A generated table of facts is such a member, and three things
+went wrong with it, measured in a browser on tables of 2,000 and 8,000
+facts and predicates of 300 rules (`#wasmprobe`, Tier-0 against the tier):
+
+- **The function was never optimized, and compiling it took the machine.**
+  A table of 2,000 facts was one function of some megabytes. The browser
+  compiled such functions in its background pool for minutes: six
+  processors in seven pool threads beside the one the engine ran on, so on
+  an eight-thread machine everything in the page ran three to five times
+  slower, the interpreter's own loops included, and stayed so with the tier
+  turned off again. The same loops over small tables kept the page on one
+  processor and their times steady.
+- **A member past 20,000 instructions was refused.** It stayed on Tier-0,
+  and every call of it from compiled code left the module: the tier ran a
+  loop over a table of 8,000 facts ten times slower than the interpreter.
+- **The keys of an index were compared in turn.** A call of the last of
+  2,000 keys, or of a key no clause has, paid for all of them.
+
+So:
+
+- A member of more than `MemberCutInstructions` (2,000) is cut into
+  functions of about the partition budget each. The cut falls only at the
+  entry of a clause or of an instruction of the index (a switch's targets,
+  a `try`/`retry`/`trust` and its clause, the clauses of a `try_me_else`
+  chain from the entry), never inside a clause: a clause's body stays one
+  function. Nothing else changed to allow it. A partition is a range of
+  cursors, and a jump to a cursor of another partition was already a
+  transfer through `run`. A smaller member stays whole, so a jump from its
+  index to a clause is a branch as before.
+- The refusal by instructions is gone (`MaxMemberInstructions` has no limit
+  by default). A function that comes out larger than a browser takes is
+  still found when it is written, and its member left out.
+- `run` finds the partition of a cursor by halving the partitions, where it
+  tested them one after the other: a large member is tens of partitions.
+- A switch of more than `KeyScanLimit` (8) keys is searched by halving
+  them, ordered by their cells, down to eight compared in turn. Integer
+  keys are the same in every process, and so are the cells of atoms and
+  functors in a module compiled for the process that runs it
+  (`IWasmCompileEnv.CellsAreFinal`): there the order is baked.
+- A module baked for another process carries sentinels for the cells of
+  atoms and functors, resolved when it is installed, and their order is
+  not known before. It carries each such table by name
+  (`WasmOrderedKeys`: every key with the cursor its clauses start at) and
+  names a key and its cursor by rank, two relocations of their own
+  (`OrderedKey`, `OrderedCursor`). The install resolves the cells of a
+  table, orders its keys by them, and writes each rank's cell and cursor at
+  its sites. The cursor has to be written too: which clause a rank leads to
+  follows from the order. With continuation functions a jump names the
+  function of its cursor as well, which a rank does not say, and such a
+  module keeps the comparisons in turn.
+
+Milliseconds for a million calls (or solutions), the best of two rounds,
+with the page on one processor through the timed passes:
+
+| Loop | Tier-0 | the tier |
+|---|---:|---:|
+| a key of 2,000 facts | 2,080 | 220 |
+| the last key | 2,065 | 213 |
+| a key no fact has | 2,581 | 200 |
+| an integer key of 2,000 | 2,092 | 224 |
+| a key of 8,000 facts | 2,063 | 224 |
+| the last key of 8,000 | 1,996 | 221 |
+| a member of a group, 20 groups of 100 | 2,273 | 256 |
+| a member no fact has | 2,786 | 287 |
+| each of a group's 100 | 675 | 210 |
+| each of the 2,000 | 686 | 383 |
+| the 150th of 300 rules behind a guard | 2,569 | 508 |
+| the 150th of 300 rules with no index | 2,546 | 451 |
+
+Before, at a tenth of the calls and with the pool compiling, the tier took
+368 to 432 ms for the key of 2,000 against the interpreter's 126 to 213,
+930 to 1,103 for the last key, 2,242 to 2,475 for the key of 8,000, and
+174 to 216 for each of the 2,000 against 47 to 84.
+
+What it costs: the code of a table is still code per fact, about 1,700
+bytes of module a fact (a table of 7,000 facts is 94 functions and
+11.7 MB), and for some ten seconds after a module that size is installed
+the browser compiles it on every thread. A measurement taken in that
+window is of the compiling: a probe over large predicates needs loops long
+enough to outlast it.
+
 ## The prebaked prelude — a relocatable module in the bundle
 
 `shumway-link --wasm` compiles the linked bundle's static predicates

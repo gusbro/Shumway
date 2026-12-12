@@ -18,7 +18,7 @@ namespace Shumway.Embedding;
 /// buffers, generation clock, flags, clause store and the incremental-assert
 /// helpers — the seam narrows in a later pass.
 /// </summary>
-internal sealed class DynamicCodePatcher
+internal sealed partial class DynamicCodePatcher
 {
     private readonly PrologEngine E;
 
@@ -66,7 +66,12 @@ internal sealed class DynamicCodePatcher
     private void Detach(DynChainTable table)
     {
         if (--table.Attached == 0 && !table.Current) ReleaseTableUnits(table);
-        else ReleaseUnreached(table);
+        else
+        {
+            // What its control stack held is free now, whatever the last pass kept.
+            table.ReleaseAt = 0;
+            ReleaseUnreached(table);
+        }
     }
 
     private void ReleaseTableUnits(DynChainTable table)
@@ -120,7 +125,7 @@ internal sealed class DynamicCodePatcher
 
     // The caller checks once after a batch: a pass walks every live
     // activation's stack.
-    private static void Drop(DynChainTable table, DroppedCode code)
+    internal static void Drop(DynChainTable table, DroppedCode code)
         => (table.Dropped ??= new()).Add(code);
 
     /// <summary>Releases the code dropped from <paramref name="table"/>'s buffer
@@ -132,8 +137,15 @@ internal sealed class DynamicCodePatcher
         // A wasm module bakes pcs of the code it was compiled from and may return
         // into it; until the tier says which, dropped code stays.
         if (E.IlPromotion.Wasm is not null) return;
+        // What a pass keeps it finds again at the next: a clause that goes on
+        // running while it retracts the others keeps every one of them, and
+        // so does any word of a control stack that reads as an address of
+        // one. The next pass waits for the list to double, so the passes
+        // cost in all what the list grew to.
+        if (dropped.Count < table.ReleaseAt) return;
         dropped.Sort(static (a, b) => a.Start.CompareTo(b.Start));
         int n = dropped.Count;
+        ReleasePassEntries += n;
         if (_reachStarts.Length < n)
         {
             int size = System.Math.Max(n, _reachStarts.Length * 2);
@@ -175,6 +187,7 @@ internal sealed class DynamicCodePatcher
             else Release(table, dropped[i], recycle: true, program ?? E._persistentProgram);
         }
         dropped.RemoveRange(kept, n - kept);
+        table.ReleaseAt = kept * 2;
     }
 
     // Dropped code an activation reaches reaches what it points into: a dead
@@ -231,6 +244,10 @@ internal sealed class DynamicCodePatcher
         return hi;
     }
 
+    /// <summary>The dropped ranges the release passes looked at, summed: what
+    /// the passes cost.</summary>
+    internal long ReleasePassEntries;
+
     // Reused across checks: a chain reclaim checks every few retracts.
     private int[] _reachStarts = System.Array.Empty<int>();
     private int[] _reachEnds = System.Array.Empty<int>();
@@ -265,7 +282,7 @@ internal sealed class DynamicCodePatcher
     /// <summary>Puts [<paramref name="addr"/>, + <paramref name="length"/>) on
     /// the free list, merged with the free ranges next to it: kept ascending, so
     /// the bytes of versions dropped together make one hole a whole link fits.</summary>
-    internal static void FreeBytes(List<(int Addr, int Length)> freeChunks, int addr, int length)
+    internal static void FreeBytes(FreeCodeList freeChunks, int addr, int length)
     {
         if (TraceFree)
         {
@@ -274,20 +291,7 @@ internal sealed class DynamicCodePatcher
                     System.Console.Error.WriteLine($"[FREE-OVERLAP] freeing {addr}+{length} overlaps free {fa}+{fl}\n{System.Environment.StackTrace}");
             System.Console.Error.WriteLine($"[FREE] 0x{addr:X}+{length}{TraceFrames()}");
         }
-        int i = 0;
-        while (i < freeChunks.Count && freeChunks[i].Addr < addr) i++;
-        int end = addr + length;
-        if (i < freeChunks.Count && freeChunks[i].Addr == end)
-        {
-            end += freeChunks[i].Length;
-            freeChunks.RemoveAt(i);
-        }
-        if (i > 0 && freeChunks[i - 1].Addr + freeChunks[i - 1].Length == addr)
-        {
-            addr = freeChunks[i - 1].Addr;
-            freeChunks.RemoveAt(--i);
-        }
-        freeChunks.Insert(i, (addr, end - addr));
+        freeChunks.Free(addr, length);
         if (TraceFree && (freeChunks.Count & (freeChunks.Count - 1)) == 0 && freeChunks.Count >= 1024)
             System.Console.Error.WriteLine($"[FREE-LIST] {freeChunks.Count} fragments");
     }
@@ -1939,20 +1943,11 @@ internal sealed class DynamicCodePatcher
         return sb.ToString();
     }
 
-    internal static int TryReuseFreeChunk(
-        List<(int Addr, int Length)> freeChunks, int needed)
+    internal static int TryReuseFreeChunk(FreeCodeList freeChunks, int needed)
     {
-        for (int i = 0; i < freeChunks.Count; i++)
-        {
-            var (addr, length) = freeChunks[i];
-            if (length < needed) continue;
-            if (TraceFree) System.Console.Error.WriteLine($"[REUSE] 0x{addr:X}+{needed}{TraceFrames()}");
-            int leftover = length - needed;
-            if (leftover > 0) freeChunks[i] = (addr + needed, leftover);
-            else freeChunks.RemoveAt(i);
-            return addr;
-        }
-        return -1;
+        int addr = freeChunks.Take(needed);
+        if (TraceFree && addr >= 0) System.Console.Error.WriteLine($"[REUSE] 0x{addr:X}+{needed}{TraceFrames()}");
+        return addr;
     }
 
     /// <summary>Test hook: returns the absolute byte offset of clause
@@ -2013,6 +2008,21 @@ internal sealed class DynamicCodePatcher
     /// only, and an activation dispatches on one thread.</summary>
     internal static long SelSole, SelNone, SelDeclined;
 
+    /// <summary>ADR-041, amendment, counted the same way: a call entered at
+    /// the first of several candidates, a choice point moved on to the next
+    /// candidate, and one that found none left.</summary>
+    internal static long SelMany, SelNext, SelLast;
+
+    /// <summary>Resumptions whose entry was found in the table's map, not
+    /// as the one the selection last sent a choice point to.</summary>
+    internal static long SelLookups;
+
+    /// <summary>ADR-041, amendment: off (<c>SHUMWAY_DYNSEL_CANDIDATES=0</c>),
+    /// a call with several candidates runs the chain from its head, as it
+    /// did before. For measuring one against the other, and for tests.</summary>
+    internal static bool IterateCandidates =
+        System.Environment.GetEnvironmentVariable("SHUMWAY_DYNSEL_CANDIDATES") != "0";
+
     /// <summary>When nonzero, only this functor is tallied. The tallies are
     /// process-wide and a query dispatches more dynamic predicates than the
     /// one under test -- whatever a previously loaded library left in the
@@ -2022,6 +2032,9 @@ internal sealed class DynamicCodePatcher
     internal static void ResetSelCounters(int fid = 0)
     {
         SelSole = SelNone = SelDeclined = 0;
+        SelMany = SelNext = SelLast = 0;
+        SelLookups = 0;
+        SnapBuilt = SnapCalls = SnapRetired = 0;
         SelDiagFid = fid;
     }
 
@@ -2090,6 +2103,53 @@ internal sealed class DynamicCodePatcher
         var prog = engine.CurrentProgram;
         if (prog is null) return -2;
 
+        // ADR-041, clause selection amendment: a predicate's calls go through the index
+        // built over its chain, but for a call that may match a clause added
+        // since: the snapshot does not hold it, and the call is selected on
+        // the chain.
+        var snapshot = state.Snapshot;
+        bool usable = snapshot is not null && snapshot.UsableBy(engine);
+        if (usable && (state.Outside == 0 || !MayMatchOutside(engine, state)))
+        {
+            uint wider = snapshot!.Unindexed == 0 ? 0 : BoundAmong(engine, snapshot.Unindexed);
+            if (wider == 0)
+            {
+                if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
+                return snapshot.Entry;
+            }
+            // The call binds an argument the snapshot does not index. It is
+            // built again with that one too: once per argument at most, since
+            // the arguments calls bind are never forgotten.
+            state.BoundArgs |= wider;
+            state.RetireSnapshot();
+            if (TryBuildSnapshot(engine, table, state, fid, prog) is { } rebuilt && rebuilt.UsableBy(engine))
+            {
+                if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
+                return rebuilt.Entry;
+            }
+        }
+        else if (SnapshotsOn && state.LiveCount >= SnapshotMinClauses && (snapshot is null || usable))
+        {
+            // The snapshot indexes the arguments calls bind (a chain refused
+            // for having no key among them gets another try with one more).
+            if (state.UnseenArgs(fid) is var unseen and not 0
+                && BoundAmong(engine, unseen) is var bound and not 0)
+            {
+                state.BoundArgs |= bound;
+                state.SnapshotRefused = false;
+            }
+            // Built, or built again over the clauses added since the last one.
+            if (state.Offered >= (long)SnapshotFactor * state.LiveCount && !state.SnapshotRefused)
+            {
+                state.RetireSnapshot();
+                if (TryBuildSnapshot(engine, table, state, fid, prog) is { } built && built.UsableBy(engine))
+                {
+                    if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
+                    return built.Entry;
+                }
+            }
+        }
+
         // Flat-chain layouts only. An indexed promotion's buckets also start
         // with try_me_else, so the per-entry check below cannot tell them
         // apart — discriminate at the trampoline's `execute` target instead:
@@ -2122,27 +2182,101 @@ internal sealed class DynamicCodePatcher
             if (a0.Tag == Tag.Ref)
             {
                 a0 = engine.GetHeap(engine.Deref(a0.AsHeapIndex));
-                if (a0.Tag == Tag.Ref) return SelDiag(fid, -2, "unbound-a0");
+                if (a0.Tag == Tag.Ref)
+                {
+                    state.Offered += state.LiveCount - 1;
+                    return SelDiag(fid, -2, "unbound-a0");
+                }
             }
             // A tag that keys nothing -- a float, a bigint -- cannot rule any
             // clause out, so every entry stays a candidate and there is more
             // than one of them (the sole-entry case returned above).
             if (DynFirstArgKey.OfCall(engine, a0) is not { } callKey)
+            {
+                state.Offered += state.LiveCount - 1;
                 return SelDiag(fid, -2, "unkeyed-a0");
-            if (state.NoCandidate(callKey)) return SelDiag(fid, -1, "no-candidate");
-            if (!state.TrySoleCandidate(callKey, out match))
-                return SelDiag(fid, -2, "multi-candidate");
+            }
+            if (!state.SelectsByKey || !IterateCandidates)
+            {
+                if (state.NoCandidate(callKey)) return SelDiag(fid, -1, "no-candidate");
+                if (!state.TrySoleCandidate(callKey, out match))
+                    return SelDiag(fid, -2, "multi-candidate");
+            }
+            else
+            {
+                // Amendment: the candidates the call can see, in clause
+                // order. None fails; one is entered with no choice point;
+                // with more, the choice point's alternative is the second.
+                long view = engine.CurrentViewGen;
+                match = state.NextCandidate(callKey, null, view, prog);
+                if (match is null) return SelDiag(fid, -1, "no-candidate");
+                if (state.NextCandidate(callKey, match, view, prog) is { } second)
+                {
+                    int first = match.EntryAddr, alt = second.EntryAddr;
+                    if (first < 0 || first >= prog.Length || alt < 0 || alt >= prog.Length)
+                        return SelDiag(fid, -2, "bad-addr");
+                    var firstOp = (Shumway.Core.Opcode)prog[first];
+                    if (firstOp != Shumway.Core.Opcode.TryMeElse
+                        && firstOp != Shumway.Core.Opcode.RetryMeElse)
+                        return SelDiag(fid, -2, $"entry-op={firstOp}");
+                    // Resumed there, the alternative moves the choice point
+                    // on; a try_me_else would push another.
+                    if ((Shumway.Core.Opcode)prog[alt] != Shumway.Core.Opcode.RetryMeElse)
+                        return SelDiag(fid, -2, "alt-op");
+                    engine.PushChoicePoint(FunctorTable.Lookup(fid).Arity, alt);
+                    table.ResumeAt = second;
+                    if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SelMany++;
+                    return first + ChainEntryHeaderSize(prog, first);
+                }
+            }
         }
         // Sole candidate. Its chunk must start with a chain instruction we
         // can skip (try_me_else / retry_me_else, incl. the 155f demoted-head
         // form); anything else (indexed layout, single-emission shapes) bails.
-        int addr = match!.ChunkAddr;
+        int addr = match!.ChunkAddr >= 0 ? match.ChunkAddr : match.EntryAddr;
         if (addr < 0 || addr >= prog.Length) return SelDiag(fid, -2, "bad-addr");
         var op = (Shumway.Core.Opcode)prog[addr];
         if (op != Shumway.Core.Opcode.TryMeElse
             && op != Shumway.Core.Opcode.RetryMeElse) return SelDiag(fid, -2, $"entry-op={op}");
         if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SelSole++;
         return addr + ChainEntryHeaderSize(prog, addr);
+    }
+
+    /// <summary>ADR-041, amendment (the <c>Activation.DynChainNext</c>
+    /// hook): the entry a choice point resumed at <paramref name="entryPc"/>
+    /// goes to next. Anything the index does not know answers
+    /// <paramref name="physicalNext"/>, the entry's own link: the chain then
+    /// runs as it always did, which is right and only slower.</summary>
+    internal int NextDynChainCandidate(Activation engine, int entryPc, int physicalNext)
+    {
+        if (!IterateCandidates
+            || GetChainTable(engine) is not { } table
+            || engine.CurrentProgram is not { } prog)
+            return physicalNext;
+        DynChainEntry? entry = table.ResumeAt;
+        bool remembered = entry is not null && entry.EntryAddr == entryPc
+            && entry.Owner is { } owner && owner.IsAttachedTo(table);
+        if (!remembered && !table.EntryAt.TryGetValue(entryPc, out entry)) return physicalNext;
+        if (entry!.Owner is not { SelectsByKey: true } state) return physicalNext;
+        Cell a0 = engine.GetRegister(0);
+        if (a0.Tag == Tag.Ref) a0 = engine.GetHeap(engine.Deref(a0.AsHeapIndex));
+        if (a0.Tag == Tag.Ref || DynFirstArgKey.OfCall(engine, a0) is not { } callKey)
+            return physicalNext;
+        bool tally = DynSelDiag && (SelDiagFid == 0 || state.DiagFid == SelDiagFid);
+        if (tally && !remembered) SelLookups++;
+        if (state.NextCandidate(callKey, entry, engine.CurrentViewGen, prog) is not { } next)
+        {
+            if (engine.DynamicFailStubAddr <= 0) return physicalNext;
+            if (tally) SelLast++;
+            return engine.DynamicFailStubAddr;
+        }
+        int addr = next.EntryAddr;
+        if (addr < 0 || addr >= prog.Length
+            || (Shumway.Core.Opcode)prog[addr] != Shumway.Core.Opcode.RetryMeElse)
+            return physicalNext;
+        if (tally) SelNext++;
+        table.ResumeAt = next;
+        return addr;
     }
 
     internal DynChainTable GetOrCreateChainTable(Activation engine)
@@ -2234,8 +2368,10 @@ internal sealed class DynamicCodePatcher
     internal List<Activation>? OtherLiveEnginesByTable(Activation except)
     {
         List<Activation>? result = null;
-        var seen = new HashSet<DynChainTable>();
-        if (GetChainTable(except) is { } exceptTable) seen.Add(exceptTable);
+        // Made for the second table: every mutation asks, and a query alone
+        // on its buffer finds none.
+        HashSet<DynChainTable>? seen = null;
+        var exceptTable = GetChainTable(except);
         for (int i = _liveEngines.Count - 1; i >= 0; i--)
         {
             if (!_liveEngines[i].TryGetTarget(out var e))
@@ -2244,7 +2380,9 @@ internal sealed class DynamicCodePatcher
                 continue;
             }
             if (ReferenceEquals(e, except)) continue;
-            if (GetChainTable(e) is not { } t || !seen.Add(t)) continue;
+            if (GetChainTable(e) is not { } t || ReferenceEquals(t, exceptTable)
+                || !(seen ??= new HashSet<DynChainTable>()).Add(t))
+                continue;
             (result ??= new List<Activation>()).Add(e);
             BroadcastTargets++;
         }
@@ -2347,8 +2485,202 @@ internal sealed class DynChainState
     // O(clauses) per call, so a predicate grown and queried inside one query
     // -- which never gets the indexed recompile, since that happens at query
     // setup -- was quadratic. These give the answer in a lookup.
-    private readonly Dictionary<DynFirstArgKey, List<DynChainEntry>> _byKey = new();
-    private readonly List<DynChainEntry> _matchAnything = new();
+    //
+    // ADR-041, amendment: a group holds its entries in clause order, and
+    // keeps a retired one until the sweep takes it out of the chain: a call
+    // that began before the retract still sees that clause, and a group
+    // that dropped it at the retract would make the call skip it. A call
+    // that began after every retract of its group goes by the live entries
+    // alone, each one step from the last: a chain the sweep never reaches
+    // keeps its retired entries for good, and a call must not walk them.
+    private readonly Dictionary<DynFirstArgKey, DynKeyGroup> _byKey = new();
+    private readonly DynKeyGroup _matchAnything = new();
+    private readonly List<DynChainEntry> _retiredInGroups = new();
+
+    /// <summary>ADR-041, clause selection amendment: the index the predicate's calls go
+    /// through, and the clauses the selector has offered calls past each
+    /// call's first since one was last built, which decide when to build the
+    /// next. Refused: the chain's shape or its heads rule one out until it
+    /// changes.</summary>
+    public DynChainSnapshot? Snapshot;
+    public long Offered;
+    public bool SnapshotRefused;
+
+    /// <summary>The arguments calls have come bound in, one bit each, kept
+    /// when the chain changes: the snapshot indexes these alone. A predicate
+    /// of more than 32 arguments has every bit.</summary>
+    public uint BoundArgs;
+    private uint _argBits;
+
+    /// <summary>The arguments of <paramref name="fid"/> no call has bound yet.</summary>
+    public uint UnseenArgs(int fid)
+    {
+        if (_argBits == 0)
+        {
+            int arity = FunctorTable.Lookup(fid).Arity;
+            _argBits = arity >= 32 ? uint.MaxValue : (1u << arity) - 1;
+            if (arity > 32) BoundArgs = uint.MaxValue;
+        }
+        return _argBits & ~BoundArgs;
+    }
+
+    /// <summary>Clauses added to the chain since the snapshot was built. It
+    /// does not hold them: a call that may match one is selected on the
+    /// chain.</summary>
+    public int Outside;
+
+    // The clause order the snapshot holds: what the chain held when it was built.
+    private long _snapLo, _snapHi;
+
+    public void SnapshotBuilt(DynChainSnapshot snapshot)
+    {
+        Snapshot = snapshot;
+        Outside = 0;
+        _snapLo = _firstSeq;
+        _snapHi = _lastSeq;
+    }
+
+    /// <summary>Whether a call keyed <paramref name="callKey"/>, with this
+    /// view, may match a clause added since the snapshot was built.</summary>
+    public bool HasOutside(DynFirstArgKey callKey, long view)
+        => (_byKey.TryGetValue(callKey, out var keyed) && keyed.HasOutside(_snapLo, _snapHi, view))
+           || _matchAnything.HasOutside(_snapLo, _snapHi, view);
+
+    // The sweep, the chain cleared or detached. A retracted clause stays a
+    // leaf of the snapshot, and its check_visible turns away the calls that
+    // see the retract.
+    private void ChainChanged()
+    {
+        Offered = 0;
+        SnapshotRefused = false;
+        RetireSnapshot();
+    }
+
+    // An assertz or an asserta: the snapshot stays, for the calls that cannot
+    // match the new clause.
+    private void ChainGrew()
+    {
+        SnapshotRefused = false;
+        if (Snapshot is not null) Outside++;
+    }
+
+    public void RetireSnapshot()
+    {
+        if (Snapshot is not { } snapshot) return;
+        Snapshot = null;
+        snapshot.Retire();
+        if (DynamicCodePatcher.DynSelDiag
+            && (DynamicCodePatcher.SelDiagFid == 0 || DiagFid == DynamicCodePatcher.SelDiagFid))
+            DynamicCodePatcher.SnapRetired++;
+    }
+    // Clause order: an append counts up, a prepend down, each by a stride
+    // that leaves room for the clauses linked in between two others.
+    private long _lastSeq, _firstSeq = 1;
+    private const long SeqStride = 1L << 20;
+    // Each entry of this chain by the address of its chain instruction: the
+    // table's map, once the chain is registered in it.
+    private Dictionary<int, DynChainEntry>? _entryAt;
+    // Entries with no chain instruction of their own to resume at.
+    private int _unaddressed;
+
+    /// <summary>The indexed layout: its chains are not the one
+    /// <see cref="Entries"/> describes.</summary>
+    public bool Indexed;
+
+    /// <summary>For the selector's tallies only.</summary>
+    public int DiagFid;
+
+    /// <summary>Whether a choice point can be sent from one candidate to the
+    /// next: the flat chain, every entry with an address to resume at.</summary>
+    public bool SelectsByKey => !Indexed && _unaddressed == 0;
+
+    /// <summary>Whether the chain is registered in <paramref name="table"/>:
+    /// then each entry still in its groups is in the table's map, at its
+    /// own address.</summary>
+    public bool IsAttachedTo(DynChainTable table) => ReferenceEquals(_entryAt, table.EntryAt);
+
+    public void Attach(Dictionary<int, DynChainEntry> entryAt)
+    {
+        _entryAt = entryAt;
+        foreach (var e in Entries)
+            if (e.Owner == this && e.EntryAddr >= 0) entryAt[e.EntryAddr] = e;
+        foreach (var e in _retiredInGroups)
+            if (e.EntryAddr >= 0) entryAt[e.EntryAddr] = e;
+    }
+
+    public void Detach()
+    {
+        ChainChanged();
+        if (_entryAt is not { } map) return;
+        foreach (var e in Entries) Forget(map, e);
+        foreach (var e in _retiredInGroups) Forget(map, e);
+        _entryAt = null;
+    }
+
+    private static void Forget(Dictionary<int, DynChainEntry> map, DynChainEntry e)
+    {
+        if (e.EntryAddr >= 0 && map.TryGetValue(e.EntryAddr, out var known) && ReferenceEquals(known, e))
+            map.Remove(e.EntryAddr);
+    }
+
+    /// <summary>The entries the sweep has just taken out of the chain leave
+    /// the groups: no choice point can be among them any more.</summary>
+    public void DropSwept()
+    {
+        ChainChanged();
+        foreach (var e in _retiredInGroups)
+        {
+            if (e.Owner != this) continue;
+            var group = e.Key.MatchesEverything ? _matchAnything
+                : _byKey.TryGetValue(e.Key, out var g) ? g : null;
+            if (group is not null)
+            {
+                group.Drop(e);
+                if (group.Count == 0 && !e.Key.MatchesEverything) _byKey.Remove(e.Key);
+            }
+            if (e.EntryAddr < 0) _unaddressed--;
+            else if (_entryAt is { } map) Forget(map, e);
+            e.Owner = null;
+            e.Group = null;
+        }
+        _retiredInGroups.Clear();
+    }
+
+    /// <summary>The first entry after <paramref name="afterSeq"/> in clause
+    /// order that a call keyed <paramref name="callKey"/> could match and
+    /// that the call's view of the database holds; null for none.</summary>
+    public DynChainEntry? NextCandidate(DynFirstArgKey callKey, DynChainEntry? after, long view, byte[] prog)
+    {
+        // A call walking its candidates resumes at one keyed as it is: that
+        // entry's group is the call's, with no lookup.
+        DynKeyGroup? keyed = after is not null && after.Key == callKey ? after.Group : null;
+        if (keyed is null) _byKey.TryGetValue(callKey, out keyed);
+        if (after is null && (keyed?.Live ?? 0) + _matchAnything.Live is > 1 and var offered)
+            Offered += offered - 1;
+        var a = keyed is null ? default
+            : keyed.After(after, view, mine: after is not null && after.Key == callKey);
+        var b = _matchAnything.Count == 0 ? default
+            : _matchAnything.After(after, view, mine: after is not null && after.Key.MatchesEverything);
+        while (true)
+        {
+            DynChainEntry? x = a.Current, y = b.Current;
+            if (x is null && y is null) return null;
+            DynChainEntry e;
+            if (y is null || (x is not null && x.Seq < y.Seq)) { e = x!; a.MoveNext(); }
+            else { e = y; b.MoveNext(); }
+            if (VisibleAt(e, view, prog)) return e;
+        }
+    }
+
+    // What the entry's check_visible would decide. Where its stamps cannot
+    // be read it counts as visible, and its own check has the last word.
+    internal static bool VisibleAt(DynChainEntry e, long view, byte[] prog)
+    {
+        int died = e.DiedOperandAddr;
+        if (died < sizeof(long) || died + sizeof(long) > prog.Length) return true;
+        return Shumway.Core.BytecodeIO.ReadInt64(prog, died - sizeof(long)) <= view
+            && Shumway.Core.BytecodeIO.ReadInt64(prog, died) > view;
+    }
 
     // Dead-chain reclamation asks "is any choice point sitting inside this
     // chain". It answered that by building a set of every chunk address in
@@ -2408,6 +2740,37 @@ internal sealed class DynChainState
     // exactly that slot.
     public DynChainEntry? FirstLive, LastLive;
     public int LiveCount;
+
+    // The live entries change in AppendEntry, PrependEntry, InsertEntry,
+    // RetireEntry and ClearEntries alone, and each counts here. With the store's stamp it
+    // says whether the chain still holds what it was last compared with.
+    public int LiveChanges;
+    private long _sameAsStoreAt = -1;
+    private int _sameAsStoreLive = -1;
+
+    /// <summary>Whether the chain was found to hold the store's clauses at
+    /// <paramref name="storeStamp"/> and its live entries are the ones it
+    /// had then.</summary>
+    public bool KnownSameAsStore(long storeStamp)
+        => _sameAsStoreAt == storeStamp && _sameAsStoreLive == LiveChanges;
+
+    public void NoteSameAsStore(long storeStamp)
+    {
+        _sameAsStoreAt = storeStamp;
+        _sameAsStoreLive = LiveChanges;
+    }
+
+    /// <summary>The chain has just taken or retired the entry of
+    /// <paramref name="clause"/>. When that is the store's last change, and
+    /// the chain held the store's clauses before it and changed in nothing
+    /// else, it holds them still: a predicate a goal keeps changing is not
+    /// compared whole after every load.</summary>
+    public void FollowStore(DynamicClauseStore.Change last, Clause clause, bool added)
+    {
+        if (last.Added == added && ReferenceEquals(last.Clause, clause)
+            && _sameAsStoreAt == last.Before && _sameAsStoreLive == LiveChanges - 1)
+            NoteSameAsStore(last.At);
+    }
     public int RetiredCount;
     public readonly List<(int PrevAddr, int NextAddr)> PendingBypass = new();
 
@@ -2437,22 +2800,23 @@ internal sealed class DynChainState
     /// <summary>Marks <paramref name="e"/> retired in place. No position
     /// moves; the entry leaves the live list, the buckets, and the sole-entry
     /// map, and the link that fed it is recorded for the sweep.</summary>
-    public void RetireEntry(DynChainEntry e)
+    /// <param name="died">The generation the retract stamped the clause
+    /// with: a call that began at it or later does not see the clause.</param>
+    public void RetireEntry(DynChainEntry e, long died = long.MaxValue)
     {
         if (e.Retired) return;
         e.Retired = true;
+        LiveChanges++;
         RetiredCount++;
         CountDown(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries--;
         if (_byClause.TryGetValue(e.Clause, out var known)
             && ReferenceEquals(known, e))
             _byClause.Remove(e.Clause);
-        if (e.Key.MatchesEverything) _matchAnything.Remove(e);
-        else if (_byKey.TryGetValue(e.Key, out var bucket))
-        {
-            bucket.Remove(e);
-            if (bucket.Count == 0) _byKey.Remove(e.Key);
-        }
+        // It stays in its group until the sweep (DropSwept).
+        if (e.Key.MatchesEverything) _matchAnything.Retire(e, died);
+        else if (_byKey.TryGetValue(e.Key, out var bucket)) bucket.Retire(e, died);
+        _retiredInGroups.Add(e);
         int prevAddr = e.PrevLive is { } pl ? pl.NextOperandAddr
             : HeadClauseAddr >= 0 ? HeadClauseAddr + 1 : -1;
         PendingBypass.Add((prevAddr, e.NextOperandAddr));
@@ -2469,20 +2833,22 @@ internal sealed class DynChainState
     public void CompactEntries()
     {
         if (RetiredCount == 0 || PendingBypass.Count > 0) return;
-        int w = 0, verifiedKept = 0;
+        int w = 0, keptBefore = 0, verifiedKept = 0;
         for (int r = 0; r < Entries.Count; r++)
         {
             if (Entries[r].Retired) continue;
             // Verification is per entry and position-independent, so a
-            // survivor from below the watermark is still verified at its new
+            // survivor of the verified range is still verified at its new
             // position -- resetting to zero here made every compaction force
             // a full re-verify at the next sweep.
-            if (r < VerifiedCount) verifiedKept++;
+            if (r < VerifiedFrom) keptBefore++;
+            else if (r < VerifiedCount) verifiedKept++;
             Entries[w++] = Entries[r];
         }
         Entries.RemoveRange(w, Entries.Count - w);
         RetiredCount = 0;
-        VerifiedCount = verifiedKept;
+        VerifiedFrom = keptBefore;
+        VerifiedCount = keptBefore + verifiedKept;
     }
 
     // Reclamation validates every entry's cached byte offsets against the live
@@ -2492,10 +2858,17 @@ internal sealed class DynChainState
     // already validated against this buffer stay valid, and only the ones
     // added since need looking at. Checking all of them per sweep was
     // O(clauses) on every fourth retract.
+    //
+    // The validated entries are those from VerifiedFrom up to VerifiedCount:
+    // a range, not a count from the first, because an entry is added at
+    // either end. One added in front moves the range up by one; counted from
+    // the first, it left none validated, and every asserta had the whole
+    // chain looked at again.
     public byte[]? VerifiedProgram;
+    public int VerifiedFrom;
     public int VerifiedCount;
 
-    public void ResetVerification() { VerifiedProgram = null; VerifiedCount = 0; }
+    public void ResetVerification() { VerifiedProgram = null; VerifiedFrom = 0; VerifiedCount = 0; }
 
     public int EntriesHolding(Clause c)
         => _entriesPerClause.TryGetValue(c, out int n) ? n : 0;
@@ -2514,13 +2887,15 @@ internal sealed class DynChainState
     /// stale link behind it.</summary>
     public void AppendEntry(DynChainEntry e)
     {
-        Entries.Add(e); Index(e); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
+        ChainGrew();
+        Entries.Add(e); Index(e, first: false); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries++;
         if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
         e.PrevLive = LastLive;
         if (LastLive is { } t) t.NextLive = e; else FirstLive = e;
         LastLive = e;
         LiveCount++;
+        LiveChanges++;
     }
 
     /// <summary>Prepending shifts every position up by one, and patches the
@@ -2528,6 +2903,7 @@ internal sealed class DynChainState
     /// started at, which now follows this one; -1 for none.</summary>
     public void PrependEntry(DynChainEntry e, int oldHeadAddr)
     {
+        ChainGrew();
         // A head that holds no live clause (the empty stub, or a retired
         // entry: a head retires in place, its record bypasses nothing) is
         // now behind this entry, where every dispatch would walk it. The
@@ -2539,26 +2915,45 @@ internal sealed class DynChainState
             && (first.ChunkAddr == oldHeadAddr || first.NextOperandAddr - 1 == oldHeadAddr
                 || (first.ChunkAddr < 0 && first.NextOperandAddr <= 0));
         if (oldHeadAddr >= 0 && !oldHeadLive && e.NextOperandAddr > 0)
+        {
             PendingBypass.Add((e.NextOperandAddr, oldHeadAddr + 1));
-        Entries.Insert(0, e); Index(e); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
+            // Still in the chain until the sweep: a choice point may rest on it.
+            WidenBounds(oldHeadAddr);
+        }
+        Entries.Insert(0, e); Index(e, first: true); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries++;
         if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
         e.NextLive = FirstLive;
         if (FirstLive is { } h) h.PrevLive = e; else LastLive = e;
         FirstLive = e;
         LiveCount++;
-        // The new entry is at 0, so "the first N are verified" no longer
-        // describes anything; re-verify from scratch.
-        VerifiedCount = 0;
+        LiveChanges++;
+        // The new entry is at 0 and the validated ones are each one place up.
+        if (VerifiedCount > VerifiedFrom)
+        {
+            VerifiedFrom++;
+            VerifiedCount++;
+        }
     }
 
     /// <summary>A clause linked in between two live entries (ADR-015,
     /// amendment of 2026-12-07). <paramref name="position"/> is right after
-    /// the entry whose <c>next</c> now names it. Entries at and above it were
-    /// verified at other positions, so verification restarts there.</summary>
+    /// the entry whose <c>next</c> now names it.
+    /// The caller has made room for it (<see cref="MakeRoomAt"/>).</summary>
     public void InsertEntry(int position, DynChainEntry e, DynChainEntry prevLive, DynChainEntry nextLive)
     {
-        Entries.Insert(position, e); Index(e); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
+        // A snapshot holds a range of clause order, and this clause is inside it.
+        ChainChanged();
+        // Between its neighbours in the chain, the retired ones included:
+        // they are still in their groups, in this order.
+        long before = Entries[position - 1].Seq;
+        e.Owner = this;
+        e.Seq = before + (Entries[position].Seq - before) / 2;
+        Entries.Insert(position, e);
+        DynKeyGroup group = GroupOf(e);
+        group.Insert(e);
+        EntryIndexed(e, group);
+        WidenBounds(e.ChunkAddr); CountUp(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries++;
         if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
         e.PrevLive = prevLive;
@@ -2566,7 +2961,33 @@ internal sealed class DynChainState
         prevLive.NextLive = e;
         nextLive.PrevLive = e;
         LiveCount++;
+        LiveChanges++;
         if (VerifiedCount > position) VerifiedCount = position;
+    }
+
+    /// <summary>Whether a clause can take a place in clause order between
+    /// the entries at <paramref name="position"/> - 1 and
+    /// <paramref name="position"/>. With no number left between theirs the
+    /// chain is numbered again, which keeps every group in its order. False
+    /// when a group holds an entry the list does not, which this cannot
+    /// number: the caller builds the chain again.</summary>
+    public bool MakeRoomAt(int position)
+    {
+        if (position <= 0 || position >= Entries.Count) return false;
+        if (Entries[position].Seq - Entries[position - 1].Seq >= 2) return true;
+        int grouped = _matchAnything.Count, listed = 0;
+        foreach (DynKeyGroup group in _byKey.Values) grouped += group.Count;
+        foreach (DynChainEntry x in Entries)
+            if (x.Owner == this) listed++;
+        if (grouped != listed) return false;
+        // The snapshot's range is in the old numbers, and the caller may
+        // give up before it links the clause.
+        ChainChanged();
+        long seq = 0;
+        foreach (DynChainEntry x in Entries) x.Seq = seq += SeqStride;
+        _firstSeq = SeqStride;
+        _lastSeq = seq;
+        return true;
     }
 
     /// <summary>The live entry holding <paramref name="c"/>; null when it has
@@ -2586,6 +3007,18 @@ internal sealed class DynChainState
 
     public void ClearEntries()
     {
+        ChainChanged();
+        if (_entryAt is { } map)
+        {
+            foreach (var e in Entries) Forget(map, e);
+            foreach (var e in _retiredInGroups) Forget(map, e);
+        }
+        foreach (var e in Entries) { e.Owner = null; e.Group = null; }
+        foreach (var e in _retiredInGroups) { e.Owner = null; e.Group = null; }
+        _retiredInGroups.Clear();
+        _unaddressed = 0;
+        _lastSeq = 0;
+        _firstSeq = 1;
         Entries.Clear();
         _entriesPerClause.Clear();
         _byClause.Clear();
@@ -2593,6 +3026,7 @@ internal sealed class DynChainState
         SourceBlockEntries = 0;
         FirstLive = LastLive = null;
         LiveCount = 0;
+        LiveChanges++;
         RetiredCount = 0;
         PendingBypass.Clear();
         ResetVerification();
@@ -2602,31 +3036,48 @@ internal sealed class DynChainState
         _matchAnything.Clear();
     }
 
-    private void Index(DynChainEntry e)
+    private void Index(DynChainEntry e, bool first)
     {
-        if (e.Key.MatchesEverything) { _matchAnything.Add(e); return; }
-        if (!_byKey.TryGetValue(e.Key, out var bucket))
-            _byKey[e.Key] = bucket = new List<DynChainEntry>();
-        bucket.Add(e);
+        e.Owner = this;
+        e.Seq = first ? (_firstSeq -= SeqStride) : (_lastSeq += SeqStride);
+        DynKeyGroup group = GroupOf(e);
+        if (first) group.AddFirst(e); else group.AddLast(e);
+        EntryIndexed(e, group);
     }
 
-    /// <summary>The clauses a call with this key could match: the ones keyed
-    /// the same, plus the ones that match anything. Returns false when there
-    /// is not exactly one, which is all the caller needs to know -- zero means
-    /// fail outright, more than one means let the chain run.</summary>
+    private DynKeyGroup GroupOf(DynChainEntry e)
+    {
+        DynKeyGroup group = _matchAnything;
+        if (!e.Key.MatchesEverything && !_byKey.TryGetValue(e.Key, out group!))
+            _byKey[e.Key] = group = new DynKeyGroup();
+        return group;
+    }
+
+    private void EntryIndexed(DynChainEntry e, DynKeyGroup group)
+    {
+        e.Group = group;
+        if (e.EntryAddr < 0) _unaddressed++;
+        else if (_entryAt is { } map) map[e.EntryAddr] = e;
+    }
+
+    /// <summary>The live clauses a call with this key could match: the ones
+    /// keyed the same, plus the ones that match anything. Returns false when
+    /// there is not exactly one. For a chain that does not select by key
+    /// (<see cref="SelectsByKey"/>): zero means fail outright, more than one
+    /// means let the chain run.</summary>
     public bool TrySoleCandidate(DynFirstArgKey callKey, out DynChainEntry? sole)
     {
         _byKey.TryGetValue(callKey, out var bucket);
-        int keyed = bucket?.Count ?? 0;
-        if (keyed + _matchAnything.Count != 1) { sole = null; return false; }
-        sole = keyed == 1 ? bucket![0] : _matchAnything[0];
-        return true;
+        int keyed = bucket?.Live ?? 0;
+        if (keyed + _matchAnything.Live != 1) { sole = null; return false; }
+        sole = keyed == 1 ? bucket!.FirstLive : _matchAnything.FirstLive;
+        return sole is not null;
     }
 
-    /// <summary>True when nothing at all could match -- the call fails without
+    /// <summary>True when no live clause could match -- the call fails without
     /// touching the chain.</summary>
     public bool NoCandidate(DynFirstArgKey callKey)
-        => _matchAnything.Count == 0 && !_byKey.ContainsKey(callKey);
+        => _matchAnything.Live == 0 && !(_byKey.TryGetValue(callKey, out var bucket) && bucket.Live > 0);
     /// <summary>Absolute byte position of the operand at the bytecode
     /// tail of this predicate's chain — the <c>&lt;next&gt;</c> of
     /// either the latest-appended clause's <c>retry_me_else</c>, or
@@ -2690,13 +3141,44 @@ internal sealed class DynChainTable
     /// for compiled code running in a snapshot, with the snapshot each holds.</summary>
     public List<SnapshotCopy>? SnapshotCopies;
 
-    /// <summary>Chunk-150 free-list of dead-clause bytecode regions
-    /// in this table's buffer. <c>garbage_collect_clauses</c> moves a
-    /// predicate's <see cref="DynChainState.DeadChunks"/> here; the
-    /// next <c>assertz</c> / <c>asserta</c> scans for a fit
-    /// (first-fit) and reuses the bytes instead of extending the
-    /// program buffer via <c>engine.AppendCode</c>.</summary>
-    public readonly List<(int Addr, int Length)> FreeChunks = new();
+    /// <summary>ADR-041, amendment: every entry of the chains of this table
+    /// by the address of its chain instruction, which is what a choice point
+    /// inside a chain holds. Each chain keeps its own entries in it
+    /// (<see cref="DynChainState.Attach"/>).</summary>
+    public readonly Dictionary<int, DynChainEntry> EntryAt = new();
+
+    /// <summary>The entry the selection last sent a choice point to. A call
+    /// walking its candidates resumes exactly there next, and this finds it
+    /// without <see cref="EntryAt"/>: it counts only while the entry is in
+    /// its chain's groups and the chain is this table's, which is when the
+    /// map holds it at that address.</summary>
+    public DynChainEntry? ResumeAt;
+
+    public void Register(int functorId, DynChainState chain)
+    {
+        Drop(functorId);
+        Chains[functorId] = chain;
+        chain.DiagFid = functorId;
+        chain.Attach(EntryAt);
+    }
+
+    public void Drop(int functorId)
+    {
+        if (Chains.Remove(functorId, out var old)) old.Detach();
+    }
+
+    public void DropAll()
+    {
+        foreach (var chain in Chains.Values) chain.Detach();
+        Chains.Clear();
+    }
+
+    /// <summary>The holes of dead code in this table's buffer.
+    /// <c>garbage_collect_clauses</c> moves a predicate's
+    /// <see cref="DynChainState.DeadChunks"/> here; the next <c>assertz</c> /
+    /// <c>asserta</c> takes a hole that fits instead of extending the program
+    /// buffer via <c>engine.AppendCode</c>.</summary>
+    public readonly FreeCodeList FreeChunks = new();
 
     /// <summary>live-linked static
     /// predicates' unresolved call sites (absolute operand position in
@@ -2753,6 +3235,10 @@ internal sealed class DynChainTable
     /// <summary>Code dropped from this buffer that an activation on it may still
     /// run (DynamicCodePatcher.ReleaseUnreached).</summary>
     public List<DroppedCode>? Dropped;
+
+    /// <summary>How long <see cref="Dropped"/> must be for the next release
+    /// pass: twice what the last one kept.</summary>
+    public int ReleaseAt;
 
     /// <summary>Activations running on this buffer, and whether the host
     /// still starts queries on it: with neither, the buffer is dead.</summary>
@@ -2829,6 +3315,185 @@ internal sealed class LinkedVersion
     }
 }
 
+/// <summary>ADR-041, amendment: the entries of a chain with one
+/// first-argument key, in clause order (by <see cref="DynChainEntry.Seq"/>).
+/// An assertz adds at the end and an asserta at the front, both without
+/// moving the rest. Held twice: every entry still in the chain, retired or
+/// not, in a sequence searched by halving, for a call that began before a
+/// retract of the group; and the live ones linked one to the next, for every
+/// other call.</summary>
+internal sealed class DynKeyGroup
+{
+    private DynChainEntry[] _items = new DynChainEntry[4];
+    private int _start, _count;
+
+    /// <summary>The entries not retired, and the first and last of them.</summary>
+    public int Live;
+    public DynChainEntry? FirstLive, LastLive;
+
+    // The generation of the latest retract among the entries still here: a
+    // call that began at it or later sees none of the retired ones.
+    private long _lastRetired = long.MinValue;
+
+    public int Count => _count;
+
+    public void AddLast(DynChainEntry e)
+    {
+        if (_start + _count == _items.Length) Grow(front: 0);
+        _items[_start + _count++] = e;
+        e.PrevLiveInGroup = LastLive;
+        e.NextLiveInGroup = null;
+        if (LastLive is { } last) last.NextLiveInGroup = e; else FirstLive = e;
+        LastLive = e;
+        Live++;
+    }
+
+    public void AddFirst(DynChainEntry e)
+    {
+        // An empty group takes its first entry at the end of its room, and
+        // the ones an asserta adds after it go before it: growing for the
+        // first was an array more for every clause with a key of its own.
+        if (_count == 0) _start = _items.Length;
+        else if (_start == 0) Grow(front: Math.Max(4, _count));
+        _items[--_start] = e;
+        _count++;
+        e.NextLiveInGroup = FirstLive;
+        e.PrevLiveInGroup = null;
+        if (FirstLive is { } first) first.PrevLiveInGroup = e; else LastLive = e;
+        FirstLive = e;
+        Live++;
+    }
+
+    /// <summary>An entry linked in between two others, at its place in
+    /// clause order.</summary>
+    public void Insert(DynChainEntry e)
+    {
+        int at = FirstAfter(e.Seq);
+        if (at == _count) { AddLast(e); return; }
+        if (at == 0) { AddFirst(e); return; }
+        if (_start + _count == _items.Length) Grow(front: _start);
+        Array.Copy(_items, _start + at, _items, _start + at + 1, _count - at);
+        _items[_start + at] = e;
+        _count++;
+        DynChainEntry? prev = null, next = null;
+        for (int i = at - 1; i >= 0 && prev is null; i--)
+            if (!_items[_start + i].Retired) prev = _items[_start + i];
+        for (int i = at + 1; i < _count && next is null; i++)
+            if (!_items[_start + i].Retired) next = _items[_start + i];
+        e.PrevLiveInGroup = prev;
+        e.NextLiveInGroup = next;
+        if (prev is not null) prev.NextLiveInGroup = e; else FirstLive = e;
+        if (next is not null) next.PrevLiveInGroup = e; else LastLive = e;
+        Live++;
+    }
+
+    private void Grow(int front)
+    {
+        var grown = new DynChainEntry[front + Math.Max(8, _count * 2)];
+        Array.Copy(_items, _start, grown, front, _count);
+        _items = grown;
+        _start = front;
+    }
+
+    /// <summary>The entry leaves the live ones and stays in the sequence.</summary>
+    public void Retire(DynChainEntry e, long died)
+    {
+        if (e.PrevLiveInGroup is { } p) p.NextLiveInGroup = e.NextLiveInGroup; else FirstLive = e.NextLiveInGroup;
+        if (e.NextLiveInGroup is { } n) n.PrevLiveInGroup = e.PrevLiveInGroup; else LastLive = e.PrevLiveInGroup;
+        e.PrevLiveInGroup = e.NextLiveInGroup = null;
+        Live--;
+        if (died > _lastRetired) _lastRetired = died;
+    }
+
+    /// <summary>A retired entry the sweep unlinked leaves the sequence.</summary>
+    public void Drop(DynChainEntry e)
+    {
+        int at = FirstAfter(e.Seq - 1);
+        if (at >= _count || !ReferenceEquals(_items[_start + at], e)) return;
+        if (at == 0) { _items[_start++] = null!; _count--; }
+        else
+        {
+            Array.Copy(_items, _start + at + 1, _items, _start + at, _count - at - 1);
+            _items[_start + --_count] = null!;
+        }
+        // With no retired entry left, every call goes by the live ones.
+        if (_count == Live) _lastRetired = long.MinValue;
+    }
+
+    /// <summary>Whether a call with this view may see an entry here whose
+    /// place in clause order is outside <paramref name="lo"/> to
+    /// <paramref name="hi"/>.</summary>
+    public bool HasOutside(long lo, long hi, long view)
+    {
+        if (_count == 0) return false;
+        if (view < _lastRetired)
+            return _items[_start].Seq < lo || _items[_start + _count - 1].Seq > hi;
+        return FirstLive is { } first && (first.Seq < lo || LastLive!.Seq > hi);
+    }
+
+    // The position of the first entry after seq; _count for none.
+    private int FirstAfter(long seq)
+    {
+        int lo = 0, hi = _count;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (_items[_start + mid].Seq <= seq) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+    }
+
+    /// <summary>The entries after <paramref name="after"/> in clause order
+    /// (from the first for null) that a call with this view may see: the
+    /// live ones, or every one when the call began before a retract here.
+    /// <paramref name="mine"/>: the entry is one of this group's.</summary>
+    public Cursor After(DynChainEntry? after, long view, bool mine)
+    {
+        if (view < _lastRetired)
+            return new Cursor(this, after is null ? 0 : FirstAfter(after.Seq), null);
+        if (after is null) return new Cursor(null, 0, FirstLive);
+        // One step from a live entry of this group.
+        if (mine && !after.Retired) return new Cursor(null, 0, after.NextLiveInGroup);
+        int at = FirstAfter(after.Seq);
+        while (at < _count && _items[_start + at].Retired) at++;
+        return new Cursor(null, 0, at < _count ? _items[_start + at] : null);
+    }
+
+    public void Clear()
+    {
+        Array.Clear(_items, 0, _items.Length);
+        _start = _count = 0;
+        Live = 0;
+        FirstLive = LastLive = null;
+        _lastRetired = long.MinValue;
+    }
+
+    /// <summary>A place in a group: over the live links, or over the whole
+    /// sequence.</summary>
+    public struct Cursor
+    {
+        private readonly DynKeyGroup? _all;
+        private int _at;
+        private DynChainEntry? _live;
+
+        public Cursor(DynKeyGroup? all, int at, DynChainEntry? live)
+        {
+            _all = all;
+            _at = at;
+            _live = live;
+        }
+
+        public readonly DynChainEntry? Current
+            => _all is null ? _live : _at < _all._count ? _all._items[_all._start + _at] : null;
+
+        public void MoveNext()
+        {
+            if (_all is null) _live = _live?.NextLiveInGroup;
+            else _at++;
+        }
+    }
+}
+
 /// <summary>A snapshot of <see cref="Fid"/> laid at [<see cref="Start"/>,
 /// <see cref="End"/>) of a buffer (<see cref="DynChainTable.SnapshotCopies"/>).
 /// The snapshot is held by the code compiled from it: the copy outlives it, and
@@ -2879,6 +3544,21 @@ internal sealed class DynChainEntry
     /// is one hop away at the moment of retirement, instead of a walk away
     /// at the moment of the sweep.</summary>
     public DynChainEntry? PrevLive, NextLive;
+
+    /// <summary>ADR-041, amendment: the entry's place in clause order, and
+    /// the chain whose groups hold it (null once it has left them).</summary>
+    public long Seq;
+    public DynChainState? Owner;
+    /// <summary>The group of <see cref="Owner"/> the entry is in, while it is.</summary>
+    public DynKeyGroup? Group;
+
+    /// <summary>The live entries of the entry's group before and after it,
+    /// in clause order; null at the ends, and both once it is retired.</summary>
+    public DynChainEntry? PrevLiveInGroup, NextLiveInGroup;
+
+    /// <summary>The address of the entry's chain instruction, where a choice
+    /// point resumes it; -1 when it has none of its own.</summary>
+    public int EntryAddr => NextOperandAddr > 0 ? NextOperandAddr - 1 : -1;
 
     public DynChainEntry(Clause c, int died, int next, int chunkAddr, int chunkLength)
     {
@@ -2978,7 +3658,9 @@ internal readonly record struct DynFirstArgKey(byte Kind, long Value)
         {
             Tag.Atom => new DynFirstArgKey(AtomKind, callArg.AsAtomId),
             Tag.Int => new DynFirstArgKey(IntKind, callArg.AsInt),
-            Tag.Lis or Tag.Pstr => new DynFirstArgKey(ListKind, 0),
+            Tag.Lis => new DynFirstArgKey(ListKind, 0),
+            // An empty packed string is [], an atom to a clause: no key says so.
+            Tag.Pstr when callArg.AsPstrLength > 0 => new DynFirstArgKey(ListKind, 0),
             Tag.Str => StructCallKey(engine, callArg),
             _ => null,
         };

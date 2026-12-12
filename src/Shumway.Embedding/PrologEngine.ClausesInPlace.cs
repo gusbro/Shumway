@@ -153,6 +153,10 @@ public sealed partial class PrologEngine
             linkIndex = j;
         }
 
+        // Its place in the chain's clause order (ADR-041): none to be had
+        // builds the chain again.
+        if (!chain.MakeRoomAt(linkIndex + 1)) return false;
+
         bool ownsHost = EngineOwnsHostBuffer(engine);
         ResyncOwnerAppendPosition(engine);
         var compiled = CompileRuntimeAssertClause(engine, fid, clause);

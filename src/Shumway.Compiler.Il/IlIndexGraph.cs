@@ -24,7 +24,8 @@ internal sealed class IndexGraph
 internal enum IndexNodeKind : byte { Term, Atom, Int, Struct }
 
 /// <summary>A branch target: another node (<see cref="IsNode"/>) or a terminal
-/// entry cursor.</summary>
+/// entry cursor, which is <see cref="IlIndexedDispatch.FailCursor"/> where no
+/// clause can match.</summary>
 internal readonly record struct IndexTarget(bool IsNode, int Value)
 {
     public static IndexTarget Node(int index) => new(true, index);
@@ -56,6 +57,63 @@ internal sealed class IndexNode
     public int[]? Keys { get; init; }
     public IndexTarget[]? Targets { get; init; }
     public IndexTarget DefaultTarget { get; init; }
+
+    /// <summary>ADR-007, amendment: where a bound discriminator the table has
+    /// no entry for goes. <see cref="DefaultTarget"/> is for one that is not
+    /// bound yet. The same target for a table reached only with its argument
+    /// bound.</summary>
+    public IndexTarget MissTarget { get; init; }
+
+    /// <summary>A node of more keys than this finds one in a hash table. Up
+    /// to it, comparing them in turn is the faster search.</summary>
+    internal const int ScanLimit = 8;
+
+    // Open addressing over Keys, built at the first search: a slot holds the
+    // position of a key plus one, 0 when empty. At most half full, so a
+    // probe ends. Not a Dictionary: this is the whole index decision of a
+    // predicate compiled in parts, once per call. A race builds it twice.
+    private int[]? _slots;
+
+    /// <summary>The target of <paramref name="key"/>, or
+    /// <see cref="MissTarget"/> when the node has no entry for it.</summary>
+    public IndexTarget Find(int key)
+    {
+        int[] keys = Keys!;
+        if (keys.Length <= ScanLimit)
+        {
+            for (int i = 0; i < keys.Length; i++)
+                if (keys[i] == key) return Targets![i];
+            return MissTarget;
+        }
+        int[] slots = Volatile.Read(ref _slots) ?? BuildSlots();
+        int mask = slots.Length - 1;
+        for (int at = Slot(key) & mask; ; at = (at + 1) & mask)
+        {
+            int entry = slots[at];
+            if (entry == 0) return MissTarget;
+            if (keys[entry - 1] == key) return Targets![entry - 1];
+        }
+    }
+
+    private static int Slot(int key) => (int)(((uint)key * 0x9E3779B1u) >> 12);
+
+    private int[] BuildSlots()
+    {
+        int[] keys = Keys!;
+        int size = 16;
+        while (size < keys.Length * 2) size <<= 1;
+        var slots = new int[size];
+        int mask = size - 1;
+        for (int i = 0; i < keys.Length; i++)
+        {
+            int at = Slot(keys[i]) & mask;
+            // The first entry of a key is the one a scan finds.
+            while (slots[at] != 0 && keys[slots[at] - 1] != keys[i]) at = (at + 1) & mask;
+            if (slots[at] == 0) slots[at] = i + 1;
+        }
+        Volatile.Write(ref _slots, slots);
+        return slots;
+    }
 }
 
 /// <summary>Build (from the bytecode model) and runtime walk of an
@@ -66,7 +124,7 @@ internal static class IlIndexGraph
     private const int SwitchOnTermSize = 17;
     private const int SwitchOnArgSize = 21;
 
-    private static bool IsSwitch(Opcode op) => op is
+    internal static bool IsSwitch(Opcode op) => op is
         Opcode.SwitchOnTerm or Opcode.SwitchOnArg or
         Opcode.SwitchOnAtom or Opcode.SwitchOnInteger or Opcode.SwitchOnStructure or
         Opcode.SwitchOnAtomArg or Opcode.SwitchOnIntegerArg or Opcode.SwitchOnStructureArg or
@@ -118,7 +176,7 @@ internal static class IlIndexGraph
 
     /// <summary>The bytecode addresses a switch at <paramref name="pc"/> can
     /// branch to.</summary>
-    private static IEnumerable<int> SwitchTargets(
+    internal static IEnumerable<int> SwitchTargets(
         byte[] code, IReadOnlyList<SwitchTable> tables, int pc)
     {
         switch ((Opcode)code[pc])
@@ -142,6 +200,7 @@ internal static class IlIndexGraph
                 var table = tables[BytecodeIO.ReadInt32(code, pc + 1)];
                 foreach (int v in table.Values) yield return v;
                 yield return table.DefaultAddress;
+                yield return table.MissAddress;
                 break;
             }
             case Opcode.SwitchOnAtomArg:
@@ -151,6 +210,7 @@ internal static class IlIndexGraph
                 var table = tables[BytecodeIO.ReadInt32(code, pc + 5)];
                 foreach (int v in table.Values) yield return v;
                 yield return table.DefaultAddress;
+                yield return table.MissAddress;
                 break;
             }
             case Opcode.SwitchOnAtomSub:
@@ -160,6 +220,7 @@ internal static class IlIndexGraph
                 var table = tables[BytecodeIO.ReadInt32(code, pc + 13)];
                 foreach (int v in table.Values) yield return v;
                 yield return table.DefaultAddress;
+                yield return table.MissAddress;
                 break;
             }
         }
@@ -237,6 +298,7 @@ internal static class IlIndexGraph
             Kind = kind, ArgIdx = argIdx,
             Keys = keys, Targets = targets,
             DefaultTarget = toTarget(table.DefaultAddress),
+            MissTarget = toTarget(table.MissAddress),
             Sub0 = sub0, Sub1 = sub1,
         };
     }
@@ -275,24 +337,24 @@ internal static class IlIndexGraph
             {
                 // ADR-027: a sub-node walks a path into the argument first.
                 if (node.Sub0 >= 0)
-                    return TrySubCell(engine, a, node.Sub0, node.Sub1, out Cell s) && s.Tag == Tag.Atom
-                        ? Lookup(node, s.AsAtomId) : node.DefaultTarget;
-                return a.Tag == Tag.Atom ? Lookup(node, a.AsAtomId) : node.DefaultTarget;
+                    return !TrySubCell(engine, a, node.Sub0, node.Sub1, out Cell s) ? node.DefaultTarget
+                        : s.Tag == Tag.Atom ? Lookup(node, s.AsAtomId) : Unkeyed(node, s);
+                return a.Tag == Tag.Atom ? Lookup(node, a.AsAtomId) : Unkeyed(node, a);
             }
             case IndexNodeKind.Int:
             {
                 if (node.Sub0 >= 0)
                 {
-                    if (!TrySubCell(engine, a, node.Sub0, node.Sub1, out Cell s) || s.Tag != Tag.Int)
-                        return node.DefaultTarget;
+                    if (!TrySubCell(engine, a, node.Sub0, node.Sub1, out Cell s)) return node.DefaultTarget;
+                    if (s.Tag != Tag.Int) return Unkeyed(node, s);
                     long sv = s.AsInt;
                     return sv >= int.MinValue && sv <= int.MaxValue
-                        ? Lookup(node, (int)sv) : node.DefaultTarget;
+                        ? Lookup(node, (int)sv) : node.MissTarget;
                 }
-                if (a.Tag != Tag.Int) return node.DefaultTarget;
+                if (a.Tag != Tag.Int) return Unkeyed(node, a);
                 long v = a.AsInt;
                 return v >= int.MinValue && v <= int.MaxValue
-                    ? Lookup(node, (int)v) : node.DefaultTarget;
+                    ? Lookup(node, (int)v) : node.MissTarget;
             }
             case IndexNodeKind.Struct:
             {
@@ -304,25 +366,28 @@ internal static class IlIndexGraph
                         return node.DefaultTarget;
                     if (s.Tag == Tag.Str) return Lookup(node, engine.GetHeap(s.AsHeapIndex).AsFunctorId);
                     if (s.Tag == Tag.Lis || (s.Tag == Tag.Pstr && s.AsPstrLength > 0))
-                        return Lookup(node, AtomTable.ConsFunctorId);
-                    return node.DefaultTarget;
+                        return Lookup(node, FunctorTable.Cons);
+                    return Unkeyed(node, s);
                 }
                 return a.Tag == Tag.Str
                     ? Lookup(node, engine.GetHeap(a.AsHeapIndex).AsFunctorId)
-                    : node.DefaultTarget;
+                    : Unkeyed(node, a);
             }
             default:
                 return node.DefaultTarget;
         }
     }
 
-    private static IndexTarget Lookup(IndexNode node, int key)
+    private static IndexTarget Lookup(IndexNode node, int key) => node.Find(key);
+
+    /// <summary>The target of a discriminator that is not of the kind of the
+    /// node's keys, as <see cref="SwitchTable.ForUnkeyed"/> decides it.</summary>
+    private static IndexTarget Unkeyed(IndexNode node, Cell c) => c.Tag switch
     {
-        int[] keys = node.Keys!;
-        for (int i = 0; i < keys.Length; i++)
-            if (keys[i] == key) return node.Targets![i];
-        return node.DefaultTarget;
-    }
+        Tag.Atom or Tag.Int or Tag.Float or Tag.Str or Tag.Lis => node.MissTarget,
+        Tag.Pstr when c.AsPstrLength > 0 => node.MissTarget,
+        _ => node.DefaultTarget,
+    };
 
     private static Cell DerefArg(Activation engine, int argIdx)
     {

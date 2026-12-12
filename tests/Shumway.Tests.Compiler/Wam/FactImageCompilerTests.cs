@@ -260,6 +260,175 @@ public sealed class FactImageCompilerTests
         Expect(rows[9], Opcode.GetStructure, Fid("g", 7), 1);
     }
 
+    // A head laid breadth first, as the copier of an asserted clause lays
+    // one: compounds and lists nested and shared, a shared block named from
+    // a block laid after it, variables, floats, packed text. With the head,
+    // every block: its offset and whether it is a list's pair.
+    private static (TermImage Image, List<(int Offset, bool List)> Blocks) RandomHead(int seed)
+    {
+        var random = new Random(seed);
+        var cells = new List<Cell>();
+        var blocks = new List<(int Offset, bool List)>();
+        var pending = new Queue<(int Offset, bool List, int Arity, int Depth)>();
+        var homes = new List<int>();
+        int Lay(bool list, int arity, int depth)
+        {
+            int offset = cells.Count;
+            if (!list) cells.Add(Cell.Functor(Fid("f" + arity, arity)));
+            for (int i = 0; i < arity; i++) cells.Add(Cell.Atom(AtomId("unset")));
+            blocks.Add((offset, list));
+            pending.Enqueue((offset, list, arity, depth));
+            return offset;
+        }
+        Lay(false, 3 + random.Next(3), 0);
+        while (pending.Count > 0)
+        {
+            var (offset, list, arity, depth) = pending.Dequeue();
+            int first = list ? offset : offset + 1;
+            for (int i = 0; i < arity; i++)
+            {
+                int at = first + i;
+                int kind = random.Next(depth >= 4 ? 5 : 10);
+                switch (kind)
+                {
+                    case 0: cells[at] = Cell.Atom(AtomId("a" + random.Next(5))); break;
+                    case 1: cells[at] = Cell.Int(random.Next(100)); break;
+                    case 2: cells[at] = Cell.Ref(at); homes.Add(at); break;
+                    case 3:
+                        cells[at] = homes.Count > 0 ? Cell.Ref(homes[random.Next(homes.Count)]) : Cell.Atom(AtomId("b"));
+                        break;
+                    case 4:
+                    {
+                        // A float, or one segment of packed text, after what is laid.
+                        int header = cells.Count;
+                        if (random.Next(2) == 0)
+                        {
+                            var (h, bits) = Cell.MakeFloat(random.Next(50) + 0.5, header + 1);
+                            cells.Add(h);
+                            cells.Add(bits);
+                        }
+                        else
+                        {
+                            cells.Add(Cell.Pstr(1, header + 1, 0, TextKind.Chars, false));
+                            cells.Add(Cell.PstrBuffer('t', 0, 0));
+                            cells.Add(Cell.Atom(AtomTable.EmptyListId));
+                        }
+                        cells[at] = Cell.Ref(header);
+                        break;
+                    }
+                    case 5:
+                    case 6:
+                        cells[at] = Cell.Str(Lay(false, 1 + random.Next(4), depth + 1));
+                        break;
+                    case 7:
+                        cells[at] = Cell.Lis(Lay(true, 2, depth + 1));
+                        break;
+                    default:
+                    {
+                        // A block there already: before this one, or after it.
+                        var (shared, sharedList) = blocks[random.Next(blocks.Count)];
+                        cells[at] = shared == 0 ? Cell.Atom(AtomId("c")) : sharedList ? Cell.Lis(shared) : Cell.Str(shared);
+                        break;
+                    }
+                }
+            }
+        }
+        return (new TermImage(cells.ToArray(), Tag.Str), blocks);
+    }
+
+    // The compiler finds where an argument's run ends by a walk of the
+    // argument, and it is where the image's own tables say.
+    [Fact]
+    public void TheEndOfABlocksRun_IsWhatTheImagesTablesSay()
+    {
+        int blocksSeen = 0, sharedBefore = 0, withLiterals = 0;
+        for (int seed = 1; seed <= 1000; seed++)
+        {
+            var (image, blocks) = RandomHead(seed);
+            var cells = image.Cells;
+            foreach (var (offset, list) in blocks)
+            {
+                Assert.True(image.BlockEnd(offset) == FactImageCompiler.BlockEnd(image, offset, list),
+                    $"seed {seed}, block at {offset}: {image.BlockEnd(offset)} by the tables, "
+                    + $"{FactImageCompiler.BlockEnd(image, offset, list)} by the walk");
+                blocksSeen++;
+                int first = list ? offset : offset + 1;
+                int arity = list ? 2 : FunctorTable.Lookup(cells[offset].AsFunctorId).Arity;
+                for (int i = 0; i < arity; i++)
+                {
+                    Cell c = cells[first + i];
+                    if (c.Tag is Tag.Str or Tag.Lis && c.AsHeapIndex < offset) sharedBefore++;
+                    if (c.Tag == Tag.Ref && cells[c.AsHeapIndex].Tag is Tag.Float or Tag.Pstr) withLiterals++;
+                }
+            }
+        }
+        // The heads had what the walk must get right, or the test says nothing.
+        Assert.True(blocksSeen > 3000, $"{blocksSeen} blocks");
+        Assert.True(sharedBefore > 100, $"{sharedBefore} blocks named from a block laid after them");
+        Assert.True(withLiterals > 300, $"{withLiterals} floats and packed texts");
+    }
+
+    // Forty levels, each naming the next one twice: a sub-term shared at
+    // every level. The walk visits a block once, or it visits this head's
+    // last block a million million times.
+    [Fact]
+    public void ABlockSharedAtEveryLevel_IsWalkedOnce()
+    {
+        const int Levels = 40;
+        var cells = new List<Cell> { Cell.Functor(Fid("p", 1)), Cell.Str(2) };
+        for (int level = 0; level < Levels; level++)
+        {
+            int next = cells.Count + 3;
+            cells.Add(Cell.Functor(Fid("pair", 2)));
+            cells.Add(level == Levels - 1 ? Cell.Atom(AtomId("end")) : Cell.Str(next));
+            cells.Add(level == Levels - 1 ? Cell.Atom(AtomId("end")) : Cell.Str(next));
+        }
+        var image = new TermImage(cells.ToArray(), Tag.Str);
+        Assert.Equal(2 + 3 * Levels, FactImageCompiler.BlockEnd(image, 2, list: false));
+        Assert.Equal(image.BlockEnd(2), FactImageCompiler.BlockEnd(image, 2, list: false));
+    }
+
+    private static long Least(int times, Func<long> measure)
+    {
+        long least = long.MaxValue;
+        for (int i = 0; i < times; i++) least = Math.Min(least, measure());
+        return least;
+    }
+
+    // A head with one long argument: what the compile allocates is the code,
+    // the argument's image and the clause. The image's tables of block ends
+    // were three more arrays the size of the head, and stayed on the head.
+    [Fact]
+    public void ALongArgument_IsCompiledWithoutTheImagesTables()
+    {
+        const int Elements = 1000;
+        var cells = new List<Cell> { Cell.Functor(Fid("p", 1)), Cell.Lis(2) };
+        for (int i = 0; i < Elements; i++)
+        {
+            cells.Add(Cell.Atom(AtomId("e" + (i % 7))));
+            cells.Add(i == Elements - 1 ? Cell.Atom(AtomTable.EmptyListId) : Cell.Lis(cells.Count + 1));
+        }
+        var array = cells.ToArray();
+        var pools = new LiteralPools();
+        var scratch = new FactImageCompiler.Scratch();
+        var first = FactImageCompiler.Compile(new TermImage(array, Tag.Str), Fid("p", 1), pools, scratch);
+        Assert.Equal(Opcode.GetBlit, Disassemble(first.Bytecode)[0].Opcode);
+        Assert.Equal(1, pools.Images.Count);
+
+        long bytes = Least(5, () =>
+        {
+            var head = new TermImage(array, Tag.Str);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            FactImageCompiler.Compile(head, Fid("p", 1), pools, scratch);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        });
+        // The argument is 2,000 cells of 8 bytes; the tables were 15 bytes a cell.
+        long expected = first.Bytecode.Length + 8L * 2 * Elements;
+        Assert.True(bytes <= expected + 1024,
+            $"{bytes} bytes allocated, for {first.Bytecode.Length} of code and {8 * 2 * Elements} of the argument's image");
+        Assert.True(bytes >= expected, $"{bytes} bytes allocated: the compile made no code or no image");
+    }
+
     private record struct Row(Opcode Opcode, int[] Operands);
 
     private static void Expect(Row row, Opcode opcode, params int[] operands)

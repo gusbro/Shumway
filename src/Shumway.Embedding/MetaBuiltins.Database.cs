@@ -1,4 +1,3 @@
-using System.Linq;
 using Shumway.Builtins;
 using Shumway.Compiler.Ast;
 using Shumway.Core;
@@ -7,45 +6,221 @@ namespace Shumway.Embedding;
 
 public static partial class MetaBuiltins
 {
-    /// <summary><c>predicate_property(+Head, ?Property)</c> — enumerates the
-    /// properties of the predicate named by <paramref name="Head"/>'s functor
-    /// (a callable). A defined predicate has <c>defined</c> plus exactly one of
-    /// <c>built_in</c> / <c>dynamic</c> / <c>static</c>; an undefined predicate
-    /// has none (the call fails). Non-deterministic: on backtracking it yields
-    /// each property in turn, so a bound <c>Property</c> acts as a filter. Head
-    /// must be instantiated (ISO instantiation_error / type_error(callable)).
-    /// Enough for the SWI/GNU-style introspection Logtalk's compiler relies on.</summary>
-    /// <summary>Cheap pre-unification filter: can this property term possibly
-    /// unify with the bound argument? Name and arity only — the cursor still
-    /// does the real unification.</summary>
-    private static bool PropertyCanMatch(Term prop, Term wanted) => (prop, wanted) switch
+    // Declared before _knownPropertyAtoms, which is built from it: static
+    // fields initialize in text order.
+    private static readonly string[] _knownPropertyNames =
     {
-        (_, VarTerm) => true,
-        (AtomTerm a, AtomTerm b) => a.Name == b.Name,
-        (CompoundTerm c, CompoundTerm d) =>
-            c.Functor == d.Functor && c.Args.Length == d.Args.Length,
-        _ => false,
+        "built_in", "dynamic", "static", "defined", "multifile", "discontiguous",
+        "control_construct", "logtalk", "foreign", "iso", "deterministic",
+        "non_terminal", "redefined", "exported",
     };
 
     /// <summary>The property names predicate_property/2 can answer. A bound
     /// argument outside this set is domain_error(predicate_property, P).</summary>
     private static bool IsKnownPredicateProperty(Term t) => t switch
     {
-        AtomTerm a => a.Name is "built_in" or "dynamic" or "static" or "defined"
-            or "multifile" or "discontiguous" or "control_construct"
-            or "logtalk" or "foreign" or "iso" or "deterministic"
-            or "non_terminal" or "redefined" or "exported",
+        AtomTerm a => Array.IndexOf(_knownPropertyNames, a.Name) >= 0,
         CompoundTerm { Functor: "imported_from", Args.Length: 1 } => true,
         CompoundTerm { Functor: "meta_predicate", Args.Length: 1 } => true,
         CompoundTerm { Functor: "number_of_clauses", Args.Length: 1 } => true,
         _ => false,
     };
 
+    // The property names as atoms, and the compound properties' functors.
+    private static readonly HashSet<int> _knownPropertyAtoms = KnownPropertyAtoms();
+    private static readonly int _importedFromFunctor =
+        FunctorTable.Intern(AtomTable.Intern("imported_from", permanent: true).Id, 1);
+    private static readonly int _metaPredicateFunctor =
+        FunctorTable.Intern(AtomTable.Intern("meta_predicate", permanent: true).Id, 1);
+    private static readonly int _numberOfClausesFunctor =
+        FunctorTable.Intern(AtomTable.Intern("number_of_clauses", permanent: true).Id, 1);
+    private static readonly int _colonFunctorId =
+        FunctorTable.Intern(AtomTable.Intern(":", permanent: true).Id, 2);
+
+    private static HashSet<int> KnownPropertyAtoms()
+    {
+        var set = new HashSet<int>();
+        foreach (string name in _knownPropertyNames)
+            set.Add(AtomTable.Intern(name, permanent: true).Id);
+        return set;
+    }
+
+    /// <summary>An answer of predicate_property/2: an atom, or a compound
+    /// term with its functor.</summary>
+    private readonly record struct PropertyAnswer(int Atom, int Functor, Term? Compound)
+    {
+        public static PropertyAnswer Of(int atom) => new(atom, -1, null);
+    }
+
+    /// <summary><c>predicate_property(+Head, ?Property)</c> — enumerates the
+    /// properties of the predicate named by <c>Head</c>'s functor (a
+    /// callable). A defined predicate has <c>defined</c> plus exactly one of
+    /// <c>built_in</c> / <c>dynamic</c> / <c>static</c>; an undefined predicate
+    /// has none (the call fails). Non-deterministic: on backtracking it yields
+    /// each property in turn, so a bound <c>Property</c> acts as a filter. Head
+    /// must be instantiated (ISO instantiation_error / type_error(callable)).</summary>
     public static bool PredicateProperty(Activation engine)
     {
         if (engine.Host is not PrologEngine host)
             throw new InvalidOperationException(
                 "predicate_property/2 requires a PrologEngine host.");
+        // Head and Property are read off the cells: a head's arguments are
+        // never built for its functor. What the cells do not settle (an error
+        // to raise, a head that is a list or a string) takes the terms.
+        if (!TryReadPropertyHead(engine, out string? module, out int fid))
+            (module, fid) = ReadPropertyHeadTerm(engine);
+        if (!TryReadWantedProperty(engine, out int wantedAtom, out int wantedFunctor))
+            (wantedAtom, wantedFunctor) = ReadWantedPropertyTerm(engine);
+
+        // M's viewpoint: its own definition; else the import's source
+        // predicate plus imported_from(Source); else the bare-global /
+        // builtin the module sees like everyone else.
+        string? importedFrom = null;
+        var props = new List<PropertyAnswer>(6);
+        if (module is not null && host.ModuleDefinesFunctor(module, fid))
+        {
+            props.Add(PropertyAnswer.Of(host.IsDynamic(host.DatabaseFunctorFor(module, fid, create: false))
+                ? PrologEngine.PropertyAtoms.Dynamic : PrologEngine.PropertyAtoms.Static));
+            props.Add(PropertyAnswer.Of(PrologEngine.PropertyAtoms.Defined));
+            if (host.ModuleExportsFunctor(module, fid))
+                props.Add(PropertyAnswer.Of(PrologEngine.PropertyAtoms.Exported));
+        }
+        // A bare head is asked from user's viewpoint, whose import table
+        // holds what a top-level use_module brought in (an engine library
+        // that is an export-qualified module among them).
+        else if (host.ViewImportSource(module ?? PrologEngine.DefaultModuleName, fid) is { } src
+                 && host.ModuleDefinesFunctor(src, fid))
+        {
+            importedFrom = src;
+            props.Add(PropertyAnswer.Of(host.IsDynamic(host.DatabaseFunctorFor(src, fid, create: false))
+                ? PrologEngine.PropertyAtoms.Dynamic : PrologEngine.PropertyAtoms.Static));
+            props.Add(PropertyAnswer.Of(PrologEngine.PropertyAtoms.Defined));
+        }
+        else
+        {
+            Span<int> atomProps = stackalloc int[3];
+            int count = host.PredicatePropertyAtomIds(fid, atomProps);
+            if (count == 0) return false;
+            for (int i = 0; i < count; i++) props.Add(PropertyAnswer.Of(atomProps[i]));
+        }
+        // `:- multifile PI` is a property of the predicate, whichever module
+        // declared it — the clauses accumulate across files. The predicate is
+        // the module's own in the modern world, the bare one otherwise.
+        int declared = module is null ? fid
+            : host.DatabaseFunctorFor(importedFrom ?? module, fid, create: false);
+        if (host.IsMultifileFunctor(declared))
+            props.Add(PropertyAnswer.Of(PrologEngine.PropertyAtoms.Multifile));
+        // Defined by a grammar rule: the property that says so.
+        if (host.IsNonTerminalFunctor(fid))
+            props.Add(PropertyAnswer.Of(PrologEngine.PropertyAtoms.NonTerminal));
+        if (importedFrom is not null)
+            props.Add(new PropertyAnswer(-1, _importedFromFunctor,
+                new CompoundTerm("imported_from", new Term[] { new AtomTerm(importedFrom) })));
+        // The declared meta-template, when one was recorded (`:- meta_predicate`).
+        if (host._metaPredicateTemplates.TryGetValue(fid, out Term? template) && host.MetaTemplateDescribes(fid))
+            props.Add(new PropertyAnswer(-1, _metaPredicateFunctor,
+                new CompoundTerm("meta_predicate", new[] { template })));
+        // A bound Property narrows the list, so the cursor enumerates
+        // solutions rather than every property this predicate has —
+        // `predicate_property(p(_), dynamic)` is then deterministic.
+        if (wantedAtom >= 0 || wantedFunctor >= 0)
+        {
+            int kept = 0;
+            for (int i = 0; i < props.Count; i++)
+            {
+                var p = props[i];
+                if (p.Compound is null ? p.Atom == wantedAtom : p.Functor == wantedFunctor)
+                    props[kept++] = p;
+            }
+            props.RemoveRange(kept, props.Count - kept);
+        }
+
+        int returnPc = engine.BuiltinReturnPc;
+        return Shumway.Core.IndexEnumCursor.Start(engine, props.Count, 2, returnPc,
+            (e, i) => e.UnifyRegisterWithCell(1, props[i].Compound is { } t
+                ? Materializer.MaterializeAsCell(e, t)
+                : Cell.Atom(props[i].Atom)));
+    }
+
+    /// <summary>The predicate <c>Head</c> names, off the cells: false for a
+    /// head that is no atom or structure, or a module that is no atom.</summary>
+    private static bool TryReadPropertyHead(Activation engine, out string? module, out int fid)
+    {
+        module = null;
+        fid = 0;
+        Cell c = RegisterMarshalling.DerefRegisterCell(engine, 0);
+        while (true)
+        {
+            if (c.Tag == Tag.Atom)
+            {
+                fid = FunctorTable.Intern(c.AsAtomId, 0);
+                return true;
+            }
+            if (c.Tag != Tag.Str) return false;
+            int sa = c.AsHeapIndex;
+            Cell f = engine.GetHeap(sa);
+            if (f.Tag != Tag.Functor) return false;
+            if (f.AsFunctorId != _colonFunctorId)
+            {
+                fid = f.AsFunctorId;
+                return true;
+            }
+            // A Module:Head query answers from M's viewpoint; the innermost
+            // module wins for a nested qualification.
+            Cell m = RegisterMarshalling.DerefCell(engine, engine.GetHeap(sa + 1));
+            if (m.Tag != Tag.Atom) return false;
+            module = AtomTable.GetById(m.AsAtomId)?.Name ?? "";
+            c = RegisterMarshalling.DerefCell(engine, engine.GetHeap(sa + 2));
+        }
+    }
+
+    /// <summary>The property asked for, off the cells: an atom id or a
+    /// functor id, both -1 for an unbound Property. False for anything else,
+    /// which the term path settles.</summary>
+    private static bool TryReadWantedProperty(Activation engine, out int atom, out int functor)
+    {
+        atom = -1;
+        functor = -1;
+        Cell c = RegisterMarshalling.DerefRegisterCell(engine, 1);
+        switch (c.Tag)
+        {
+            case Tag.Ref or Tag.AttVar:
+                return true;
+            case Tag.Atom when _knownPropertyAtoms.Contains(c.AsAtomId):
+                atom = c.AsAtomId;
+                return true;
+            case Tag.Str when engine.GetHeap(c.AsHeapIndex) is { Tag: Tag.Functor } f
+                              && (f.AsFunctorId == _importedFromFunctor || f.AsFunctorId == _metaPredicateFunctor
+                                  || f.AsFunctorId == _numberOfClausesFunctor):
+                functor = f.AsFunctorId;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>The property asked for, from its term: a bound Property that
+    /// names no property at all is a domain error (§predicate_property), not
+    /// a quiet failure.</summary>
+    private static (int Atom, int Functor) ReadWantedPropertyTerm(Activation engine)
+    {
+        Term propTerm = MaterializeRegister(engine, 1);
+        if (propTerm is not VarTerm && !IsKnownPredicateProperty(propTerm))
+            throw new ShumwayPrologException(
+                IsoError.DomainError("predicate_property", propTerm));
+        return propTerm switch
+        {
+            AtomTerm a => (AtomTable.Intern(a.Name, permanent: true).Id, -1),
+            CompoundTerm c => (-1, FunctorTable.Intern(
+                AtomTable.Intern(c.Functor, permanent: true).Id, c.Args.Length)),
+            _ => (-1, -1),
+        };
+    }
+
+    /// <summary>The predicate <c>Head</c> names, from its term, raising what
+    /// predicate_property/2 raises for a head or module that names none.</summary>
+    private static (string? Module, int Fid) ReadPropertyHeadTerm(Activation engine)
+    {
         Term head = MaterializeRegister(engine, 0);
         // A Module:Head query answers from M's viewpoint (the SICStus
         // doctrine: current_predicate(M:PI) is strictly M's definitions,
@@ -82,80 +257,7 @@ public static partial class MetaBuiltins
             default:
                 throw new ShumwayPrologException(IsoError.TypeError("callable", head));
         }
-        // A bound Property that names no property at all is a domain error
-        // (§predicate_property), not a quiet failure.
-        Term propTerm = MaterializeRegister(engine, 1);
-        if (propTerm is not VarTerm && !IsKnownPredicateProperty(propTerm))
-            throw new ShumwayPrologException(
-                IsoError.DomainError("predicate_property", propTerm));
-
-        // M's viewpoint: its own definition; else the import's source
-        // predicate plus imported_from(Source); else the bare-global /
-        // builtin the module sees like everyone else.
-        string? importedFrom = null;
-        List<Term> props;
-        if (module is not null && host.ModuleDefinesFunctor(module, fid))
-        {
-            props = new List<Term>
-            {
-                new AtomTerm(host.IsDynamic(host.DatabaseFunctorFor(module, fid, create: false))
-                    ? "dynamic" : "static"),
-                new AtomTerm("defined"),
-            };
-            if (host.ModuleExportsFunctor(module, fid)) props.Add(new AtomTerm("exported"));
-        }
-        else
-        {
-            // A bare head is asked from user's viewpoint, whose import table
-            // holds what a top-level use_module brought in (an engine library
-            // that is an export-qualified module among them).
-            if (host.ViewImportSource(module ?? PrologEngine.DefaultModuleName, fid) is { } src
-                && host.ModuleDefinesFunctor(src, fid))
-            {
-                importedFrom = src;
-                props = new List<Term>
-                {
-                    new AtomTerm(host.IsDynamic(host.DatabaseFunctorFor(src, fid, create: false))
-                        ? "dynamic" : "static"),
-                    new AtomTerm("defined"),
-                };
-            }
-            else
-            {
-                var atomProps = host.PredicatePropertyAtomIds(fid);
-                if (atomProps.Count == 0) return false;
-                props = new List<Term>(atomProps.Count + 2);
-                foreach (int atomId in atomProps)
-                    props.Add(new AtomTerm(AtomTable.GetById(atomId)?.Name ?? "?"));
-            }
-        }
-        // `:- multifile PI` is a property of the predicate, whichever module
-        // declared it — the clauses accumulate across files. The predicate is
-        // the module's own in the modern world, the bare one otherwise.
-        int declared = module is null ? fid
-            : host.DatabaseFunctorFor(importedFrom ?? module, fid, create: false);
-        if (props.Count > 0 && host.IsMultifileFunctor(declared))
-            props.Add(new AtomTerm("multifile"));
-        // Defined by a grammar rule: the property that says so.
-        if (props.Count > 0 && host.IsNonTerminalFunctor(fid))
-            props.Add(new AtomTerm("non_terminal"));
-        if (importedFrom is not null)
-            props.Add(new CompoundTerm("imported_from",
-                new Term[] { new AtomTerm(importedFrom) }));
-        // The declared meta-template, when one was recorded (`:- meta_predicate`).
-        if (host._metaPredicateTemplates.TryGetValue(fid, out Term? template) && host.MetaTemplateDescribes(fid))
-            props.Add(new CompoundTerm("meta_predicate", new[] { template }));
-        // A bound Property narrows the list, so the cursor enumerates
-        // solutions rather than every property this predicate has —
-        // `predicate_property(p(_), dynamic)` is then deterministic.
-        Term wanted = MaterializeRegister(engine, 1);
-        if (wanted is not VarTerm)
-            props = props.Where(pr => PropertyCanMatch(pr, wanted)).ToList();
-
-        int returnPc = engine.BuiltinReturnPc;
-        return Shumway.Core.IndexEnumCursor.Start(engine, props.Count, 2, returnPc,
-            (e, i) => e.UnifyRegisterWithCell(
-                1, Materializer.MaterializeAsCell(e, props[i])));
+        return (module, fid);
     }
 
     /// <summary>Promotes a Core-level <see cref="PrologRuntimeException"/>

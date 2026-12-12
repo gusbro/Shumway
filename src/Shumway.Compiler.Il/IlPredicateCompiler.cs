@@ -489,6 +489,12 @@ public sealed partial class IlPredicateCompiler
         typeof(Activation).GetMethod(nameof(Activation.Continuation))!;
     private static readonly MethodInfo ContinuationInvokeMethod =
         typeof(Func<Activation, int, bool>).GetMethod("Invoke")!;
+    private static readonly MethodInfo PredicateInvokeMethod =
+        typeof(PredicateDelegate).GetMethod("Invoke")!;
+
+    // The Invoke of the delegate type a method names its own delegates by.
+    private static MethodInfo InvokeOf(Type delegateType)
+        => delegateType == typeof(PredicateDelegate) ? PredicateInvokeMethod : ContinuationInvokeMethod;
 
     /// <summary>A region returning to another region's continuation runs it
     /// with a tail call instead of returning to the dispatch loop.</summary>
@@ -642,6 +648,7 @@ public sealed partial class IlPredicateCompiler
         // for any switch-led shape; those remain as fallbacks for shapes it
         // doesn't model.
         if (TryDescribeIndexed(predicate, calleeMap, out _)) return true;
+        if (TryDescribeIndexedForParts(predicate, calleeMap, out _)) return true;
         if (TryDescribeIndexedAtomPredicate(predicate, calleeMap, out _)) return true;
         if (TryDescribeTryMeElseChain(predicate, calleeMap, out _)) return true;
         return TryDescribeSwitchedChain(predicate, calleeMap, out _);
@@ -765,6 +772,8 @@ public sealed partial class IlPredicateCompiler
         }
         if (unsupported.Count > 0) return string.Join(",", unsupported);
         if (callUnresolved) return "call->unresolved";
+        if (predicate.ClauseCount > 1 && IlIndexedDispatch.IsPastCursorBudget(predicate))
+            return "indexed, past one method's cursors";
         return "shape";
     }
 
@@ -790,6 +799,8 @@ public sealed partial class IlPredicateCompiler
         Opcode.SwitchOnAtom or Opcode.SwitchOnInteger or Opcode.SwitchOnStructure => true,
         Opcode.SwitchOnAtomArg or Opcode.SwitchOnIntegerArg
             or Opcode.SwitchOnStructureArg => true,
+        // ADR-007, amendment: where the index sends a call no clause can match.
+        Opcode.Fail => true,
         Opcode.Proceed or Opcode.Execute or Opcode.Call or Opcode.CallBuiltin => true,
         Opcode.EnterDynamic or Opcode.CheckVisible => true,
         _ => false,
@@ -849,6 +860,8 @@ public sealed partial class IlPredicateCompiler
         }
         if (TryDescribeIndexed(predicate, calleeMap, out var indexed))
             return CompileIndexedDispatch(predicate, indexed!, calleeMap);
+        if (TryDescribeIndexedForParts(predicate, calleeMap, out var wide))
+            return CompileIndexedPastCursorBudget(predicate, wide!, calleeMap);
         if (TryDescribeIndexedAtomPredicate(predicate, calleeMap, out var info))
             return CompileIndexedAtomPredicate(predicate, info!, calleeMap);
         if (TryDescribeTryMeElseChain(predicate, calleeMap, out var chain))
@@ -1099,7 +1112,7 @@ public sealed partial class IlPredicateCompiler
             record: IlDumpPath is not null);
         try
         {
-            return EmitPersistedBody(emit, predicate, delegatesField, slot, calleeMap);
+            return EmitPersistedBody(emit, typeBuilder, methodName, predicate, delegatesField, slot, calleeMap);
         }
         catch (Exception ex) when (ex is NotSupportedException or IlEmitException)
         {
@@ -1112,6 +1125,8 @@ public sealed partial class IlPredicateCompiler
 
     private System.Reflection.Emit.MethodBuilder EmitPersistedBody(
         IlEmit emit,
+        System.Reflection.Emit.TypeBuilder typeBuilder,
+        string methodName,
         CompiledPredicate predicate,
         System.Reflection.FieldInfo? delegatesField,
         int slot,
@@ -1127,6 +1142,7 @@ public sealed partial class IlPredicateCompiler
         // reset the per-method member-cursor output so a non-region method
         // doesn't inherit the previous region's table.
         LastRegionMemberCursors = null;
+        LastPersistedParts = null;
 
         // Prereq-i for the Stage-9 bundle prune: region compilation in the persisted-IL
         // path. A region method bakes its absorbed members' bodies in, so once it ships
@@ -1182,6 +1198,12 @@ public sealed partial class IlPredicateCompiler
                     regionTailDone: true);
             }
         }
+
+        // Past the limits of one method: in parts, the first of them here.
+        if (predicate.ClauseCount > 1 && delegatesField is not null
+            && FindPersistedCut(predicate, slot, calleeMap) is { } cut)
+            return EmitPersistedParts(emit, typeBuilder, methodName, predicate, cut,
+                delegatesField, slot, calleeMap);
 
         if (predicate.ClauseCount == 1)
         {

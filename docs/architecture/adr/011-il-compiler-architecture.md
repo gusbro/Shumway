@@ -481,6 +481,28 @@ worker count rule), and `RegionInstalledRootsTests`, unchanged, which pin what
 one worker emits: red with free emission, and with turns but completions in
 any order.
 
+## Amendment (2026-12): clause selection, promotions while a load runs
+
+No predicate is promoted while program text is loading: a predicate the load
+is still extending must not be compiled from the clauses it has so far. An
+expansion hook runs under that suspension.
+
+- **The goals of a load promote.** Its directives and its initialization
+  goals run once the file's clauses are in place, so what they call is the
+  program as it is. They run with promotions on, and the load puts the
+  suspension back as it found it when it ends. This relies on a predicate
+  promoted at run time having to earn its code (ADR-061): without that rule
+  a large program loaded from the goals of its loader files compiles
+  hundreds of predicates it calls once.
+- **A dispatch under the suspension is decided once.** A call of a predicate
+  with no compiled code is answered "run the bytecode at this address", and
+  the answer is kept by address while the suspension lasts. A dynamic
+  predicate's calls are still counted for its index. The answers are
+  dropped when the suspension ends, and the counts go on from where they
+  were.
+
+Tests: `SuspendedPromotionDispatchTests`.
+
 ## Related ADRs
 
 - ADR-006 (Bytecode Encoding): the IL compiler consumes bytecode.

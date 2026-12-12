@@ -432,17 +432,164 @@ back to back, processor capped at 99%: with 300 of them the method is past
 the limits and runs 1.4 to 1.5 times slower than the interpreter; with 80,
 inside the limits, it runs in 2.1 s against the interpreter's 3.0 s.
 
-Such a method of a predicate with rules is declined: emitted, measured
-against the limits and dropped (`IlJitLimitsException`), and the predicate
-stays on the interpreter. The promotion diagnostics give the reason as
+A predicate of several clauses past the limits is compiled in several
+methods, each inside them (next section). What cannot be compiled that way
+is a clause that is past the limits alone. Its one method is declined:
+emitted, measured against the limits and dropped
+(`IlJitLimitsException`), and the predicate stays on the interpreter. The
+promotion diagnostics give the reason as
 `compile-failed:past the JIT's limits` and the limit crossed. A bundle with
-IL keeps the predicate's bytecode instead. `SHUMWAY_IL_JIT_LIMITS=0`
-compiles the method anyway. The method is not split into smaller ones.
+IL keeps the predicate's bytecode. `SHUMWAY_IL_JIT_LIMITS=0` compiles the
+one method anyway.
 
-A table of facts past the limits keeps its method: a call runs a dispatch
-and one head. A table of 4,200 facts called on keys it holds ran about
-even compiled and interpreted; on a key it lacks, both ran far slower than
-on one it holds, a cost of the index and not of the method.
+A table of facts that cannot be compiled in several methods keeps its one
+method: a call runs a dispatch and one head.
+
+## A predicate in several methods
+
+An indexed predicate has a second limit besides the JIT's: one method holds
+at most 4,096 cursors, and a table indexed by two arguments takes four a
+clause. Past that budget the indexed shape was refused and the predicate
+was compiled as a chain that tried every clause in turn, head by head. A
+table of 2,000 facts in 20 groups of 100 took 174 microseconds a call that
+way, against 0.8 on the interpreter, which has the index.
+
+Such a predicate, and one inside the budget whose method is past the JIT's
+limits, is compiled as a head and parts
+(`IlPredicateCompiler.CompileIndexedInParts`, and `CompileChainInParts` for a
+chain of clauses with no index):
+
+- A part is a method of its own. It holds a run of consecutive clauses,
+  the index nodes of those clauses and the resume points of their bodies,
+  numbered from 1 in the part. The clauses are cut by their bytecode into
+  runs of about the same size. The number of parts comes from how far the
+  whole predicate, emitted once and dropped, is past the limits, with room
+  to spare. The limits are the JIT's and one more, the locals at which the
+  JIT stops inlining (`IlRegionCost.LocalsTarget`, the one a region is
+  planned under): a clause is mostly calls to small helpers, and parts cut
+  only to the JIT's limits ran slower than the interpreter. A part found
+  past a JIT limit after all means a new cut with more parts, up to three
+  times. With no cut that fits, the predicate is compiled as before this
+  section.
+- The head is the delegate callers run. It decides the index and nothing
+  else: it walks the index graph for the call's arguments and runs the node
+  the walk ends on in the part that has it. A node of more than eight keys
+  finds its key in a hash table of its own (`IndexNode.Find`), so the
+  decision does not grow with the table. The head is plain code over that
+  graph, not emitted IL.
+- A choice point of the IL tier names a delegate and a cursor. A node's
+  alternative in the same part is that part's delegate and the next node's
+  cursor, so a retry enters the part directly, without the head.
+- A chain that goes on in another part ends, in this one, in a bridge
+  node. A bridge has no clause: it calls the head with the number of the
+  node it stands for, and the head runs that node in its part. To the rest
+  of the part a bridge is one more node, so the code that pushes choice
+  points, and the guards that commit without one (ADR-031), are emitted as
+  in a predicate of one method.
+- A clause that calls the predicate itself as its last goal does so through
+  the head, as a call from anywhere else. In one method that call is a jump
+  back to the index decision.
+- A point of a clause where control comes back, after a call that is not
+  the last, a woken goal (ADR-049) or the condition of an if-then-else, is
+  named by a resume marker: a predicate and a cursor. The predicate's
+  delegate is the head, so a part mints those markers with a cursor in the
+  head's form: the part, counted from 1, from bit 20 up, and the part's own
+  cursor below. The head takes any cursor but 0 apart that way and runs the
+  part at its cursor. A bridge names its node in the same form. Cursor 0
+  stays a call to the predicate.
+- A chain with no index has no decision to make: its head runs a call in
+  the first part. The last clause of a part is followed by a bridge that
+  runs the next part from its first clause, so within a part every clause
+  has a next one, as every clause but the last has in one method.
+
+A predicate that is not cut stays on the interpreter when it was past the
+cursor budget: the chain that tries every clause is no longer compiled for
+it. `SHUMWAY_IL_PARTS=0` turns the parts off: a predicate past the cursor
+budget stays on the interpreter, and one past the JIT's limits is handled
+as in the section above.
+
+A bundle linked with compiled IL holds such a predicate in parts too
+(`IlPredicateCompiler.FindPersistedCut` and `EmitPersistedParts`):
+
+- The parts are methods of the bundle's type. The first is the predicate's
+  own method and the others follow it. Their delegates take the slots after
+  the predicate's in the array a persisted method names delegates through:
+  a part names the head by the predicate's slot, and the next part of a
+  chain by its own slot plus one.
+- The head is not in the bundle. The loader binds the parts' methods and
+  builds the head a run-time compile builds (`PersistedPartsHead`), from
+  what the bundle's table of entries keeps for the predicate
+  (`IlPersistedParts`): the methods of its parts, the index graph and, by
+  node, its part and its cursor there. A chain with no index keeps the
+  methods alone.
+- The cut is found before the bundle's type gets a method. The whole
+  predicate, and then each part of a cut, is emitted into a scratch type and
+  measured, and the patch sites of those trials are dropped. A method
+  cannot be taken back out of a type, and one past the limits left in it
+  would be dead code of the size of the predicate. Only a predicate of
+  1,024 bytes of bytecode or more is tried that way. A smaller one goes
+  straight into its method, as before.
+- A resume marker of a part is a patch the loader resolves, with the
+  cursor in the head's form.
+- When the predicate takes its code (ADR-061) the compile worker compiles
+  every part. The head is plain code, and compiling it compiles none of
+  them.
+
+A predicate past the cursor budget with no cut that fits keeps its bytecode
+in the bundle. The bundle format stamp changes: an entry of the table says
+whether its predicate is in parts.
+
+The same loops from a bundle linked with compiled IL, measured the same
+way, each build linking and running its own bundle and every predicate
+taking its code after 32 calls (`SHUMWAY_IL_BUNDLE_PROMOTE=32,0,0`). Before,
+the bundle held `s/2` and `sm/2` as one method past the JIT's limits and
+`sg/2` as the chain that tried every clause, and left the rules as bytecode.
+
+| Loop | Before | After |
+|---|---|---|
+| `s(k1000, _)` | 2,492 | 278 |
+| `s(k2000, _)`, the last key | 2,912 | 242 |
+| `sg(g10, m50)` | 176,666 | 276 |
+| `sm(g5, m25)` | 651 | 277 |
+| `sg(g10, _)`, each of 100 solutions | 5,622 | 267 |
+| `sg(_, m50)`, each of 20 solutions | 26,850 | 299 |
+| `s(_, _)`, each of 2,000 solutions | 2,061 | 383 |
+| `s(nokey, _)` | 457,500 | 169 |
+| `sg(g10, nomember)` | 379,500 | 190 |
+| `c(k150, _)` | 39,923 | 18,071 |
+| `c(zz, _)`, the last clause | 77,285 | 73,571 |
+| `ch(150, _)` | 36,714 | 10,040 |
+
+The bundle of that program is 417,402 bytes before and 239,033 after: it
+no longer carries a method past the limits.
+
+Measured against the build before this section, back to back in the order
+A B B A, twice, processor capped at 99%, each loop warm: nanoseconds a
+call, or a solution where the loop enumerates. `s/2` is 2,000 facts with a
+key each, `sg/2` 2,000 facts in 20 groups of 100, `sm/2` 500 facts in 10
+groups of 50; the rules are 300 clauses, `c(X, Y) :- X == kI, !, Y = r(kI, I).`
+and, with no index, `ch(X, Y) :- near(X, I), !, Y = r(I).`
+
+| Loop | Before | After |
+|---|---|---|
+| `s(k1000, _)` | 690 | 201 |
+| `s(k2000, _)`, the last key | 1,131 | 165 |
+| `sg(g10, m50)` | 174,333 | 210 |
+| `sm(g5, m25)` | 200 | 204 |
+| `sg(g10, _)`, each of 100 solutions | 4,040 | 260 |
+| `sg(_, m50)`, each of 20 solutions | 25,000 | 303 |
+| `s(_, _)`, each of 2,000 solutions | 506 | 379 |
+| `s(nokey, _)` | 452,500 | 164 |
+| `sg(g10, nomember)` | 378,500 | 199 |
+| `c(k150, _)` | 37,214 | 18,035 |
+| `c(zz, _)`, the last clause | 72,142 | 73,142 |
+| `ch(150, _)` | 37,285 | 10,285 |
+
+The absent keys owe most of their change to the index, which sends a key
+no clause has to `fail` (ADR-007, amendment); in parts the decision itself
+is a hash lookup. Before, `s/2` and `sm/2` kept one method past the JIT's
+limits, `sg/2` was the chain that tried every clause, and the rules stayed
+on the interpreter.
 
 ## The wasm tier
 

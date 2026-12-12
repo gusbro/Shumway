@@ -3,6 +3,8 @@
 ## Status
 
 Shipped ([Phase 36](../../history/phase-36-closure.md), 2026-08-01).
+Amended 2026-09-11 (the key per entry) and 2026-12, clause selection
+(candidates iterated, an index over the chain).
 
 Includes live-link coverage: mid-query trampolines register their address in the chain table (TrampolineFids), so the selector serves consult-compiled AND live-linked chains. Measured: Logtalk linear_algebra 27/72 -> 72/72, types 148/149 -> 149/149 (the long-standing determinism edge closed).
 
@@ -116,6 +118,92 @@ solution.
 `retract/1` is NOT covered: it walks the clause list itself rather than
 dispatching, so it stays O(clauses) and the `setup_call_cleanup` nest stays
 quadratic until that is addressed separately.
+
+## Amendment (2026-12): clause selection, candidates and an index over the chain
+
+A dynamic predicate that is a table of facts grouped by its first argument,
+built with `assertz` and read inside the same query, gets no indexed
+recompile: that happens at the setup of the next query. Two things serve it
+on Tier 0.
+
+### A call with several candidates goes from one to the next
+
+Point 2 left such a call to the chain, which tried every clause of the
+predicate. Now:
+
+1. `enter_dynamic` finds the first clause the call could match and its view
+   holds, and the one after it. With no second, the first is entered with no
+   choice point. With one, the selector pushes the choice point, its
+   alternative the second candidate's chain instruction.
+2. A resumed `retry_me_else` of a dynamic clause, with the call's first
+   argument bound, asks for the next candidate and leaves the choice point
+   there. With none left the choice point goes: the last candidate leaves
+   none.
+3. Candidates are the clauses the call can see: the selector reads the
+   stamps `check_visible` reads.
+4. The index is data beside the chain: per key, the entries in clause order,
+   and one more sequence for the clauses that match anything. The operations
+   that change the chain keep it; it exists from the first clause.
+5. A retracted entry stays in its group until the sweep unlinks it, as the
+   logical update view requires.
+
+What keeps it safe: a choice point's alternative is still a chain
+instruction of the predicate, which is what dead-chain reclamation looks
+for; order is clause order; and anything the index does not know (an entry
+not in the map, the indexed layout, an argument that keys nothing, a first
+argument not bound) runs the chain as before. The selection lives in Tier 0
+alone.
+
+### A quiet predicate's calls go through an index over its chain
+
+A dynamic predicate whose calls go through many clauses gets a snapshot
+index: the index the compiler gives a static predicate with the same heads
+(`CompileIndexed`, with the nested switches of ADR-027 and ADR-028 and the
+`fail` for a key no clause has), over the clauses the chain already holds.
+
+1. **An index, no clause code.** Where a static predicate has a clause's
+   code, the snapshot has a `jump` to the clause's entry in the chain, onto
+   its `check_visible`. A fact's keys are read from its head image
+   (ADR-063).
+2. **When it is built.** The selector counts the clauses it offers calls
+   past each call's first. At 16 times the predicate's clauses the snapshot
+   is built at that call, over a chain of at least 8 clauses, by the
+   activation that owns the buffer. It indexes the arguments the
+   predicate's calls have come bound in, and is built again when a call
+   binds one it left out.
+3. **Where it lives.** It is appended to the code space as an asserted
+   clause is, its switch tables past every table a query has set up. An
+   activation with other tables in those slots keeps selecting on the
+   chain. The interpreter reads the program again when a call is sent into
+   a snapshot built at that call.
+4. **Dispatch.** The selection hook sends a call to the snapshot when the
+   snapshot holds every clause the call's view can see and match. A clause
+   retracted after it was built stays a leaf, turned away by its
+   `check_visible`. After an `assertz` or `asserta`, a call that may match
+   an added clause is selected on the chain; the others stay in the
+   snapshot.
+5. **Retirement.** The sweep that unlinks dead entries, the indexed
+   recompile, and anything that builds the code space again retire it. A
+   retired snapshot is dropped code, released once no activation reaches
+   it; a reached snapshot keeps the chunks its leaves jump to, so a call
+   open in it goes on with the clauses it began with.
+6. **Not in debug code**, nor while a debugger is attached or evaluating.
+
+Dynamic predicates still execute on Tier 0. Tier-1 and the wasm tier compile
+their own snapshot (ADR-023, ADR-054) and never see this one. No instruction,
+layout or saved format changes.
+
+Left open: whether the indexed recompile of a hot dynamic predicate is still
+worth keeping next to the snapshot. From the query after it happens, its
+layout, indexed on the first argument alone, replaces the chain, the
+selector and the snapshot.
+
+Tests: `DynamicChainCandidateTests`, `DynamicChainSnapshotTests`, every
+answer checked against the chain with no snapshot: calls by the second
+argument, by a key no clause has, inside a group and with the first argument
+free; a retract, an `assertz` and an `asserta` during an enumeration; the
+sweep under a call open in the snapshot; a query nested in another on the
+same code space.
 
 ## Conformance case
 

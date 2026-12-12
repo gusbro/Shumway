@@ -39,6 +39,11 @@ public sealed class WasmRelocatableModule
         = Array.Empty<WasmRelocation>();
     public IReadOnlyList<WasmBuiltinEvidence> Builtins { get; private set; }
         = Array.Empty<WasmBuiltinEvidence>();
+    /// <summary>The tables of keys the install orders
+    /// (<see cref="WasmOrderedKeys"/>), by the index a relocation names.</summary>
+    public IReadOnlyList<WasmOrderedKeys> OrderedKeys { get; private set; }
+        = Array.Empty<WasmOrderedKeys>();
+
     /// <summary>(caller, callee) edges, as member/functor names.</summary>
     public IReadOnlyList<(string CallerName, int CallerArity, string CalleeName, int CalleeArity)>
         CallSites { get; private set; }
@@ -278,7 +283,7 @@ public sealed class WasmRelocatableModule
         {
             Bytes = entry.Module, RegisterDemand = entry.RegisterDemand, Members = mems,
             Relocations = relocs, Builtins = new List<WasmBuiltinEvidence>(env.Evidence),
-            CallSites = sites,
+            CallSites = sites, OrderedKeys = new List<WasmOrderedKeys>(env.OrderedKeyTables),
         };
     }
 
@@ -475,8 +480,11 @@ public sealed class WasmRelocatableModule
             foreach (var m in Members) missing ??= localName(m.Name) is null ? m.Name : null;
             foreach (var ev in Builtins) missing ??= localName(ev.Name) is null ? ev.Name : null;
             foreach (var r in Relocations)
-                if (r.Kind != WasmRelocKind.ModuleId)
+                if (r.Kind is not (WasmRelocKind.ModuleId or WasmRelocKind.OrderedKey or WasmRelocKind.OrderedCursor))
                     missing ??= localName(r.Name) is null ? r.Name : null;
+            foreach (var t in OrderedKeys)
+                foreach (var (kn, _) in t.Keys)
+                    missing ??= localName(kn) is null ? kn : null;
             foreach (var (cn, _, en, _) in CallSites)
                 missing ??= localName(cn) is null ? cn : localName(en) is null ? en : null;
             if (missing is not null)
@@ -522,12 +530,42 @@ public sealed class WasmRelocatableModule
             if (!same) { reason = $"builtin {ev.Name}/{ev.Arity} changed form"; return false; }
         }
 
+        // The keys of each ordered table, by the cells this process gives
+        // them: rank to (cell, cursor).
+        var orderedCells = new long[OrderedKeys.Count][];
+        var orderedCursors = new int[OrderedKeys.Count][];
+        for (int t = 0; t < OrderedKeys.Count; t++)
+        {
+            var table = OrderedKeys[t];
+            var cells = new long[table.Keys.Count];
+            var cursors = new int[cells.Length];
+            for (int k = 0; k < cells.Length; k++)
+            {
+                var (kn, ka) = table.Keys[k];
+                cells[k] = table.Functors
+                    ? env.FunctorCell(Functor(kn, ka))
+                    : env.AtomCell(AtomTable.Intern(localName is null ? kn : localName(kn)!, permanent: true).Id);
+                cursors[k] = table.Cursors[k];
+            }
+            Array.Sort(cells, cursors);
+            orderedCells[t] = cells;
+            orderedCursors[t] = cursors;
+        }
+
         var bytes = (byte[])Bytes.Clone();
         foreach (var r in Relocations)
         {
             long value;
             switch (r.Kind)
             {
+                case WasmRelocKind.OrderedKey:
+                case WasmRelocKind.OrderedCursor:
+                    if ((uint)r.Arity >= (uint)orderedCells.Length
+                        || (uint)r.Offset >= (uint)orderedCells[r.Arity].Length)
+                    { reason = $"an ordered key of table {r.Arity}, rank {r.Offset}, the module has not"; return false; }
+                    value = r.Kind == WasmRelocKind.OrderedKey
+                        ? orderedCells[r.Arity][r.Offset] : orderedCursors[r.Arity][r.Offset];
+                    break;
                 case WasmRelocKind.Marker:
                     value = biasByName.TryGetValue((r.Name, r.Arity), out int markerBias)
                         ? env.EncodeBp(fidByName[(r.Name, r.Arity)], markerBias + r.Offset) : 0;
@@ -611,6 +649,9 @@ public sealed class WasmRelocatableModule
             Mix(name, (int)Enum.Parse(typeof(WasmInlineForms), name));
         // A relocation's wire form: its sites in the code, then in the data.
         Mix("WasmRelocation Sites DataSites", 2);
+        foreach (var name in Enum.GetNames(typeof(WasmRelocKind)))
+            Mix(name, Convert.ToInt32(Enum.Parse(typeof(WasmRelocKind), name)));
+        Mix("OrderedKeys", 1);
         // A name may be a helper's portable one (WasmPortableNames).
         Mix("portable helper names", 1);
         Mix("SnapshotDigest", 1);
@@ -677,6 +718,16 @@ public sealed class WasmRelocatableModule
         foreach (var (name, arity, reason) in Refused)
         { w.Write(name); w.Write(arity); w.Write(reason); }
         w.Write(InstallsInPart);
+        w.Write(OrderedKeys.Count);
+        foreach (var t in OrderedKeys)
+        {
+            w.Write(t.Functors);
+            w.Write(t.Keys.Count);
+            for (int k = 0; k < t.Keys.Count; k++)
+            {
+                w.Write(t.Keys[k].Name); w.Write(t.Keys[k].Arity); w.Write(t.Cursors[k]);
+            }
+        }
         w.Flush();
     }
 
@@ -746,6 +797,22 @@ public sealed class WasmRelocatableModule
             refused.Add((r.ReadString(), r.ReadInt32(), r.ReadString()));
         m.Refused = refused;
         m.InstallsInPart = r.ReadBoolean();
+        n = r.ReadInt32();
+        var ordered = new List<WasmOrderedKeys>(n);
+        for (int i = 0; i < n; i++)
+        {
+            bool functors = r.ReadBoolean();
+            int k = r.ReadInt32();
+            var keys = new (string, int)[k];
+            var cursors = new int[k];
+            for (int j = 0; j < k; j++)
+            {
+                keys[j] = (r.ReadString(), r.ReadInt32());
+                cursors[j] = r.ReadInt32();
+            }
+            ordered.Add(new WasmOrderedKeys(functors, keys, cursors));
+        }
+        m.OrderedKeys = ordered;
         return m;
     }
 }

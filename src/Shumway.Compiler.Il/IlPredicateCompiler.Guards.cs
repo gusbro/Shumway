@@ -1444,8 +1444,10 @@ public sealed partial class IlPredicateCompiler
                     {
                         var entry = Shumway.Builtins.BuiltinsRegistry.GetById(
                             BytecodeIO.ReadInt32(code, pc + 1));
+                        // ADR-049 (point 14): no point inside an inlined body
+                        // is one the interpreter can enter after a load.
                         if (entry.IsCall || entry.IsDollarCall || entry.IsBacktrackable
-                            || entry.OpensCatchScope)
+                            || entry.OpensCatchScope || MayLoadCode(entry))
                         {
                             CpFreeGuardStats.BumpShapeDetail(
                                 $"builtin:{entry.Name}/{entry.Arity}");
@@ -2040,9 +2042,16 @@ public sealed partial class IlPredicateCompiler
             LoadMark(hb, CpsGuardHbField);
             emit.StoreLocal(rareHb);
         }
-        emit.LoadArgument(0);
-        EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
-        emit.BranchIfFalse(failLabel);
+        // ADR-049 (point 14): a woken goal may load; the choice point is
+        // pushed, so the interpreter can go on from the cut.
+        if (DrainHandsOver)
+            EmitDrainHandingOver(emit, failLabel, g.CutPc);
+        else
+        {
+            emit.LoadArgument(0);
+            EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
+            emit.BranchIfFalse(failLabel);
+        }
         EmitTheCut();
         if (g.NeedsSnapshot)
         {

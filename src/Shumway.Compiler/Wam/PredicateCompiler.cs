@@ -39,6 +39,8 @@ namespace Shumway.Compiler.Wam;
 /// </summary>
 public sealed class PredicateCompiler
 {
+    private ClauseCompiler? _clauseCompiler;
+
     /// <summary>The fewest bytes a compiled predicate takes. A reload inside a
     /// running query redirects the old entry with <c>execute &lt;new&gt;</c>,
     /// 5 bytes (PrologEngine.PublishLiveLink): a shorter predicate, one
@@ -114,6 +116,49 @@ public sealed class PredicateCompiler
         return result;
     }
 
+    /// <summary>ADR-041, clause selection amendment: the index a static predicate
+    /// with these clauses' heads gets, whose leaf for clause i is a <c>jump</c>
+    /// to <paramref name="targets"/>[i], an absolute address the link leaves as
+    /// it is (the jump is no dispatch site). Only the arguments in
+    /// <paramref name="argMask"/> are indexed, one bit each; an argument past
+    /// the 32nd always is. Null when none of them has a key.</summary>
+    public static CompiledPredicate? CompileIndexOver(
+        IReadOnlyList<Clause> clauses, IReadOnlyList<int> targets, int functorId, int arity,
+        uint argMask = uint.MaxValue)
+    {
+        int n = clauses.Count;
+        if (n == 0 || targets.Count != n) return null;
+        var perArgInfo = new ArgInfo[arity][];
+        var indexableArgs = new List<int>();
+        for (int k = 0; k < arity; k++)
+        {
+            if (k < 32 && (argMask & (1u << k)) == 0) continue;
+            var infos = new ArgInfo[n];
+            bool keyed = false;
+            for (int i = 0; i < n; i++)
+            {
+                infos[i] = ClassifyArg(clauses[i], k);
+                keyed |= infos[i].Kind != ArgKind.Var && infos[i].Kind != ArgKind.Other;
+            }
+            perArgInfo[k] = infos;
+            if (keyed) indexableArgs.Add(k);
+        }
+        if (indexableArgs.Count == 0) return null;
+        var leaves = new CompiledClause[n];
+        var positions = new Shumway.Compiler.Lexer.SourcePosition[n];
+        for (int i = 0; i < n; i++)
+        {
+            var code = new byte[5];
+            code[0] = (byte)Opcode.Jump;
+            BytecodeIO.WriteInt32(code, 1, targets[i]);
+            leaves[i] = new CompiledClause(code, functorId, arity, registerCount: 0, permanentCount: 0,
+                System.Array.Empty<CallSite>());
+            positions[i] = clauses[i].Position;
+        }
+        return CompileIndexed(leaves, clauses, perArgInfo, indexableArgs, functorId, arity,
+            clauses[0].Position, positions, isDynamic: false, emitDebugInfo: false);
+    }
+
     /// <summary>Collapse each `cut; deallocate_proceed` and `cut; proceed`
     /// adjacency into its fused opcode, in place. Opcode-aligned walk (never
     /// mis-reads an operand byte as a cut); the fused opcode reuses the cut's
@@ -172,8 +217,11 @@ public sealed class PredicateCompiler
 
         // Compile each clause independently.
         var compiledClauses = new List<CompiledClause>(clauses.Count);
-        var compiler = new ClauseCompiler
-            { DebugCodegen = DebugCodegen, DebugFileId = DebugFileId };
+        // One compiler for every predicate this one compiles: it keeps its
+        // working collections from clause to clause.
+        ClauseCompiler compiler = _clauseCompiler ??= new ClauseCompiler();
+        compiler.DebugCodegen = DebugCodegen;
+        compiler.DebugFileId = DebugFileId;
         foreach (var c in clauses)
             compiledClauses.Add(compiler.Compile(c, stringLiterals, floatLiterals, bigIntLiterals, imageLiterals));
 
@@ -191,7 +239,8 @@ public sealed class PredicateCompiler
         // Per-clause source positions, in source order. Used by the
         // stack-trace path together with the Meta(DbgInfo, clauseIndex)
         // opcodes the multi-clause paths emit before each clause body.
-        var clausePositions = clauses.Select(c => c.Position).ToArray();
+        var clausePositions = new Shumway.Compiler.Lexer.SourcePosition[clauses.Count];
+        for (int i = 0; i < clausePositions.Length; i++) clausePositions[i] = clauses[i].Position;
 
         // Single-clause shortcut. No Meta opcode needed: any PC inside the
         // predicate is by definition inside clause 0.
@@ -223,10 +272,11 @@ public sealed class PredicateCompiler
                 // ADR-025 — rebase any intra-clause branch operands past the
                 // trampoline + check_visible prefix.
                 MergeClauseDispatchSites(em, compiledClauses[0], clauseStart, dispatch);
-                var shiftedCallSites = compiledClauses[0].CallSites
-                    .Select(s => new CallSite(
-                        clauseStart + s.OpcodeOffset, s.CalleeFunctorId, s.IsExecute))
-                    .ToArray();
+                var sites = compiledClauses[0].CallSites;
+                var shiftedCallSites = new CallSite[sites.Count];
+                for (int i = 0; i < shiftedCallSites.Length; i++)
+                    shiftedCallSites[i] = new CallSite(
+                        clauseStart + sites[i].OpcodeOffset, sites[i].CalleeFunctorId, sites[i].IsExecute);
                 return new CompiledPredicate(
                     AtLeastMinimumLength(em.ToBytes()),
                     functorId,
@@ -280,9 +330,15 @@ public sealed class PredicateCompiler
         {
             for (int k = 0; k < arity; k++)
             {
-                perArgInfo[k] = clauses.Select(c => ClassifyArg(c, k)).ToArray();
-                if (perArgInfo[k].Any(f => f.Kind != ArgKind.Var && f.Kind != ArgKind.Other))
-                    indexableArgs.Add(k);
+                var infos = new ArgInfo[clauses.Count];
+                bool keyed = false;
+                for (int i = 0; i < infos.Length; i++)
+                {
+                    infos[i] = ClassifyArg(clauses[i], k);
+                    keyed |= infos[i].Kind != ArgKind.Var && infos[i].Kind != ArgKind.Other;
+                }
+                perArgInfo[k] = infos;
+                if (keyed) indexableArgs.Add(k);
             }
         }
 
@@ -517,6 +573,10 @@ public sealed class PredicateCompiler
     /// the multi-arg scheduler can build per-position buckets.</summary>
     private static ArgInfo ClassifyArg(Clause clause, int argIdx)
     {
+        if (clause.HeadImage is { } image)
+            return !ImageArg(image, argIdx, out Cell arg) ? new ArgInfo(ArgKind.Var, 0)
+                : ClassifyCell(image, arg) is { } info ? info
+                : ClassifyTerm(ImageArgTerm(image, argIdx));
         // For a Rule the clause Term is `:-/2` with head at Args[0]; for a Fact
         // the clause Term is the head.
         Term headTerm = clause.Kind == ClauseKind.Rule
@@ -551,6 +611,129 @@ public sealed class PredicateCompiler
         Term first = body is CompoundTerm { Functor: ",", Args: [var f, _] } ? f : body;
         return first is CompoundTerm { Functor: "$ssu_match", Args: [CompoundTerm p, _] }
             ? p : null;
+    }
+
+    // ADR-063: a fact asserted at run time is kept as the image of its head.
+    // The classifiers read its cells, which key what the term read from them
+    // keys (TermImageReader): a closed run of packed text is a string, a
+    // wildcard. A run with an open tail answers null, and the argument is read
+    // as a term, kept nowhere: Clause.Term would keep it on the clause.
+
+    private static int _consFid = -1;
+    private static int ConsFid
+        => _consFid >= 0 ? _consFid : _consFid = FunctorTable.Intern(AtomTable.ConsFunctorId, 2);
+
+    private static bool ImageArg(TermImage image, int argIdx, out Cell arg)
+    {
+        var cells = image.Cells;
+        bool cons = image.Root == Tag.Lis;
+        int arity = cons ? 2 : FunctorTable.Lookup(cells[0].AsFunctorId).Arity;
+        if (argIdx >= arity) { arg = default; return false; }
+        arg = cells[cons ? argIdx : 1 + argIdx];
+        return true;
+    }
+
+    private static Term ImageArgTerm(TermImage image, int argIdx)
+        => ((CompoundTerm)TermImageReader.ToTerm(image)).Args[argIdx];
+
+    private static ArgInfo? ClassifyCell(TermImage image, Cell c)
+    {
+        var cells = image.Cells;
+        switch (c.Tag)
+        {
+            case Tag.Atom:
+                return new ArgInfo(ArgKind.Atom, c.AsAtomId);
+            case Tag.Int:
+                return c.AsInt >= int.MinValue && c.AsInt <= int.MaxValue
+                    ? new ArgInfo(ArgKind.Int, (int)c.AsInt) : new ArgInfo(ArgKind.Other, 0);
+            case Tag.Lis:
+                return new ArgInfo(ArgKind.List, 0);
+            case Tag.Str:
+            {
+                int fid = cells[c.AsHeapIndex].AsFunctorId;
+                return fid == ConsFid ? new ArgInfo(ArgKind.List, 0) : new ArgInfo(ArgKind.Struct, fid);
+            }
+            case Tag.Ref:
+            {
+                Cell v = cells[c.AsHeapIndex];
+                if (v.Tag == Tag.Float) return new ArgInfo(ArgKind.Other, 0);
+                if (v.Tag == Tag.Pstr)
+                    return PstrClosed(image, c.AsHeapIndex) ? new ArgInfo(ArgKind.Other, 0) : null;
+                return new ArgInfo(ArgKind.Var, 0);
+            }
+            default:
+                return null;
+        }
+    }
+
+    private static (SubKeyKind Kind, int Key)? SubKeyOfCell(TermImage image, Cell c, bool listAsStruct)
+    {
+        var cells = image.Cells;
+        switch (c.Tag)
+        {
+            case Tag.Atom:
+                return (SubKeyKind.Atom, c.AsAtomId);
+            case Tag.Int:
+                return c.AsInt >= int.MinValue && c.AsInt <= int.MaxValue
+                    ? (SubKeyKind.Int, (int)c.AsInt) : (SubKeyKind.Var, 0);
+            case Tag.Lis:
+                return listAsStruct ? (SubKeyKind.Struct, ConsFid) : (SubKeyKind.Var, 0);
+            case Tag.Str:
+            {
+                int fid = cells[c.AsHeapIndex].AsFunctorId;
+                if (fid != ConsFid) return (SubKeyKind.Struct, fid);
+                return listAsStruct ? (SubKeyKind.Struct, ConsFid) : (SubKeyKind.Var, 0);
+            }
+            case Tag.Ref:
+            {
+                Cell v = cells[c.AsHeapIndex];
+                if (v.Tag == Tag.Pstr)
+                    return PstrClosed(image, c.AsHeapIndex) ? (SubKeyKind.Var, 0) : null;
+                return (SubKeyKind.Var, 0);
+            }
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>The cell <see cref="StepInto"/> reaches from <paramref name="cur"/>,
+    /// or -1 where it reaches none. Sets <paramref name="byTerm"/> at a packed
+    /// string with an open tail.</summary>
+    private static int StepIntoCell(TermImage image, Cell cur, int idx, ref bool byTerm)
+    {
+        var cells = image.Cells;
+        switch (cur.Tag)
+        {
+            case Tag.Lis:
+                return idx is 0 or 1 ? cur.AsHeapIndex + idx : -1;
+            case Tag.Str:
+            {
+                int k = cur.AsHeapIndex;
+                return idx >= 0 && idx < FunctorTable.Lookup(cells[k].AsFunctorId).Arity ? k + 1 + idx : -1;
+            }
+            case Tag.Ref:
+                if (cells[cur.AsHeapIndex].Tag == Tag.Pstr && !PstrClosed(image, cur.AsHeapIndex)) byTerm = true;
+                return -1;
+            default:
+                return -1;
+        }
+    }
+
+    /// <summary>Whether the packed string at <paramref name="header"/> reads as
+    /// a string: its runs, of one kind, end in <c>[]</c>.</summary>
+    private static bool PstrClosed(TermImage image, int header)
+    {
+        var cells = image.Cells;
+        var kind = cells[header].AsPstrKind;
+        while (true)
+        {
+            Cell tail = cells[image.PstrTailOffset(header)];
+            if (tail.Tag == Tag.Atom) return tail.AsAtomId == AtomTable.EmptyListId;
+            if (tail.Tag != Tag.Ref) return false;
+            Cell next = cells[tail.AsHeapIndex];
+            if (next.Tag != Tag.Pstr || next.AsPstrKind != kind) return false;
+            header = tail.AsHeapIndex;
+        }
     }
 
     private static ArgInfo ClassifyTerm(Term arg)
@@ -664,14 +847,29 @@ public sealed class PredicateCompiler
         // (ADR-028 soundness fix; ADR-027's wildcards-only default dropped the
         // ground clauses when a var-headed clause was present).
         public List<int> AllClauses = new();
+        // The clauses with a variable at the discriminating position, or what
+        // the table does not key (a float, a string). ADR-007, amendment: a
+        // bound discriminator the table has no entry for can match only these.
+        public List<int> Wild = new();
 
         // Positions resolved during layout.
         public int SwitchPos;
         public int TableId = -1;
         public readonly Dictionary<int, int> GroupPos = new();    // key -> chain pos (buckets >= 2)
         public int DefaultChainPos = -1;                          // full-bucket chain (>= 2), else -1
+        public int MissChainPos = -1;                             // chain of the wildcards (>= 2), else -1
 
         public int SwitchByteSize => IsSibling ? 9 : 17;
+    }
+
+    /// <summary>The nested switches of a level's buckets.</summary>
+    private static bool HasNestedSwitchWithoutWildcards(ArgLevel level)
+    {
+        if (level.ListSub is { Wild.Count: 0 }) return true;
+        foreach (var ss in level.StructGroupSub.Values) if (ss.Wild.Count == 0) return true;
+        foreach (var ss in level.AtomGroupSub.Values) if (ss.Wild.Count == 0) return true;
+        foreach (var ss in level.IntGroupSub.Values) if (ss.Wild.Count == 0) return true;
+        return false;
     }
 
     private enum SubKeyKind { Var, Atom, Int, Struct }
@@ -686,6 +884,26 @@ public sealed class PredicateCompiler
     private static (SubKeyKind Kind, int Key) ClassifySubPath(
         Clause clause, int argIdx, ReadOnlySpan<int> path)
     {
+        if (clause.HeadImage is { } image)
+        {
+            if (!ImageArg(image, argIdx, out Cell cell)) return (SubKeyKind.Var, 0);
+            bool byTerm = false;
+            foreach (int idx in path)
+            {
+                int at = StepIntoCell(image, cell, idx, ref byTerm);
+                if (byTerm) break;
+                if (at < 0) return (SubKeyKind.Var, 0);
+                cell = image.Cells[at];
+            }
+            if (!byTerm && SubKeyOfCell(image, cell, listAsStruct: true) is { } key) return key;
+            Term t = ImageArgTerm(image, argIdx);
+            foreach (int idx in path)
+            {
+                if (StepInto(t, idx) is not { } next) return (SubKeyKind.Var, 0);
+                t = next;
+            }
+            return SubKeyOf(t, listAsStruct: true);
+        }
         Term headTerm = clause.Kind == ClauseKind.Rule
             ? ((CompoundTerm)clause.Term).Args[0]
             : clause.Term;
@@ -731,6 +949,10 @@ public sealed class PredicateCompiler
     /// see <see cref="SubKeyOf"/>). Out-of-range / non-compound head -> var.</summary>
     private static (SubKeyKind Kind, int Key) ClassifyHeadArg(Clause clause, int argPos)
     {
+        if (clause.HeadImage is { } image)
+            return !ImageArg(image, argPos, out Cell arg) ? (SubKeyKind.Var, 0)
+                : SubKeyOfCell(image, arg, listAsStruct: false) is { } key ? key
+                : SubKeyOf(ImageArgTerm(image, argPos), listAsStruct: false);
         Term headTerm = clause.Kind == ClauseKind.Rule
             ? ((CompoundTerm)clause.Term).Args[0]
             : clause.Term;
@@ -765,94 +987,136 @@ public sealed class PredicateCompiler
     /// with the smallest worst key-group wins (tie: sibling before sub, then lower
     /// index). Returns null when nothing partitions.</summary>
     private static SubSwitch? TryBuildBucketSwitch(
-        int bucketArgIdx, IReadOnlyList<int> clauseSet, IReadOnlyList<Clause> clauses,
-        IEnumerable<(int Sub0, int Sub1)>? subPaths, IReadOnlyList<int> siblingArgs)
+        int bucketArgIdx, List<int> clauseSet, IReadOnlyList<Clause> clauses,
+        (int Sub0, int Sub1)[]? subPaths, int subPathCount, List<int> siblingArgs)
     {
-        SubSwitch? best = null;
+        int n = clauseSet.Count;
+        var counts = new Dictionary<int, int>();
+        int[] keys = new int[n], bestKeys = new int[n];
+        bool[] wild = new bool[n], bestWild = new bool[n];
         int bestWorst = int.MaxValue;
+        var bestKind = BucketKeyKind.Atom;
+        bool bestIsSibling = false;
+        int bestSibling = 0, bestSub0 = 0, bestSub1 = -1;
 
+        // Each candidate is scored, and only the one that wins is laid out.
         // Sibling candidates first (cheaper dispatch, 9 vs 17 bytes; tie-break).
-        foreach (int j in siblingArgs)
-            Consider(ci => ClassifyHeadArg(clauses[ci], j),
-                     s => { s.IsSibling = true; s.SiblingArg = j; });
-
-        if (subPaths is not null)
-            foreach (var (sub0, sub1) in subPaths)
-            {
-                int s0 = sub0, s1 = sub1;
-                Consider(ci => ClassifySubPath(clauses[ci], bucketArgIdx,
-                                   s1 >= 0 ? new[] { s0, s1 } : new[] { s0 }),
-                         s => { s.ArgIdx = bucketArgIdx; s.Sub0 = s0; s.Sub1 = s1; });
-            }
-
-        return best;
-
-        // Classify the bucket at one position, build the homogeneous-kind
-        // partition (if any ≥ 2-distinct-key kind exists), and keep it if it beats
-        // the incumbent worst-group.
-        void Consider(Func<int, (SubKeyKind Kind, int Key)> keyOf, Action<SubSwitch> setDim)
+        for (int s = 0; s < siblingArgs.Count; s++)
         {
-            var atom = new SortedDictionary<int, List<int>>();
-            var intd = new SortedDictionary<int, List<int>>();
-            var strd = new SortedDictionary<int, List<int>>();
-            var wild = new List<int>();
-            foreach (int ci in clauseSet)
-            {
-                var (kind, key) = keyOf(ci);
-                switch (kind)
-                {
-                    case SubKeyKind.Atom:   GetOrAdd(atom, key).Add(ci); break;
-                    case SubKeyKind.Int:    GetOrAdd(intd, key).Add(ci); break;
-                    case SubKeyKind.Struct: GetOrAdd(strd, key).Add(ci); break;
-                    default:                wild.Add(ci); break;
-                }
-            }
-            // A single homogeneous ground kind with ≥ 2 distinct keys (a mixed
-            // position can't drive one typed value table — deferred).
-            int kinds = (atom.Count > 0 ? 1 : 0) + (intd.Count > 0 ? 1 : 0) + (strd.Count > 0 ? 1 : 0);
-            if (kinds != 1) return;
-            BucketKeyKind kk;
-            SortedDictionary<int, List<int>> ground;
-            if (atom.Count >= 2) { kk = BucketKeyKind.Atom; ground = atom; }
-            else if (intd.Count >= 2) { kk = BucketKeyKind.Int; ground = intd; }
-            else if (strd.Count >= 2) { kk = BucketKeyKind.Struct; ground = strd; }
-            else return;
-
-            int worst = 0;
-            foreach (var g in ground.Values) worst = Math.Max(worst, g.Count + wild.Count);
-            if (worst >= bestWorst) return;   // strictly better only (sibling probed first wins ties)
-
-            var ss = new SubSwitch { Kind = kk, AllClauses = clauseSet.ToList() };
-            setDim(ss);
-            foreach (var (key, specifics) in ground)
-            {
-                var merged = new SortedSet<int>(specifics);
-                foreach (int w in wild) merged.Add(w);
-                ss.Buckets[key] = merged.ToList();
-            }
-            best = ss;
-            bestWorst = worst;
+            int worst = ScoreBucketSwitch(clauseSet, clauses, siblingArgs[s], bucketArgIdx, -1, -1,
+                bestWorst, counts, keys, wild, out var kind);
+            if (worst >= bestWorst) continue;
+            (keys, bestKeys) = (bestKeys, keys);
+            (wild, bestWild) = (bestWild, wild);
+            bestWorst = worst; bestKind = kind;
+            bestIsSibling = true; bestSibling = siblingArgs[s];
         }
+        for (int p = 0; p < subPathCount; p++)
+        {
+            var (s0, s1) = subPaths![p];
+            int worst = ScoreBucketSwitch(clauseSet, clauses, -1, bucketArgIdx, s0, s1,
+                bestWorst, counts, keys, wild, out var kind);
+            if (worst >= bestWorst) continue;
+            (keys, bestKeys) = (bestKeys, keys);
+            (wild, bestWild) = (bestWild, wild);
+            bestWorst = worst; bestKind = kind;
+            bestIsSibling = false; bestSub0 = s0; bestSub1 = s1;
+        }
+        if (bestWorst == int.MaxValue) return null;
+
+        var ss = new SubSwitch { Kind = bestKind, AllClauses = new List<int>(clauseSet) };
+        if (bestIsSibling) { ss.IsSibling = true; ss.SiblingArg = bestSibling; }
+        else { ss.ArgIdx = bucketArgIdx; ss.Sub0 = bestSub0; ss.Sub1 = bestSub1; }
+        for (int i = 0; i < n; i++)
+            if (bestWild[i]) ss.Wild.Add(clauseSet[i]);
+            else GetOrAdd(ss.Buckets, bestKeys[i]).Add(clauseSet[i]);
+        // Each key's clauses with the wildcards, in clause order.
+        foreach (var group in ss.Buckets.Values)
+        {
+            group.AddRange(ss.Wild);
+            group.Sort();
+        }
+        return ss;
+    }
+
+    /// <summary>The worst key group of the partition of <paramref name="clauseSet"/>
+    /// at one position (a sibling argument when <paramref name="siblingArg"/> is
+    /// not negative, else the sub-path from <paramref name="bucketArgIdx"/>),
+    /// with its keys in <paramref name="keys"/> and <paramref name="wild"/>; or
+    /// int.MaxValue when it does not partition (a mixed position cannot drive one
+    /// typed value table, and one key partitions nothing) or cannot beat
+    /// <paramref name="bestWorst"/>, the incumbent.</summary>
+    private static int ScoreBucketSwitch(List<int> clauseSet, IReadOnlyList<Clause> clauses,
+        int siblingArg, int bucketArgIdx, int sub0, int sub1, int bestWorst,
+        Dictionary<int, int> counts, int[] keys, bool[] wild, out BucketKeyKind kind)
+    {
+        kind = BucketKeyKind.Atom;
+        counts.Clear();
+        Span<int> path = stackalloc int[2];
+        path[0] = sub0;
+        path[1] = sub1;
+        ReadOnlySpan<int> walk = path.Slice(0, sub1 >= 0 ? 2 : 1);
+        var seen = SubKeyKind.Var;
+        int wildCount = 0, largest = 0;
+        for (int i = 0; i < clauseSet.Count; i++)
+        {
+            var (k, key) = siblingArg >= 0
+                ? ClassifyHeadArg(clauses[clauseSet[i]], siblingArg)
+                : ClassifySubPath(clauses[clauseSet[i]], bucketArgIdx, walk);
+            if (k == SubKeyKind.Var)
+            {
+                wild[i] = true;
+                wildCount++;
+            }
+            else
+            {
+                if (seen == SubKeyKind.Var) seen = k;
+                else if (k != seen) return int.MaxValue;
+                wild[i] = false;
+                keys[i] = key;
+                counts.TryGetValue(key, out int c);
+                counts[key] = ++c;
+                if (c > largest) largest = c;
+            }
+            // Strictly better only: the sibling probed first wins a tie.
+            if (largest + wildCount >= bestWorst) return int.MaxValue;
+        }
+        if (seen == SubKeyKind.Var || counts.Count < 2) return int.MaxValue;
+        kind = seen == SubKeyKind.Atom ? BucketKeyKind.Atom
+             : seen == SubKeyKind.Int ? BucketKeyKind.Int
+             : BucketKeyKind.Struct;
+        return largest + wildCount;
     }
 
     /// <summary>Candidate paths for a list bucket: the head (depth-1), then each
     /// sub-position of the head compound (depth-2, the Arity token-stream
     /// <c>[t(Sym,Code)|_]</c> idiom).</summary>
-    private static IEnumerable<(int, int)> ListCandidatePaths()
-    {
-        yield return (0, -1);
-        for (int j = 0; j < MaxSubArityProbe; j++) yield return (0, j);
-    }
+    private static readonly (int Sub0, int Sub1)[] ListCandidatePaths = CandidatePaths(list: true);
 
     /// <summary>Candidate paths for a struct functor group: each argument of the
     /// struct (depth-1). The arg is the struct itself, so the first hop indexes
     /// straight into it.</summary>
-    private static IEnumerable<(int, int)> StructCandidatePaths()
+    private static readonly (int Sub0, int Sub1)[] StructCandidatePaths = CandidatePaths(list: false);
+
+    private static (int Sub0, int Sub1)[] CandidatePaths(bool list)
     {
-        for (int j = 0; j < MaxSubArityProbe; j++) yield return (j, -1);
+        var paths = new (int, int)[list ? 1 + MaxSubArityProbe : MaxSubArityProbe];
+        int at = 0;
+        if (list) paths[at++] = (0, -1);
+        for (int j = 0; j < MaxSubArityProbe; j++) paths[at++] = list ? (0, j) : (j, -1);
+        return paths;
     }
 
     private const int MaxSubArityProbe = 8;
+
+    private static List<int> MergeSorted(List<int> specifics, List<int> wildcards)
+    {
+        var merged = new List<int>(specifics.Count + wildcards.Count);
+        merged.AddRange(specifics);
+        merged.AddRange(wildcards);
+        merged.Sort();
+        return merged;
+    }
 
     private static int SubChainSize(int count) => count switch
     {
@@ -865,14 +1129,17 @@ public sealed class PredicateCompiler
     /// the switch opcode (9 bytes sibling / 17 bytes sub), a group chain for every
     /// bucket with ≥ 2 clauses, then the full-bucket default chain (the unbound /
     /// missing-key target — ADR-028 soundness). Returns the position just past the
-    /// region.</summary>
-    private static int LayoutSubSwitch(SubSwitch ss, int pos)
+    /// region. With <paramref name="missChain"/>, a chain of the wildcards
+    /// follows when there are two or more: where a bound key the table does not
+    /// have goes (ADR-007, amendment).</summary>
+    private static int LayoutSubSwitch(SubSwitch ss, int pos, bool missChain)
     {
         ss.SwitchPos = pos;
         pos += ss.SwitchByteSize;
         foreach (var (key, group) in ss.Buckets)
             if (group.Count >= 2) { ss.GroupPos[key] = pos; pos += SubChainSize(group.Count); }
         if (ss.AllClauses.Count >= 2) { ss.DefaultChainPos = pos; pos += SubChainSize(ss.AllClauses.Count); }
+        if (missChain && ss.Wild.Count >= 2) { ss.MissChainPos = pos; pos += SubChainSize(ss.Wild.Count); }
         return pos;
     }
 
@@ -924,19 +1191,11 @@ public sealed class PredicateCompiler
             }
             // Var-arg-at-this-position clauses match every concrete value;
             // they're tried alongside the type-specific clauses in every
-            // bucket.
-            List<int> MergeWithVar(List<int> specifics)
-            {
-                var seen = new HashSet<int>(specifics);
-                foreach (int v in lvl.VarIdxs) seen.Add(v);
-                var merged = seen.ToList();
-                merged.Sort();
-                return merged;
-            }
-            lvl.AtomBuckets = lvl.AtomMap.ToDictionary(kv => kv.Key, kv => MergeWithVar(kv.Value));
-            lvl.IntBuckets = lvl.IntMap.ToDictionary(kv => kv.Key, kv => MergeWithVar(kv.Value));
-            lvl.StructBuckets = lvl.StructMap.ToDictionary(kv => kv.Key, kv => MergeWithVar(kv.Value));
-            lvl.ListBucket = MergeWithVar(lvl.ListIdxs);
+            // bucket. A clause is in one category, so the two do not overlap.
+            foreach (var (key, specifics) in lvl.AtomMap) lvl.AtomBuckets[key] = MergeSorted(specifics, lvl.VarIdxs);
+            foreach (var (key, specifics) in lvl.IntMap) lvl.IntBuckets[key] = MergeSorted(specifics, lvl.VarIdxs);
+            foreach (var (key, specifics) in lvl.StructMap) lvl.StructBuckets[key] = MergeSorted(specifics, lvl.VarIdxs);
+            lvl.ListBucket = MergeSorted(lvl.ListIdxs, lvl.VarIdxs);
             levels[li] = lvl;
         }
 
@@ -959,12 +1218,14 @@ public sealed class PredicateCompiler
             for (int lj = li + 1; lj < levels.Length; lj++) siblings.Add(levels[lj].ArgIdx);
 
             if (lvl.ListBucket.Count >= 2)
-                lvl.ListSub = TryBuildBucketSwitch(
-                    lvl.ArgIdx, lvl.ListBucket, clauses, ListCandidatePaths(), siblings);
+                lvl.ListSub = TryBuildBucketSwitch(lvl.ArgIdx, lvl.ListBucket, clauses,
+                    ListCandidatePaths, ListCandidatePaths.Length, siblings);
             foreach (var (key, group) in lvl.StructBuckets)
                 if (group.Count >= 2)
                 {
-                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, StructCandidatePaths(), siblings);
+                    // A sub-path past the functor's arity keys no clause.
+                    int paths = Math.Min(StructCandidatePaths.Length, FunctorTable.Lookup(key).Arity);
+                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, StructCandidatePaths, paths, siblings);
                     if (ss != null) lvl.StructGroupSub[key] = ss;
                 }
             // ADR-028: atom / integer value buckets — sibling dimension only (no
@@ -975,13 +1236,13 @@ public sealed class PredicateCompiler
             foreach (var (key, group) in lvl.AtomBuckets)
                 if (group.Count >= 3)
                 {
-                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, subPaths: null, siblings);
+                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, subPaths: null, 0, siblings);
                     if (ss != null) lvl.AtomGroupSub[key] = ss;
                 }
             foreach (var (key, group) in lvl.IntBuckets)
                 if (group.Count >= 3)
                 {
-                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, subPaths: null, siblings);
+                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, subPaths: null, 0, siblings);
                     if (ss != null) lvl.IntGroupSub[key] = ss;
                 }
         }
@@ -995,6 +1256,7 @@ public sealed class PredicateCompiler
             _ => 9 + 5 * (count - 1),    // try(9) + (count-2)*retry(5) + trust(5)
         };
         static int SwitchSize(int argIdx) => argIdx == 0 ? 17 : 21;
+        const int FailSize = 1;
         static int SubDispatchSize(int argIdx) => argIdx == 0 ? 5 : 9;
 
         // start the predicate-local layout after the
@@ -1018,17 +1280,29 @@ public sealed class PredicateCompiler
         int finalChainPos = pos;
         pos += ChainSize(n);
 
+        // ADR-007, amendment: a key a level has no clause for can match only
+        // the clauses with a variable at that argument. With none, the call
+        // goes to a `fail`, one for the predicate. A dynamic predicate keeps
+        // the chain: its layout takes clauses in place.
+        int failPos = -1;
+        if (!isDynamic)
+            foreach (var level in levels)
+                if (level.VarIdxs.Count == 0 || HasNestedSwitchWithoutWildcards(level))
+                { failPos = pos; pos += FailSize; break; }
+        int MissOf(ArgLevel level)
+            => failPos >= 0 && level.VarIdxs.Count == 0 ? failPos : level.VarLblPos;
+
         // Var-only chain (single-indexable-arg case): try/retry/trust
         // over just the var-headed clauses. The correct fallthrough for
         // a const/list/struct call value with no specific bucket. -1 =
         // "patch to the single var clause's body later"; only allocated
-        // when there are 2+ var clauses. When there are no var clauses
-        // it falls back to the full chain (heads fail there anyway).
+        // when there are 2+ var clauses. With no var clauses it is the
+        // `fail` above, or the full chain for a dynamic predicate.
         bool singleLevel = levels.Length == 1;
         if (singleLevel)
         {
             int vc = levels[0].VarIdxs.Count;
-            if (vc == 0)      levels[0].VarOnlyChainPos = finalChainPos;
+            if (vc == 0)      levels[0].VarOnlyChainPos = failPos >= 0 ? failPos : finalChainPos;
             else if (vc == 1) levels[0].VarOnlyChainPos = -2;   // patched below (distinct from list-bucket -1)
             else              { levels[0].VarOnlyChainPos = pos; pos += ChainSize(vc); }
         }
@@ -1047,7 +1321,7 @@ public sealed class PredicateCompiler
             // Empty-category fallthrough: the var-only chain in the
             // single-arg case, else the full var chain (multi-arg keeps
             // the next-level dispatch semantics on VarLblPos).
-            int emptyFallthrough = singleLevel ? lvl.VarOnlyChainPos : lvl.VarLblPos;
+            int emptyFallthrough = singleLevel ? lvl.VarOnlyChainPos : MissOf(lvl);
             int sub = SubDispatchSize(lvl.ArgIdx);
             if (lvl.HasAtoms)    { lvl.SwitchOnAtomPos = pos;      pos += sub; }
             if (lvl.HasInts)     { lvl.SwitchOnIntegerPos = pos;   pos += sub; }
@@ -1056,7 +1330,7 @@ public sealed class PredicateCompiler
                                            : emptyFallthrough;
 
             if (lvl.ListBucket.Count == 0)      lvl.ListLblPos = emptyFallthrough;
-            else if (lvl.ListSub != null)       { pos = LayoutSubSwitch(lvl.ListSub, pos); lvl.ListLblPos = lvl.ListSub.SwitchPos; }
+            else if (lvl.ListSub != null)       { pos = LayoutSubSwitch(lvl.ListSub, pos, !isDynamic); lvl.ListLblPos = lvl.ListSub.SwitchPos; }
             else if (lvl.ListBucket.Count == 1) lvl.ListLblPos = -1;  // patched after clause body offsets are known
             else                                { lvl.ListLblPos = pos; pos += ChainSize(lvl.ListBucket.Count); }
 
@@ -1067,21 +1341,21 @@ public sealed class PredicateCompiler
                 if (group.Count >= 2)
                 {
                     if (lvl.AtomGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos); lvl.AtomGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.AtomGroupPos[key] = ss.SwitchPos; }
                     else { lvl.AtomGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
             foreach (var (key, group) in lvl.IntBuckets)
                 if (group.Count >= 2)
                 {
                     if (lvl.IntGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos); lvl.IntGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.IntGroupPos[key] = ss.SwitchPos; }
                     else { lvl.IntGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
             foreach (var (key, group) in lvl.StructBuckets)
                 if (group.Count >= 2)
                 {
                     if (lvl.StructGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos); lvl.StructGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.StructGroupPos[key] = ss.SwitchPos; }
                     else { lvl.StructGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
         }
@@ -1162,7 +1436,14 @@ public sealed class PredicateCompiler
             int def = ss.AllClauses.Count >= 2 ? ss.DefaultChainPos
                     : ss.AllClauses.Count == 1 ? clauseBodyPos[ss.AllClauses[0]]
                     : missAddr;
-            return new SwitchTable(keys, values, def);
+            // ADR-007, amendment: a bound discriminator the table has no entry
+            // for can match only the wildcards. A dynamic predicate keeps the
+            // whole bucket.
+            int miss = isDynamic ? def
+                     : ss.Wild.Count >= 2 ? ss.MissChainPos
+                     : ss.Wild.Count == 1 ? clauseBodyPos[ss.Wild[0]]
+                     : failPos;
+            return new SwitchTable(keys, values, def, miss);
         }
 
         var switchTables = new List<SwitchTable>();
@@ -1171,7 +1452,7 @@ public sealed class PredicateCompiler
             var lvl = levels[li];
             // An unmatched const/int/struct value matches only the
             // var-headed clauses (single-arg case) — not the full chain.
-            int miss = singleLevel ? lvl.VarOnlyChainPos : lvl.VarLblPos;
+            int miss = singleLevel ? lvl.VarOnlyChainPos : MissOf(lvl);
             if (lvl.HasAtoms)
             {
                 int defaultAddr = lvl.HasInts ? lvl.SwitchOnIntegerPos : miss;
@@ -1250,6 +1531,8 @@ public sealed class PredicateCompiler
                     EmitChain(emitter, group, clauseBodyPos, arity, dispatchSites);
             if (ss.AllClauses.Count >= 2)
                 EmitChain(emitter, ss.AllClauses, clauseBodyPos, arity, dispatchSites);
+            if (ss.MissChainPos >= 0)
+                EmitChain(emitter, ss.Wild, clauseBodyPos, arity, dispatchSites);
         }
 
         // emit enter_dynamic at the very entry of every
@@ -1285,7 +1568,12 @@ public sealed class PredicateCompiler
         }
 
         // 3b — final chain (full try/retry/trust over all clauses).
-        EmitChain(emitter, Enumerable.Range(0, n).ToList(), clauseBodyPos, arity, dispatchSites);
+        var everyClause = new List<int>(n);
+        for (int i = 0; i < n; i++) everyClause.Add(i);
+        EmitChain(emitter, everyClause, clauseBodyPos, arity, dispatchSites);
+
+        // The `fail` of a miss, where pass 1 put it.
+        if (failPos >= 0) emitter.EmitFail();
 
         // 3b' — var-only chain (single-arg case, 2+ var-headed clauses).
         // Emitted right after the final chain so its layout position

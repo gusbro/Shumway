@@ -15,11 +15,93 @@ namespace Shumway.Compiler.Wam;
 /// </summary>
 public sealed class BytecodeEmitter
 {
-    private readonly List<byte> _bytes = new();
+    private readonly Buffer _bytes = new();
 
     public int Position => _bytes.Count;
 
     public byte[] ToBytes() => _bytes.ToArray();
+
+    /// <summary>The emitter's own array: its first <see cref="Position"/>
+    /// bytes are the code so far, until the next emit or
+    /// <see cref="Reset"/>. For a caller that copies the code where it goes
+    /// and keeps no array of it.</summary>
+    public byte[] Buffered => _bytes.Bytes;
+
+    /// <summary>Empties the emitter for another clause: a caller that
+    /// compiles clause after clause keeps one.</summary>
+    public void Reset()
+    {
+        _bytes.Clear();
+        _lastUnifyVoidPos = -1;
+    }
+
+    // The bytes so far, in an array the emitter keeps: an operand is written
+    // as one word, and Reset leaves the array for the next clause.
+    private sealed class Buffer
+    {
+        private byte[] _array = new byte[64];
+
+        public byte[] Bytes => _array;
+
+        public int Count { get; private set; }
+
+        public byte this[int index]
+        {
+            get
+            {
+                if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+                return _array[index];
+            }
+            set
+            {
+                if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+                _array[index] = value;
+            }
+        }
+
+        public void Add(byte value)
+        {
+            if (Count == _array.Length) Grow(Count + 1);
+            _array[Count++] = value;
+        }
+
+        public void AddInt32(int value)
+        {
+            if (Count + 4 > _array.Length) Grow(Count + 4);
+            BytecodeIO.WriteInt32(_array, Count, value);
+            Count += 4;
+        }
+
+        public void AddInt64(long value)
+        {
+            if (Count + 8 > _array.Length) Grow(Count + 8);
+            BytecodeIO.WriteInt64(_array, Count, value);
+            Count += 8;
+        }
+
+        public void AddRange(byte[] bytes)
+        {
+            if (Count + bytes.Length > _array.Length) Grow(Count + bytes.Length);
+            Array.Copy(bytes, 0, _array, Count, bytes.Length);
+            Count += bytes.Length;
+        }
+
+        public byte[] ToArray()
+        {
+            var copy = new byte[Count];
+            Array.Copy(_array, copy, Count);
+            return copy;
+        }
+
+        // An array one large clause grew is not kept for the clauses after it.
+        public void Clear()
+        {
+            Count = 0;
+            if (_array.Length > 1 << 16) _array = new byte[64];
+        }
+
+        private void Grow(int needed) => Array.Resize(ref _array, Math.Max(needed, _array.Length * 2));
+    }
 
     // ---------- Control flow ----------
 
@@ -113,6 +195,10 @@ public sealed class BytecodeEmitter
 
     public void EmitTrustMe() => _bytes.Add((byte)Opcode.TrustMe);
 
+    /// <summary>ADR-007, amendment: the target of an index for a call no
+    /// clause can match.</summary>
+    public void EmitFail() => _bytes.Add((byte)Opcode.Fail);
+
     /// <summary>ADR-025 — unconditional intra-predicate branch. The target is a
     /// clause-local address at emit time; PredicateCompiler shifts it to
     /// predicate-local and the linker to program-absolute (dispatch site).</summary>
@@ -150,10 +236,8 @@ public sealed class BytecodeEmitter
     public void EmitCheckVisible(long born, long died)
     {
         _bytes.Add((byte)Opcode.CheckVisible);
-        var span = new byte[16];
-        BytecodeIO.WriteInt64(span, 0, born);
-        BytecodeIO.WriteInt64(span, 8, died);
-        _bytes.AddRange(span);
+        _bytes.AddInt64(born);
+        _bytes.AddInt64(died);
     }
 
     /// <summary>Indexed try: create a CP whose BP is the next opcode and jump
@@ -752,11 +836,5 @@ public sealed class BytecodeEmitter
         _bytes[offset + 3] = (byte)((value >> 24) & 0xFF);
     }
 
-    private void EmitInt(int value)
-    {
-        _bytes.Add((byte)(value & 0xFF));
-        _bytes.Add((byte)((value >> 8) & 0xFF));
-        _bytes.Add((byte)((value >> 16) & 0xFF));
-        _bytes.Add((byte)((value >> 24) & 0xFF));
-    }
+    private void EmitInt(int value) => _bytes.AddInt32(value);
 }

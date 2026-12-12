@@ -77,6 +77,42 @@ public sealed class DynamicIlPromotionTests
         Assert.True(e.IlPromotion.IsPromoted(fid));
     }
 
+    // The stamp tells a dispatcher that what it holds by address is stale:
+    // it clears all of it, and asks again for every predicate it calls.
+    [Fact]
+    public void Mutation_OfAPredicateWithNoCompiledCode_LeavesTheEvictionStamp()
+    {
+        var e = Activation("""
+            :- dynamic seen/1.
+            seen(0).
+            note(0) :- !.
+            note(N) :- assertz(seen(N)), retract(seen(N)), M is N - 1, note(M).
+            """, threshold: 1_000_000);
+        int before = e.IlPromotion.EvictionStamp;
+
+        Assert.True(e.Query("note(200).").Success);
+
+        Assert.Equal(before, e.IlPromotion.EvictionStamp);
+    }
+
+    [Fact]
+    public void Mutation_OfAPromotedPredicate_MovesTheEvictionStamp()
+    {
+        var e = Activation("""
+            :- dynamic color/1.
+            color(red).
+            color(green).
+            """);
+        for (int i = 0; i < 5; i++) Assert.True(e.Query("color(green).").Success);
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        Assert.True(e.IlPromotion.IsPromoted(Fid("color", 1)));
+        int before = e.IlPromotion.EvictionStamp;
+
+        Assert.True(e.Query("assertz(color(blue)).").Success);
+
+        Assert.NotEqual(before, e.IlPromotion.EvictionStamp);
+    }
+
     [Fact]
     public void Retract_EvictsAndReflectsRemoval()
     {

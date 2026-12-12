@@ -56,7 +56,11 @@ internal sealed class IlIndexedDispatchInfo
 
 /// <summary>A chain node; <see cref="Pc"/> is its try/retry/trust instruction,
 /// from the predicate's start, or -1 for a deterministic entry.</summary>
-internal readonly record struct ChainNode(int ClauseIndex, int NextCursor, int Pc = -1);
+/// <param name="Bridge">In a part of a predicate compiled in several methods
+/// (<c>IlPredicateCompiler.CompileIndexedInParts</c>): the cursor of the head
+/// this node hands the call to, a node of another part. Such a node has no
+/// clause. -1 for a node that runs one.</param>
+internal readonly record struct ChainNode(int ClauseIndex, int NextCursor, int Pc = -1, int Bridge = -1);
 
 /// <summary>Recogniser + runtime resolver for <see cref="IlIndexedDispatchInfo"/>.
 /// Must be <c>public</c> so the persisted IL (loaded via
@@ -75,6 +79,10 @@ public static class IlIndexedDispatch
     private const int TrySize = 9;
     private const int RetrySize = 5;
     private const int TrustSize = 5;
+
+    /// <summary>The entry cursor of a call the index sends to <c>fail</c>:
+    /// no node runs. The code that takes an entry cursor fails on it.</summary>
+    internal const int FailCursor = -1;
 
     private static bool IsDispatchSwitch(Opcode op) => op is
         Opcode.SwitchOnTerm or Opcode.SwitchOnArg
@@ -109,8 +117,45 @@ public static class IlIndexedDispatch
         IReadOnlyList<SwitchTable> switchTables,
         System.Func<Opcode, int, bool>? isBodyOpcodeEmittable,
         out IlIndexedDispatchInfo? info)
+        => TryDescribeBytes(code, start, end, expectedClauseCount, switchTables,
+            isBodyOpcodeEmittable, anySize: false, out info, out _);
+
+    /// <summary><see cref="TryDescribe"/> without the cursor budget of one
+    /// method, for a predicate compiled in several. The model is returned
+    /// only for a predicate past that budget.</summary>
+    internal static bool TryDescribePastCursorBudget(
+        Shumway.Compiler.Wam.CompiledPredicate predicate,
+        System.Func<Opcode, int, bool> isBodyOpcodeEmittable,
+        out IlIndexedDispatchInfo? info)
+    {
+        bool described = TryDescribeBytes(predicate.BytecodeUnfused, 0, predicate.BytecodeUnfused.Length,
+            predicate.ClauseCount, predicate.SwitchTables,
+            isBodyOpcodeEmittable, anySize: true, out info, out bool pastCursorBudget);
+        if (described && pastCursorBudget) return true;
+        info = null;
+        return false;
+    }
+
+    /// <summary>True iff the predicate has the indexed shape and is refused
+    /// only for its size: its nodes and call sites are past the cursor budget
+    /// of one method.</summary>
+    internal static bool IsPastCursorBudget(Shumway.Compiler.Wam.CompiledPredicate predicate)
+    {
+        TryDescribeBytes(predicate.BytecodeUnfused, 0, predicate.BytecodeUnfused.Length,
+            predicate.ClauseCount, predicate.SwitchTables,
+            isBodyOpcodeEmittable: null, anySize: false, out _, out bool pastCursorBudget);
+        return pastCursorBudget;
+    }
+
+    private static bool TryDescribeBytes(
+        byte[] code, int start, int end,
+        int expectedClauseCount,
+        IReadOnlyList<SwitchTable> switchTables,
+        System.Func<Opcode, int, bool>? isBodyOpcodeEmittable, bool anySize,
+        out IlIndexedDispatchInfo? info, out bool pastCursorBudget)
     {
         info = null;
+        pastCursorBudget = false;
         if (code.Length == 0 || start >= end) return false;
         var first = (Opcode)code[start];
         if (first != Opcode.SwitchOnTerm && first != Opcode.SwitchOnArg) return false;
@@ -225,6 +270,12 @@ public static class IlIndexedDispatch
         foreach (int target in CollectDispatchTargets(code, start, end, switchTables))
         {
             if (addrToEntryCursor.ContainsKey(target)) continue;
+            // ADR-007, amendment: the target of a call no clause can match.
+            if (target >= start && target < end && (Opcode)code[target] == Opcode.Fail)
+            {
+                addrToEntryCursor[target] = FailCursor;
+                continue;
+            }
             if (bodyAddrToClause.TryGetValue(target, out int clause))
             {
                 addrToEntryCursor[target] = nodes.Count;
@@ -239,7 +290,11 @@ public static class IlIndexedDispatch
         // resumes. The resume-marker encoding caps a predicate at
         // Activation.ResumeMarkerCursorStride cursors.
         int callSites = CountCalls(code, start, end);
-        if (nodes.Count + 1 + callSites >= Activation.ResumeMarkerCursorStride) return false;
+        if (nodes.Count + 1 + callSites >= Activation.ResumeMarkerCursorStride)
+        {
+            pastCursorBudget = true;
+            if (!anySize) return false;
+        }
 
         info = new IlIndexedDispatchInfo
         {
@@ -409,6 +464,7 @@ public static class IlIndexedDispatch
         if (tableId < 0 || tableId >= tables.Count) yield break;
         var t = tables[tableId];
         yield return t.DefaultAddress;
+        yield return t.MissAddress;
         for (int i = 0; i < t.Values.Count; i++) yield return t.Values[i];
     }
 
@@ -522,49 +578,48 @@ public static class IlIndexedDispatch
     {
         var table = tables[tableId];
         Cell a = DerefArg(engine, argIdx);
-        return a.Tag == Tag.Atom ? table.Lookup(a.AsAtomId) : table.DefaultAddress;
+        return a.Tag == Tag.Atom ? table.Lookup(a.AsAtomId) : table.ForUnkeyed(a);
     }
 
     private static int IntegerTarget(Activation engine, IReadOnlyList<SwitchTable> tables, int tableId, int argIdx)
     {
         var table = tables[tableId];
         Cell a = DerefArg(engine, argIdx);
-        if (a.Tag != Tag.Int) return table.DefaultAddress;
+        if (a.Tag != Tag.Int) return table.ForUnkeyed(a);
         long v = a.AsInt;
-        return v >= int.MinValue && v <= int.MaxValue ? table.Lookup((int)v) : table.DefaultAddress;
+        return v >= int.MinValue && v <= int.MaxValue ? table.Lookup((int)v) : table.MissAddress;
     }
 
     private static int StructureTarget(Activation engine, IReadOnlyList<SwitchTable> tables, int tableId, int argIdx)
     {
         var table = tables[tableId];
         Cell a = DerefArg(engine, argIdx);
-        if (a.Tag != Tag.Str) return table.DefaultAddress;
+        if (a.Tag != Tag.Str) return table.ForUnkeyed(a);
         int functorId = engine.GetHeap(a.AsHeapIndex).AsFunctorId;
         return table.Lookup(functorId);
     }
 
     // ADR-027 — second-level (sub-argument) targets. Mirror the interpreter's
     // SwitchOnAtomSub / SwitchOnIntegerSub: walk a bounded path from X[argIdx],
-    // then key the table on the atom / integer reached (default on a miss).
+    // then key the table on the atom / integer reached. A path that cannot be
+    // followed takes the default; a terminal of another kind is unkeyed.
     private static int AtomSubTarget(Activation engine, IReadOnlyList<SwitchTable> tables,
         int tableId, int argIdx, int sub0, int sub1)
     {
         var table = tables[tableId];
-        return TrySubCell(engine, DerefArg(engine, argIdx), sub0, sub1, out Cell sub) && sub.Tag == Tag.Atom
-            ? table.Lookup(sub.AsAtomId)
-            : table.DefaultAddress;
+        return !TrySubCell(engine, DerefArg(engine, argIdx), sub0, sub1, out Cell sub) ? table.DefaultAddress
+            : sub.Tag == Tag.Atom ? table.Lookup(sub.AsAtomId)
+            : table.ForUnkeyed(sub);
     }
 
     private static int IntegerSubTarget(Activation engine, IReadOnlyList<SwitchTable> tables,
         int tableId, int argIdx, int sub0, int sub1)
     {
         var table = tables[tableId];
-        if (TrySubCell(engine, DerefArg(engine, argIdx), sub0, sub1, out Cell sub) && sub.Tag == Tag.Int)
-        {
-            long v = sub.AsInt;
-            if (v >= int.MinValue && v <= int.MaxValue) return table.Lookup((int)v);
-        }
-        return table.DefaultAddress;
+        if (!TrySubCell(engine, DerefArg(engine, argIdx), sub0, sub1, out Cell sub)) return table.DefaultAddress;
+        if (sub.Tag != Tag.Int) return table.ForUnkeyed(sub);
+        long v = sub.AsInt;
+        return v >= int.MinValue && v <= int.MaxValue ? table.Lookup((int)v) : table.MissAddress;
     }
 
     // ADR-028 — structure-keyed sub target: key the table on the functor of the
@@ -578,7 +633,8 @@ public static class IlIndexedDispatch
             if (sub.Tag == Tag.Str)
                 return table.Lookup(engine.GetHeap(sub.AsHeapIndex).AsFunctorId);
             if (sub.Tag == Tag.Lis || (sub.Tag == Tag.Pstr && sub.AsPstrLength > 0))
-                return table.Lookup(AtomTable.ConsFunctorId);
+                return table.Lookup(FunctorTable.Cons);
+            return table.ForUnkeyed(sub);
         }
         return table.DefaultAddress;
     }

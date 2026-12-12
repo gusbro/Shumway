@@ -149,7 +149,9 @@ public sealed partial class IlPredicateCompiler
         bool alt = false, int retFid = 0, int retPc = -1)
     {
         if (_artifact is not { } artifact) return;
-        artifact.AddPoint(new IlResumePoint(markerFid, cursor, codeFid != 0 ? codeFid : CodeFid, pcAfter,
+        // The cursor the marker carries: in a part, the head's form of it.
+        artifact.AddPoint(new IlResumePoint(markerFid, PartCursor(markerFid, cursor),
+            codeFid != 0 ? codeFid : CodeFid, pcAfter,
             Plain: _scope is null, Alt: alt, RetFid: retFid, RetPc: retPc));
     }
 

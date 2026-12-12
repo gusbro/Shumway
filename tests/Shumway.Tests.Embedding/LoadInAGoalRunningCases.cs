@@ -34,6 +34,42 @@ run(R, Load) :- ( Load == yes -> " + LoadExtra + @" ; true ), last([a, b], R).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
+        // A caller that copied a wrapper in (MetaWrapperUnfold) waits in the
+        // copy while the load gives the wrapper a clause: it goes on with its
+        // copy, and the code it calls after calls the wrapper.
+        ["a_caller_waiting_in_a_wrapper_the_load_changes"] = new(
+            new[] { "base.pl", @"
+w(C, T) :- (C -> T ; true).
+q :- w(true, true).
+n(N) :- findall(x, q, L), length(L, N).
+run(R, Load) :- w(true, load(Load)), n(R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"w(_, _)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // Another file declares a meta-predicate a compiled caller calls: its
+        // goal argument runs in the caller's module (ADR-056).
+        ["a_caller_of_a_meta_predicate_another_file_declares"] = new(
+            new[] { "m.pl", @"
+:- module(m, [mp/1]).
+mp(G) :- call(G).
+g(m).",
+                "c.pl", @"
+:- module(c, [t/1]).
+:- use_module('$/m.pl').
+g(c).
+t(X) :- mp(g(X)).",
+                "base.pl", @"
+:- use_module('$/c.pl').
+run(R, Load) :- load(Load), t(R).
+load(yes) :- consult('$/d.pl').
+load(no).",
+                "d.pl", @":- meta_predicate m:mp(0)." },
+            new[] { "base.pl" }, @"consult('$/d.pl')", @"run(R, yes)", @"run(R, no)",
+            @"t(_)", "c:t/1"),
+
         // A caller's frame waits in a call that loads.
         ["a_caller_waiting_in_the_load"] = new(
             new[] { "base.pl", @"
@@ -231,6 +267,212 @@ load(yes) :- " + LoadExtra + @".
 load(no).",
                 "extra.pl", @"p(2)." },
             new[] { "base.pl" }, LoadExtra, @"findall(X, run(X, yes), R)", @"findall(X, run(X, no), R)",
+            @"run(_, no)", "user:run/2"),
+
+        // The load runs in an if-then-else's condition, whose commit is the
+        // next goal after it, and adds clauses to what the caller calls after.
+        ["a_caller_waiting_in_a_load_inside_a_condition"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- (load(Load) -> true ; true), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same inside a double negation.
+        ["a_caller_waiting_in_a_load_inside_a_double_negation"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- \+ \+ load(Load), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The builtin that loads is a goal of the condition.
+        ["a_builtin_that_loads_inside_a_condition"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- (Load == yes, " + LoadExtra + @" -> true ; true), findall(X, p(X), R).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // One branch of a soft-cut if-then-else, compiled in the clause, loads;
+        // the other calls a builtin. The cut after the join follows either.
+        ["a_cut_after_a_branch_that_loaded"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- (Load == yes *-> load(Load) ; atom_length(Load, _)), !, findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // After the load, a unification fails into the choice point the old
+        // code pushed after it: the backtrack keeps the load's mark.
+        ["a_backtrack_after_the_load_into_the_old_code"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- load(Load), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @", (yes = no *-> true ; true).
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The caller waits in the load inside a soft-cut condition, whose else
+        // choice point goes to the interpreter: the region code that pushed it
+        // is shared with predicates the load changed.
+        ["a_soft_cut_condition_waiting_in_the_load"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- (load(Load), Load = no *-> true ; true), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The caller calls the load through call/1 of a goal built as it
+        // runs: the continuation after a meta-call is a point too.
+        ["a_caller_waiting_in_a_load_it_calls_by_call_1"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- G = load(Load), call(G), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A goal a binding wakes loads code in the drain in front of a cut,
+        // with no call before it: the code under the drain goes on in the
+        // interpreter.
+        ["a_goal_a_binding_wakes_loads_at_a_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), V = 1, !, findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same, the load redefining the predicate whose clause cuts: the
+        // clause goes on as it was.
+        ["a_woken_goal_reloads_the_clause_at_its_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), V = 1, !, findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2).
+run(R, _) :- R = new." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A woken goal loads at the neck cut of a callee.
+        ["a_woken_goal_loads_at_a_neck_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(V), findall(X, p(X), R).
+g(1) :- !.
+g(_).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same at the commit of a guard with no choice point.
+        ["a_woken_goal_loads_at_a_guard_commit"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(V, W), W == a, findall(X, p(X), R).
+g(1, W) :- W = a, !.
+g(_, b).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same at the commit of a guard in an index bucket.
+        ["a_woken_goal_loads_at_a_bucket_guard_commit"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(a, V, W), W == x, findall(X, p(X), R).
+g(a, V, W) :- V = 1, W = x, !.
+g(a, _, y).
+g(b, _, z).
+g(c, _, z).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A woken goal loads at a callee's cut after a call, the clause's
+        // alternative pending.
+        ["a_woken_goal_loads_at_a_cut_after_a_call"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(V), findall(X, p(X), R).
+g(X) :- h, X = 1, !.
+g(_).
+h.
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // The same at a callee's second cut, past the drain of the first.
+        ["a_woken_goal_loads_at_a_second_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), g(V), findall(X, p(X), R).
+g(X) :- !, X = 1, !.
+g(_).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A woken goal loads at a soft cut.
+        ["a_woken_goal_loads_at_a_soft_cut"] = new(
+            new[] { "base.pl", @"
+:- use_module(library(coroutining)).
+p(1).
+run(R, Load) :- freeze(V, load(Load)), (V = 1 *-> true ; true), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:run/2"),
+
+        // A cut is the goal after the builtin that loads.
+        ["a_cut_after_the_builtin_that_loads"] = new(
+            new[] { "base.pl", @"
+p(1).
+run(R, Load) :- load(Load), findall(X, p(X), R).
+load(yes) :- " + LoadExtra + @", !.
+load(no).",
+                "extra.pl", @"p(2)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
         // A caller's frame waits in a call that asserts a fact the caller

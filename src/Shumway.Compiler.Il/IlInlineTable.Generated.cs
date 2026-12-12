@@ -66,6 +66,7 @@ internal static partial class IlInlineTable
         ["Shumway.Compiler.Il.IlRuntimeHelpers::ReadNestedLiteral(Shumway.Core.Activation,System.Int64,System.Int32,System.Object,System.Int32)"] = 1,   // inlined
         ["Shumway.Compiler.Il.IlRuntimeHelpers::UnifyBlitGlobal(Shumway.Core.Activation,System.Int32,System.Int32)"] = 2,   // inlined
         ["Shumway.Compiler.Il.IlRuntimeHelpers::UnifyBlitLiteral(Shumway.Core.Activation,System.Object,System.Int32)"] = 2,   // inlined
+        ["Shumway.Compiler.Il.PredicateDelegate::Invoke(Shumway.Core.Activation,System.Int32)"] = 0,   // has no body
         ["Shumway.Core.Activation::Allocate(System.Int32)"] = 0,   // too many il bytes
         ["Shumway.Core.Activation::AllocateHeapUnbound()"] = 4,   // inlined
         ["Shumway.Core.Activation::AreCellsIdentical(Shumway.Core.Cell,Shumway.Core.Cell)"] = 14,   // inlined
@@ -82,6 +83,7 @@ internal static partial class IlInlineTable
         ["Shumway.Core.Activation::Deallocate()"] = 0,   // too many il bytes
         ["Shumway.Core.Activation::DeoptTo(System.Int32,System.Int32)"] = 0,   // unprofitable inline
         ["Shumway.Core.Activation::Deref(System.Int32)"] = 3,   // inlined
+        ["Shumway.Core.Activation::DrainAt(System.Int32,System.Int32,System.Int32)"] = 0,   // noinline per IL/cached result
         ["Shumway.Core.Activation::DropUndoneWakes()"] = 1,   // inlined
         ["Shumway.Core.Activation::EnsureRegisters(System.Int32)"] = 1,   // inlined
         ["Shumway.Core.Activation::EnvPrev(System.Int32)"] = 1,   // inlined

@@ -933,6 +933,7 @@ public sealed partial class PrologEngine
                  Residues? posted)
     {
         long profPl0 = LoadProfEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        SettleDeferredLoads();
         // auto-compaction, at query setup (the safe point: no in-flight
         // choice point holds an address into the buffer). Every CompactWatermark
         // mutations the buffer's growth is checked: it is laid out again once it
@@ -948,8 +949,7 @@ public sealed partial class PrologEngine
         // the next real query's setup does the deferred work.
         if (LoadProfEnabled)
         {
-            long free = 0;
-            foreach (var (_, length) in DynChains.FreeChunks) free += length;
+            long free = DynChains.FreeChunks.FreeBytes;
             ProfProductDrop("setup " + ProfSetupCalls + " buffer: length " + _persistentLength
                 + " link " + _persistentLengthAtLink + " free " + free + " mutations " + _persistentMutationsSinceCompact);
         }
@@ -1193,6 +1193,9 @@ public sealed partial class PrologEngine
             var staticHeadsBefore = _staticRewriteHeadFids;
             _skipCompileMergedCache = null;
             _staticLink = null;
+            // The buffer goes with the static link: a load the host adopted
+            // left the dynamic link in place (ADR-015, clause selection amendment).
+            _dynamicLink = null;
             // The IL tier's promoted delegates are deliberately not evicted
             // here: a delegate compiled under the previous derivation calls
             // that derivation's '$shum_disj_N' helper ids, and those stay
@@ -1257,10 +1260,11 @@ public sealed partial class PrologEngine
                 // runtime meta-dispatch). Runs before the pipeline so MetaTransform
                 // lowers the inserted control constructs. manifest.Clauses is the
                 // static clause set (dynamic-head clauses were routed to
-                // _dynamicClauses), so a detected wrapper is immutable by invariant.
+                // _dynamicClauses). A load that changes a wrapper relinks the
+                // callers this records as having copied it in.
                 var unfolded = (_flags.DebugCodegen && !opaqueModule)
                     ? manifest.Clauses
-                    : MetaWrapperUnfold.Apply(manifest.Clauses);
+                    : UnfoldWrappers(name, manifest.Clauses);
                 var usedTransforms = new HashSet<string>();
                 var transformed = TransformClauses(unfolded, name, EnableInlineIte, usedTransforms);
                 PruneRuleTransforms(name, usedTransforms);
@@ -1923,11 +1927,15 @@ public sealed partial class PrologEngine
             if (product.DynamicPredsDeferred)
                 throw new InvalidOperationException(
                     "the persistent buffer is linked from a product that holds the compile of a mutated dynamic predicate as it was");
+            // A buffer a loading goal kept has its chain table still: the
+            // holes it lists are that buffer's, not places for this query's code.
+            if (_persistentProgram is not null) ResetDynChains();
             // The code appended after the dynamic region goes with the old
             // buffer, dynamic snapshots' shadow regions included (ADR-054).
             IlPromotion.Wasm?.OnPersistentRebuilt();
             // And the adopted code, which this build linked with the static region.
             _adoptedStatics.Clear();
+            _adoptedEntries.Clear();
             _adoptedAddresses.Clear();
             _adoptedTables.Clear();
             int dynamicLoadOffset = prefix.Length + staticLink.Bytecode.Length;
@@ -1997,6 +2005,7 @@ public sealed partial class PrologEngine
             var pba = CollectionsCompat.Copy(staticLink.PredicatesByAddress);
             foreach (var (a, p) in _dynamicLink.PredicatesByAddress) pba[a] = p;
             foreach (var (a, p) in _adoptedStatics) pba[a] = p;
+            foreach (var (a, p) in _adoptedEntries) pba[a] = p;
             _persistentPredsByAddressCache = pba;
         }
         var persistentAddresses = _persistentAddressesCache;
@@ -2287,6 +2296,7 @@ public sealed partial class PrologEngine
         IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? selectMap = null;
         engine.DynChainSelect = (e, pc) =>
             ChainPatcher.SelectDynChainCandidate(e, pc, selectMap);
+        engine.DynChainNext = ChainPatcher.NextDynChainCandidate;
         // ISO number_chars/number_codes fall back to the full term reader for the
         // operator/quoting cases the token parser can't cover (`'-'1` → -1).
         MetaBuiltins.WireNumberFromChars(engine);
@@ -2807,6 +2817,19 @@ public sealed partial class PrologEngine
         return true;
     }
 
+    /// <summary>Whether code of <paramref name="module"/> may call one of the
+    /// meta-predicates <paramref name="fids"/>: its last rewrite asked for one's
+    /// template. A module that rewrite did not see has code only from a load
+    /// in the running goal.</summary>
+    internal bool MayCallMetaPredicate(string module, HashSet<int> fids)
+    {
+        if (!_moduleTransformCache.TryGetValue(module, out var mte)) return _liveConsultEngine is not null;
+        if (mte.MetaArgLookups is not { } lookups) return false;
+        foreach (var (key, _) in lookups)
+            if (fids.Contains(key.Fid)) return true;
+        return false;
+    }
+
     private bool MetaArgLookupsStillValid(Dictionary<(int Fid, string? Local), int[]?>? lookups)
     {
         if (lookups is null) return true;
@@ -2928,6 +2951,28 @@ public sealed partial class PrologEngine
             case CompoundTerm c: name = c.Functor; arity = c.Args.Length; return true;
             default: name = ""; arity = 0; return false;
         }
+    }
+
+    /// <summary>The functor of the predicate <paramref name="clause"/>
+    /// defines, as <see cref="TryExtractDefinedHead"/> reads it. A fact or a
+    /// rule keeps it in its memo, which the scans over every module's clauses
+    /// read: interning each head's name was most of their cost.</summary>
+    internal static bool TryDefinedHeadFid(Clause clause, out int fid)
+    {
+        bool memoized = clause.Kind is ClauseKind.Fact or ClauseKind.Rule;
+        if (memoized && clause.HeadFidMemo != 0)
+        {
+            fid = clause.HeadFidMemo - 1;
+            return true;
+        }
+        if (!TryExtractDefinedHead(clause, out string name, out int arity))
+        {
+            fid = 0;
+            return false;
+        }
+        fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+        if (memoized) clause.HeadFidMemo = fid + 1;
+        return true;
     }
 
     /// <summary>The indicator of the predicate a clause defines, which for a

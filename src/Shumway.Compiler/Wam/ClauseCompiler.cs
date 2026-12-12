@@ -198,7 +198,9 @@ public sealed partial class ClauseCompiler
     private CompiledClause CompileClauseTerm(Term headTerm, Term? bodyTerm)
     {
         (string name, Term[] headArgs) = DecomposeHead(headTerm);
-        List<Term> goals = bodyTerm is null ? new List<Term>() : FlattenConjunction(bodyTerm);
+        _walk.Reset();
+        List<Term> goals = _goals = Emptied(_goals);
+        if (bodyTerm is not null) FlattenConjunction(bodyTerm, goals);
 
         // ADR-035 — the engine wraps every query in a synthetic __query__ clause. It gets no
         // stop sites: there is no source file to stop in, and a debugger stops inside the
@@ -257,7 +259,7 @@ public sealed partial class ClauseCompiler
         // restores no X registers — the try_me_else CP is arity-0 — so branch
         // state must live in Y slots, exactly what the helper-call form implied),
         // and each `->` construct gets one extra Y slot for its commit barrier.
-        var inlineItes = new List<int>();   // goal indices
+        List<int> inlineItes = _inlineItes = Emptied(_inlineItes);   // goal indices
         for (int i = 0; i < goals.Count; i++)
             if (goals[i] is CompoundTerm { Functor: ";", Args.Length: 2 } d
                 && Shumway.Compiler.InlineIte.IsEligible(d))
@@ -268,13 +270,14 @@ public sealed partial class ClauseCompiler
         int cutSlot = needsDeepCut ? permanents.Count : -1;
         int iteBarrierBase = permanents.Count + (needsDeepCut ? 1 : 0);
         int iteBarrierCount = 0;
-        var iteBarrierSlot = new Dictionary<int, int>();   // goal index → Y slot
+        Dictionary<int, int>? iteBarrierSlot = null;   // goal index → Y slot
         foreach (int gi in inlineItes)
             if (((CompoundTerm)goals[gi]).Args[0]
                 is CompoundTerm { Functor: "->" or "*->", Args.Length: 2 })
-                iteBarrierSlot[gi] = iteBarrierBase + iteBarrierCount++;   // ADR-037: *-> too
+                (iteBarrierSlot ??= new Dictionary<int, int>())[gi] = iteBarrierBase + iteBarrierCount++;   // ADR-037: *-> too
 
-        var state = new CompileState(
+        CompileState state = _state ??= new CompileState();
+        state.Reset(
             headArgs.Length,
             permanents,
             extraPermanentSlots: (needsDeepCut ? 1 : 0) + iteBarrierCount);
@@ -321,7 +324,7 @@ public sealed partial class ClauseCompiler
         // Argument-register preferencing (must run before the head is compiled,
         // so a head-extracted variable's unify_variable targets its call-arg
         // register directly).
-        ComputePreferredArgRegisters(headArgs, goals, permanents, state.PreferredReg);
+        ComputePreferredArgRegisters(headArgs, goals, state);
 
         // ----- Head -----
         // CSE is valid only while matching the head: a sub-term equal to an
@@ -407,7 +410,7 @@ public sealed partial class ClauseCompiler
         // the clause is done with is still one the user can see on the line they are
         // stopped at. So every call keeps the whole frame.
         if (DebugCodegen)
-            for (int i = 0; i < liveAfter.Length; i++) liveAfter[i] = state.PermanentCount;
+            for (int i = 0; i < goals.Count; i++) liveAfter[i] = state.PermanentCount;
 
         if (goals.Count == 0)
         {
@@ -466,7 +469,7 @@ public sealed partial class ClauseCompiler
                 {
                     // ADR-025 — inline if-then-else / disjunction in the host clause.
                     CompileInlineIte(state, iteGoal, isLast, needFrame,
-                        iteBarrierSlot.TryGetValue(i, out int slot) ? slot : -1);
+                        iteBarrierSlot is not null && iteBarrierSlot.TryGetValue(i, out int slot) ? slot : -1);
                 }
                 else
                 {
@@ -498,9 +501,10 @@ public sealed partial class ClauseCompiler
             headArgs.Length,
             state.Xs.RegisterCount,
             state.PermanentCount,
-            state.CallSites,
-            state.DispatchSites.Count == 0 ? null : state.DispatchSites,
-            state.DebugStops.Count == 0 ? null : state.DebugStops,
+            // The state's lists are the next clause's too: the clause takes copies.
+            state.CallSites.Count == 0 ? Array.Empty<CallSite>() : state.CallSites.ToArray(),
+            state.DispatchSites.Count == 0 ? null : state.DispatchSites.ToArray(),
+            state.DebugStops.Count == 0 ? null : state.DebugStops.ToArray(),
             debugVars is { Count: > 0 } ? debugVars : null,
             hasFrame: needFrame,
             // ADR-035 — the head skeleton, so a stack frame can show the call with its
@@ -739,32 +743,36 @@ public sealed partial class ClauseCompiler
         return perms;
     }
 
-    private static List<string> ClassifyPermanents(Term[] headArgs, List<Term> goals)
+    private List<string> ClassifyPermanents(Term[] headArgs, List<Term> goals)
     {
+        List<string> perms = _permanents = Emptied(_permanents);
         // The head and the first goal are one chunk, and a permanent variable
         // occurs in two: a fact or a clause of one goal has none.
-        if (goals.Count <= 1) return new List<string>();
-        var occurs = new Dictionary<string, HashSet<int>>();
-        var order = new List<string>();
-        var stack = new Stack<Term>();
+        if (goals.Count <= 1) return perms;
+        // A variable's chunk, or -1 once it was met in a second one.
+        Dictionary<string, int> occurs = _varChunk = Emptied(_varChunk);
+        List<string> order = _varOrder = Emptied(_varOrder);
+        WalkStack<Term> stack = _walk;
 
         // Iterative walk: see ClassifyPermanentsInlineTransparent
         // — a recursive descent overflowed on a deeply-nested argument.
         void Visit(Term root, int chunk)
         {
+            int floor = stack.Count;
             stack.Push(root);
-            while (stack.Count > 0)
+            while (stack.Count > floor)
             {
                 Term t = stack.Pop();
                 switch (t)
                 {
                     case VarTerm v when v.Name != "_":
-                        if (!occurs.TryGetValue(v.Name, out var s))
+                        if (!occurs.TryGetValue(v.Name, out int seen))
                         {
-                            occurs[v.Name] = s = new HashSet<int>();
+                            occurs[v.Name] = chunk;
                             order.Add(v.Name);
                         }
-                        s.Add(chunk);
+                        else if (seen != chunk && seen >= 0)
+                            occurs[v.Name] = -1;
                         break;
                     case CompoundTerm c:
                         // Push in reverse so args pop left-to-right — identical
@@ -788,9 +796,8 @@ public sealed partial class ClauseCompiler
             if (!neckCut) chunk++;
         }
 
-        var perms = new List<string>();
         foreach (string name in order)
-            if (occurs[name].Count >= 2)
+            if (occurs[name] < 0)
                 perms.Add(name);
         return perms;
     }
@@ -847,10 +854,9 @@ public sealed partial class ClauseCompiler
     /// index i ≥ R, and nested (not as the top-level head argument itself); and
     /// <c>headArgs[R]</c> is a non-variable. At most one variable is preferenced
     /// to a given register.</para></summary>
-    private static void ComputePreferredArgRegisters(
-        Term[] headArgs, List<Term> goals,
-        IReadOnlyCollection<string> permanents, Dictionary<string, int> outPreferred)
+    private void ComputePreferredArgRegisters(Term[] headArgs, List<Term> goals, CompileState s)
     {
+        Dictionary<string, int> outPreferred = s.PreferredReg;
         // Target the first CALL of chunk 0 — which, with a transparent neck
         // cut, may sit at index 1. Mirrors the Warren scheduler so a
         // head var preferenced into its register is the one the scheduler then
@@ -860,15 +866,15 @@ public sealed partial class ClauseCompiler
         if (goals[FirstScheduledCallIndex(goals)] is not CompoundTerm firstGoal) return;
 
         // Total body occurrences (any depth) per variable.
-        var bodyCount = new Dictionary<string, int>();
+        Dictionary<string, int> bodyCount = _bodyCount = Emptied(_bodyCount);
         foreach (Term g in goals) CountVarOccurrences(g, bodyCount);
 
         // The single head-argument index each variable appears in (-1 if it
         // appears in more than one), plus the set that appears as a bare
         // top-level head argument (already register-resident).
-        var headArgIndex = new Dictionary<string, int>();
-        var headTopLevel = new HashSet<string>();
-        var seenInThisArg = new HashSet<string>();
+        Dictionary<string, int> headArgIndex = _headArgIndex = Emptied(_headArgIndex);
+        HashSet<string> headTopLevel = _headTopLevel = Emptied(_headTopLevel);
+        HashSet<string> seenInThisArg = _seenInArg = Emptied(_seenInArg);
         for (int i = 0; i < headArgs.Length; i++)
         {
             if (headArgs[i] is VarTerm tv && tv.Name != "_") headTopLevel.Add(tv.Name);
@@ -878,12 +884,11 @@ public sealed partial class ClauseCompiler
                 headArgIndex[name] = headArgIndex.ContainsKey(name) ? -1 : i;
         }
 
-        var permSet = permanents as ISet<string> ?? new HashSet<string>(permanents);
         for (int r = 0; r < firstGoal.Args.Length; r++)
         {
             if (firstGoal.Args[r] is not VarTerm v || v.Name == "_") continue;
             string name = v.Name;
-            if (permSet.Contains(name)) continue;                 // temporaries only
+            if (s.Ys.ContainsKey(name)) continue;                 // temporaries only
             if (bodyCount.GetValueOrDefault(name) != 1) continue; // single body use
             if (headTopLevel.Contains(name)) continue;            // already arg-resident
             if (!headArgIndex.TryGetValue(name, out int i) || i < 0) continue; // one head arg
@@ -894,13 +899,14 @@ public sealed partial class ClauseCompiler
         }
     }
 
-    private static void CountVarOccurrences(Term root, Dictionary<string, int> counts)
+    private void CountVarOccurrences(Term root, Dictionary<string, int> counts)
     {
         // Iterative: a recursive descent overflowed on a
         // deeply-nested argument (e.g. a long list).
-        var stack = new Stack<Term>();
+        WalkStack<Term> stack = _walk;
+        int floor = stack.Count;
         stack.Push(root);
-        while (stack.Count > 0)
+        while (stack.Count > floor)
         {
             switch (stack.Pop())
             {
@@ -993,7 +999,7 @@ public sealed partial class ClauseCompiler
     private static int FirstScheduledCallIndex(List<Term> goals)
         => goals.Count > 1 && goals[0] is AtomTerm { Name: "!" } ? 1 : 0;
 
-    private static int[]? WarrenScheduleFirstGoal(CompileState s, List<Term> goals)
+    private int[]? WarrenScheduleFirstGoal(CompileState s, List<Term> goals)
     {
         if (goals.Count == 0) return null;
         // A neck cut (position 0) is chunk-transparent, so the first CALL of
@@ -1022,32 +1028,36 @@ public sealed partial class ClauseCompiler
         // Updated as saves rebind vars out of the arg range.
         // (the loop only reads the map, so iterate Names
         // directly instead of materialising a defensive ToList copy.)
-        var homeToVar = new Dictionary<int, string>();
-        foreach (var name in s.Xs.Names)
+        // Not emptied: the only homes read below are those of this goal's
+        // names, and each is written here first.
+        Dictionary<int, string> homeToVar = _homeToVar ??= new();
+        foreach (var (name, home) in s.Xs.Slots)
         {
             if (s.Ys.ContainsKey(name)) continue;
-            int home = s.Xs.GetSlot(name);
             if (home < N) homeToVar[home] = name;
         }
 
         // === Step 1: Forced saves for depth-≥2 reads (drained compounds). ===
-        var forced = new HashSet<string>();
+        HashSet<string> forced = _forced = _forced is null ? new() : Emptied(_forced);
         for (int i = 0; i < N; i++)
             CollectForcedSaves(gArgs[i], rootDepth: 0, s, N, forced);
-        // in-place sort instead of LINQ OrderBy. The Seq component
-        // reproduces OrderBy's stability over the set's enumeration order
-        // exactly (two names can share a slot via head-arg aliasing).
-        var forcedOrder = new List<(int Slot, int Seq, string Name)>(forced.Count);
-        foreach (string name in forced)
-            forcedOrder.Add((s.Xs.GetSlot(name), forcedOrder.Count, name));
-        forcedOrder.Sort(static (a, b) => a.Slot != b.Slot
-            ? a.Slot.CompareTo(b.Slot) : a.Seq.CompareTo(b.Seq));
-        foreach (var (home, _, name) in forcedOrder)
+        if (forced.Count > 0)
         {
-            int safe = s.Xs.AllocateAnonymousSlot();
-            s.Emitter.EmitPutValueX(home, safe);
-            s.Xs.Rebind(name, safe);
-            homeToVar.Remove(home);
+            // in-place sort instead of LINQ OrderBy. The Seq component
+            // reproduces OrderBy's stability over the set's enumeration order
+            // exactly (two names can share a slot via head-arg aliasing).
+            var forcedOrder = _forcedOrder = _forcedOrder is null ? new() : Emptied(_forcedOrder);
+            foreach (string name in forced)
+                forcedOrder.Add((s.Xs.GetSlot(name), forcedOrder.Count, name));
+            forcedOrder.Sort(static (a, b) => a.Slot != b.Slot
+                ? a.Slot.CompareTo(b.Slot) : a.Seq.CompareTo(b.Seq));
+            foreach (var (home, _, name) in forcedOrder)
+            {
+                int safe = s.Xs.AllocateAnonymousSlot();
+                s.Emitter.EmitPutValueX(home, safe);
+                s.Xs.Rebind(name, safe);
+                homeToVar.Remove(home);
+            }
         }
 
         // === Step 2: Self-loop saves (top-level compound at dst i
@@ -1073,17 +1083,14 @@ public sealed partial class ClauseCompiler
         }
 
         // === Step 3: Iteratively break cycles in the cross-arg graph. ===
-        // the per-node reads sets and successor lists are
-        // allocated once and cleared/refilled per cycle-break iteration
-        // (Recompute used to allocate N fresh HashSets per iteration, and
-        // FindCycleNode + TopoSort each rebuilt per-node successor lists).
-        var reads = new HashSet<int>[N];
-        var succ = new List<int>[N];
-        var writesDst = new bool[N];
-        for (int i = 0; i < N; i++) { reads[i] = new HashSet<int>(); succ[i] = new List<int>(); }
+        bool[] writesDst = Sized(ref _writesDst, N);
+        int[] succStart = Sized(ref _succStart, N + 1);
+        List<int> succ = _succ = _succ is null ? new() : Emptied(_succ);
+        List<int> reads = _reads = _reads is null ? new() : Emptied(_reads);
         Recompute();
 
-        while (FindCycleNode(succ, N) is int cycleNode)
+        int cycleNode;
+        while ((cycleNode = FindCycleNode(succ, succStart, N)) >= 0)
         {
             if (!homeToVar.TryGetValue(cycleNode, out var hv)) break;
             int safe = s.Xs.AllocateAnonymousSlot();
@@ -1094,29 +1101,31 @@ public sealed partial class ClauseCompiler
         }
 
         // === Step 4: Topological sort of the now-acyclic graph. ===
-        return TopoSort(succ, N);
+        return TopoSort(succ, succStart, N);
 
+        // Successor lists (edge i → j iff arg i reads X[j], j ≠ i, arg j
+        // writes X[j]), each sorted ascending: the cycle finder visits them
+        // in this order, and the topo sort's result does not depend on it.
         void Recompute()
         {
+            for (int i = 0; i < N; i++) writesDst[i] = ArgWritesDst(gArgs[i], i, s);
+            succ.Clear();
             for (int i = 0; i < N; i++)
             {
-                reads[i].Clear();
-                FillDirectReads(gArgs[i], s, N, reads[i]);
-                writesDst[i] = ArgWritesDst(gArgs[i], i, s);
+                succStart[i] = succ.Count;
+                reads.Clear();
+                FillDirectReads(gArgs[i], s, N, reads);
+                reads.Sort();
+                int prev = -1;
+                for (int k = 0; k < reads.Count; k++)
+                {
+                    int j = reads[k];
+                    if (j == prev) continue;
+                    prev = j;
+                    if (j != i && writesDst[j]) succ.Add(j);
+                }
             }
-            // Successor lists (edge i → j iff j ∈ reads[i], j ≠ i, arg j
-            // writes X[j]), sorted ascending — shared by the cycle finder
-            // (which visits them in this order) and
-            // the topo sort (whose result is order-insensitive: in-degrees
-            // and the SortedSet ready queue decide the output).
-            for (int i = 0; i < N; i++)
-            {
-                succ[i].Clear();
-                foreach (int j in reads[i])
-                    if (j != i && j < N && writesDst[j])
-                        succ[i].Add(j);
-                succ[i].Sort();
-            }
+            succStart[N] = succ.Count;
         }
     }
 
@@ -1128,12 +1137,13 @@ public sealed partial class ClauseCompiler
     /// the top-level body arg itself; depth 1 is a direct sub-arg of a
     /// top-level compound (read during the arg's own emission); depth 2+
     /// requires upfront preservation.</summary>
-    private static void CollectForcedSaves(
+    private void CollectForcedSaves(
         Term root, int rootDepth, CompileState s, int N, HashSet<string> sink)
     {
         // Iterative: a recursive descent overflowed on a
         // deeply-nested body argument (e.g. a long list literal in a goal).
-        var stack = new Stack<(Term Term, int Depth)>();
+        var stack = _depthWalk ??= new WalkStack<(Term Term, int Depth)>();
+        stack.Reset();
         stack.Push((root, rootDepth));
         while (stack.Count > 0)
         {
@@ -1152,13 +1162,11 @@ public sealed partial class ClauseCompiler
         }
     }
 
-    /// <summary>Set of X-register slots in <c>[0, N)</c> that <paramref name="arg"/>'s
+    /// <summary>The X-register slots in <c>[0, N)</c> that <paramref name="arg"/>'s
     /// own emission would read directly — flat-var sources (and direct
-    /// sub-args of a top-level compound). Sub-compounds contribute via
-    /// <see cref="CollectForcedSaves"/>, not here. (fills a
-    /// caller-owned set so the scheduler reuses one set per node across
-    /// cycle-break iterations instead of allocating fresh ones.)</summary>
-    private static void FillDirectReads(Term arg, CompileState s, int N, HashSet<int> reads)
+    /// sub-args of a top-level compound), a slot once per read. Sub-compounds
+    /// contribute via <see cref="CollectForcedSaves"/>, not here.</summary>
+    private static void FillDirectReads(Term arg, CompileState s, int N, List<int> reads)
     {
         switch (arg)
         {
@@ -1198,73 +1206,72 @@ public sealed partial class ClauseCompiler
         return true;
     }
 
-    /// <summary>Finds any node that participates in a cycle of the arg
-    /// dependency graph (the precomputed sorted successor lists from the
-    /// scheduler's <c>Recompute</c> — previously rebuilt + sorted
-    /// per DFS node here). Returns the node's index, or <c>null</c> when the
-    /// graph is acyclic. Iterative DFS with three-colour marking keeps the
-    /// stack bounded.</summary>
-    private static int? FindCycleNode(List<int>[] succ, int N)
+    /// <summary>A node that participates in a cycle of the arg dependency
+    /// graph, or -1 when the graph is acyclic. Iterative DFS with
+    /// three-colour marking: a node is on the stack once, with the place in
+    /// its successor list it has come to.</summary>
+    private int FindCycleNode(List<int> succ, int[] succStart, int N)
     {
-        var color = new int[N]; // 0 white, 1 gray, 2 black
+        int[] color = Sized(ref _color, N); // 0 white, 1 gray, 2 black
+        Array.Clear(color, 0, N);
+        int[] node = Sized(ref _dfsNode, N);
+        int[] next = Sized(ref _dfsNext, N);
         for (int start = 0; start < N; start++)
         {
             if (color[start] != 0) continue;
-            var stack = new Stack<(int Node, List<int>.Enumerator Iter)>();
             color[start] = 1;
-            stack.Push((start, succ[start].GetEnumerator()));
-            while (stack.Count > 0)
+            node[0] = start;
+            next[0] = succStart[start];
+            int depth = 1;
+            while (depth > 0)
             {
-                var top = stack.Pop();
-                var iter = top.Iter;
-                if (iter.MoveNext())
+                int n = node[depth - 1];
+                if (next[depth - 1] < succStart[n + 1])
                 {
-                    int next = iter.Current;
-                    stack.Push((top.Node, iter));
-                    if (color[next] == 1) return next;
-                    if (color[next] == 0)
+                    int to = succ[next[depth - 1]++];
+                    if (color[to] == 1) return to;
+                    if (color[to] == 0)
                     {
-                        color[next] = 1;
-                        stack.Push((next, succ[next].GetEnumerator()));
+                        color[to] = 1;
+                        node[depth] = to;
+                        next[depth] = succStart[to];
+                        depth++;
                     }
                 }
                 else
                 {
-                    color[top.Node] = 2;
+                    color[n] = 2;
+                    depth--;
                 }
             }
         }
-        return null;
+        return -1;
     }
 
-    /// <summary>Kahn's topological sort of the arg dependency graph,
-    /// preferring lower indices on ties for deterministic output.
-    /// (consumes the scheduler's precomputed successor lists
-    /// instead of re-deriving per-node edge lists from the reads sets;
-    /// the SortedSet ready queue makes the output order-insensitive to
-    /// edge-list order, so the result is unchanged.)</summary>
-    private static int[] TopoSort(List<int>[] succ, int N)
+    /// <summary>Kahn's topological sort of the arg dependency graph, the
+    /// ready node of lowest index first for deterministic output. The first
+    /// <paramref name="N"/> elements of the array are the order; the array is
+    /// the next clause's too.</summary>
+    private int[] TopoSort(List<int> succ, int[] succStart, int N)
     {
-        var inDeg = new int[N];
-        for (int i = 0; i < N; i++)
-            foreach (int j in succ[i])
-                inDeg[j]++;
-        var result = new int[N];
+        // A node's count of unsorted predecessors, -1 once it is sorted.
+        int[] inDeg = Sized(ref _inDegree, N);
+        Array.Clear(inDeg, 0, N);
+        for (int k = 0; k < succStart[N]; k++) inDeg[succ[k]]++;
+        int[] result = Sized(ref _argOrder, N);
         int outIdx = 0;
-        var ready = new SortedSet<int>();
-        for (int i = 0; i < N; i++)
-            if (inDeg[i] == 0) ready.Add(i);
-        while (ready.Count > 0)
+        while (true)
         {
-            int n = ready.Min;
-            ready.Remove(n);
+            int n = -1;
+            for (int i = 0; i < N; i++)
+                if (inDeg[i] == 0) { n = i; break; }
+            if (n < 0) break;
+            inDeg[n] = -1;
             result[outIdx++] = n;
-            foreach (int next in succ[n])
-                if (--inDeg[next] == 0) ready.Add(next);
+            for (int k = succStart[n]; k < succStart[n + 1]; k++) inDeg[succ[k]]--;
         }
         if (outIdx != N)
             for (int i = 0; i < N; i++) result[i] = i;
         return result;
     }
-
 }
