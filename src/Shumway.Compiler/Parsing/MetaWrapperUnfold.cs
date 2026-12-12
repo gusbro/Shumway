@@ -51,8 +51,9 @@ namespace Shumway.Compiler.Parsing;
 /// dispatching to the standalone predicate (fid-reachability is not statically
 /// decidable). Only static predicates can match (the
 /// drivers run this over the static clause set; dynamic-head clauses are
-/// routed elsewhere before the pipeline), so the unfolded semantics can never
-/// go stale (static predicates are immutable).</para>
+/// routed elsewhere before the pipeline). A load can still change a static
+/// wrapper's clauses: a caller that copied it in is compiled again then
+/// (ADR-015, clause selection amendment).</para>
 ///
 /// <para>Runs before <see cref="ClausePipeline"/> (the unfold inserts
 /// <c>-&gt;</c>/<c>;</c>/<c>\+</c> that <see cref="MetaTransform"/> then
@@ -146,15 +147,37 @@ public static class MetaWrapperUnfold
     {
         ArgumentNullException.ThrowIfNull(clauses);
         ArgumentNullException.ThrowIfNull(registry);
-        var wrappers = registry.Map;
+        return ApplyCore(clauses, registry.Map, unfolded: null);
+    }
+
+    /// <summary>The module-local unfold, telling <paramref name="unfolded"/>
+    /// each clause that took a wrapper's body and the wrapper's name and arity:
+    /// that clause's code holds a copy of the wrapper's clauses (ADR-015,
+    /// clause selection amendment).</summary>
+    public static IReadOnlyList<Clause> Apply(
+        IReadOnlyList<Clause> clauses, Action<Clause, string, int> unfolded)
+    {
+        ArgumentNullException.ThrowIfNull(clauses);
+        ArgumentNullException.ThrowIfNull(unfolded);
+        return ApplyCore(clauses, DetectWrappers(clauses), unfolded);
+    }
+
+    private static IReadOnlyList<Clause> ApplyCore(
+        IReadOnlyList<Clause> clauses, Dictionary<(string Name, int Arity), WrapperTemplate> wrappers,
+        Action<Clause, string, int>? unfolded)
+    {
         DiagWrappers(wrappers);
         if (wrappers.Count == 0) return clauses;
 
         List<Clause>? result = null;
+        List<(string Name, int Arity)>? used = unfolded is null ? null : new();
         for (int i = 0; i < clauses.Count; i++)
         {
             var clause = clauses[i];
-            Clause rewritten = RewriteClause(clause, wrappers);
+            used?.Clear();
+            Clause rewritten = RewriteClause(clause, wrappers, used);
+            if (used is { Count: > 0 })
+                foreach (var (name, arity) in used) unfolded!(clause, name, arity);
             if (!ReferenceEquals(rewritten, clause) && result is null)
             {
                 result = new List<Clause>(clauses.Count);
@@ -330,12 +353,13 @@ public static class MetaWrapperUnfold
 
     private static Clause RewriteClause(
         Clause clause,
-        Dictionary<(string, int), WrapperTemplate> wrappers)
+        Dictionary<(string, int), WrapperTemplate> wrappers,
+        List<(string Name, int Arity)>? used)
     {
         if (clause.Kind != ClauseKind.Rule
             || clause.Term is not CompoundTerm { Functor: ":-", Args.Length: 2 } rule)
             return clause;
-        Term newBody = RewriteGoal(rule.Args[1], wrappers, depth: 0);
+        Term newBody = RewriteGoal(rule.Args[1], wrappers, depth: 0, used);
         if (ReferenceEquals(newBody, rule.Args[1])) return clause;
         var newRule = new CompoundTerm(":-", new[] { rule.Args[0], newBody })
         {
@@ -352,7 +376,8 @@ public static class MetaWrapperUnfold
     private static Term RewriteGoal(
         Term goal,
         Dictionary<(string, int), WrapperTemplate> wrappers,
-        int depth)
+        int depth,
+        List<(string Name, int Arity)>? used)
     {
         if (depth > MaxUnfoldDepth) return goal;
         switch (goal)
@@ -360,8 +385,8 @@ public static class MetaWrapperUnfold
             case CompoundTerm { Args.Length: 2 } c
                 when c.Functor is "," or ";" or "->" or "*->":
             {
-                Term l = RewriteGoal(c.Args[0], wrappers, depth);
-                Term r = RewriteGoal(c.Args[1], wrappers, depth);
+                Term l = RewriteGoal(c.Args[0], wrappers, depth, used);
+                Term r = RewriteGoal(c.Args[1], wrappers, depth, used);
                 if (ReferenceEquals(l, c.Args[0]) && ReferenceEquals(r, c.Args[1]))
                     return goal;
                 return new CompoundTerm(c.Functor, new[] { l, r }) { Position = c.Position };
@@ -369,7 +394,7 @@ public static class MetaWrapperUnfold
             case CompoundTerm { Args.Length: 1 } c
                 when c.Functor is "\\+" or "not":
             {
-                Term inner = RewriteGoal(c.Args[0], wrappers, depth);
+                Term inner = RewriteGoal(c.Args[0], wrappers, depth, used);
                 if (ReferenceEquals(inner, c.Args[0])) return goal;
                 return new CompoundTerm(c.Functor, new[] { inner }) { Position = c.Position };
             }
@@ -380,10 +405,11 @@ public static class MetaWrapperUnfold
                 foreach (var a in c.Args)
                     if (a is not (AtomTerm or CompoundTerm))
                         return goal;
+                used?.Add((c.Functor, c.Args.Length));
                 Term inst = Instantiate(template, c.Args, c.Position);
                 // The instantiated control body may itself contain wrapper
                 // calls (nested ifthen) — rewrite it recursively.
-                return RewriteGoal(inst, wrappers, depth + 1);
+                return RewriteGoal(inst, wrappers, depth + 1, used);
             }
             default:
                 return goal;

@@ -6,7 +6,13 @@ namespace Shumway.Core;
 /// <c>switch_on_structure</c>). The lookup key is whatever the corresponding
 /// opcode reads from <c>A1</c>'s deref'd cell — an atom id, an integer
 /// payload, or a functor id — and the matching value is the byte offset to
-/// jump to. Unmatched keys yield <see cref="DefaultAddress"/>.
+/// jump to. A key the table does not have yields <see cref="MissAddress"/>.
+///
+/// <para>A table has two fall-backs (ADR-007, amendment). <see cref="DefaultAddress"/>
+/// is for a discriminator that may still become any key: one not bound yet.
+/// <see cref="MissAddress"/> is for a bound one the table has no entry for,
+/// which can match only the clauses that have a variable there. A table the
+/// index reaches only with its argument bound has one address for both.</para>
 ///
 /// <para>For small tables (16 or fewer entries) we scan parallel arrays —
 /// cache-friendly with no hash overhead. For larger tables we fall back to
@@ -24,11 +30,19 @@ public sealed class SwitchTable
     private readonly Dictionary<int, int>? _dict;
 
     public int DefaultAddress { get; }
+
+    /// <summary>Where a bound discriminator the table has no entry for goes.</summary>
+    public int MissAddress { get; }
     public int Count => _keys.Length;
     public IReadOnlyList<int> Keys => _keys;
     public IReadOnlyList<int> Values => _values;
 
     public SwitchTable(int[] keys, int[] values, int defaultAddress)
+        : this(keys, values, defaultAddress, defaultAddress)
+    {
+    }
+
+    public SwitchTable(int[] keys, int[] values, int defaultAddress, int missAddress)
     {
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(values);
@@ -39,6 +53,7 @@ public sealed class SwitchTable
         _keys = keys;
         _values = values;
         DefaultAddress = defaultAddress;
+        MissAddress = missAddress;
 
         if (keys.Length > LinearScanThreshold)
         {
@@ -50,22 +65,35 @@ public sealed class SwitchTable
     public int Lookup(int key)
     {
         if (_dict is not null)
-            return _dict.TryGetValue(key, out int v) ? v : DefaultAddress;
+            return _dict.TryGetValue(key, out int v) ? v : MissAddress;
 
         for (int i = 0; i < _keys.Length; i++)
             if (_keys[i] == key) return _values[i];
-        return DefaultAddress;
+        return MissAddress;
     }
 
+    /// <summary>Where a discriminator the table cannot look up goes: one that
+    /// is not of the kind of its keys. A bound term of a kind the index tells
+    /// apart is a miss. Anything else, a variable among them, takes the
+    /// default, as <c>switch_on_term</c> sends what it does not classify to
+    /// its variable label.</summary>
+    public int ForUnkeyed(Cell discriminator) => discriminator.Tag switch
+    {
+        Tag.Atom or Tag.Int or Tag.Float or Tag.Str or Tag.Lis => MissAddress,
+        Tag.Pstr when discriminator.AsPstrLength > 0 => MissAddress,
+        _ => DefaultAddress,
+    };
+
     /// <summary>Returns a copy of this table with every value (including
-    /// <see cref="DefaultAddress"/>) shifted by <paramref name="offset"/>.
+    /// <see cref="DefaultAddress"/> and <see cref="MissAddress"/>) shifted by
+    /// <paramref name="offset"/>.
     /// Used by the linker when relocating a predicate's predicate-local
     /// switch tables into a program-absolute layout.</summary>
     public SwitchTable WithShiftedAddresses(int offset)
     {
         var newValues = new int[_values.Length];
         for (int i = 0; i < _values.Length; i++) newValues[i] = _values[i] + offset;
-        return new SwitchTable(_keys, newValues, DefaultAddress + offset);
+        return new SwitchTable(_keys, newValues, DefaultAddress + offset, MissAddress + offset);
     }
 
     /// <summary>Returns a new <see cref="SwitchTable"/>
@@ -83,6 +111,6 @@ public sealed class SwitchTable
         Array.Copy(_values, newValues, _values.Length);
         newKeys[_keys.Length] = key;
         newValues[_values.Length] = value;
-        return new SwitchTable(newKeys, newValues, DefaultAddress);
+        return new SwitchTable(newKeys, newValues, DefaultAddress, MissAddress);
     }
 }

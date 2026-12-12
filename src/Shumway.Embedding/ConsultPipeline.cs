@@ -478,7 +478,12 @@ internal sealed class ConsultPipeline
                 Touch(tgt, HeadFunctorIdOf(old));
                 if (E._modules.TryGetValue(tgt, out var tm))
                     for (int k = tm.Clauses.Count - 1; k >= 0; k--)
-                        if (ReferenceEquals(tm.Clauses[k], old)) { tm.Clauses.RemoveAt(k); break; }
+                        if (ReferenceEquals(tm.Clauses[k], old))
+                        {
+                            tm.Clauses.RemoveAt(k);
+                            E.StaticClausesEdited(tm);
+                            break;
+                        }
                 E._foreignClauses.RemoveAt(i);
                 changed = true;
             }
@@ -544,6 +549,7 @@ internal sealed class ConsultPipeline
             string from = entry >= 0 ? E._foreignClauses[entry].Source : "module:" + target.Name;
             if (from == sourceKey) continue;
             target.Clauses.RemoveAt(k);
+            E.StaticClausesEdited(target);
             if (entry >= 0) E._foreignClauses.RemoveAt(entry);
             previous = from;
         }
@@ -568,10 +574,22 @@ internal sealed class ConsultPipeline
         if (!E._modules.TryGetValue(module, out var manifest)
             || (firstAdded >= manifest.Clauses.Count && imported is null && withdrawn is null))
             return (null, null, null);
-        var before = had is null ? new HashSet<int>() : new HashSet<int>(had);
-        for (int i = 0; i < firstAdded; i++)
-            if (manifest.Clauses[i].Kind != ClauseKind.Directive)
-                before.Add(HeadFunctorIdOf(manifest.Clauses[i]));
+        // The heads the module had: asked last, and only for a name the other
+        // tests leave. Not taken up front: that is the module's size per load,
+        // in a set large enough to land in the large object heap.
+        HashSet<int>? before = null;
+        bool Had(int fid)
+        {
+            if (before is null)
+            {
+                E.ShadowHeadScans++;
+                before = had is null ? new HashSet<int>() : new HashSet<int>(had);
+                for (int i = 0; i < firstAdded; i++)
+                    if (manifest.Clauses[i].Kind != ClauseKind.Directive)
+                        before.Add(HeadFunctorIdOf(manifest.Clauses[i]));
+            }
+            return before.Contains(fid);
+        }
         HashSet<string>? names = null;
         var seen = new HashSet<int>();
         for (int i = firstAdded; i < manifest.Clauses.Count; i++)
@@ -579,13 +597,14 @@ internal sealed class ConsultPipeline
             var c = manifest.Clauses[i];
             if (c.Kind == ClauseKind.Directive) continue;
             int fid = HeadFunctorIdOf(c);
-            if (!seen.Add(fid) || before.Contains(fid) || manifest.PublicFunctors.Contains(fid)
+            if (!seen.Add(fid) || manifest.PublicFunctors.Contains(fid)
                 || PrologEngine.IsGlobalHookFunctor(fid))
                 continue;
             // A name user's code called with nothing behind it is user's own now.
             if (!E.ResolvesOutsideModule(module, fid)
                 && !(E.BareCallsOf(module) is { } bare && bare.Contains(fid)))
                 continue;
+            if (Had(fid)) continue;
             var (atomId, _) = FunctorTable.Lookup(fid);
             if (AtomTable.GetById(atomId)?.Name is { } name) (names ??= new HashSet<string>()).Add(name);
         }
@@ -593,7 +612,7 @@ internal sealed class ConsultPipeline
         if (imported is not null)
             foreach (int fid in imported)
             {
-                if (!seen.Add(fid) || before.Contains(fid)) continue;
+                if (!seen.Add(fid) || Had(fid)) continue;
                 var (atomId, _) = FunctorTable.Lookup(fid);
                 if (AtomTable.GetById(atomId)?.Name is { } name) (names ??= new HashSet<string>()).Add(name);
             }
@@ -618,6 +637,13 @@ internal sealed class ConsultPipeline
             if (c.Kind is ClauseKind.Directive or ClauseKind.Fact || IsDynamicHead(module, c)) continue;
             if (CallsAny(c.Term, names, pending)) (statics ??= new List<Clause>()).Add(c);
         }
+        return (statics, DynamicCallersIn(module, names, pending), names);
+    }
+
+    /// <summary>The dynamic predicates whose rules compile in
+    /// <paramref name="module"/> and name one of <paramref name="names"/>.</summary>
+    private List<int>? DynamicCallersIn(string module, HashSet<string> names, Stack<Term> pending)
+    {
         List<int>? dynamics = null;
         foreach (var (fid, clauses) in E._dynStore.Slots)
         {
@@ -630,7 +656,7 @@ internal sealed class ConsultPipeline
                     break;
                 }
         }
-        return (statics, dynamics, names);
+        return dynamics;
     }
 
     /// <summary>What a load changes in the code that calls a name: the
@@ -645,6 +671,11 @@ internal sealed class ConsultPipeline
         private Dictionary<string, HashSet<string>>? _changedNames;
 
         public ShadowRelink(ConsultPipeline pipeline) => _pipeline = pipeline;
+
+        /// <summary>Whether it compiles no view of a dynamic predicate again:
+        /// what else it changes is in the links it publishes, and in the code
+        /// running at the load, which the next query does not run.</summary>
+        public bool KeepsDynamicViews => _dynamics is null;
 
         private PrologEngine E => _pipeline.E;
 
@@ -669,6 +700,81 @@ internal sealed class ConsultPipeline
             if (dynamics is not null)
                 foreach (int fid in dynamics)
                     if (!(_dynamics ??= new List<int>()).Contains(fid)) _dynamics.Add(fid);
+        }
+
+        /// <summary>ADR-015 (clause selection amendment): the predicates of
+        /// <paramref name="module"/> whose code holds a copy of a wrapper whose
+        /// clauses the load changed (<paramref name="added"/> defines it, or
+        /// <paramref name="changed"/> names it), linked again from their
+        /// clauses, their compiled code gone. The wrapper is no changed name:
+        /// a frame running such a copy at the load goes on with it.</summary>
+        public void AddUnfoldedCallers(string module, IReadOnlyList<Clause>? added,
+            IEnumerable<int>? changed)
+        {
+            if (E.UnfoldedCallersOf(module) is not { Count: > 0 } record
+                || !E._modules.TryGetValue(module, out var manifest))
+                return;
+            HashSet<int>? callerFids = null;
+            void Changed(int fid)
+            {
+                if (record.TryGetValue(fid, out var callers) && callers.Count > 0)
+                    (callerFids ??= new HashSet<int>()).UnionWith(callers);
+            }
+            if (added is not null)
+                foreach (var c in added)
+                    if (c.Kind != ClauseKind.Directive) Changed(HeadFunctorIdOf(c));
+            if (changed is not null)
+                foreach (int fid in changed) Changed(fid);
+            if (callerFids is null) return;
+            var statics = new List<Clause>();
+            var heads = E.HeadsOf(manifest);
+            foreach (int fid in callerFids) heads.AppendClausesOf(fid, statics);
+            AddCallers(module, statics);
+        }
+
+        /// <summary>ADR-015 (clause selection amendment): the code that calls a
+        /// meta-predicate whose template the load changed (ADR-056: the
+        /// template says which arguments take the caller's module), in the
+        /// modules whose last rewrite asked for it, the clauses of
+        /// <paramref name="loaded"/> from <paramref name="firstAdded"/> aside.
+        /// Not changed names: a frame running such a caller at the load goes
+        /// on with its code.</summary>
+        public void AddMetaPredicateCallers(HashSet<int> changed, string loaded, int firstAdded)
+        {
+            HashSet<string>? names = null;
+            foreach (int fid in changed)
+                if (AtomTable.GetById(FunctorTable.Lookup(fid).Item1)?.Name is { } name)
+                    (names ??= new HashSet<string>()).Add(name);
+            if (names is null) return;
+            var pending = new Stack<Term>();
+            foreach (var (module, manifest) in E._modules)
+            {
+                // The load's own clauses link with the new templates.
+                int end = module == loaded ? Math.Min(firstAdded, manifest.Clauses.Count) : manifest.Clauses.Count;
+                if ((end == 0 && module == loaded) || !E.MayCallMetaPredicate(module, changed)) continue;
+                E.MetaCallerScans++;
+                var statics = new List<Clause>();
+                for (int i = 0; i < end; i++)
+                {
+                    var c = manifest.Clauses[i];
+                    if (c.Kind is ClauseKind.Directive or ClauseKind.Fact || _pipeline.IsDynamicHead(module, c)) continue;
+                    if (CallsAny(c.Term, names, pending)) statics.Add(c);
+                }
+                AddCallers(module, statics);
+                if (_pipeline.DynamicCallersIn(module, names, pending) is { } dynamics)
+                    foreach (int fid in dynamics)
+                        if (!(_dynamics ??= new List<int>()).Contains(fid)) _dynamics.Add(fid);
+            }
+        }
+
+        private void AddCallers(string module, List<Clause> statics)
+        {
+            if (statics.Count == 0) return;
+            _callers ??= new Dictionary<string, List<Clause>>();
+            if (!_callers.TryGetValue(module, out var known)) _callers[module] = statics;
+            else
+                foreach (var c in statics)
+                    if (!known.Contains(c)) known.Add(c);
         }
 
         /// <summary>ADR-038 (fifth amendment): text without module/2 calls what
@@ -841,6 +947,7 @@ internal sealed class ConsultPipeline
             int fid = HeadFunctorIdOf(c);
             if (!ownDefinitions.Contains(fid)) continue;
             target.Clauses.Remove(c);
+            E.StaticClausesEdited(target);
             E._foreignClauses.RemoveAt(i);
             if (warned.Add(fid)) WarnRedefined(target.Name, fid, ownSource, src);
         }
@@ -1371,6 +1478,7 @@ internal sealed class ConsultPipeline
         {
             manifest.Clauses.RemoveRange(baseOffset, count);
             manifest.Clauses.InsertRange(baseOffset, rebuilt);
+            E.StaticClausesEdited(manifest);
         }
         // The re-expansion ran queries mid-consult, which compiled + cached the
         // program against the (possibly still-crude, or now-expanded) manifest.
@@ -1608,7 +1716,11 @@ internal sealed class ConsultPipeline
                 discontiguous.Add(PrologEngine.IsGlobalHookFunctor(fid)
                     ? fid : PrologEngine.MangleFunctor(moduleName, fid));
         }
-        if (discontiguous is not null) manifest.DiscontiguousFunctors.UnionWith(discontiguous);
+        if (discontiguous is not null)
+        {
+            manifest.DiscontiguousFunctors.UnionWith(discontiguous);
+            foreach (int fid in discontiguous) E.StaticDeclared(manifest, fid);
+        }
         HashSet<int>? multifile = null;
         if (pendingMultifileKeys is not null)
         {
@@ -1619,9 +1731,61 @@ internal sealed class ConsultPipeline
                 var target = owner == moduleName || !E._modules.TryGetValue(owner, out var other)
                     ? manifest : other;
                 target.MultifileFunctors.Add(key);
+                E.StaticDeclared(target, key);
             }
         }
         E.RecordDeclaredEmpty(discontiguous, multifile);
+    }
+
+    /// <summary>The static clauses the <paramref name="declared"/> predicates
+    /// have in <paramref name="moduleName"/> go to the dynamic store, ahead of
+    /// the clauses the source being consulted gives them. Adds each such
+    /// functor to <paramref name="moved"/>.</summary>
+    private void MoveStaticClausesToDynamic(List<(int Key, int Fid, string? Qualifier)> declared,
+        string moduleName, Func<ModuleRewrite.Context> multifileCtx, ref HashSet<int>? moved)
+    {
+        Dictionary<int, int>? keyOf = null;
+        foreach (var (key, fid, qualifier) in declared)
+            if ((qualifier is null || qualifier == moduleName) && E._dynStore.IsDynamic(key)
+                && E.MayHaveStaticClauses(fid))
+                (keyOf ??= new())[fid] = key;
+        if (keyOf is null || !E._modules.TryGetValue(moduleName, out var manifest)) return;
+        // One pass over the module for all of them, as the abolish below.
+        List<(int Fid, Clause Clause)>? taken = null;
+        int kept = 0;
+        for (int i = 0; i < manifest.Clauses.Count; i++)
+        {
+            var c = manifest.Clauses[i];
+            if (c.Kind != ClauseKind.Directive && HeadFunctorIdOf(c) is int hf && keyOf.ContainsKey(hf)
+                && DynamicForm(c) is { } d)
+            {
+                (taken ??= new()).Add((hf, d));
+                continue;
+            }
+            if (kept != i) manifest.Clauses[kept] = c;
+            kept++;
+        }
+        if (taken is null) return;
+        manifest.Clauses.RemoveRange(kept, manifest.Clauses.Count - kept);
+        E.StaticClausesEdited(manifest);
+        foreach (var (fid, c) in taken)
+        {
+            (moved ??= new()).Add(fid);
+            int key = keyOf[fid];
+            StoreDynamicClause(c, key, moduleName, isMultifile: false, multifileCtx,
+                insertAt: -1, ownsDynamics: key != fid);
+            if (E._liveConsultEngine is { } le) E.AppendDynamicClauseIncremental(le, key, c);
+        }
+
+        // A grammar rule is stored by the clause it translates to, as the
+        // routing of a dynamic predicate's clauses does; one that does not
+        // translate to a single clause stays where it is.
+        Clause? DynamicForm(Clause c)
+        {
+            if (c.Kind != ClauseKind.DcgRule) return c;
+            var t = Shumway.Compiler.Parsing.DcgTransform.Apply(new[] { c }, failFast: !E._flags.DebugCodegen);
+            return t.Count == 1 && t[0].Kind != ClauseKind.DcgRule ? t[0] : null;
+        }
     }
 
     /// <summary>abolishes the named functor in the given
@@ -1633,32 +1797,49 @@ internal sealed class ConsultPipeline
     /// Module-scoped, so other modules' clauses for the same functor
     /// are left alone (matters for multifile predicates).</summary>
     private void AbolishPredicateInModule(string moduleName, int fid)
+        => AbolishPredicatesInModule(moduleName, new HashSet<int> { fid });
+
+    // One pass over the module's clauses for all of them: a reconsult of a
+    // file into a large module abolishes thousands of predicates, and a pass
+    // per predicate walked the module once for each.
+    private void AbolishPredicatesInModule(string moduleName, HashSet<int> fids)
     {
+        if (fids.Count == 0) return;
         if (E._modules.TryGetValue(moduleName, out var manifest))
         {
             int kept = 0;
             for (int i = 0; i < manifest.Clauses.Count; i++)
             {
-                if (HeadFunctorIdOf(manifest.Clauses[i]) != fid)
+                if (!fids.Contains(HeadFunctorIdOf(manifest.Clauses[i])))
                 {
                     if (kept != i) manifest.Clauses[kept] = manifest.Clauses[i];
                     kept++;
                 }
             }
             if (kept < manifest.Clauses.Count)
+            {
                 manifest.Clauses.RemoveRange(kept, manifest.Clauses.Count - kept);
-            manifest.PublicFunctors.Remove(fid);
-            manifest.ModeDeclarations.Remove(fid);
+                E.StaticClausesEdited(manifest);
+            }
+            foreach (int fid in fids)
+            {
+                manifest.PublicFunctors.Remove(fid);
+                manifest.ModeDeclarations.Remove(fid);
+            }
         }
 
-        int key = E.ModuleOwnsDynamics(moduleName) ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
-        if (manifest is not null)
+        bool ownsDynamics = E.ModuleOwnsDynamics(moduleName);
+        foreach (int fid in fids)
         {
-            manifest.DiscontiguousFunctors.Remove(key);
-            manifest.MultifileFunctors.Remove(key);
+            int key = ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
+            if (manifest is not null)
+            {
+                manifest.DiscontiguousFunctors.Remove(key);
+                manifest.MultifileFunctors.Remove(key);
+            }
+            if (E._dynStore.IsDynamic(key) || E._dynStore.HasClauses(key))
+                E.AbolishDynamic(key);
         }
-        if (E._dynStore.IsDynamic(key) || E._dynStore.HasClauses(key))
-            E.AbolishDynamic(key);
 
         // The trimmed manifest is caught by the per-module transform cache's
         // fingerprint at the next product build (the regenerating module
@@ -1711,10 +1892,12 @@ internal sealed class ConsultPipeline
             long prevLoadSerial = E._currentLoadSerial;
             E._currentLoadSerial = E.NextLoadSerial();
             E._consultDepth++;
-            // No new Tier-1 promotions while program text is loading — a
+            // No new Tier-1 promotions while program text is loading: a
             // predicate the load is still extending (the expansion hooks above
-            // all) must not be snapshotted mid-consult. Nested consults keep it
-            // suspended until the outermost one finishes.
+            // all) must not be compiled from the clauses it has so far. The
+            // goals the load runs once its clauses are in place lift it
+            // (RunConsultGoal), and a load one of them makes leaves it lifted.
+            bool wasSuspended = E.IlPromotion.PromotionsSuspended;
             E.IlPromotion.PromotionsSuspended = true;
             // One operator-collection frame per consult: a `:- op` applied
             // during this source's parse is attributed to the module it
@@ -1731,8 +1914,8 @@ internal sealed class ConsultPipeline
                 E.PopOpCollection();
                 E._currentLoadModule = prevLoadModule;
                 E._currentLoadSerial = prevLoadSerial;
-                if (--E._consultDepth == 0)
-                    E.IlPromotion.PromotionsSuspended = false;
+                E._consultDepth--;
+                E.IlPromotion.PromotionsSuspended = wasSuspended;
             }
         }
     }
@@ -1755,15 +1938,21 @@ internal sealed class ConsultPipeline
         // private path with recordInHistory=false to stay out of the
         // snapshot.
         if (recordInHistory) E._consultHistory.Add(source);
+        long editsBefore = E.StaticClauseEdits;
         // The static program is about to change. The compiled-predicate cache
         // is not cleared wholesale: the per-module transform cache fingerprints
         // each manifest at the next product build and drops exactly the
         // changed modules' predicates — an unchanged library keeps its
         // compiled code across another file's consult. The merged view and
-        // the ADR-015 cached static linked region do go stale.
+        // the ADR-015 cached static linked region do go stale, unless a goal
+        // that owns the buffer runs the load: the host adopts its link at the
+        // end (ADR-015, clause selection amendment).
         E._skipCompileMergedCache = null;
-        E._staticLink = null;
-        E.InvalidatePersistent();
+        if (!E.TryDeferLoad(E._consultDepth))
+        {
+            E._staticLink = null;
+            E.InvalidatePersistent();
+        }
         // The clause stream. Incremental consult — like `:- op`, a directive
         // takes effect for every clause that follows it in the same source: the
         // stream is consumed lazily (below) so a `:- use_module` /
@@ -1855,9 +2044,14 @@ internal sealed class ConsultPipeline
         // under its target's key.
         List<(string Target, Clause Clause)>? foreignStatic = null;
         Dictionary<Clause, (int Key, string Target)>? foreignDynamic = null;
+        // The predicates this source declares dynamic (with the module a
+        // qualified declaration names), and those whose static clauses went.
+        List<(int Key, int Fid, string? Qualifier)>? declaredDynamic = null;
+        HashSet<int>? staticTurnedDynamic = null;
         HashSet<int>? pendingDiscontiguous = null;
         HashSet<int>? pendingMultifile = null;
         List<(string Owner, int Key)>? pendingMultifileKeys = null;
+        HashSet<int>? metaTemplatesChanged = null;
         HashSet<int>? tabledFunctors = null;
         Dictionary<int, List<Shumway.Compiler.Modes.ModeDeclaration>>? pendingModes = null;
         List<Term>? initializationGoals = null;
@@ -2182,6 +2376,7 @@ internal sealed class ConsultPipeline
                     int key = qm is not null ? E.DatabaseFunctorFor(qm, fid)
                         : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
                     E._dynStore.MarkDynamic(key);
+                    (declaredDynamic ??= new()).Add((key, fid, qm));
                     // Remember the declaring module (separate compilation seeds
                     // each dynamic from its declaring module's .shmo exactly
                     // once). First declarer wins.
@@ -2264,7 +2459,7 @@ internal sealed class ConsultPipeline
                 // goal argument needs wrapping for the calling context. Execution
                 // still ignores it: our meta-call resolution already threads the
                 // caller's module through variable meta-args ($mqual + MetaTransform).
-                RecordMetaPredicateTemplates(metaDir.Args[0], moduleName);
+                RecordMetaPredicateTemplates(metaDir.Args[0], moduleName, ref metaTemplatesChanged);
             }
             else if (body is CompoundTerm { Functor: "autoload" } autoDir
                      && (autoDir.Args.Length == 1 || autoDir.Args.Length == 2))
@@ -2557,20 +2752,31 @@ internal sealed class ConsultPipeline
                 foreach (var c0 in clauses)
                     if (c0.Kind != ClauseKind.Directive)
                         redefined.Add(HeadFunctorIdOf(c0));
+                if (pendingMultifile is not null) redefined.ExceptWith(pendingMultifile);
+                // A `:- dynamic` in this source has already run; abolishing
+                // would undo the declaration the file just made and route
+                // its own clauses as static. Only the clauses go — including
+                // whatever was asserted since the last load, which is what
+                // reloading a file means.
+                var wereDynamic = new List<int>();
                 foreach (int fid in redefined)
                 {
-                    if (pendingMultifile?.Contains(fid) == true) continue;
-                    // A `:- dynamic` in this source has already run; abolishing
-                    // would undo the declaration the file just made and route
-                    // its own clauses as static. Only the clauses go — including
-                    // whatever was asserted since the last load, which is what
-                    // reloading a file means.
                     int key = ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
-                    bool wasDynamic = E._dynStore.IsDynamic(key);
-                    AbolishPredicateInModule(moduleName, fid);
-                    if (wasDynamic) E._dynStore.MarkDynamic(key);
+                    if (!E._dynStore.IsDynamic(key)) continue;
+                    wereDynamic.Add(key);
+                    if (E.MayHaveStaticClauses(fid)) (staticTurnedDynamic ??= new()).Add(fid);
                 }
+                AbolishPredicatesInModule(moduleName, redefined);
+                foreach (int key in wereDynamic) E._dynStore.MarkDynamic(key);
             }
+
+            // A consult adds clauses: a predicate this source declares dynamic
+            // keeps the static clauses an earlier load gave it, as its first.
+            // A load that replaces (reconsult, a module) has abolished them.
+            if (declaredDynamic is not null && !reconsult && !moduleDirectiveSeen
+                && moduleName == PrologEngine.DefaultModuleName)
+                MoveStaticClausesToDynamic(declaredDynamic, moduleName, MultifileCtx,
+                    ref staticTurnedDynamic);
 
             var keptClauses = new List<Clause>(clauses.Count);
             _dynRoutedThisConsult = null;
@@ -2796,6 +3002,9 @@ internal sealed class ConsultPipeline
                 }
         ModuleManifest committedManifest;
         int consultBaseOffset;
+        // Whether the commit only adds clauses: to a module that had some, or
+        // a module's first load.
+        bool addsOnly;
         // The predicates of the module's previous load that this load does
         // not define: they go.
         HashSet<int>? removedHeads = null;
@@ -2823,6 +3032,7 @@ internal sealed class ConsultPipeline
             var manifest = new ModuleManifest(moduleName);
             committedManifest = manifest;
             consultBaseOffset = 0;
+            addsOnly = previousManifest is null;
             // ADR-040 — dialect library definitions replaced by the engine's
             // own (Scryer's VM-native setup_call_cleanup family): dropped
             // before the manifest commits, so locals never include them and
@@ -2905,6 +3115,7 @@ internal sealed class ConsultPipeline
             }
             committedManifest = existing;
             consultBaseOffset = existing.Clauses.Count;
+            addsOnly = true;
             existing.Clauses.AddRange(clauses);
             existing.PublicFunctors.UnionWith(publics);
             // ADR-038 — a bare `user` program that use_module's an export-qualified
@@ -2964,6 +3175,12 @@ internal sealed class ConsultPipeline
         var shadow = new ShadowRelink(this);
         string? runningCodeError = null;
         shadow.Add(moduleName, consultBaseOffset, reloadedHeads, newImports, removedHeads);
+        // And the callers that copied in a wrapper whose clauses changed.
+        shadow.AddUnfoldedCallers(moduleName, clauses, null);
+        if (touched is not null)
+            foreach (var (target, fids) in touched) shadow.AddUnfoldedCallers(target, null, fids);
+        if (metaTemplatesChanged is not null)
+            shadow.AddMetaPredicateCallers(metaTemplatesChanged, moduleName, consultBaseOffset);
         if (newImports is not null && moduleName == PrologEngine.DefaultModuleName)
             shadow.AddUserImportsElsewhere(newImports, reimports);
         // A module file loaded directly gave user its exports.
@@ -2995,9 +3212,13 @@ internal sealed class ConsultPipeline
         // invalidated per FID as they were routed into the store (the
         // consult-borne InvalidateDynamicCache call above) — no wholesale
         // dynamic-cache clear needed.
-        // New static clauses just landed in E._modules — drop the head-functor
-        // cache so HasPredicate / predicate_property/2 sees them.
-        E.DropStaticClauseCaches();
+        // New static clauses just landed in E._modules: HasPredicate and
+        // predicate_property/2 must see them. A load that only added clauses
+        // adds their heads; any other drops the set.
+        if (addsOnly && E.StaticClauseEdits == editsBefore && pendingAttachedLibraries is null)
+            E.StaticClausesAppended(committedManifest, consultBaseOffset);
+        else
+            E.DropStaticClauseCaches();
         E._hookIndexValid = false;   // hook discriminator index reads the same clauses
 
         // Consult-cache invalidation. A directive that runs as a goal (an
@@ -3011,7 +3232,9 @@ internal sealed class ConsultPipeline
         // reports as defined). The start-of-consult InvalidatePersistent can't
         // cover it: the clauses land only now. In a goal too: a hook the goal's
         // consult ran is such a setup, and the query after the goal reads it.
-        E.InvalidatePersistent();
+        // A deferred load made no setup (a setup ends the deferral).
+        bool deferred = E.DefersLoad(E._consultDepth);
+        if (!deferred) E.InvalidatePersistent();
 
         // Mid-query consult (consult/1 from a live query): live-link the
         // just-added predicates into the running query's code space so a
@@ -3091,7 +3314,26 @@ internal sealed class ConsultPipeline
             foreach (int fid in importedIntoUser) Evict(PrologEngine.DefaultModuleName, fid);
         // The callers of a name the load made local, and the dynamic ones.
         shadow.Evict(Evict);
+        // A predicate this consult turned dynamic: what was compiled from its
+        // static clauses goes too, under the bare name and the module's own.
+        // Not among the heads the views are told of: its address still names
+        // the static code, which a view does not promote again.
+        if (staticTurnedDynamic is not null)
+            foreach (int bare in staticTurnedDynamic)
+                foreach (int fid in new[] { bare, PrologEngine.MangleFunctor(moduleName, bare) })
+                    if (!changedHeads.Contains(fid))
+                    {
+                        E.InvalidateIlForFunctor(fid);
+                        E.IlPromotion.StaticClausesChanged(fid);
+                    }
         FinishLiveRelink(changedHeads, runningCodeError);
+        // Step 2 adopts a load that adds static clauses and links callers
+        // again; the others lay the program out.
+        if (deferred)
+            E.EndDeferredLoad(E._consultDepth, adopt: removedHeads is null && touched is null
+                && staticTurnedDynamic is null && pendingImports is null && importedIntoUser is null
+                && newImports is null && metaTemplatesChanged is null && foreignAddedFrom is null
+                && pendingAttachedLibraries is null && !earlyHooksActive && shadow.KeepsDynamicViews);
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them
         // before the initialization goals run — those goals are the program, and a breakpoint
@@ -3124,6 +3366,7 @@ internal sealed class ConsultPipeline
             string? rewriteError = null;
             var rewriteShadow = new ShadowRelink(this);
             rewriteShadow.Add(moduleName, consultBaseOffset, reloadedHeads, null, rewrittenHeads);
+            rewriteShadow.AddUnfoldedCallers(moduleName, null, rewrittenHeads);
             if (E._liveConsultEngine is { } rewriteEng)
             {
                 // With the rest of the file's predicates: one that calls a
@@ -3180,33 +3423,42 @@ internal sealed class ConsultPipeline
     /// single template, a <c>','</c>-conjunction of them, or a
     /// <c>Module:Template</c> (stored under the bare name: that is the form a
     /// <c>predicate_property/2</c> query resolves). A malformed element is
-    /// skipped rather than failing the consult — the directive is advisory.</summary>
-    private void RecordMetaPredicateTemplates(Term spec, string moduleName)
+    /// skipped rather than failing the consult — the directive is advisory.
+    /// <paramref name="changed"/> gets each functor whose callers now compile
+    /// otherwise: its arguments' specification, or its declarers, changed.</summary>
+    private void RecordMetaPredicateTemplates(Term spec, string moduleName, ref HashSet<int>? changed)
     {
         switch (spec)
         {
             case CompoundTerm { Functor: ",", Args.Length: 2 } conj:
-                RecordMetaPredicateTemplates(conj.Args[0], moduleName);
-                RecordMetaPredicateTemplates(conj.Args[1], moduleName);
+                RecordMetaPredicateTemplates(conj.Args[0], moduleName, ref changed);
+                RecordMetaPredicateTemplates(conj.Args[1], moduleName, ref changed);
                 break;
             case CompoundTerm { Functor: ":", Args.Length: 2 } qual:
                 RecordMetaPredicateTemplates(qual.Args[1],
-                    qual.Args[0] is AtomTerm qm ? qm.Name : moduleName);
+                    qual.Args[0] is AtomTerm qm ? qm.Name : moduleName, ref changed);
                 break;
             case CompoundTerm template:
             {
                 int fid = FunctorTable.Intern(
                     AtomTable.Intern(template.Functor, permanent: true).Id,
                     template.Args.Length);
+                bool differs = !E._metaPredicateTemplates.TryGetValue(fid, out var old)
+                    || !SameArgSpec(ModuleRewrite.MetaArgSpecOfTemplate(old, system: false),
+                        ModuleRewrite.MetaArgSpecOfTemplate(template, system: false));
                 E._metaPredicateTemplates[fid] = template;
                 // ADR-056: whose predicate the template describes.
                 if (!E._metaPredicateDeclarers.TryGetValue(fid, out var declarers))
                     E._metaPredicateDeclarers[fid] = declarers = new HashSet<string>();
-                declarers.Add(moduleName);
+                if (declarers.Add(moduleName)) differs = true;
+                if (differs) (changed ??= new HashSet<int>()).Add(fid);
                 break;
             }
         }
     }
+
+    private static bool SameArgSpec(int[]? a, int[]? b)
+        => a is null ? b is null : b is not null && System.MemoryExtensions.SequenceEqual<int>(a, b);
 
     /// <summary>Consult with parse-error recovery (issue #109): a clause that
     /// does not parse is a per-clause diagnostic on the warning sink, not the
@@ -3385,6 +3637,10 @@ internal sealed class ConsultPipeline
 
     private void RunConsultGoal(Term goal, string what, string described)
     {
+        // The file's clauses are in place: its goal is the program running,
+        // and promotes as any other (ADR-011, clause selection amendment). The
+        // load puts the suspension back as it found it when it ends.
+        E.IlPromotion.PromotionsSuspended = false;
         bool ok;
         Term? ball = null;
         string? message = null;

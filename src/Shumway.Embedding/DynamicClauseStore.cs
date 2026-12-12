@@ -204,6 +204,7 @@ internal sealed class DynamicClauseStore
         set
         {
             NotifyReplaced(fid);
+            Changed(fid);
             if (_clauses.TryGetValue(fid, out var old)) ReleaseAll(fid, old);
             _indexes.Remove(fid);
             _tombstones.Remove(fid);
@@ -234,6 +235,7 @@ internal sealed class DynamicClauseStore
     public bool RemoveSlot(int fid)
     {
         NotifyReplaced(fid);
+        Changed(fid);
         if (_clauses.TryGetValue(fid, out var old)) ReleaseAll(fid, old);
         _indexes.Remove(fid);
         _tombstones.Remove(fid);
@@ -244,6 +246,7 @@ internal sealed class DynamicClauseStore
     public void ClearAllSlots()
     {
         foreach (int fid in _clauses.Keys) NotifyReplaced(fid);
+        foreach (int fid in _clauses.Keys) Changed(fid);
         foreach (var (fid, list) in _clauses) ReleaseAll(fid, list);
         _clauses.Clear();
         _notFacts.Clear();
@@ -423,6 +426,35 @@ internal sealed class DynamicClauseStore
         }
     }
 
+    // ----- when a predicate's clauses last changed -----
+    //
+    // A view of the store (a running goal's chain) that held a predicate's
+    // clauses at one stamp holds them while the stamp stays, with no
+    // comparison of the two. The last change says which clause came or went,
+    // so a view that makes the same change follows the stamp
+    // (DynChainState.FollowStore).
+
+    /// <summary>The last change to a predicate's clauses: its stamp, the
+    /// stamp it replaced, and the one clause it added or removed, or none
+    /// for any other change.</summary>
+    internal readonly record struct Change(long At, long Before, Clause? Clause, bool Added);
+
+    private readonly Dictionary<int, Change> _changedAt = new();
+    private long _changes;
+
+    /// <summary>A stamp of the last change to the clauses of
+    /// <paramref name="fid"/>: the same at two moments, the predicate held
+    /// the same clauses at both.</summary>
+    public long ChangeStamp(int fid) => _changedAt.TryGetValue(fid, out var last) ? last.At : 0;
+
+    public Change LastChange(int fid) => _changedAt.TryGetValue(fid, out var last) ? last : default;
+
+    private void Changed(int fid, Clause? clause = null, bool added = false)
+    {
+        _changedAt.TryGetValue(fid, out var last);
+        _changedAt[fid] = new Change(++_changes, last.At, clause, added);
+    }
+
     // ----- clause mutation (the only sanctioned way to change a list) -----
 
     public void AppendClause(int fid, Clause c)
@@ -433,6 +465,7 @@ internal sealed class DynamicClauseStore
         // followed a retract.
         var list = PhysicalSlot(fid);
         NotifyInsertAt(fid, list.Count);
+        Changed(fid, c, added: true);
         list.Add(c);
         Claim(fid, c);
         if (_indexes.TryGetValue(fid, out var ix)) ix.Append(c);
@@ -445,6 +478,7 @@ internal sealed class DynamicClauseStore
         // list insertion below is O(n) itself, so this costs nothing extra.
         var slot = Slot(fid);
         NotifyInsertAt(fid, 0);
+        Changed(fid, c, added: true);
         slot.Insert(0, c);
         Claim(fid, c);
         if (_indexes.TryGetValue(fid, out var ix)) ix.Prepend(c);
@@ -458,6 +492,7 @@ internal sealed class DynamicClauseStore
     {
         var slot = Slot(fid);
         NotifyInsertAt(fid, index);
+        Changed(fid);
         slot.Insert(index, c);
         Claim(fid, c);
         _indexes.Remove(fid);
@@ -472,6 +507,7 @@ internal sealed class DynamicClauseStore
         NotifyRemoveAt(fid, index);
         var list = _clauses[fid];
         Clause c = list[index];
+        Changed(fid, c, added: false);
         list[index] = Tombstone;
         Release(fid, c);
         int tombs = TombstoneCount(fid) + 1;
@@ -485,6 +521,7 @@ internal sealed class DynamicClauseStore
     {
         if (!_clauses.TryGetValue(fid, out var list)) return;
         NotifyReplaced(fid);
+        Changed(fid);
         ReleaseAll(fid, list);
         list.Clear();
         _indexes.Remove(fid);
@@ -498,6 +535,7 @@ internal sealed class DynamicClauseStore
     public void ReplaceClauseAt(int fid, int index, Clause c)
     {
         NotifyReplaced(fid);
+        Changed(fid);
         // The caller's position is dense (it read the slot to get it), so the
         // slot must be dense before the write lands.
         CompactSlot(fid);
@@ -514,6 +552,7 @@ internal sealed class DynamicClauseStore
     public void AppendClauseRange(int fid, IEnumerable<Clause> cs)
     {
         NotifyReplaced(fid);
+        Changed(fid);
         var slot = Slot(fid);
         int from = slot.Count;
         slot.AddRange(cs);

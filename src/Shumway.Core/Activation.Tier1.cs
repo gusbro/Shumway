@@ -386,16 +386,21 @@ public sealed partial class Activation
     /// <c>resource_error(code_space)</c> rather than append past
     /// <see cref="CodeLimit"/>, or when the process cannot allocate the
     /// grown array.</summary>
-    public int AppendCode(byte[] chunk)
+    public int AppendCode(byte[] chunk) => AppendCode(chunk, chunk.Length);
+
+    /// <summary>Appends the first <paramref name="length"/> bytes of
+    /// <paramref name="chunk"/>: the code a caller holds in an array longer
+    /// than it.</summary>
+    public int AppendCode(byte[] chunk, int length)
     {
         byte[] program = CurrentProgram ?? Array.Empty<byte>();
         int offset = ProgramLength;
-        int needed = offset + chunk.Length;
-        if (chunk.Length > CodeRoom)
+        int needed = offset + length;
+        if (length > CodeRoom)
             throw new PrologRuntimeException("resource_error", "code_space") { Origin = ErrorOrigin.Engine };
         if (needed > program.Length)
             program = MoveProgram((int)Math.Max(needed, Math.Min(program.Length * 2L, CodeLimit)));
-        Array.Copy(chunk, 0, program, offset, chunk.Length);
+        Array.Copy(chunk, 0, program, offset, length);
         _programLength = needed;
         return offset;
     }
@@ -639,6 +644,14 @@ public sealed partial class Activation
     /// unchanged). Determinism must be uniform across tiers and JIT hotness;
     /// this hook is what makes the cold Tier-0 chain honour that.</summary>
     public Func<Activation, int, int>? DynChainSelect { get; set; }
+
+    /// <summary>ADR-041, amendment: where a choice point inside a dynamic
+    /// chain goes next. Called when a chain entry at the given address is
+    /// resumed with the call's first argument bound, with the entry's own
+    /// <c>next</c>; returns the address of the next entry that argument
+    /// could match and the call can see, the fail stub when there is none,
+    /// or the <c>next</c> it was given when the host cannot tell.</summary>
+    public Func<Activation, int, int, int>? DynChainNext { get; set; }
 
     /// <summary>ISO number_chars/number_codes reads the characters as a term that
     /// must be a number (§8.16.8) — so `'-'1` (a quoted prefix minus) reads as -1,
@@ -964,8 +977,12 @@ public sealed partial class Activation
     public void MarkCodeRetired()
     {
         _codeRetired = true;
-        _pendingWakeups.Add((LazyAttrModuleId, 0, 0, int.MaxValue));
+        _pendingWakeups.Add((LazyAttrModuleId, 0, 0, RetirementHome));
     }
+
+    // The home of a retirement mark: no binding, so a backtrack that undoes
+    // bindings keeps it; the retired code may be what it resumes.
+    private const int RetirementHome = int.MaxValue;
 
     private bool _codeRetired;
 
@@ -973,6 +990,61 @@ public sealed partial class Activation
     /// compiled code a load retired, for the choice points the code pushed
     /// after the load. Set by the engine.</summary>
     public Action<Activation>? RetiredCodeLeft { get; set; }
+
+    // ADR-049 (point 14): the compiled code under each drain in progress,
+    // innermost last, and whether a load retired it. The woken goals run
+    // nested over the method, and the code they run names itself in
+    // _ilArtifact: without this a load would not see the method below.
+    private (int Artifact, bool Retired)[] _drainOwners = Array.Empty<(int, bool)>();
+    private int _drainDepth;
+
+    /// <summary>ADR-049 (point 14): how many drains from compiled code are in
+    /// progress; <see cref="DrainOwner"/> names the code under each.</summary>
+    public int DrainOwnerCount => _drainDepth;
+
+    /// <summary>The artifact of the code under drain <paramref name="i"/>, as
+    /// <see cref="RunningArtifact"/> names one; 0 for none.</summary>
+    public int DrainOwner(int i) => _drainOwners[i].Artifact;
+
+    /// <summary>A load retired the code under drain <paramref name="i"/>: the
+    /// code finds the mark set when the drain returns to it.</summary>
+    public void MarkDrainOwnerRetired(int i) => _drainOwners[i].Retired = true;
+
+    /// <summary>ADR-049 (point 14): the drain compiled code runs at a cut or at
+    /// a guard's commit, wakes pending. While the woken goals run, the code
+    /// under the drain stays named (<paramref name="artifact"/>, as
+    /// <see cref="RunningArtifact"/> names one); when a load retired it, before
+    /// the drain or in it, the interpreter goes on from <paramref name="pc"/> of
+    /// the bytecode of <paramref name="functorId"/>. 0: a woken goal failed;
+    /// 1: go on; 2: the interpreter has the activation.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public int DrainAt(int functorId, int artifact, int pc)
+    {
+        if (Tier1WakeupFlusher is { } flush)
+        {
+            if (_drainDepth == _drainOwners.Length)
+                Array.Resize(ref _drainOwners, Math.Max(4, _drainDepth * 2));
+            int depth = _drainDepth++;
+            _drainOwners[depth] = (artifact, _codeRetired);
+            bool ok;
+            try
+            {
+                ok = flush();
+            }
+            finally
+            {
+                _drainDepth = depth;
+            }
+            // A load in the drain marked the owner: the flag, and the mark a
+            // later test reads, are set when the drain returns to the code.
+            if (_drainOwners[depth].Retired) MarkCodeRetired();
+            if (!ok) return 0;
+        }
+        if (!_codeRetired) return 1;
+        DeoptTo(functorId, pc);
+        return 2;
+    }
 
     /// <summary>ADR-049 (point 13): the interpreter runs the rest of the
     /// activation from <paramref name="address"/> of the buffer, the machine's

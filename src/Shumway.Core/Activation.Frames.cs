@@ -1016,6 +1016,15 @@ public sealed partial class Activation
         _stack[_b + CpBpOffset(arity)] = Cell.RawInt(nextClauseAddr);
     }
 
+    /// <summary>Leaves the current choice point's alternative at another
+    /// address, and nothing else: for a retry that has already restored the
+    /// call and then learns where its next clause is (ADR-041, amendment).</summary>
+    public void SetChoicePointAlternative(int nextClauseAddr)
+    {
+        int arity = (int)_stack[_b + CpArityOffset].Data;
+        _stack[_b + CpBpOffset(arity)] = Cell.RawInt(nextClauseAddr);
+    }
+
     /// <summary>
     /// Restores engine state from the current choice point and discards it: <see cref="B"/>
     /// reverts to the previous CP and the stack slots occupied by the discarded CP (plus

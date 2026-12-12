@@ -2945,12 +2945,14 @@ public sealed partial class Activation
     /// <summary>Drops the queued wakes whose binding a backtrack just undid.
     /// Runs right after the heap top is restored, before anything is allocated
     /// over a discarded home: a home the heap grows over again can hold a
-    /// bound cell that has nothing to do with the wake.</summary>
+    /// bound cell that has nothing to do with the wake. A load's retirement
+    /// mark stays (ADR-049, point 14).</summary>
     private void DropDeadWakeups()
     {
         int kept = 0;
         for (int i = 0; i < _pendingWakeups.Count; i++)
-            if (WakeHomeStillBound(_pendingWakeups[i].AttvarHome))
+            if (_pendingWakeups[i].AttvarHome == RetirementHome
+                || WakeHomeStillBound(_pendingWakeups[i].AttvarHome))
                 _pendingWakeups[kept++] = _pendingWakeups[i];
         _pendingWakeups.Truncate(kept);
     }

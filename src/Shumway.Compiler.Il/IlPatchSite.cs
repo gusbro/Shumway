@@ -141,10 +141,39 @@ public sealed class IlPersistedEntry
     /// bytes of its methods. The loader weighs it against the predicate's calls.</summary>
     public int Cost { get; init; }
 
+    /// <summary>ADR-061: the clauses a call tries one after the other in the
+    /// predicate's bytecode: all of them when no index picks among them, one
+    /// otherwise. The loader weighs a call by it.</summary>
+    public int Tries { get; init; } = 1;
+
     /// <summary>ADR-023: for a dynamic predicate's snapshot, the clauses it was
     /// compiled from; zero for any other predicate. The snapshot stands for the
     /// predicate only while those are all it has.</summary>
     public int SnapshotClauses { get; init; }
+
+    /// <summary>The predicate is in several methods
+    /// (docs/design/region-jit-limits.md); null for one.
+    /// <see cref="MethodName"/> is then its first part.</summary>
+    public IlPersistedParts? Parts { get; init; }
+}
+
+/// <summary>A predicate a bundle holds in parts: what the loader needs to bind
+/// them and build the head callers run.</summary>
+public sealed class IlPersistedParts
+{
+    /// <summary>The parts' methods, in order. The delegate of part j takes
+    /// slot j + 1 after the predicate's, which is the head's.</summary>
+    public required string[] Methods { get; init; }
+
+    /// <summary>The index graph the head decides over
+    /// (<see cref="IndexGraphCodec"/>); null for a chain with no index.</summary>
+    public byte[]? Graph { get; init; }
+
+    /// <summary>By node of the graph: the part that has it.</summary>
+    public int[]? PartOfNode { get; init; }
+
+    /// <summary>By node of the graph: its cursor in that part.</summary>
+    public int[]? CursorOfNode { get; init; }
 }
 
 public static class IlPersistedEntryCodec
@@ -184,6 +213,7 @@ public static class IlPersistedEntryCodec
                 }
             bw.Write(e.Wakes);
             bw.Write(e.Cost);
+            bw.Write(e.Tries);
             bw.Write(e.SnapshotClauses);
             var cps = e.Cps;
             bw.Write((uint)(cps?.Methods.Length ?? 0));
@@ -197,6 +227,22 @@ public static class IlPersistedEntryCodec
                 }
                 bw.Write((uint)cps.Alternatives.Length);
                 foreach (int c in cps.Alternatives) bw.Write(c);
+            }
+            var parts = e.Parts;
+            bw.Write((uint)(parts?.Methods.Length ?? 0));
+            if (parts is not null)
+            {
+                foreach (string method in parts.Methods) bw.Write(method);
+                byte[] partsGraph = parts.Graph ?? System.Array.Empty<byte>();
+                bw.Write((uint)partsGraph.Length);
+                bw.Write(partsGraph);
+                int nodes = parts.PartOfNode?.Length ?? 0;
+                bw.Write((uint)nodes);
+                for (int n = 0; n < nodes; n++)
+                {
+                    bw.Write(parts.PartOfNode![n]);
+                    bw.Write(parts.CursorOfNode![n]);
+                }
             }
         }
         bw.Flush();
@@ -241,6 +287,7 @@ public static class IlPersistedEntryCodec
             }
             bool wakes = br.ReadBoolean();
             int cost = br.ReadInt32();
+            int tries = br.ReadInt32();
             int snapshotClauses = br.ReadInt32();
             IlPredicateCompiler.CpsLayout? cps = null;
             uint cpsMethods = br.ReadUInt32();
@@ -257,6 +304,32 @@ public static class IlPersistedEntryCodec
                     Methods = methods, Alternatives = alternatives, AltField = altField,
                 };
             }
+            IlPersistedParts? parts = null;
+            uint partCount = br.ReadUInt32();
+            if (partCount > 0)
+            {
+                var partMethods = new string[partCount];
+                for (int m = 0; m < partMethods.Length; m++) partMethods[m] = br.ReadString();
+                uint partsGraphLen = br.ReadUInt32();
+                byte[]? partsGraph = partsGraphLen == 0 ? null : br.ReadBytes((int)partsGraphLen);
+                uint nodes = br.ReadUInt32();
+                int[]? partOfNode = null, cursorOfNode = null;
+                if (nodes > 0)
+                {
+                    partOfNode = new int[nodes];
+                    cursorOfNode = new int[nodes];
+                    for (int n = 0; n < partOfNode.Length; n++)
+                    {
+                        partOfNode[n] = br.ReadInt32();
+                        cursorOfNode[n] = br.ReadInt32();
+                    }
+                }
+                parts = new IlPersistedParts
+                {
+                    Methods = partMethods, Graph = partsGraph,
+                    PartOfNode = partOfNode, CursorOfNode = cursorOfNode,
+                };
+            }
             result.Add(new IlPersistedEntry
             {
                 Slot = slot,
@@ -267,8 +340,10 @@ public static class IlPersistedEntryCodec
                 RegionMembers = members,
                 Wakes = wakes,
                 Cost = cost,
+                Tries = tries,
                 SnapshotClauses = snapshotClauses,
                 Cps = cps,
+                Parts = parts,
             });
         }
         return result;

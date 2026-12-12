@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using Shumway.Compiler.Il;
 using Shumway.Embedding;
 using Xunit;
@@ -60,6 +61,50 @@ public sealed class LoadInAGoalRunningTests : LoadInAGoalBase
             _engines.Clear();
             IlPredicateCompiler.RegionCompile = rc;
             IlPredicateCompiler.OneMemberRegions = one;
+        }
+    }
+
+    /// <summary>A predicate too large for one method is compiled as a head and
+    /// parts, and a resume marker of a part carries the head's form of the
+    /// part's cursor. One of its clauses waits in the load, which changes a
+    /// name the clause calls next: the frame is found by that cursor and goes
+    /// on at the clause's bytecode. Called with no clause chosen, the call
+    /// also leaves a choice point in the part, which goes on at the next
+    /// clause's instruction.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APredicateCompiledInParts_WaitingInTheLoad_GoesOnWithTheProgramAsItIs(bool choicePoint)
+    {
+        const int clauses = 900;
+        var src = new StringBuilder(":- public big/3.\n")
+            .Append("far(X, I) :- integer(X), ( X =:= I -> true ; X > 100000 -> fail ; X =:= I ).\n")
+            .Append("big(k0, Load, R) :- load(Load), last([a, b], R).\n");
+        for (int i = 1; i < clauses; i++)
+            src.Append("big(k").Append(i).Append(", X, Y) :- far(X, ").Append(i)
+                .Append("), Y = r(").Append(i).Append(").\n");
+        src.Append("big(_, _, tail).\n")
+            .Append("load(yes) :- ").Append(LoadInAGoalRunningCases.LoadExtra).Append(".\nload(no).\n")
+            .Append(choicePoint
+                ? "run(R, Load) :- findall(A, big(_, Load, A), R).\n"
+                : "run(R, Load) :- big(k0, Load, R), !.\n");
+        var c = new LoadInAGoalRunningCases.Running(
+            new[] { "base.pl", src.ToString(), "extra.pl", "last(_, mine)." },
+            new[] { "base.pl" }, LoadInAGoalRunningCases.LoadExtra, "run(R, yes)", "run(R, no)",
+            "run(_, no)", "big/3");
+        bool parts = IlPredicateCompiler.CompileInParts;
+        IlPredicateCompiler.CompileInParts = true;
+        IlPredicateCompiler.LastPartCount = 0;
+        try
+        {
+            RunningAnswersAsTheProgramIs(c, tier1: true);
+            Assert.True(IlPredicateCompiler.LastPartCount >= 2, "big/3 was not cut in parts");
+        }
+        finally
+        {
+            foreach (var started in _engines) started.IlPromotion.WaitForPendingPromotions(120_000);
+            _engines.Clear();
+            IlPredicateCompiler.CompileInParts = parts;
         }
     }
 

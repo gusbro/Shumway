@@ -12,6 +12,7 @@ public sealed partial class PrologEngine
     private DynamicCodePatcher ChainPatcher => _chainPatcher ??= new DynamicCodePatcher(this);
 
     internal DynChainTable? GetChainTable(Activation engine) => ChainPatcher.GetChainTable(engine);
+    internal long ReleasePassEntries => ChainPatcher.ReleasePassEntries;
     internal DynChainTable GetOrCreateChainTable(Activation engine) => ChainPatcher.GetOrCreateChainTable(engine);
     internal void RegisterLiveEngine(Activation engine) => ChainPatcher.RegisterLiveEngine(engine);
     internal void UnregisterLiveEngine(Activation engine) => ChainPatcher.UnregisterLiveEngine(engine);
@@ -65,7 +66,6 @@ public sealed partial class PrologEngine
     internal void AssociateEngineWithCurrentChains(Activation engine)
         => ChainPatcher.AssociateEngineWithCurrentChains(engine);
 
-    internal static int TryReuseFreeChunk(
-        List<(int Addr, int Length)> freeChunks, int needed)
+    internal static int TryReuseFreeChunk(FreeCodeList freeChunks, int needed)
         => DynamicCodePatcher.TryReuseFreeChunk(freeChunks, needed);
 }

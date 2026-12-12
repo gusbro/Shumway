@@ -79,6 +79,10 @@ public static class PersistedIlBuilder
         /// delegate's, and those of its continuation methods).</summary>
         public int Cost { get; init; }
 
+        /// <summary>ADR-061: the clauses a call tries in the predicate's
+        /// bytecode (<see cref="IlPredicateCompiler.ClausesACallTries"/>).</summary>
+        public int Tries { get; init; } = 1;
+
         /// <summary>ADR-023: for a dynamic predicate's snapshot, the clauses
         /// it was compiled from; zero for any other predicate.</summary>
         public int SnapshotClauses { get; init; }
@@ -86,6 +90,10 @@ public static class PersistedIlBuilder
         /// <summary>ADR-049: the predicates whose bytecode the method enters
         /// at a wake, whose WAM a bundle keeps.</summary>
         public int[] BytecodeEntered { get; init; } = Array.Empty<int>();
+
+        /// <summary>The predicate is in several methods; null for one. Their
+        /// delegates take the slots after <see cref="DelegateSlot"/>.</summary>
+        public IlPersistedParts? Parts { get; init; }
     }
 
     /// <summary>Builds an in-memory .dll holding IL for every
@@ -284,17 +292,22 @@ public static class PersistedIlBuilder
             }
             // Persist the dispatch graph for an indexed predicate so its WAM can
             // be stripped (the delegate reads the registered graph, not the WAM).
-            byte[]? indexGraph = IlPredicateCompiler.BuildPersistableIndexGraph(
-                pred, probeCalleeMap);
-            bool indexed = IlPredicateCompiler.UsesWamBackedIndexedDispatch(
-                pred, probeCalleeMap);
+            // In parts the head decides the index, over a graph of its own.
+            var parts = ic.LastPersistedParts;
+            byte[]? indexGraph = parts is not null ? null
+                : IlPredicateCompiler.BuildPersistableIndexGraph(pred, probeCalleeMap);
+            bool indexed = parts is null
+                && IlPredicateCompiler.UsesWamBackedIndexedDispatch(pred, probeCalleeMap);
+            int ownSlot = slot;
+            slot += 1 + (parts?.Methods.Length ?? 0);
             entries.Add(new Entry
             {
                 FunctorId = functorId,
                 FunctorName = functorName,
                 Arity = pred.Arity,
                 MethodName = methodName,
-                DelegateSlot = slot++,
+                DelegateSlot = ownSlot,
+                Parts = parts,
                 IndexGraph = indexGraph,
                 // A region method reports its members' external-entry
                 // cursors so the load path can alias stripped members into it.
@@ -306,6 +319,7 @@ public static class PersistedIlBuilder
                 Cps = cps,
                 Wakes = IlPredicateCompiler.WakePoints,
                 Cost = IlPredicateCompiler.TakePersistedIlBytes(),
+                Tries = IlPredicateCompiler.ClausesACallTries(pred),
                 SnapshotClauses = pred.IsDynamicSnapshot ? pred.ClauseCount : 0,
                 BytecodeEntered = IlPredicateCompiler.TakeBytecodeEntered(),
             });

@@ -262,7 +262,10 @@ So a predicate takes its code when it has paid for it:
    promotion at run time), and
 2. either the code taken so far, with its own, stays within
    `PersistedFreeBytes` (64,000), or its calls are at least
-   `PersistedCallsPerByte` (4) times its own bytes.
+   `PersistedCallsPerByte` (4) times its own bytes. A call that the
+   bytecode gives more than `PersistedClausesPerCall` (4) clauses to try
+   counts as that many times more calls (A call that tries many clauses,
+   below).
 
 The bytes are the IL of the methods the bundle carries for the predicate:
 the JIT's time grows with them. The linker records
@@ -270,8 +273,8 @@ them per predicate (`IlPersistedEntry.Cost`). The free bytes let a small
 program run compiled at once, callers and callees together: without them
 `queens` takes 1.62 s with continuation methods and 1.39 s with regions.
 Past them a predicate that is barely called stays on its bytecode.
-`SHUMWAY_IL_BUNDLE_PROMOTE=threshold[,freeBytes[,callsPerByte]]`
-sets the three: `32,0,0` takes every predicate at 32 calls, and a threshold
+`SHUMWAY_IL_BUNDLE_PROMOTE=threshold[,freeBytes[,callsPerByte[,clausesPerCall]]]`
+sets the four: `32,0,0` takes every predicate at 32 calls, and a threshold
 of `0` binds every delegate at load, each method compiling at its first
 call on the thread that calls it.
 
@@ -383,6 +386,121 @@ Two things were tried in the same runs:
   the first pass of the puzzles takes 5.3 s instead of 7.7 s (3.7 s
   interpreted), and eight passes take no less than before on either
   program. Not adopted.
+
+### A call that tries many clauses
+
+Amendment, 2026-12-01. The calls per byte price a call at what a call costs
+on the bytecode of an ordinary predicate: an index picks its clause, or it
+has a few. A predicate of many rules that no index tells apart is priced
+wrong by orders of magnitude, because one call walks its clauses. Measured
+from a bundle, with the loops that call them compiled in both columns
+(nanoseconds a call, processor capped at 99%):
+
+| Predicate | IL bytes | compiling | on its bytecode | compiled | calls asked | calls that pay |
+|---|---:|---:|---:|---:|---:|---:|
+| 2,000 facts, by key | 376,066 | 1.9 s | 401 | 289 | 1,504,264 | 17,000,000 |
+| 20 groups of 100 facts, a member | 504,876 | 2.95 s | 515 | 280 | 2,019,504 | 12,500,000 |
+| 300 rules behind a guard, the 150th | 167,776 | 1.06 s | 39,076 | 17,793 | 671,104 | 50 |
+| 300 rules with no index, the 150th | 237,255 | 1.0 s | 46,636 | 10,913 | 949,020 | 28 |
+
+The calls asked are four per byte; the calls that pay are the compiling
+time over what a call gains. A table of facts takes its code after one or
+two seconds of use, well before it has paid: an index already picks its
+clause on the bytecode, and enumerating it is slower compiled (204 against
+275 nanoseconds a solution). The rules wait 25 to 44 seconds of use for
+code that pays in the first milliseconds.
+
+So a call counts by the clauses it tries. The linker records, for each
+predicate, the fewest clauses its bytecode gives a call to try whatever its
+arguments (`IlPersistedEntry.Tries`): every way through its index that
+reaches a clause counts, and the shortest chain is the number. It is the
+clause count for a predicate with no index, 300 for the rules behind a
+guard (their index is on the second argument and tells one clause from the
+rest), and 1 for both tables. A call of a predicate whose number is over
+`PersistedClausesPerCall` (4) counts as that number over four; any other
+call counts as one, as before. The number is a lower bound, so no predicate
+is taken later than before, and one is taken sooner only when every call of
+it is given more than four clauses to try.
+
+With it the 300 rules behind a guard take their code after 8,948 calls and
+the 300 with no index after 12,611, and the loops above run at 18,703 and
+10,367 nanoseconds a call from a cold start where they ran at 39,384 and
+40,923. The tables are not affected.
+
+On the two large programs nothing changes, and it could not: no predicate
+of Blint's bundle tries more than four clauses on every call, and one of
+the puzzles' 1,685 does (five). Seconds, each configuration in its own
+process, interleaved, minimum and median:
+
+| | calls counted as one | counted by clauses | no code taken |
+|---|---:|---:|---:|
+| Blint, 1 pass | 2.62, 2.71 | 2.61, 2.64 | 3.06, 3.13 |
+| Blint, 8 passes | 8.55, 8.77 | 8.67, 8.72 | 14.13, 14.29 |
+| Blint, 30 passes (eight processes) | 25.84, 26.12 | 25.81, 26.36 | 48.38, 48.84 |
+| the puzzles, 1 pass | 4.63, 4.80 | 4.68, 4.78 | 4.61, 4.83 |
+| the puzzles, 8 passes | 12.02, 12.18 | 12.05, 12.08 | 14.79, 14.98 |
+
+What that leaves open: how common such predicates are in real programs was
+not counted, and a table of facts still costs 188 bytes of IL a fact for
+code that gains little over its bytecode. Facts as data in the compiled
+form, and not code per fact, is the lever there.
+
+### A predicate promoted at run time pays for its code
+
+Amendment, 2026-12-08. A predicate the engine compiles while it runs was
+compiled when it reached `Threshold` (32 calls), whatever its code costs.
+On a program that calls many predicates a few dozen times each, the
+compiler worker spends more than the program: a load of a large program
+from the goals of its loader files would compile about 700 predicates,
+7.35 MB of IL for 422 KB of bytecode, and the engine's thread ran 1.4 times
+slower beside it (the compiler's allocations and the shared machine, as in
+When a bundle's code is taken). Half of those predicates were called fewer
+than 50 times in the whole run.
+
+A predicate promoted at run time now earns its code as a bundle's does, at
+the threshold and then:
+
+1. the IL taken so far, a bundle's and the engine's together, stays within
+   `PersistedFreeBytes` (64,000) with its own, or
+2. its calls are at least `PromotionCallsPerByte` (4) times its own bytes.
+
+The bytes are estimated before the compile from the bytecode of the
+predicate, at `IlBytesPerBytecodeByte` (16) IL bytes a byte: what was
+measured over those 700 compiles was 17.4 in aggregate, 30 at the median.
+What is compiled spends the free bytes.
+
+A predicate that has not earned its code waits, and its calls are counted
+without going through the whole dispatch. The adapter keeps the waiting
+predicate by its address, and a call from the bytecode of a waiting
+predicate to code that is compiled counts for the caller by the site it
+is made from. A waiting predicate that gets its code some other way
+(`compile_all`, an offer) stops waiting.
+`SHUMWAY_IL_PROMOTE=threshold[,callsPerByte]` sets both; `32,0` compiles
+every predicate at the threshold, as before.
+
+Programs consulted from their source, each configuration in its own
+process, interleaved, processor capped at 99%, median of six, seconds of
+wall clock and of processor:
+
+| | every predicate at 32 calls | earned |
+|---|---:|---:|
+| boyer, 40 runs | 0.83, 0.91 | 0.81, 0.88 |
+| chat_parser, 60 runs | 0.87, 1.00 | 0.86, 0.98 |
+| queens, 30 runs | 1.93, 2.84 | 1.93, 2.79 |
+| nrev, 15 runs | 1.81, 2.29 | 1.80, 2.30 |
+| browse, 15 runs | 2.22, 3.48 | 2.20, 3.46 |
+| crypt, 25 runs | 0.90, 1.23 | 0.90, 1.17 |
+| tak, 25 runs | 1.02, 1.30 | 0.99, 1.24 |
+| Blint over its own source, 1 pass | 3.56, 10.00 | 3.01, 5.19 |
+| the same, 4 passes | 6.29, 15.14 | 5.98, 10.45 |
+
+The small programs fit in the free bytes and do not change. Blint compiles
+half the IL it did, and its first pass, where the compiles are, takes 16%
+less.
+
+Still open: a dynamic predicate primed for its snapshot (ADR-023) is
+compiled at its first call and does not wait; the wasm tier keeps its
+threshold, since its costs can only be measured in a browser.
 
 ### What a bundle's methods cost to compile
 

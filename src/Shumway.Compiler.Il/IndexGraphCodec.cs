@@ -45,6 +45,7 @@ internal static class IndexGraphCodec
                     WriteTarget(bw, targets[i]);
                 }
                 WriteTarget(bw, node.DefaultTarget);
+                WriteTarget(bw, node.MissTarget);
             }
         }
         bw.Flush();
@@ -89,6 +90,7 @@ internal static class IndexGraphCodec
                     Kind = kind, ArgIdx = argIdx,
                     Keys = keys, Targets = targets,
                     DefaultTarget = ReadTarget(br),
+                    MissTarget = ReadTarget(br),
                     Sub0 = sub0, Sub1 = sub1,
                 };
             }

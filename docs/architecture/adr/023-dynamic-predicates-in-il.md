@@ -137,6 +137,9 @@ only ever be correct-for-its-snapshot or absent.
   eviction counter + re-armable Tier-0 pin, and `EvictDelegate(fid)`.
 - The IL compiler is unchanged — it only ever sees the static-style snapshot
   `CompiledPredicate`, never the `enter_dynamic` layout.
+- On Tier 0, ADR-041 (clause selection amendment) indexes a quiet dynamic
+  predicate over the clauses its chain already holds, without compiling them
+  again. This snapshot is still the one Tier-1 runs.
 
 ## Alternatives considered
 
@@ -152,3 +155,19 @@ only ever be correct-for-its-snapshot or absent.
   an IL method on every `assert`/`retract` is far costlier than dropping a
   cache entry, and would stall the mutating call; eviction + lazy re-promotion
   pays only when the predicate is both hot and stable.
+
+## Amendment (2026-12-07): the eviction stamp moves when code goes
+
+A dispatcher keeps what it decided for a call by the address called: the
+compiled code to run, or that the bytecode runs. An eviction cannot reach
+those, so the store keeps a stamp (`EvictionStamp`), and a dispatcher that
+finds it moved drops all it holds. The query's call sites are linked by the
+same stamp.
+
+The stamp moves only when an eviction takes something away: a delegate, an
+offer of a bundle's code, continuation methods. Every `assertz` and
+`retract` comes through `EvictDelegate`; one of a predicate with no compiled
+code leaves the stamp where it was, since "run the bytecode" is right
+whatever its clauses are.
+
+Tests: `DynamicIlPromotionTests`.

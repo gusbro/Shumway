@@ -98,15 +98,28 @@ public static class WasmPredicateCompiler
 
     /// <summary>The largest function body a browser takes, in bytes: the
     /// limit the WebAssembly JavaScript interface gives its implementations.
-    /// A module with a larger one is refused whole. A member is one function
-    /// at the least, so a member that large cannot be compiled.</summary>
+    /// A module with a larger one is refused whole. A clause is in one
+    /// function, so a member with a clause that large cannot be compiled.</summary>
     public static int MaxFunctionBytes { get; set; } = 7_654_321;
 
     /// <summary>A member with more instructions than this is refused before
-    /// anything is emitted: at what an instruction comes to on average its
-    /// function is at the limit already. A smaller one that still comes out
-    /// too large is found when its function is written.</summary>
-    public static int MaxMemberInstructions { get; set; } = 20_000;
+    /// anything is emitted. No limit by default: a large member is cut into
+    /// several functions (<see cref="MemberCutInstructions"/>), and a function
+    /// that still comes out too large is found when it is written.</summary>
+    public static int MaxMemberInstructions { get; set; } = int.MaxValue;
+
+    /// <summary>A member with more instructions than this is cut into several
+    /// functions, at the entries of its clauses and of its index, each of
+    /// about the partition budget. One function holding it is one the
+    /// browser compiles for minutes on every thread it has and never
+    /// optimizes. A smaller member stays whole: a jump from its index to a
+    /// clause is then a branch.</summary>
+    public static int MemberCutInstructions { get; set; } = 2_000;
+
+    /// <summary>A switch of more keys than this is searched by halving them;
+    /// up to it they are compared in turn, which is the shorter code and as
+    /// fast.</summary>
+    public static int KeyScanLimit { get; set; } = 8;
 
     /// <summary>Diagnostic: emit a dispatch counter + loop breaker into the
     /// dispatcher (see the guard at the loop top). Off in production.</summary>
@@ -321,6 +334,9 @@ public static class WasmPredicateCompiler
         // a partition is a cursor range [Lo, Hi).
         private readonly List<(int Lo, int Hi)> _parts = new();
         private (int Lo, int Hi) _curPart;
+        // Where a large member may be cut: the entries of its clauses and the
+        // instructions of its index. Never inside a clause.
+        private readonly HashSet<int> _clauseCuts = new();
         // CPS: the function being emitted (1 + partition, K + 1 the resolver).
         private int _curFunction;
         // Emitting a partition's cases, whose blocks TryBrForward counts.
@@ -341,8 +357,8 @@ public static class WasmPredicateCompiler
         /// Liftoff disabled the same module ran 3.5x faster, so the budget
         /// is what small predicates compile to on their own: a function the
         /// optimiser reaches in milliseconds. A member above the budget
-        /// alone still gets exactly one function. See PartitionBudgetTests.
-        /// </summary>
+        /// alone still gets one function, up to MemberCutInstructions. See
+        /// PartitionBudgetTests and LargeMemberCutTests.</summary>
         private const int PartitionBudgetWamInstrs = 300;
 
         private int UnifierIndex => _parts.Count + 2;   // 0 run, 1..K parts, K+1 resolver
@@ -624,6 +640,7 @@ public static class WasmPredicateCompiler
                 case Opcode.Try:
                 case Opcode.Retry:
                 case Opcode.Trust:
+                case Opcode.Fail:
                 case Opcode.Jump:
                 case Opcode.Meta:
                     if (ins.Op is Opcode.Call or Opcode.Execute or Opcode.DeallocateExecute
@@ -771,6 +788,7 @@ public static class WasmPredicateCompiler
                     return;
                 case Opcode.SkipIfCopied:
                     return;
+                case Opcode.Fail:   // ADR-007, amendment
                 case Opcode.AIntCmp:
                 case Opcode.Meta:
                 case Opcode.Nop:    // padding after the last instruction
@@ -819,10 +837,14 @@ public static class WasmPredicateCompiler
                     case Opcode.SwitchOnTerm:
                         _leaders.Add(b + ins.I0); _leaders.Add(b + ins.I1);
                         _leaders.Add(b + ins.I2); _leaders.Add(b + ins.I3);
+                        _clauseCuts.Add(b + ins.I0); _clauseCuts.Add(b + ins.I1);
+                        _clauseCuts.Add(b + ins.I2); _clauseCuts.Add(b + ins.I3);
                         break;
                     case Opcode.SwitchOnArg:
                         _leaders.Add(b + ins.I1); _leaders.Add(b + ins.I2);
                         _leaders.Add(b + ins.I3); _leaders.Add(b + ins.I4);
+                        _clauseCuts.Add(b + ins.I1); _clauseCuts.Add(b + ins.I2);
+                        _clauseCuts.Add(b + ins.I3); _clauseCuts.Add(b + ins.I4);
                         break;
                     case Opcode.SwitchOnInteger:
                     case Opcode.SwitchOnAtom:
@@ -844,18 +866,28 @@ public static class WasmPredicateCompiler
                             _ => ins.I1,
                         };
                         var table = Sec(ins).Predicate.SwitchTables[tableId];
-                        foreach (int v in table.Values) _leaders.Add(b + v);
+                        foreach (int v in table.Values)
+                        {
+                            _leaders.Add(b + v);
+                            _clauseCuts.Add(b + v);
+                        }
                         _leaders.Add(b + table.DefaultAddress);
+                        _leaders.Add(b + table.MissAddress);
+                        _clauseCuts.Add(b + table.DefaultAddress);
+                        _clauseCuts.Add(b + table.MissAddress);
                         break;
                     }
                     case Opcode.Try:
                         _leaders.Add(b + ins.I0); _leaders.Add(ins.Pc + 9);
+                        _clauseCuts.Add(b + ins.I0); _clauseCuts.Add(ins.Pc + 9);
                         break;
                     case Opcode.Retry:
                         _leaders.Add(b + ins.I0); _leaders.Add(ins.Pc + 5);
+                        _clauseCuts.Add(b + ins.I0); _clauseCuts.Add(ins.Pc + 5);
                         break;
                     case Opcode.Trust:
                         _leaders.Add(b + ins.I0);
+                        _clauseCuts.Add(b + ins.I0);
                         break;
                     case Opcode.Call:
                     case Opcode.CallBuiltin:
@@ -878,6 +910,20 @@ public static class WasmPredicateCompiler
                         _leaders.Add(b + ins.I1);
                         _wakeJoins.Add(b + ins.I1);
                         break;
+                }
+            }
+            // A member with no index: the chain of its clauses, each named by
+            // the one before. An if-then-else inside a clause uses the same
+            // instructions, and only the chain from the entry is clauses.
+            foreach (var m in _members)
+            {
+                if (!_byPc.TryGetValue(m.Bias, out int at)) continue;
+                while (at < _instrs.Count && _instrs[at].Op is Opcode.TryMeElse or Opcode.RetryMeElse)
+                {
+                    int elseAddr = m.Bias + _instrs[at].I0;
+                    if (elseAddr <= _instrs[at].Pc || !_byPc.TryGetValue(elseAddr, out int elseAt)) break;
+                    _clauseCuts.Add(elseAddr);
+                    at = elseAt;
                 }
             }
             FindWakeResumes();
@@ -954,8 +1000,9 @@ public static class WasmPredicateCompiler
         private int[] _partOfCursor = Array.Empty<int>();
 
         // Accumulate whole members until the budget is crossed. A member
-        // above the budget alone still gets exactly one partition (it fit in a
-        // single function before grouping existed).
+        // above the budget alone still gets one partition, up to
+        // MemberCutInstructions; a larger one is counted leader by leader and
+        // cut at the entries of its clauses and of its index.
         private void CutByBudget()
         {
             var instrsPerSec = new int[_members.Count];
@@ -964,12 +1011,21 @@ public static class WasmPredicateCompiler
             int start = 0; long cost = 0; int prevSec = -1;
             for (int i = 0; i < addrs.Count; i++)
             {
-                int sec = _instrs[_byPc[addrs[i]]].Section;
-                if (sec == prevSec) continue;
-                if (cost >= PartitionBudgetWamInstrs && i > start)
+                int at = _byPc[addrs[i]];
+                int sec = _instrs[at].Section;
+                bool large = instrsPerSec[sec] > MemberCutInstructions;
+                if (sec != prevSec)
+                {
+                    if (cost >= PartitionBudgetWamInstrs && i > start)
+                    { _parts.Add((start, i)); start = i; cost = 0; }
+                    if (!large) cost += instrsPerSec[sec];
+                    prevSec = sec;
+                }
+                else if (large && cost >= PartitionBudgetWamInstrs && i > start
+                         && _clauseCuts.Contains(addrs[i]))
                 { _parts.Add((start, i)); start = i; cost = 0; }
-                cost += instrsPerSec[sec];
-                prevSec = sec;
+                // The instructions up to the next leader.
+                if (large) cost += (i + 1 < addrs.Count ? _byPc[addrs[i + 1]] : _instrs.Count) - at;
             }
             _parts.Add((start, addrs.Count));
         }
@@ -1723,24 +1779,32 @@ public static class WasmPredicateCompiler
                 Op(new ReturnCall((uint)(_parts.Count + 1)));
             }
             CloseNested();
-            for (int p = 0; p < _parts.Count - 1; p++)
-            {
-                Op(new LocalGet(1));
-                Op(new Int32Constant(_parts[p].Hi));
-                Op(new Int32LessThanSigned());
-                OpenIf();
-                {
-                    Op(new LocalGet(0)); Op(new LocalGet(1));
-                    Op(new ReturnCall((uint)(1 + p)));
-                }
-                CloseNested();
-            }
-            Op(new LocalGet(0)); Op(new LocalGet(1));
-            Op(new ReturnCall((uint)_parts.Count));
+            RouteToPartition(0, _parts.Count - 1);
             Op(new End());                                  // the function
             var body = new FunctionBody { Locals = [], Code = _code };
             _extraDepth = 0;
             return body;
+        }
+
+        // The partition holding the cursor, among lo..hi, by halving: a
+        // large member is many partitions, and a test a partition was a walk
+        // of all of them at every transfer.
+        private void RouteToPartition(int lo, int hi)
+        {
+            if (lo == hi)
+            {
+                Op(new LocalGet(0)); Op(new LocalGet(1));
+                Op(new ReturnCall((uint)(1 + lo)));
+                return;
+            }
+            int mid = lo + (hi - lo) / 2;
+            Op(new LocalGet(1));
+            Op(new Int32Constant(_parts[mid].Hi));
+            Op(new Int32LessThanSigned());
+            OpenIf();
+            RouteToPartition(lo, mid);
+            CloseNested();
+            RouteToPartition(mid + 1, hi);
         }
 
         /// <summary>CPS: the router. A pseudo-cursor goes to the resolver,
@@ -3551,6 +3615,8 @@ public static class WasmPredicateCompiler
                 case Opcode.TryMeElse: EmitTryMeElse(ins); return false;
                 case Opcode.RetryMeElse: EmitRetryMeElse(ins); return false;
                 case Opcode.TrustMe: EmitTrustMe(ins); return false;
+                // ADR-007, amendment: the index sent the call here; no clause can match.
+                case Opcode.Fail: GoFail(); return true;
                 case Opcode.Jump: GoTo(Bias(ins) + ins.I0); return true;
                 case Opcode.AIntBin: EmitAIntBin(ins); return false;
                 case Opcode.AEvalPush: EmitAEvalPush(ins); return false;
@@ -10799,7 +10865,7 @@ public static class WasmPredicateCompiler
             Op(new Int32Constant((int)Tag.Int));
             Op(new Int32NotEqual());
             OpenIf();
-            GoTo(b + table.DefaultAddress);
+            GoUnkeyed(b, table);
             CloseNested();
             // The payload, sign-extended from 60 bits.
             Op(new LocalGet(LC0));
@@ -10808,16 +10874,8 @@ public static class WasmPredicateCompiler
             Op(new Int64Constant(4));
             Op(new Int64ShiftRightSigned());
             Op(new LocalSet(LC1));
-            for (int k = 0; k < table.Count; k++)
-            {
-                Op(new LocalGet(LC1));
-                Op(new Int64Constant(table.Keys[k]));
-                Op(new Int64Equal());
-                OpenIf();
-                GoTo(b + table.Values[k]);
-                CloseNested();
-            }
-            GoTo(b + table.DefaultAddress);
+            EmitKeySearch(b, table, key => key, () => Op(new LocalGet(LC1)), KeysAre.Literal);
+            GoTo(b + table.MissAddress);
         }
 
         private void EmitSwitchOnAtom(Instr ins, int reg, int tableId)
@@ -10825,13 +10883,143 @@ public static class WasmPredicateCompiler
             int b = Bias(ins);
             var table = Sec(ins).Predicate.SwitchTables[tableId];
             RegLoad(reg); Op(new LocalSet(LC0)); Deref();
+            EmitKeySearch(b, table, key => _env.AtomCell(key), () => Op(new LocalGet(LC0)), KeysAre.Atoms);
+            GoUnkeyed(b, table);
+        }
+
+        // What the keys of a switch are: values that are the same in every
+        // process, or atoms or functors, whose cells a process gives.
+        private enum KeysAre { Literal, Atoms, Functors }
+
+        /// <summary>The search of a switch's keys: jumps to the target of the
+        /// key <paramref name="load"/> pushes, and falls through when the
+        /// table has no entry for it. Past <see cref="KeyScanLimit"/> keys
+        /// the comparisons halve them, ordered by their cells: compared in
+        /// turn, a call of the last of 2,000 keys paid for all of them. Where
+        /// the cells are not the ones the module runs with, the order is the
+        /// install's (<see cref="IWasmCompileEnv.OrderedKeys"/>), and the
+        /// module names each key and its cursor by rank.</summary>
+        private void EmitKeySearch(int b, SwitchTable table, Func<int, long> cellOf, Action load, KeysAre kind)
+        {
+            // The first entry of a key is the one a scan finds.
+            var seen = new HashSet<int>();
+            var keys = new List<int>(table.Count);
+            var targets = new List<int>(table.Count);
             for (int k = 0; k < table.Count; k++)
+                if (seen.Add(table.Keys[k]))
+                {
+                    keys.Add(table.Keys[k]);
+                    targets.Add(b + table.Values[k]);
+                }
+            int n = keys.Count;
+            var cells = new long[n];
+            var order = new int[n];
+            for (int k = 0; k < n; k++)
             {
-                Op(new LocalGet(LC0));
-                Op(new Int64Constant(_env.AtomCell(table.Keys[k])));
+                cells[k] = cellOf(keys[k]);
+                order[k] = k;
+            }
+            Func<int, long> cellAt = rank => cells[order[rank]];
+            Action<int> goAt = rank => GoTo(targets[order[rank]]);
+            if (n > KeyScanLimit && (kind == KeysAre.Literal || _env.CellsAreFinal))
+            {
+                Array.Sort(order, (x, y) => cells[x].CompareTo(cells[y]));
+                EmitKeyHalving(0, n, cellAt, goAt, load);
+                return;
+            }
+            // CPS: a jump to a cursor names its function too, which a rank
+            // does not say.
+            if (n > KeyScanLimit && !_cps)
+            {
+                var cursors = new List<int>(n);
+                foreach (int target in targets) cursors.Add(CursorOf(target));
+                int ordered = _env.OrderedKeys(kind == KeysAre.Functors, keys, cursors);
+                if (ordered >= 0)
+                {
+                    EmitKeyHalving(0, n, rank => _env.OrderedKeyCell(ordered, rank), rank =>
+                    {
+                        Op(new Int32Constant(_env.OrderedKeyCursor(ordered, rank)));
+                        Op(new LocalSet(LCur));
+                        BrDispatch();
+                    }, load);
+                    return;
+                }
+            }
+            EmitKeyScan(0, n, cellAt, goAt, load);
+        }
+
+        private void EmitKeyScan(int lo, int hi, Func<int, long> cellAt, Action<int> goAt, Action load)
+        {
+            for (int rank = lo; rank < hi; rank++)
+            {
+                load();
+                Op(new Int64Constant(cellAt(rank)));
                 Op(new Int64Equal());
                 OpenIf();
-                GoTo(b + table.Values[k]);
+                goAt(rank);
+                CloseNested();
+            }
+        }
+
+        private void EmitKeyHalving(int lo, int hi, Func<int, long> cellAt, Action<int> goAt, Action load)
+        {
+            if (hi - lo <= Math.Max(1, KeyScanLimit))
+            {
+                EmitKeyScan(lo, hi, cellAt, goAt, load);
+                return;
+            }
+            int mid = lo + (hi - lo) / 2;
+            load();
+            Op(new Int64Constant(cellAt(mid)));
+            Op(new Int64LessThanSigned());
+            OpenIf();
+            EmitKeyHalving(lo, mid, cellAt, goAt, load);
+            OpenElse();
+            EmitKeyHalving(mid, hi, cellAt, goAt, load);
+            CloseNested();
+        }
+
+        /// <summary>ADR-007, amendment: LC0 holds a dereferenced discriminator
+        /// the table has no entry for, or one of another kind than its keys.
+        /// A bound term of a kind the index tells apart is a miss; anything
+        /// else takes the default, as <c>SwitchTable.ForUnkeyed</c> has it. A
+        /// packed string is a miss when it is not empty: its length is in
+        /// the cell.</summary>
+        private void GoUnkeyed(int b, SwitchTable table)
+        {
+            if (table.MissAddress == table.DefaultAddress) { GoTo(b + table.DefaultAddress); return; }
+            TagOfC0(); Op(new LocalSet(LT0));
+            // Not bound yet: the whole bucket. First, since it is the case
+            // that runs a bucket and the others end the call.
+            Op(new LocalGet(LT0));
+            Op(new Int32Constant((int)Tag.Ref));
+            Op(new Int32Equal());
+            OpenIf();
+            GoTo(b + table.DefaultAddress);
+            CloseNested();
+            // Cell.AsPstrLength: 26 bits from bit 32.
+            Op(new LocalGet(LT0));
+            Op(new Int32Constant((int)Tag.Pstr));
+            Op(new Int32Equal());
+            OpenIf();
+            {
+                Op(new LocalGet(LC0));
+                Op(new Int64Constant(0x03FF_FFFFL << 32));
+                Op(new Int64And());
+                Op(new Int64EqualZero());
+                OpenIf();
+                GoTo(b + table.DefaultAddress);
+                CloseNested();
+                GoTo(b + table.MissAddress);
+            }
+            CloseNested();
+            foreach (Tag tag in new[] { Tag.Atom, Tag.Int, Tag.Float, Tag.Str, Tag.Lis })
+            {
+                Op(new LocalGet(LT0));
+                Op(new Int32Constant((int)tag));
+                Op(new Int32Equal());
+                OpenIf();
+                GoTo(b + table.MissAddress);
                 CloseNested();
             }
             GoTo(b + table.DefaultAddress);
@@ -10850,20 +11038,13 @@ public static class WasmPredicateCompiler
             Op(new Int32Constant((int)Tag.Str));
             Op(new Int32NotEqual());
             OpenIf();
-            GoTo(b + table.DefaultAddress);
+            GoUnkeyed(b, table);
             CloseNested();
             // The functor cell at the Str payload's heap index.
             Op(new LocalGet(LC0)); Op(new Int32WrapInt64()); Op(new LocalSet(LT1));
-            for (int k = 0; k < table.Count; k++)
-            {
-                CellLoadDyn(LHeapB, LT1);
-                Op(new Int64Constant(_env.FunctorCell(table.Keys[k])));
-                Op(new Int64Equal());
-                OpenIf();
-                GoTo(b + table.Values[k]);
-                CloseNested();
-            }
-            GoTo(b + table.DefaultAddress);
+            EmitKeySearch(b, table, key => _env.FunctorCell(key), () => CellLoadDyn(LHeapB, LT1),
+                KeysAre.Functors);
+            GoTo(b + table.MissAddress);
         }
 
         // ---- sub-argument indexing (ADR-027 / ADR-028) ----
@@ -10965,18 +11146,10 @@ public static class WasmPredicateCompiler
             var table = Sec(ins).Predicate.SwitchTables[ins.I3];
             int miss = b + table.DefaultAddress;
             EmitSubWalk(ins.I0, ins.I1, ins.I2, miss, ins.Pc);
-            for (int k = 0; k < table.Count; k++)
-            {
-                Op(new LocalGet(LC0));
-                Op(new Int64Constant(atoms
-                    ? _env.AtomCell(table.Keys[k])
-                    : Cell.Int(table.Keys[k]).Data));
-                Op(new Int64Equal());
-                OpenIf();
-                GoTo(b + table.Values[k]);
-                CloseNested();
-            }
-            GoTo(miss);
+            EmitKeySearch(b, table, key => atoms ? _env.AtomCell(key) : Cell.Int(key).Data,
+                () => Op(new LocalGet(LC0)), atoms ? KeysAre.Atoms : KeysAre.Literal);
+            // The terminal was reached: one the table has not, or of another kind.
+            GoUnkeyed(b, table);
         }
 
         /// <summary>switch_on_structure_sub: a Str terminal keys by its
@@ -11001,9 +11174,9 @@ public static class WasmPredicateCompiler
                 // and a table this one keys differently silently misses.
                 bool listed = false;
                 for (int k = 0; k < table.Count && !listed; k++)
-                    if (table.Keys[k] == AtomTable.ConsFunctorId)
+                    if (table.Keys[k] == FunctorTable.Cons)
                     { GoTo(b + table.Values[k]); listed = true; }
-                if (!listed) GoTo(miss);
+                if (!listed) GoTo(b + table.MissAddress);   // a list, and no clause keys one
             }
             CloseNested();
 
@@ -11011,20 +11184,13 @@ public static class WasmPredicateCompiler
             Op(new Int32Constant((int)Tag.Str));
             Op(new Int32NotEqual());
             OpenIf();
-            GoTo(miss);
+            GoUnkeyed(b, table);
             CloseNested();
 
             Op(new LocalGet(LC0)); Op(new Int32WrapInt64()); Op(new LocalSet(LT1));
-            for (int k = 0; k < table.Count; k++)
-            {
-                CellLoadDyn(LHeapB, LT1);
-                Op(new Int64Constant(_env.FunctorCell(table.Keys[k])));
-                Op(new Int64Equal());
-                OpenIf();
-                GoTo(b + table.Values[k]);
-                CloseNested();
-            }
-            GoTo(miss);
+            EmitKeySearch(b, table, key => _env.FunctorCell(key), () => CellLoadDyn(LHeapB, LT1),
+                KeysAre.Functors);
+            GoTo(b + table.MissAddress);
         }
 
         // ---- choice points (the engine's own layout, cell for cell) ----

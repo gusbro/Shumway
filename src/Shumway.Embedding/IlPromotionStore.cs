@@ -97,13 +97,30 @@ public sealed partial class IlPromotionStore
     // in. One with no bytecode (--strip-wam) has its delegate bound at load,
     // and its continuation methods wait in the same way.
 
-    /// <summary>A bundle's compiled code for a predicate the engine runs from
-    /// its bytecode until it is hot.</summary>
-    internal sealed class Offer
+    /// <summary>A predicate the engine runs from its bytecode until its calls
+    /// have paid for its compiled code: one promoted at run time, whose code
+    /// is compiled then, or a bundle's (<see cref="Offer"/>).</summary>
+    internal class Waiting
     {
         public required int FunctorId;
-        public required bool Wakes;
         public required bool IsDynamic;
+        // What compiling the code costs, in IL bytes: a bundle's says, and a
+        // run-time compile is estimated from the bytecode. Zero when unknown.
+        public int Cost;
+        // The clauses a call tries in the bytecode it runs meanwhile.
+        public int Tries = 1;
+        public long Count;
+        public bool Requested;
+        // The functor no longer waits for this: its code is installed, or
+        // being compiled, or the offer is gone.
+        public bool Done;
+    }
+
+    /// <summary>A bundle's compiled code for a predicate the engine runs from
+    /// its bytecode until it is hot.</summary>
+    internal sealed class Offer : Waiting
+    {
+        public required bool Wakes;
         // On the compile worker: the code loaded, bound and compiled.
         public required Func<(PredicateDelegate Delegate, IlPredicateCompiler.CpsCode? Cps)> Bind;
         // On the engine's thread, when that failed.
@@ -111,13 +128,6 @@ public sealed partial class IlPromotionStore
         // The functor's mutation stamp when offered: a dynamic predicate's
         // snapshot is its clauses only while it stands.
         public required int Stamp;
-        // What compiling the code costs: the IL bytes of its methods; zero
-        // when the bundle does not say.
-        public int Cost;
-        public long Count;
-        public bool Requested;
-        // Installed or withdrawn: the functor no longer waits for this code.
-        public bool Done;
     }
 
     private sealed class BoundCps
@@ -136,8 +146,8 @@ public sealed partial class IlPromotionStore
     /// considered at all. It needs no <see cref="Threshold"/>: nothing is
     /// emitted. Zero, read when the bundle loads, binds the code at load
     /// instead: each method compiles at its first call, on the thread that
-    /// calls it. <c>SHUMWAY_IL_BUNDLE_PROMOTE=threshold[,freeBytes[,callsPerByte]]</c>
-    /// sets the three defaults.</summary>
+    /// calls it. <c>SHUMWAY_IL_BUNDLE_PROMOTE=threshold[,freeBytes[,callsPerByte[,clausesPerCall]]]</c>
+    /// sets the four defaults.</summary>
     public int PersistedThreshold { get; set; } = DefaultPersistedThreshold;
 
     /// <summary>What <see cref="PersistedThreshold"/> starts at in a new engine.</summary>
@@ -163,24 +173,118 @@ public sealed partial class IlPromotionStore
     /// at the threshold.</summary>
     public int PersistedCallsPerByte { get; set; } = PersistedDefaults.CallsPerByte;
 
-    private static readonly (int Threshold, int FreeBytes, int CallsPerByte) PersistedDefaults =
+    /// <summary>ADR-061: the clauses a call is taken to try. A call of a
+    /// predicate whose bytecode tries more, having no index, counts as that
+    /// many times more calls: interpreting it costs in proportion. Zero
+    /// counts every call as one.</summary>
+    public int PersistedClausesPerCall { get; set; } = PersistedDefaults.ClausesPerCall;
+
+    private static readonly (int Threshold, int FreeBytes, int CallsPerByte, int ClausesPerCall) PersistedDefaults =
         ReadPersistedDefaults(Environment.GetEnvironmentVariable("SHUMWAY_IL_BUNDLE_PROMOTE"));
 
-    internal static (int Threshold, int FreeBytes, int CallsPerByte) ReadPersistedDefaults(string? spec)
+    internal static (int Threshold, int FreeBytes, int CallsPerByte, int ClausesPerCall) ReadPersistedDefaults(
+        string? spec)
     {
-        int threshold = 32, freeBytes = 64_000, callsPerByte = 4;
+        int threshold = 32, freeBytes = 64_000, callsPerByte = 4, clausesPerCall = 4;
         string[] parts = (spec ?? "").Split(',');
         if (parts.Length > 0 && int.TryParse(parts[0], out int t) && t >= 0) threshold = t;
         if (parts.Length > 1 && int.TryParse(parts[1], out int f) && f >= 0) freeBytes = f;
         if (parts.Length > 2 && int.TryParse(parts[2], out int c) && c >= 0) callsPerByte = c;
-        return (threshold, freeBytes, callsPerByte);
+        if (parts.Length > 3 && int.TryParse(parts[3], out int k) && k >= 0) clausesPerCall = k;
+        return (threshold, freeBytes, callsPerByte, clausesPerCall);
     }
 
-    // IL bytes of the code taken so far, against PersistedFreeBytes.
+    /// <summary>ADR-061: past <see cref="PersistedFreeBytes"/>, the calls a
+    /// predicate promoted at run time needs per byte of the IL its compile
+    /// is estimated at (<see cref="IlBytesPerBytecodeByte"/>). Zero compiles
+    /// every predicate at <see cref="Threshold"/>.
+    /// <c>SHUMWAY_IL_PROMOTE=threshold[,callsPerByte]</c> sets the default.</summary>
+    public int PromotionCallsPerByte { get; set; } = DefaultPromotionCallsPerByte;
+
+    /// <summary>What <see cref="PromotionCallsPerByte"/> starts at in a new engine.</summary>
+    public static int DefaultPromotionCallsPerByte
+    {
+        // A getter, for DefaultPersistedThreshold's reason.
+        get => _defaultPromotionCallsPerByte
+            ??= ReadPromotionCallsPerByte(Environment.GetEnvironmentVariable("SHUMWAY_IL_PROMOTE"));
+        set => _defaultPromotionCallsPerByte = value;
+    }
+
+    private static int? _defaultPromotionCallsPerByte;
+
+    internal static int ReadPromotionCallsPerByte(string? spec)
+    {
+        string[] parts = (spec ?? "").Split(',');
+        return parts.Length > 1 && int.TryParse(parts[1], out int c) && c >= 0 ? c : 4;
+    }
+
+    /// <summary>The threshold <c>SHUMWAY_IL_PROMOTE</c> asks for, or null.</summary>
+    public static int? ReadPromotionThreshold(string? spec)
+        => int.TryParse((spec ?? "").Split(',')[0], out int t) ? t : null;
+
+    /// <summary>The IL a region compiled at run time comes to, per byte of
+    /// its root's bytecode: what a compile is taken to cost before it is made.</summary>
+    public const int IlBytesPerBytecodeByte = 16;
+
+    // IL bytes of the code taken so far, a bundle's and what was compiled
+    // here, against PersistedFreeBytes.
     private long _persistedTaken;
 
-    private bool Earned(int cost, long count)
-        => _persistedTaken + cost <= PersistedFreeBytes || count >= (long)cost * PersistedCallsPerByte;
+    // The predicates past the threshold whose calls have not paid for their
+    // compile yet.
+    private readonly Dictionary<int, Waiting> _waits = new();
+
+    /// <summary>Dispatches of a waiting predicate that came to the store by
+    /// the whole of the dispatcher instead of by its address.</summary>
+    internal long WaitingRecords;
+
+    /// <summary>Calls counted for predicates that wait, by address.</summary>
+    internal long WaitingTicks;
+
+    internal Waiting? TryGetWaiting(int functorId) => _waits.TryGetValue(functorId, out var w) ? w : null;
+
+    private static int CostOf(CompiledPredicate predicate)
+        => (int)Math.Min(int.MaxValue, (long)predicate.Bytecode.Length * IlBytesPerBytecodeByte);
+
+    private bool EarnedAtRunTime(int cost, long count)
+        => _persistedTaken + cost <= PersistedFreeBytes || count >= (long)cost * PromotionCallsPerByte;
+
+    // Whether a predicate past the threshold is compiled now. One that is not
+    // waits, and the dispatcher counts its calls by its address.
+    private bool TakesCode(int functorId, CompiledPredicate target, bool isDynamic, long count,
+        out Waiting? waits)
+    {
+        int cost = CostOf(target);
+        _waits.TryGetValue(functorId, out waits);
+        if (EarnedAtRunTime(cost, count))
+        {
+            // The count stays: a compile that comes to nothing is asked for again.
+            if (waits is not null) _counters[functorId] = (int)Math.Min(int.MaxValue, count);
+            EndWait(functorId);
+            waits = null;
+            _persistedTaken += cost;
+            return true;
+        }
+        if (waits is null)
+            _waits[functorId] = waits = new Waiting { FunctorId = functorId, IsDynamic = isDynamic, Count = count };
+        waits.Cost = cost;
+        return false;
+    }
+
+    private void EndWait(int functorId)
+    {
+        if (!_waits.TryGetValue(functorId, out var waits)) return;
+        _waits.Remove(functorId);
+        waits.Done = true;
+    }
+
+    private bool Earned(int cost, long count, int tries)
+    {
+        if (_persistedTaken + cost <= PersistedFreeBytes) return true;
+        long owed = (long)cost * PersistedCallsPerByte;
+        int perCall = PersistedClausesPerCall;
+        return perCall > 0 && tries > perCall ? count * tries >= owed * perCall : count >= owed;
+    }
 
     /// <summary>Whether a bundle offers compiled code for the functor, not yet bound.</summary>
     public bool HasOffer(int functorId) => _offers.ContainsKey(functorId);
@@ -199,17 +303,17 @@ public sealed partial class IlPromotionStore
     /// Tier-0, and the code waits for the tier.</summary>
     public void OfferPersisted(int functorId, bool wakes, bool isDynamic,
         Func<(PredicateDelegate Delegate, IlPredicateCompiler.CpsCode? Cps)> bind,
-        Action<string>? failed = null, int cost = 0, bool followsTier = false)
+        Action<string>? failed = null, int cost = 0, bool followsTier = false, int tries = 1)
     {
         if (!DynamicCodeSupported || _delegates.ContainsKey(functorId) || _offers.ContainsKey(functorId)
             || _pendingCompiles.Contains(functorId))
             return;
         if (followsTier)
         {
-            _heldForTier[functorId] = new HeldOffer(wakes, isDynamic, bind, failed, cost);
+            _heldForTier[functorId] = new HeldOffer(wakes, isDynamic, bind, failed, cost, tries);
             if (!IlTierOn) return;
         }
-        Stand(functorId, wakes, isDynamic, bind, failed, cost);
+        Stand(functorId, wakes, isDynamic, bind, failed, cost, tries);
         // With no tier on, the linker made every site bytecode-only; these
         // have to count their dispatches.
         if (Threshold <= 0 && Wasm is not { Enabled: true })
@@ -218,13 +322,13 @@ public sealed partial class IlPromotionStore
 
     private void Stand(int functorId, bool wakes, bool isDynamic,
         Func<(PredicateDelegate Delegate, IlPredicateCompiler.CpsCode? Cps)> bind,
-        Action<string>? failed, int cost)
+        Action<string>? failed, int cost, int tries)
     {
         _mutationStamp.TryGetValue(functorId, out int stamp);
         _offers[functorId] = new Offer
         {
             FunctorId = functorId, Wakes = wakes, IsDynamic = isDynamic, Bind = bind, Stamp = stamp,
-            Failed = failed, Cost = cost,
+            Failed = failed, Cost = cost, Tries = tries,
         };
         _bundleCode.Add(functorId);
         _unpromotable.Remove(functorId);
@@ -232,7 +336,7 @@ public sealed partial class IlPromotionStore
 
     private sealed record HeldOffer(bool Wakes, bool IsDynamic,
         Func<(PredicateDelegate Delegate, IlPredicateCompiler.CpsCode? Cps)> Bind,
-        Action<string>? Failed, int Cost);
+        Action<string>? Failed, int Cost, int Tries);
 
     // Code offered only while the IL tier is on, by functor.
     private readonly Dictionary<int, HeldOffer> _heldForTier = new();
@@ -252,7 +356,7 @@ public sealed partial class IlPromotionStore
             if (on)
             {
                 if (!_delegates.ContainsKey(fid) && !_offers.ContainsKey(fid) && !_pendingCompiles.Contains(fid))
-                    Stand(fid, held.Wakes, held.IsDynamic, held.Bind, held.Failed, held.Cost);
+                    Stand(fid, held.Wakes, held.IsDynamic, held.Bind, held.Failed, held.Cost, held.Tries);
             }
             else if (_offers.TryGetValue(fid, out var standing) && !standing.Requested)
             {
@@ -278,12 +382,19 @@ public sealed partial class IlPromotionStore
     /// earned its code the worker loads and compiles it; the engine stays on
     /// the bytecode until that drains in. True once the functor no longer
     /// waits for the offer (its code is installed, or the offer is gone).</summary>
-    internal bool Tick(Offer offer)
+    internal bool Tick(Waiting waiting)
     {
         if (!_completedCompiles.IsEmpty) DrainCompletedCompiles();
-        if (offer.Done) return true;
-        if (offer.Requested || PromotionsSuspended || ++offer.Count < PersistedThreshold
-            || !Earned(offer.Cost, offer.Count))
+        if (waiting.Done) return true;
+        if (waiting.Requested || PromotionsSuspended) return false;
+        waiting.Count++;
+        if (waiting is not Offer offer)
+        {
+            // Earned: the dispatch goes on to the store, which compiles it.
+            WaitingTicks++;
+            return EarnedAtRunTime(waiting.Cost, waiting.Count);
+        }
+        if (offer.Count < PersistedThreshold || !Earned(offer.Cost, offer.Count, offer.Tries))
             return false;
         return Request(offer);
     }
@@ -333,7 +444,7 @@ public sealed partial class IlPromotionStore
         // Threshold zero: nothing waits for its calls.
         if (PromotionsSuspended
             || (PersistedThreshold > 0
-                && (++waiting.Count < PersistedThreshold || !Earned(waiting.Cost, waiting.Count))))
+                && (++waiting.Count < PersistedThreshold || !Earned(waiting.Cost, waiting.Count, 1))))
             return;
         RequestBound(functorId, waiting);
     }
@@ -418,6 +529,7 @@ public sealed partial class IlPromotionStore
         // A replaced delegate (an optimised form over the instrumented one) may
         // still be resumed into, as an evicted one may.
         RetireInstalled(functorId);
+        EndWait(functorId);
         _artifacts[functorId] = artifact;
         if (artifact.Atoms.Length > 0) RetainAtoms?.Invoke(artifact.Atoms);
         _delegates[functorId] = del;
@@ -787,7 +899,8 @@ public sealed partial class IlPromotionStore
 
     private readonly Dictionary<int, int> _churnQuietCalls = new();
 
-    /// <summary>Rises on every eviction. Address-keyed dispatch caches outside the
+    /// <summary>Rises when an eviction takes compiled code away, and stays when
+    /// the predicate had none. Address-keyed dispatch caches outside the
     /// store (Tier1DispatcherAdapter) hold wrappers eviction cannot reach; they
     /// compare this stamp per dispatch and self-clear when it moved — a stale
     /// wrapper serving an evicted dynamic snapshot violates the logical update
@@ -799,6 +912,11 @@ public sealed partial class IlPromotionStore
     /// still-growing predicate is never snapshotted mid-load. Existing
     /// delegates keep serving.</summary>
     public bool PromotionsSuspended { get; set; }
+
+    /// <summary>Dispatches that came as far as the count and found promotions
+    /// suspended: the suspension decided their answer. Asked once by address
+    /// while it lasts (ADR-011, clause selection amendment).</summary>
+    internal long SuspendedRecords;
 
     /// <summary>True while a tracer is attached (ADR-035): a call is
     /// dispatched to its bytecode whatever compiled code the predicate has,
@@ -834,7 +952,6 @@ public sealed partial class IlPromotionStore
     /// not the predicate changing.</summary>
     internal void EvictDelegate(int functorId, bool mutation, bool load = false)
     {
-        EvictionStamp++;
         // A mutation breaks the churn-pinned mutation-free streak and invalidates
         // any background compile in flight (its snapshot predates the mutation;
         // the drain discards a stale stamp) — with or without a live delegate.
@@ -845,10 +962,17 @@ public sealed partial class IlPromotionStore
         // finishes on the delegate it began with (ADR-054), or on Tier-0
         // when a load retired it (ADR-049, point 13).
         RetireInstalled(functorId, load);
-        _cpsCode.Remove(functorId);
-        if (_offers.TryGetValue(functorId, out var withdrawn)) Withdraw(withdrawn);
-        _bundleCode.Remove(functorId);
-        _boundCps.Remove(functorId);
+        // What a dispatcher holds by address is stale only when code went:
+        // the stamp stays for a predicate that had none, which every assert
+        // and retract of a program comes through.
+        bool went = _cpsCode.Remove(functorId);
+        if (_offers.TryGetValue(functorId, out var withdrawn))
+        {
+            Withdraw(withdrawn);
+            went = true;
+        }
+        went |= _bundleCode.Remove(functorId);
+        went |= _boundCps.Remove(functorId);
         ForgetCopies(functorId);
         if (_aliasRoot.Remove(functorId, out int root) && _aliasesOf.TryGetValue(root, out var siblings))
             siblings.Remove(functorId);
@@ -860,9 +984,11 @@ public sealed partial class IlPromotionStore
             }
         if (!_delegates.Remove(functorId))
         {
+            if (went) EvictionStamp++;
             ReleaseRetiredUnreached();
             return;
         }
+        EvictionStamp++;
         ForgetCode(functorId, CodeInstalled);
         OnDelegateEvicted?.Invoke(functorId);
         _dispatchWrappers.Remove(functorId);
@@ -974,6 +1100,17 @@ public sealed partial class IlPromotionStore
     // predicate changed after it started is stale when it lands.
     private int _staticEpoch;
     private readonly Dictionary<int, int> _staticChangedAt = new();
+    // The last changes in order: entry i has number _changeLogFirst + i. A
+    // view asks what changed since it was built and reads those entries,
+    // not every predicate ever changed. Bounded: a view older than the log
+    // reads them all.
+    private readonly List<int> _changeLog = new();
+    private int _changeLogFirst = 1;
+    private const int ChangeLogMax = 1 << 16;
+
+    /// <summary>Times a view asked what changed since it was built, and
+    /// times the answer read every predicate ever changed.</summary>
+    internal long ViewChangeChecks, ViewChangeScans;
     // A region member with no delegate of its own runs its root's code, entered
     // at its member-entry cursor; it goes when the root does.
     private readonly Dictionary<int, List<int>> _aliasesOf = new();
@@ -992,6 +1129,12 @@ public sealed partial class IlPromotionStore
     public void StaticClausesChanged(int functorId)
     {
         _staticChangedAt[functorId] = ++_staticEpoch;
+        _changeLog.Add(functorId);
+        if (_changeLog.Count > ChangeLogMax)
+        {
+            _changeLog.RemoveRange(0, ChangeLogMax / 2);
+            _changeLogFirst += ChangeLogMax / 2;
+        }
         if (_copiedBy.TryGetValue(functorId, out var holders))
             foreach (int holder in holders.ToList()) EvictDelegate(holder, mutation: false, load: true);
         Wasm?.OnStaticChanged(functorId);
@@ -1003,6 +1146,14 @@ public sealed partial class IlPromotionStore
     internal bool ChangedOnlyAmong(int viewEpoch, HashSet<int> current)
     {
         if (viewEpoch == _staticEpoch) return true;
+        ViewChangeChecks++;
+        if (viewEpoch + 1 >= _changeLogFirst)
+        {
+            for (int i = viewEpoch + 1 - _changeLogFirst; i < _changeLog.Count; i++)
+                if (!current.Contains(_changeLog[i])) return false;
+            return true;
+        }
+        ViewChangeScans++;
         foreach (var (fid, at) in _staticChangedAt)
             if (at > viewEpoch && !current.Contains(fid)) return false;
         return true;
@@ -1367,8 +1518,18 @@ public sealed partial class IlPromotionStore
     /// dispatch that counts made each query pay for the prelude.</summary>
     internal PredicateDelegate? RecordInvocation(int functorId, CompiledPredicate predicate,
         Func<IReadOnlyDictionary<int, CompiledPredicate>>? calleeMap, int? viewEpoch, out bool settled)
+        => RecordInvocation(functorId, predicate, calleeMap, viewEpoch, out settled, out _);
+
+    /// <summary>As above; <paramref name="waits"/> is the predicate's wait when
+    /// the null answer is that its calls have not paid for its compile yet:
+    /// the dispatcher counts the next ones by its address
+    /// (<see cref="Tick"/>).</summary>
+    internal PredicateDelegate? RecordInvocation(int functorId, CompiledPredicate predicate,
+        Func<IReadOnlyDictionary<int, CompiledPredicate>>? calleeMap, int? viewEpoch, out bool settled,
+        out Waiting? waits)
     {
         settled = false;
+        waits = null;
         if (!IlTierOn || !DynamicCodeSupported) return null;
         if (!_completedCompiles.IsEmpty) DrainCompletedCompiles();
         if (_delegates.ContainsKey(functorId)) return _delegates[functorId];
@@ -1379,7 +1540,7 @@ public sealed partial class IlPromotionStore
         // a later file in the same load extends. Already-promoted delegates
         // keep serving (consult-commit eviction drops any this load extends);
         // counting resumes when the outermost consult finishes.
-        if (PromotionsSuspended) return null;
+        if (PromotionsSuspended) { SuspendedRecords++; return null; }
         if (_unpromotable.Contains(functorId)) { settled = true; return null; }
         if (_pendingCompiles.Contains(functorId)) return null;   // compile in flight
         if (IsExcludedFromPromotion(functorId)) { MarkUnpromotable(functorId, "query"); settled = true; return null; }
@@ -1390,12 +1551,20 @@ public sealed partial class IlPromotionStore
         bool isDynamic = IsExcludedByLayout(predicate);
         if (isDynamic && DynamicChurnPinned(functorId)) return null;
 
-        _counters.TryGetValue(functorId, out int count);
-        count++;
-        _counters[functorId] = count;
-
-        int effectiveThreshold = _primeImmediately.Contains(functorId) ? 1 : Threshold;
-        if (count < effectiveThreshold) return null;
+        bool prime = _primeImmediately.Contains(functorId);
+        long count;
+        if (_waits.TryGetValue(functorId, out var held))
+        {
+            WaitingRecords++;
+            count = ++held.Count;
+        }
+        else
+        {
+            _counters.TryGetValue(functorId, out int counted);
+            _counters[functorId] = ++counted;
+            if (counted < (prime ? 1 : Threshold)) return null;
+            count = counted;
+        }
         // Its compile from this view copied a predicate changed since: the
         // count stands, and a later view promotes it.
         int epoch = viewEpoch ?? _staticEpoch;
@@ -1406,7 +1575,8 @@ public sealed partial class IlPromotionStore
             // The view's own copy of it predates its new clauses.
             if (ChangedAfter(functorId, epoch)) { settled = true; return null; }
         }
-        return CompileAtThreshold(functorId, predicate, calleeMap?.Invoke(), isDynamic, epoch, out settled);
+        return CompileAtThreshold(functorId, predicate, calleeMap?.Invoke(), isDynamic, epoch, prime, count,
+            out settled, out waits);
     }
 
     // Predicates whose compile copied a callee changed after the program view
@@ -1419,9 +1589,11 @@ public sealed partial class IlPromotionStore
 
     // Not in RecordInvocation, for Request's reason.
     private PredicateDelegate? CompileAtThreshold(int functorId, CompiledPredicate predicate,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, bool isDynamic, int viewEpoch, out bool settled)
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, bool isDynamic, int viewEpoch, bool prime,
+        long count, out bool settled, out Waiting? waits)
     {
         settled = false;
+        waits = null;
         // ADR-035: debuggable code stays on the interpreter. Not left to the
         // debug opcodes the compiler refuses: a fact or a rule ending in a
         // builtin carries none, and compiled, a breakpoint in it never fires.
@@ -1462,6 +1634,10 @@ public sealed partial class IlPromotionStore
             settled = true;
             return null;
         }
+
+        // ADR-061: past the free bytes its calls pay for the compile first.
+        // Not one primed to compile at its first call.
+        if (!prime && !TakesCode(functorId, target, isDynamic, count, out waits)) return null;
 
         if (BackgroundCompilation)
         {
@@ -1854,7 +2030,8 @@ public sealed partial class IlPromotionStore
     }
 
     public int CountFor(int functorId)
-        => _counters.TryGetValue(functorId, out int c) ? c : 0;
+        => _waits.TryGetValue(functorId, out var waits) ? (int)Math.Min(int.MaxValue, waits.Count)
+            : _counters.TryGetValue(functorId, out int c) ? c : 0;
 
     public int PromotedCount => _delegates.Count;
     public int UnpromotableCount => _unpromotable.Count;

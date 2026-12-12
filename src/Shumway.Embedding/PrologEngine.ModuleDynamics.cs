@@ -136,9 +136,10 @@ public sealed partial class PrologEngine
     /// <c>:- module/2</c>; when not given, what the loaded module says.</param>
     internal ModuleRewrite.Context NewRewriteContext(string module, HashSet<int> locals,
         IReadOnlyDictionary<int, string> imports, bool ownsDynamics,
-        bool qualifiedResolver = false, bool? scopesOperators = null)
+        bool qualifiedResolver = false, bool? scopesOperators = null, Func<int, bool>? alsoLocal = null)
         => new ModuleRewrite.Context(module, locals, _dynStore.Functors, imports)
         {
+            AlsoLocal = alsoLocal,
             UserImports = SeesUserImports(module) ? UserImportTable() : null,
             ImplicitDynamics = _dynStore.ImplicitOnly,
             BareCalls = BareCallsOf(module),
@@ -159,6 +160,28 @@ public sealed partial class PrologEngine
         => _modules.TryGetValue(module, out var m) && m.IsExportQualified;
 
     private readonly Dictionary<string, ModuleRewrite.Context> _ownedDynamicContexts = new();
+
+    // Per engine, not on the manifest: an index is built and extended by
+    // the engine whose loads change the list.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ModuleManifest, ManifestHeads>
+        _manifestHeads = new();
+
+    /// <summary>The static clauses of <paramref name="m"/> by the predicate
+    /// each defines.</summary>
+    internal ManifestHeads HeadsOf(ModuleManifest m)
+        => _manifestHeads.GetValue(m, static manifest => new ManifestHeads(manifest.Clauses));
+
+    /// <summary>The clause list of <paramref name="m"/> changed otherwise
+    /// than by an append: a clause removed, replaced or inserted.</summary>
+    internal void StaticClausesEdited(ModuleManifest m)
+    {
+        StaticClauseEdits++;
+        if (_manifestHeads.TryGetValue(m, out var heads)) heads.Drop();
+    }
+
+    /// <summary>Counts <see cref="StaticClausesEdited"/>: the same before and
+    /// after, a load removed and replaced no static clause.</summary>
+    internal long StaticClauseEdits;
 
     // Each module's locals with the clauses they were taken from: the list,
     // its length, its last clause, and the counts of its publics and of a
@@ -182,17 +205,20 @@ public sealed partial class PrologEngine
             && e.Count == count && ReferenceEquals(e.Last, last)
             && e.Publics == m.PublicFunctors.Count && e.Bundle == bundle)
             return e.Locals;
+        // From the index of heads, which follows a load's append: the
+        // module's predicates are read, not its clauses.
+        var heads = HeadsOf(m).Heads;
+        LocalsHeadReads += heads.Count;
         var locals = new HashSet<int>();
-        foreach (var c in clauses)
-        {
-            if (c.Kind == ClauseKind.Directive) continue;
-            int head = HeadFunctorIdOf(c);
+        foreach (int head in heads)
             if (!m.PublicFunctors.Contains(head) && !IsGlobalHookFunctor(head)) locals.Add(head);
-        }
         if (bundleLocals is not null) locals.UnionWith(bundleLocals);
         _localsByManifest[module] = (clauses, count, last, m.PublicFunctors.Count, bundle, locals);
         return locals;
     }
+
+    /// <summary>Predicates or clauses read to take a module's locals. For tests.</summary>
+    internal long LocalsHeadReads;
 
     /// <summary>The setup rewrote <paramref name="module"/> with
     /// <paramref name="locals"/>: they are the module's while its clauses

@@ -51,6 +51,62 @@ public sealed partial class IlPredicateCompiler
         else if (entry == WakeEntry.Dirty) _wakeClean = false;
     }
 
+    /// <summary>The drain in front of a cut (ADR-049, §5). The queue may hold
+    /// a load's mark, or a woken goal may load: the method names itself as
+    /// running for the drain, and after it reads whether a load retired it and
+    /// goes on in the interpreter from the cut (point 14). All of it is on the
+    /// drain's cold path.</summary>
+    private static void EmitCutDrain(IlEmit emit, IlLabel failLabel, int pc)
+    {
+        if (!DrainHandsOver)
+        {
+            emit.LoadArgument(0);
+            EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
+            emit.BranchIfFalse(failLabel);
+            return;
+        }
+        var skip = emit.DefineLabel($"cut_drain_skip_{NextLabelSeq()}");
+        emit.LoadArgument(0);
+        EmitHasPendingWakeups(emit);
+        emit.BranchIfFalse(skip);
+        EmitDrainHandingOver(emit, failLabel, pc);
+        emit.MarkLabel(skip);
+    }
+
+    /// <summary>Whether a drain emitted here can hand the activation over: the
+    /// code has bytecode and nothing inlined keeps state of its own.</summary>
+    private static bool DrainHandsOver
+        => WakePoints && DeoptWakes && _scope is null && CodeFid != 0;
+
+    /// <summary>A drain from compiled code with wakes pending, and the hand-over
+    /// to the interpreter at <paramref name="pc"/> of the code's bytecode when
+    /// a load retired the code before or during it (ADR-049, point 14).</summary>
+    private static void EmitDrainHandingOver(IlEmit emit, IlLabel failLabel, int pc)
+    {
+        var goOn = emit.DefineLabel($"drain_go_on_{NextLabelSeq()}");
+        EnterBytecode(CodeFid);
+        emit.LoadArgument(0);
+        if (_persistPatches is not null)
+        {
+            // A bundle's code names its predicate, negated (ADR-049, point
+            // 17): one patch serves both, a second would cost its name again.
+            EmitFunctorId(emit, CodeFid);
+            emit.Duplicate();
+            emit.Negate();
+        }
+        else
+        {
+            emit.LoadConstant(CodeFid);
+            emit.LoadConstant(_artifact?.Id ?? 0);
+        }
+        emit.LoadConstant(pc);
+        EmitHelperCall(emit, EngineDrainAtMethod);
+        emit.Switch(failLabel, goOn);
+        emit.LoadConstant(true);
+        EmitReturn(emit);
+        emit.MarkLabel(goOn);
+    }
+
     /// <summary>Whether the wake test about to be emitted can be left out.
     /// Not under continuation methods, whose cold method enters at any
     /// instruction boundary.</summary>
@@ -151,10 +207,15 @@ public sealed partial class IlPredicateCompiler
     /// <summary>The functor id of a predicate whose bytecode the code enters.</summary>
     private static void EmitBytecodeFid(IlEmit emit, int fid)
     {
+        EnterBytecode(fid);
+        EmitFunctorId(emit, fid);
+    }
+
+    private static void EnterBytecode(int fid)
+    {
         if (_bytecodeShipped?.Contains(fid) == false)
             throw new NotSupportedException("ADR-049: a wake would enter bytecode the bundle does not carry.");
         _bytecodeEntered?.Add(fid);
-        EmitFunctorId(emit, fid);
     }
 
     /// <summary>Without continuation methods (regions, and the delegates of
@@ -1145,6 +1206,8 @@ public sealed partial class IlPredicateCompiler
         typeof(Activation).GetMethod(nameof(Activation.CodeAddressOf))!;
     private static readonly System.Reflection.MethodInfo EngineDeoptToMethod =
         typeof(Activation).GetMethod(nameof(Activation.DeoptTo))!;
+    private static readonly System.Reflection.MethodInfo EngineDrainAtMethod =
+        typeof(Activation).GetMethod(nameof(Activation.DrainAt))!;
     private static readonly System.Reflection.MethodInfo EngineEnvPrevMethod =
         typeof(Activation).GetMethod(nameof(Activation.EnvPrev))!;
     private static readonly System.Reflection.MethodInfo EngineRetargetFrameMethod =

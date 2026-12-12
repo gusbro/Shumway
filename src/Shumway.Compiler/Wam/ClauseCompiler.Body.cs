@@ -5,13 +5,14 @@ namespace Shumway.Compiler.Wam;
 
 public sealed partial class ClauseCompiler
 {
-    private static void CollectVarNames(Term root, HashSet<string> sink)
+    private void CollectVarNames(Term root, HashSet<string> sink)
     {
         // Iterative: called on each head argument, so a recursive
         // descent overflowed on a deeply-nested head term (e.g. a long list).
-        var stack = new Stack<Term>();
+        WalkStack<Term> stack = _walk;
+        int floor = stack.Count;
         stack.Push(root);
-        while (stack.Count > 0)
+        while (stack.Count > floor)
         {
             switch (stack.Pop())
             {
@@ -25,12 +26,19 @@ public sealed partial class ClauseCompiler
         }
     }
 
-    private static List<Term> FlattenConjunction(Term body)
+    private List<Term> FlattenConjunction(Term body)
     {
         var goals = new List<Term>();
-        var stack = new Stack<Term>();
+        FlattenConjunction(body, goals);
+        return goals;
+    }
+
+    private void FlattenConjunction(Term body, List<Term> goals)
+    {
+        WalkStack<Term> stack = _walk;
+        int floor = stack.Count;
         stack.Push(body);
-        while (stack.Count > 0)
+        while (stack.Count > floor)
         {
             Term t = stack.Pop();
             if (t is CompoundTerm { Functor: ",", Args.Length: 2 } c)
@@ -47,7 +55,6 @@ public sealed partial class ClauseCompiler
                 goals.Add(t);
             }
         }
-        return goals;
     }
 
     // ============================================================================
@@ -173,7 +180,7 @@ public sealed partial class ClauseCompiler
                     // V := P built. Not when P holds V: the build would read
                     // V's cell before this writes it, so V = f(V) takes a
                     // fresh cell first and matches, as a bound V does.
-                    var names = new HashSet<string>();
+                    HashSet<string> names = _seenInArg = Emptied(_seenInArg);
                     CollectVarNames(p, names);
                     if (!names.Contains(name))
                     {
@@ -350,8 +357,8 @@ public sealed partial class ClauseCompiler
             // CSE: this top-level head-argument compound now lives, fully
             // matched, in its (stable) argument register — record it so a later
             // head sub-term equal to it is referenced instead of rebuilt.
-            if (s.CseActive && slot < s.Arity && StructuralKey(comp) is string key)
-                s.CseMap.TryAdd(key, slot);
+            if (s.CseActive && slot < s.Arity)
+                s.CseTerms.Add((comp, slot));
         }
     }
 
@@ -399,11 +406,11 @@ public sealed partial class ClauseCompiler
         // argument (kind 0), in an argument's own stream (1) or in a deferred
         // part (2). A unit is one stream, numbered in the order they run:
         // the arguments' own streams, then the parts first in first out.
-        var first = new Dictionary<string, (int Arg, int Kind, int Unit)>();
-        var unitParent = new List<int>();
-        var unitRoot = new List<CompoundTerm>();
-        var parts = new List<(CompoundTerm Term, int Arg, int Unit)>();
-        var deferred = new Queue<(int Arg, CompoundTerm C, int ParentUnit)>();
+        var first = _firstSites = _firstSites is null ? new() : Emptied(_firstSites);
+        List<int> unitParent = _unitParent = _unitParent is null ? new() : Emptied(_unitParent);
+        List<CompoundTerm> unitRoot = _unitRoot = _unitRoot is null ? new() : Emptied(_unitRoot);
+        var parts = _parts = _parts is null ? new() : Emptied(_parts);
+        var deferred = _deferredParts ??= new();
         int NewUnit(int parent, CompoundTerm root)
         {
             unitParent.Add(parent);
@@ -448,73 +455,85 @@ public sealed partial class ClauseCompiler
 
         // CSE shares a sub-term equal to a top-level argument compound with
         // that argument's register; a copy would build it again.
-        HashSet<string>? shared = null;
-        for (int a = 0; a < headArgs.Length; a++)
-            if (headArgs[a] is CompoundTerm c && StructuralKey(c) is string k)
-                (shared ??= new HashSet<string>(StringComparer.Ordinal)).Add(k);
+        bool SharedWithAnArgument(CompoundTerm k)
+        {
+            foreach (Term a in headArgs)
+                if (a is CompoundTerm arg && SameKey(arg, k)) return true;
+            return false;
+        }
 
+        TermImageBuilder.Scratch images = _images ??= new();
         bool Carries(CompoundTerm c, int threshold)
         {
-            int cells = TermImageBuilder.CellCount(c);
-            return cells >= threshold && TermImageBuilder.HoleCount(c) * 2 <= cells
-                && TermImageBuilder.Build(c, (_, offset) => new ImageHole(offset, ImageHole.Out, 0)) is not null;
+            int cells = TermImageBuilder.CellCount(c, _walk);
+            return cells >= threshold
+                && TermImageBuilder.HoleCount(c, _walk, _holeNames = Emptied(_holeNames)) * 2 <= cells
+                && TermImageBuilder.Lay(c, static (_, offset) => new ImageHole(offset, ImageHole.Out, 0), null, images);
         }
         // Every named variable of the term available when its prefix runs,
-        // and no sub-term CSE would share.
-        bool Available(CompoundTerm c, Func<(int Arg, int Kind, int Unit), bool> ok)
+        // and no sub-term CSE would share. An argument's prefix (unit -1)
+        // runs at its own stream: a variable is there as a plain argument,
+        // in this argument, or in an earlier argument's own stream. A part's
+        // runs after every own stream and the parts before it: a variable is
+        // there as a plain argument, in an earlier unit, or in the part
+        // itself at any depth.
+        bool Available(CompoundTerm c, int arg, int unit)
         {
-            var pending = new Stack<Term>();
+            WalkStack<Term> pending = _walk;
+            int floor = pending.Count;
             pending.Push(c);
-            while (pending.Count > 0)
+            while (pending.Count > floor)
             {
                 switch (pending.Pop())
                 {
                     case CompoundTerm k:
-                        if (shared is not null && !ReferenceEquals(k, c)
-                            && StructuralKey(k) is string kk && shared.Contains(kk))
-                            return false;
+                        if (!ReferenceEquals(k, c) && SharedWithAnArgument(k)) return false;
                         foreach (var x in k.Args) pending.Push(x);
                         break;
                     case VarTerm v when v.Name != "_":
-                        if (!ok(first[v.Name])) return false;
+                        var site = first[v.Name];
+                        bool there = unit < 0
+                            ? site.Arg == arg || site.Kind == 0 || (site.Arg < arg && site.Kind == 1)
+                            : site.Kind == 0 || site.Unit < unit || InUnit(unitParent, site.Unit, unit);
+                        if (!there) return false;
                         break;
                 }
             }
             return true;
         }
 
-        var plan = new List<HeadImage>();
-        var byTerm = new Dictionary<CompoundTerm, HeadImage>(ReferenceEqualityComparer.Instance);
-        // An argument's prefix runs at its own stream: a variable is there as
-        // a plain argument, in this argument, or in an earlier argument's own
-        // stream.
+        List<HeadImage>? plan = null;
+        Dictionary<CompoundTerm, HeadImage>? byTerm = null;
+        void Planned(HeadImage hi)
+        {
+            (plan ??= new List<HeadImage>()).Add(hi);
+            (byTerm ??= new Dictionary<CompoundTerm, HeadImage>(ReferenceEqualityComparer.Instance))[hi.Term] = hi;
+        }
         for (int a = 0; a < headArgs.Length; a++)
         {
             if (headArgs[a] is not CompoundTerm c || !Carries(c, HeadThreshold)) continue;
-            int arg = a;
-            if (!Available(c, site => site.Arg == arg || site.Kind == 0 || (site.Arg < arg && site.Kind == 1))) continue;
-            var hi = new HeadImage { Term = c, IsArg = true, ArgSlot = a };
-            plan.Add(hi);
-            byTerm[c] = hi;
+            if (!Available(c, a, -1)) continue;
+            Planned(new HeadImage { Term = c, IsArg = true, ArgSlot = a });
         }
-        // A part's prefix runs after every own stream and the parts before
-        // it: a variable is there as a plain argument, in an earlier unit,
-        // or in the part itself at any depth.
         foreach (var (c, a, unit) in parts)
         {
             if (!ImageParts || !Carries(c, PartThreshold)) continue;
-            int u = unit;
-            if (!Available(c, site => site.Kind == 0 || site.Unit < u || InUnit(unitParent, site.Unit, u))) continue;
-            var hi = new HeadImage { Term = c, IsArg = false, ArgSlot = a, Unit = unit };
-            plan.Add(hi);
-            byTerm[c] = hi;
+            if (!Available(c, a, unit)) continue;
+            Planned(new HeadImage { Term = c, IsArg = false, ArgSlot = a, Unit = unit });
         }
-        if (plan.Count == 0) return;
+        // With no image planned the plan's terms are let go here; with one,
+        // when the head is done.
+        parts.Clear();
+        if (plan is null)
+        {
+            unitRoot.Clear();
+            return;
+        }
         foreach (var hi in plan)
         {
             if (hi.IsArg) continue;
             for (int p = unitParent[hi.Unit]; p >= 0; p = unitParent[p])
-                if (byTerm.TryGetValue(unitRoot[p], out var ancestor))
+                if (byTerm!.TryGetValue(unitRoot[p], out var ancestor))
                 {
                     hi.Parent = ancestor;
                     break;
@@ -526,20 +545,28 @@ public sealed partial class ClauseCompiler
         s.HeadUnitParent = unitParent;
     }
 
-    private static bool SharesACompound(Term[] headArgs)
+    private bool SharesACompound(Term[] headArgs)
     {
-        var seen = new HashSet<CompoundTerm>(ReferenceEqualityComparer.Instance);
-        var pending = new Stack<CompoundTerm>();
+        HashSet<CompoundTerm> seen = _seenCompounds ??= new(ReferenceEqualityComparer.Instance);
+        WalkStack<Term> pending = _walk;
+        int floor = pending.Count;
+        bool shares = false;
         foreach (var a in headArgs)
             if (a is CompoundTerm c) pending.Push(c);
-        while (pending.Count > 0)
+        while (pending.Count > floor)
         {
-            var c = pending.Pop();
-            if (!seen.Add(c)) return true;
+            var c = (CompoundTerm)pending.Pop();
+            if (!seen.Add(c))
+            {
+                shares = true;
+                break;
+            }
             foreach (var x in c.Args)
                 if (x is CompoundTerm k) pending.Push(k);
         }
-        return false;
+        // Emptied here: the compiler outlives the clause and holds none of its terms.
+        _seenCompounds = Emptied(seen);
+        return shares;
     }
 
     private static bool InUnit(List<int> unitParent, int unit, int ancestor)
@@ -561,12 +588,14 @@ public sealed partial class ClauseCompiler
         foreach (var hi in images)
         {
             if (hi.Pos < 0) continue;   // its stream never ran: nothing to patch
-            var blocks = new Dictionary<CompoundTerm, int>(ReferenceEqualityComparer.Instance);
-            var image = TermImageBuilder.Build(hi.Term, (name, offset) => HeadHoleFor(s, name, offset, hi), blocks)!;
-            var holes = new List<ImageHole>(image.Holes.ToArray());
+            // Keyed by the compound: what an earlier image left is no block of this one.
+            Dictionary<CompoundTerm, int> blocks = _blocks ??= new(ReferenceEqualityComparer.Instance);
+            TermImageBuilder.Scratch laid = _images ??= new();
+            TermImageBuilder.Lay(hi.Term, (name, offset) => HeadHoleFor(s, name, offset, hi), blocks, laid);
+            List<ImageHole> holes = laid.Holes;
             // A part's mark names its block: a copy of one block marks the parts under it.
             foreach (var (t, part) in hi.DeferredSlots) holes.Add(new ImageHole(blocks[part], ImageHole.Sentinel, t));
-            int id = _imageLiterals!.Intern(new TermImage(image.Cells.ToArray(), image.Root,
+            int id = _imageLiterals!.Intern(new TermImage(laid.Cells.ToArray(), TermImageBuilder.RootTag(hi.Term),
                 holes.Count == 0 ? null : holes.ToArray()));
             s.Emitter.PatchInt32(hi.Pos + 1, id);
         }
@@ -575,6 +604,9 @@ public sealed partial class ClauseCompiler
         s.HeadFirstSites = null;
         s.HeadUnitParent = null;
         s.CurrentHeadImage = null;
+        // The compiler outlives the clause: what it keeps holds none of its terms.
+        if (_blocks is not null) _blocks = Emptied(_blocks);
+        _unitRoot?.Clear();
     }
 
     // The register a head variable comes from or goes to when the term's
@@ -596,10 +628,13 @@ public sealed partial class ClauseCompiler
     /// arity, atoms / integers and variable names. Returns null for a term that
     /// can't be safely shared: one containing an anonymous variable (each <c>_</c>
     /// is a distinct fresh variable) or a multi-cell literal (float / string).</summary>
-    private static string? StructuralKey(Term t)
+    private string? StructuralKey(Term t)
     {
-        var sb = new System.Text.StringBuilder();
-        return AppendStructuralKey(t, sb, 0) ? sb.ToString() : null;
+        var sb = _keyBuilder ??= new System.Text.StringBuilder(64);
+        sb.Clear();
+        string? key = AppendStructuralKey(t, sb, 0) ? sb.ToString() : null;
+        if (sb.Capacity > 1024) _keyBuilder = null;
+        return key;
     }
 
     /// <summary>Depth past which CSE keying is abandoned (returns null, so the
@@ -654,13 +689,48 @@ public sealed partial class ClauseCompiler
     /// <c>unify_value</c> reference to that register and return true — sharing
     /// the matched structure instead of rebuilding it. Only active while head
     /// matching is in progress (argument registers stable).</summary>
-    private static bool TryEmitCse(CompileState s, CompoundTerm c)
+    private bool TryEmitCse(CompileState s, CompoundTerm c)
     {
         if (!s.CseActive) return false;
-        if (StructuralKey(c) is not string key) return false;
-        if (!s.CseMap.TryGetValue(key, out int reg)) return false;
-        s.Emitter.EmitUnifyValueX(reg);
-        return true;
+        for (int i = 0; i < s.CseTerms.Count; i++)
+        {
+            var (term, reg) = s.CseTerms[i];
+            if (!SameKey(term, c)) continue;
+            s.Emitter.EmitUnifyValueX(reg);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether the two terms have one structural key. A key is a
+    /// string the size of its term, so the terms are compared first: two that
+    /// differ have two keys or none, and only for two alike is the key made,
+    /// to know they have one.</summary>
+    private bool SameKey(CompoundTerm a, CompoundTerm b)
+        => Alike(a, b, 0) && StructuralKey(a) is not null;
+
+    // Alike as their keys would be: an integer is its value however it is
+    // held, and past a key's depth there is none, which bounds the descent.
+    private static bool Alike(Term a, Term b, int depth)
+    {
+        switch (a)
+        {
+            case VarTerm va: return b is VarTerm vb && va.Name == vb.Name;
+            case AtomTerm aa: return b is AtomTerm ab && aa.Name == ab.Name;
+            case IntTerm ia:
+                return b is IntTerm ib ? ia.Value == ib.Value : b is BigIntTerm bb && bb.Value == ia.Value;
+            case BigIntTerm ba:
+                return b is BigIntTerm bc ? ba.Value == bc.Value : b is IntTerm ic && ba.Value == ic.Value;
+            case RationalTerm ra: return b is RationalTerm rb && ra.Num == rb.Num && ra.Den == rb.Den;
+            case CompoundTerm ca:
+                if (depth >= StructuralKeyMaxDepth) return false;
+                if (b is not CompoundTerm cb || ca.Args.Length != cb.Args.Length || ca.Functor != cb.Functor)
+                    return false;
+                for (int i = 0; i < ca.Args.Length; i++)
+                    if (!Alike(ca.Args[i], cb.Args[i], depth + 1)) return false;
+                return true;
+            default: return false;   // float / string — no key
+        }
     }
 
     private void CompileUnifyArgInline(CompileState s, CompoundTerm c)
@@ -721,15 +791,16 @@ public sealed partial class ClauseCompiler
     /// <summary>True if the term tree has a non-last argument that is a compound
     /// — the case the on-demand BFS pays a temp + deferred <c>get_structure</c>
     /// for. Only such trees benefit from the reserve-upfront path.</summary>
-    private static bool HasNonLastNestedCompound(Term t)
+    private bool HasNonLastNestedCompound(Term t)
     {
         // Iterative: a recursive descent overflowed on a deeply
         // nested term (e.g. a long list) even though the answer for a flat list
         // is just false.
         if (t is not CompoundTerm) return false;
-        var stack = new Stack<Term>();
+        WalkStack<Term> stack = _walk;
+        int floor = stack.Count;
         stack.Push(t);
-        while (stack.Count > 0)
+        while (stack.Count > floor)
         {
             if (stack.Pop() is not CompoundTerm c) continue;
             for (int i = 0; i < c.Args.Length; i++)
@@ -748,13 +819,14 @@ public sealed partial class ClauseCompiler
     /// contiguity) disqualifies the whole tree — it falls back to the BFS path.
     /// The root's own float/string args are fine (pre-emitted to temps before
     /// the root header).</summary>
-    private static bool AllNestedCompoundsInlinable(Term t)
+    private bool AllNestedCompoundsInlinable(Term t)
     {
         // Iterative: see HasNonLastNestedCompound.
         if (t is not CompoundTerm) return true;
-        var stack = new Stack<Term>();
+        WalkStack<Term> stack = _walk;
+        int floor = stack.Count;
         stack.Push(t);
-        while (stack.Count > 0)
+        while (stack.Count > floor)
         {
             if (stack.Pop() is not CompoundTerm c) continue;
             foreach (Term a in c.Args)
@@ -842,12 +914,20 @@ public sealed partial class ClauseCompiler
     {
         if (!s.Building || _imageLiterals is null || ImageThreshold <= 0) return null;
         if (term is not CompoundTerm) return null;
-        int cells = TermImageBuilder.CellCount(term);
+        int cells = TermImageBuilder.CellCount(term, _walk);
         if (cells < ImageThreshold) return null;
-        int holes = TermImageBuilder.HoleCount(term);
+        int holes = TermImageBuilder.HoleCount(term, _walk, _holeNames = Emptied(_holeNames));
         if (holes * 2 > cells || (holes > 0 && !ImageHoles)) return null;
-        var image = TermImageBuilder.Build(term, (name, offset) => ImageHoleFor(s, name, offset, target));
-        return image is null ? null : _imageLiterals.Intern(image);
+        return InternImage(s, term, target);
+    }
+
+    // Apart from TryImage: the classifier closes over its arguments, and a
+    // method that makes it pays for the closure on every call.
+    private int? InternImage(CompileState s, Term term, int target)
+    {
+        var image = TermImageBuilder.Build(term, (name, offset) => ImageHoleFor(s, name, offset, target),
+            _images ??= new());
+        return image is null ? null : _imageLiterals!.Intern(image);
     }
 
     // The register a variable's first occurrence in an image comes from or
@@ -876,6 +956,10 @@ public sealed partial class ClauseCompiler
         }
         return new ImageHole(offset, ImageHole.Out, x);
     }
+
+    // What PreEmitMultiCellLiterals answers for arguments with no such
+    // literal: never written.
+    private static readonly Dictionary<int, int> NoTemps = new();
 
     private Dictionary<int, int> PreEmitMultiCellLiterals(CompileState s, Term[] args, bool images = true)
     {
@@ -923,7 +1007,7 @@ public sealed partial class ClauseCompiler
                     break;
             }
         }
-        return temps ?? new Dictionary<int, int>();
+        return temps ?? NoTemps;
     }
 
     private void CompileUnifyArg(CompileState s, Term arg)
@@ -1098,8 +1182,8 @@ public sealed partial class ClauseCompiler
         // emit in that order; otherwise emit in natural arg order.
         if (argOrder is not null)
         {
-            foreach (int i in argOrder)
-                CompileBodyArg(s, gArgs[i], i);
+            for (int k = 0; k < gArgs.Length; k++)
+                CompileBodyArg(s, gArgs[argOrder[k]], argOrder[k]);
         }
         else
         {
@@ -1173,13 +1257,14 @@ public sealed partial class ClauseCompiler
     /// up to the deep <c>!</c> that reads it. <paramref name="cutSlot"/>
     /// is the Y index of that slot when applicable, or -1 when there's
     /// no deep cut.</para></summary>
-    private static int[] ComputeLivePermsAfterEachGoal(
-        List<Term> goals, IReadOnlyDictionary<string, int> ys,
+    private int[] ComputeLivePermsAfterEachGoal(
+        List<Term> goals, Dictionary<string, int> ys,
         int cutSlot, int totalPerms,
-        IReadOnlyDictionary<int, int>? iteBarrierSlot = null)
+        Dictionary<int, int>? iteBarrierSlot = null)
     {
         int n = goals.Count;
-        var result = new int[n];
+        // Kept from clause to clause: its first n elements are this clause's.
+        int[] result = Sized(ref _liveAfter, n);
         int maxLiveYIdx = -1;
         for (int i = n - 1; i >= 0; i--)
         {
@@ -1213,14 +1298,15 @@ public sealed partial class ClauseCompiler
         return result;
     }
 
-    private static void UpdateMaxLiveYIdxFromTerm(
-        Term root, IReadOnlyDictionary<string, int> ys, ref int maxYIdx)
+    private void UpdateMaxLiveYIdxFromTerm(
+        Term root, Dictionary<string, int> ys, ref int maxYIdx)
     {
         // Iterative: a recursive descent overflowed on a deeply
         // nested body argument (e.g. a long list).
-        var stack = new Stack<Term>();
+        WalkStack<Term> stack = _walk;
+        int floor = stack.Count;
         stack.Push(root);
-        while (stack.Count > 0)
+        while (stack.Count > floor)
         {
             switch (stack.Pop())
             {
@@ -1652,9 +1738,9 @@ public sealed partial class ClauseCompiler
     private sealed class CompileState
     {
         public BytecodeEmitter Emitter { get; } = new();
-        public VariableMap Xs { get; }
-        public Dictionary<string, int> Ys { get; } = new();
-        public HashSet<string> YsInitialized { get; } = new();
+        public VariableMap Xs { get; } = new(0);
+        public Dictionary<string, int> Ys { get; private set; } = new();
+        public HashSet<string> YsInitialized { get; private set; } = new();
 
         /// <summary>Argument-register preferencing: a first-occurrence,
         /// head-extracted X variable that flows to a single first-goal call
@@ -1663,8 +1749,8 @@ public sealed partial class ClauseCompiler
         /// argReg</c> collapses to one <c>unify_variable_x argReg</c>. Populated
         /// before head compilation; consumed when the variable's
         /// <c>unify_variable</c> is emitted.</summary>
-        public Dictionary<string, int> PreferredReg { get; } = new();
-        public int PermanentCount { get; }
+        public Dictionary<string, int> PreferredReg { get; private set; } = new();
+        public int PermanentCount { get; private set; }
         public Queue<(int Slot, CompoundTerm Compound, bool Build, HeadImage? Owner)> Pending { get; } = new();
 
         /// <summary>ADR-063, heads: the arguments an image stands in for, the
@@ -1682,32 +1768,47 @@ public sealed partial class ClauseCompiler
         /// stream may run in read mode: an image there would allocate and
         /// unify where the stream matches in place.</summary>
         public bool Building { get; set; }
-        public List<CallSite> CallSites { get; } = new();
+        public List<CallSite> CallSites { get; private set; } = new();
 
         /// <summary>ADR-025 — clause-local address-operand offsets from the
         /// inline if-then-else lowering (see CompiledClause.DispatchSites).</summary>
-        public List<int> DispatchSites { get; } = new();
+        public List<int> DispatchSites { get; private set; } = new();
 
         /// <summary>ADR-035 — clause-local stop-site offsets (see
         /// CompiledClause.DebugStops). Empty unless compiling debuggable code.</summary>
-        public List<DebugStop> DebugStops { get; } = new();
+        public List<DebugStop> DebugStops { get; private set; } = new();
 
         /// <summary>Clause arity — the argument-register range [0, Arity).</summary>
-        public int Arity { get; }
+        public int Arity { get; private set; }
 
-        /// <summary>ADR-019 / CSE: structural key of a top-level head-argument
-        /// compound → the argument register holding it. Populated while head
-        /// matching is in progress (<see cref="CseActive"/>); a later head
-        /// sub-term equal to one of these is referenced via <c>unify_value</c>
-        /// instead of being rebuilt. Argument registers are stable during head
-        /// matching, so this is only valid then.</summary>
-        public Dictionary<string, int> CseMap { get; } = new();
+        /// <summary>ADR-019 / CSE: the top-level head-argument compounds
+        /// matched so far, each with the argument register holding it, in the
+        /// order they were matched. Populated while head matching is in
+        /// progress (<see cref="CseActive"/>); a later head sub-term of the
+        /// structural key of one of these is referenced via
+        /// <c>unify_value</c> instead of being rebuilt. Argument registers
+        /// are stable during head matching, so this is only valid then.</summary>
+        public List<(CompoundTerm Term, int Slot)> CseTerms { get; private set; } = new();
         public bool CseActive { get; set; }
 
-        public CompileState(int arity, IReadOnlyList<string> permanents, int extraPermanentSlots = 0)
+        /// <summary>Empties the state for another clause: a compiler keeps one.</summary>
+        public void Reset(int arity, List<string> permanents, int extraPermanentSlots = 0)
         {
+            bool large = Emitter.Position > 1 << 16;
+            Emitter.Reset();
+            Xs.Reset(arity);
+            Ys = Emptied(Ys);
+            YsInitialized = Emptied(YsInitialized);
+            PreferredReg = Emptied(PreferredReg);
+            // A compile that threw left what it had deferred.
+            Pending.Clear();
+            // A queue one large clause grew is not kept for the clauses after it.
+            if (large) Pending.TrimExcess();
+            CallSites = Emptied(CallSites);
+            DispatchSites = Emptied(DispatchSites);
+            DebugStops = Emptied(DebugStops);
+            CseTerms = Emptied(CseTerms);
             Arity = arity;
-            Xs = new VariableMap(arity);
             for (int i = 0; i < permanents.Count; i++)
                 Ys[permanents[i]] = i;
             PermanentCount = permanents.Count + extraPermanentSlots;

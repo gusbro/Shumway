@@ -159,7 +159,7 @@ public sealed partial class PrologEngine
                 (int fid, cursor) = Activation.DecodeResumeMarker(bp);
                 artifact = IlPromotion.LoadRetiredOf(fid);
             }
-            else artifact = IlPromotion.LoadRetiredOwning(del);
+            else artifact = IlPromotion.LoadRetiredOwning(del, cursor);
             if (artifact is null) return (-1, -1);
             // A wasm build's choice point names the instruction a choice
             // point of Tier-0 names (ADR-049, point 16).

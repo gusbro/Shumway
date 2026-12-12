@@ -669,6 +669,13 @@ public sealed partial class PrologEngine
         foreach (var e in chain.Entries) set.Add(e.ChunkAddr);
         foreach (var (a, _) in chain.DeadChunks) set.Add(a);
         set.Add(chain.HeadClauseAddr);
+        // A link still to be re-made leaves an entry in the chain that the
+        // lists above may no longer hold: a head that died and that an
+        // asserta then put another head in front of. A choice point resting
+        // on it is in the chain, and a sweep that missed it took out of the
+        // chain the clauses the call had yet to reach.
+        foreach (var (_, nextAddr) in chain.PendingBypass)
+            if (nextAddr > 0) set.Add(nextAddr - 1);
         return set;
     }
 
@@ -780,14 +787,17 @@ public sealed partial class PrologEngine
         var program = engine.CurrentProgram;
         foreach (var entry in chain.Entries)
         {
+            // A retired entry is left alone: its retract stamped its death,
+            // and its chunk is staged or already freed by a sweep. Freed, its
+            // bytes may hold another clause by now, and a stamp would land in
+            // that clause's code; staged again, the free list would hand the
+            // bytes out twice.
+            if (entry.Retired) continue;
             if (entry.DiedOperandAddr > 0
                 && entry.DiedOperandAddr + sizeof(long) <= program.Length)
                 Shumway.Core.BytecodeIO.WriteInt64(
                     program, entry.DiedOperandAddr, _dbGeneration.Value);
-            // Stage the chunks of the live entries for reclamation. A retired
-            // entry's chunk is dead already, staged or freed by a retract's
-            // sweep: staged again, the free list would hand its bytes out twice.
-            if (!entry.Retired && entry.ChunkAddr >= 0)
+            if (entry.ChunkAddr >= 0)
                 chain.DeadChunks.Add((entry.ChunkAddr, entry.ChunkLength));
         }
         chain.ClearEntries();
@@ -1039,6 +1049,7 @@ public sealed partial class PrologEngine
         }
         ChainRethreadLinks += chain.PendingBypass.Count;
         chain.PendingBypass.Clear();
+        chain.DropSwept();
         if (ChainAudit)
             ChainDeadLinkedMax = Math.Max(ChainDeadLinkedMax,
                 DeadChunksLinked(program, chain, engine.DynamicFailStubAddr));
@@ -1077,37 +1088,19 @@ public sealed partial class PrologEngine
     /// <paramref name="functorId"/>, across every loaded module, in module
     /// then clause order. Used by <c>clause/2</c> as the static half of the
     /// lookup; dynamic clauses come from <see cref="DynamicClausesFor"/>.
-    /// One probe of <see cref="StaticClauseIndex"/>: the walk of every
-    /// clause of every module, interning each head, was paid per call.</summary>
+    /// One probe of the index of every module's clauses
+    /// (<see cref="StaticClausesByHead"/>), built at the first question.
+    /// Not keyed on the derivation generation: every load bumps it, which
+    /// would rebuild the index from the whole program after each load.</summary>
     internal IReadOnlyList<Clause> StaticClausesFor(int functorId)
-        => StaticClauseIndex().TryGetValue(functorId, out var clauses)
-            ? clauses
-            : Array.Empty<Clause>();
-
-    /// <summary>Every module's inspectable clauses by the head functor they
-    /// define — a grammar rule under its translated head, and translated,
-    /// so clause/2 on a non-terminal reads the body the predicate runs.
-    /// Built lazily, dropped by <see cref="DropStaticClauseCaches"/> and by a
-    /// derivation bump, so it is never older than the manifests.</summary>
-    private Dictionary<int, List<Clause>> StaticClauseIndex()
     {
-        if (_staticClausesByFid is { } cached && _staticClausesByFidGen == _derivationGen)
-            return cached;
-        StaticClauseIndexBuilds++;
-        var index = new Dictionary<int, List<Clause>>();
-        foreach (var manifest in _modules.Values)
+        var index = _staticClausesByHead;
+        if (index is null)
         {
-            foreach (var c in manifest.InspectableClauses)
-            {
-                if (!TryExtractDefinedHead(c, out string n, out int a)) continue;
-                int fid = FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a);
-                if (!index.TryGetValue(fid, out var list)) index[fid] = list = new List<Clause>();
-                list.Add(TranslatedForListing(c));
-            }
+            StaticClauseIndexBuilds++;
+            _staticClausesByHead = index = new StaticClausesByHead(_modules.Values);
         }
-        _staticClausesByFid = index;
-        _staticClausesByFidGen = _derivationGen;
-        return index;
+        return index.For(functorId);
     }
 
     /// <summary>Drops every cache built from the module manifests' clause
@@ -1115,13 +1108,44 @@ public sealed partial class PrologEngine
     internal void DropStaticClauseCaches()
     {
         _staticHeadFunctorsCache = null;
-        _staticClausesByFid = null;
+        _staticClausesByHead = null;
+    }
+
+    /// <summary>A load added the clauses of <paramref name="manifest"/> from
+    /// <paramref name="from"/> on and changed no other: the set of static
+    /// heads and the index of clauses take theirs. Not dropped: the next
+    /// question would take them again from every clause of every module, the
+    /// program's size per load.</summary>
+    internal void StaticClausesAppended(ModuleManifest manifest, int from)
+    {
+        if (_staticClausesByHead is { } index && !index.Extend(manifest, from))
+            _staticClausesByHead = null;
+        if (_staticHeadFunctorsCache is not { } set) return;
+        bool isGlobal = !manifest.IsExportQualified;
+        for (int i = from; i < manifest.Clauses.Count; i++)
+        {
+            Clause c = manifest.Clauses[i];
+            if (!TryDefinedHeadFid(c, out int hf)) continue;
+            set.Add(hf);
+            if (isGlobal) _globalStaticHeadFunctorsCache!.Add(hf);
+            if (c.Kind == ClauseKind.DcgRule) _nonTerminalFunctorsCache!.Add(hf);
+        }
+    }
+
+    /// <summary>A declaration made <paramref name="fid"/> a predicate of
+    /// <paramref name="manifest"/> with no clause of its own
+    /// (<c>discontiguous</c>, <c>multifile</c>).</summary>
+    internal void StaticDeclared(ModuleManifest manifest, int fid)
+    {
+        if (_staticHeadFunctorsCache is not { } set) return;
+        set.Add(fid);
+        if (!manifest.IsExportQualified) _globalStaticHeadFunctorsCache!.Add(fid);
     }
 
     /// <summary>A grammar rule in the form it defines. Falls back to the rule
     /// itself when the transform does not yield one ordinary clause (a
     /// malformed body), so listing shows something rather than nothing.</summary>
-    private static Clause TranslatedForListing(Clause clause)
+    internal static Clause TranslatedForListing(Clause clause)
     {
         if (clause.Kind != ClauseKind.DcgRule) return clause;
         try
@@ -1218,12 +1242,8 @@ public sealed partial class PrologEngine
             if (IsLibraryModule(name)) continue;
             foreach (var c in manifest.InspectableClauses)
             {
-                if (TryExtractDefinedHead(c, out string n, out int a))
-                {
-                    int fid = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
-                    if (fid == functorId) yield return TranslatedForListing(c);
-                }
+                if (TryDefinedHeadFid(c, out int fid) && fid == functorId)
+                    yield return TranslatedForListing(c);
             }
         }
         if (_dynStore.TryGetClauses(functorId, out var dyn))
@@ -1237,10 +1257,8 @@ public sealed partial class PrologEngine
         {
             if (IsLibraryModule(name)) continue;
             foreach (var c in manifest.InspectableClauses)
-                if (TryExtractDefinedHead(c, out string n, out int a))
+                if (TryDefinedHeadFid(c, out int fid))
                 {
-                    int fid = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
                     // A dialect shim consults into `user`, so the module
                     // filter above cannot catch its predicates — the
                     // functor-level prelude set (librarySource consults)
@@ -1371,19 +1389,22 @@ public sealed partial class PrologEngine
         foreach (var manifest in _modules.Values)
         {
             bool isGlobal = !manifest.IsExportQualified;
+            int previous = -1;
             foreach (var c in manifest.Clauses)
             {
-                if (TryExtractDefinedHead(c, out string n, out int a))
+                if (!TryDefinedHeadFid(c, out int hf)) continue;
+                // A predicate's clauses mostly come together: its functor
+                // goes in once for the run.
+                if (hf != previous)
                 {
-                    int hf = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
                     set.Add(hf);
                     if (isGlobal) global.Add(hf);
-                    // Which of them a grammar rule defines, for
-                    // predicate_property(H, non_terminal): the same scan
-                    // already has the clause in hand.
-                    if (c.Kind == ClauseKind.DcgRule) nonTerminals.Add(hf);
+                    previous = hf;
                 }
+                // Which of them a grammar rule defines, for
+                // predicate_property(H, non_terminal): the same scan
+                // already has the clause in hand.
+                if (c.Kind == ClauseKind.DcgRule) nonTerminals.Add(hf);
             }
             // A `:- discontiguous` / `:- multifile` declaration makes the
             // predicate exist even with no clauses of its own.
@@ -1440,6 +1461,10 @@ public sealed partial class PrologEngine
     /// <summary>True iff <paramref name="functorId"/> is the functor of any
     /// loaded predicate — static, dynamic, or builtin. Backs the
     /// ground-mode case of <c>current_predicate/1</c>.</summary>
+    /// <summary>False when no module has a static clause or declaration of
+    /// <paramref name="functorId"/>'s head; true may still mean none.</summary>
+    internal bool MayHaveStaticClauses(int functorId) => StaticHeadFunctors().Contains(functorId);
+
     internal bool HasPredicate(int functorId)
     {
         if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(functorId, out _))
@@ -1477,36 +1502,54 @@ public sealed partial class PrologEngine
         };
     }
 
-    /// <summary>The property atom ids for <paramref name="functorId"/>, as
-    /// enumerated by <c>predicate_property/2</c>. An undefined predicate yields
-    /// the empty list (so <c>predicate_property/2</c> fails for it). A defined
-    /// predicate yields exactly one of <c>built_in</c> / <c>dynamic</c> /
+    /// <summary>Writes into <paramref name="into"/> (room for three) the
+    /// property atom ids of <paramref name="functorId"/> as
+    /// <c>predicate_property/2</c> enumerates them, and returns how many. An
+    /// undefined predicate has none (so <c>predicate_property/2</c> fails for
+    /// it). A defined one has exactly one of <c>built_in</c> / <c>dynamic</c> /
     /// <c>static</c> plus <c>defined</c>. Built-in wins over dynamic wins over
     /// static (a builtin can't be redefined; a user predicate is dynamic if it
     /// was declared/asserted so, else static).</summary>
-    internal List<int> PredicatePropertyAtomIds(int functorId)
+    internal int PredicatePropertyAtomIds(int functorId, Span<int> into)
     {
-        var props = new List<int>();
-        if (!HasGlobalPredicate(functorId) && !IsControlConstructFid(functorId))
-            return props;
-        int kind;
+        bool control = IsControlConstructFid(functorId);
+        if (!control && !HasGlobalPredicate(functorId)) return 0;
         bool redefined = _redefinedFunctors.Contains(functorId);
         if (!redefined
-            && (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(functorId, out _)
-                || IsControlConstructFid(functorId)
+            && (control || Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(functorId, out _)
                 || _preludeFunctors.Contains(functorId)))
-            kind = AtomTable.Intern("built_in", permanent: true).Id;
+            into[0] = PropertyAtoms.BuiltIn;
         else if (_dynStore.IsDynamic(functorId))
-            kind = AtomTable.Intern("dynamic", permanent: true).Id;
+            into[0] = PropertyAtoms.Dynamic;
         else
-            kind = AtomTable.Intern("static", permanent: true).Id;
-        props.Add(kind);
-        props.Add(AtomTable.Intern("defined", permanent: true).Id);
-        if (redefined) props.Add(AtomTable.Intern("redefined", permanent: true).Id);
-        else if (SystemKindOf(functorId) is Shumway.Builtins.PredicateKind.Iso
-                 or Shumway.Builtins.PredicateKind.Control)
-            props.Add(AtomTable.Intern("iso", permanent: true).Id);
-        return props;
+            into[0] = PropertyAtoms.Static;
+        into[1] = PropertyAtoms.Defined;
+        if (redefined)
+        {
+            into[2] = PropertyAtoms.Redefined;
+            return 3;
+        }
+        if (SystemKindOf(functorId) is Shumway.Builtins.PredicateKind.Iso
+            or Shumway.Builtins.PredicateKind.Control)
+        {
+            into[2] = PropertyAtoms.Iso;
+            return 3;
+        }
+        return 2;
+    }
+
+    /// <summary>The atoms <c>predicate_property/2</c> answers with.</summary>
+    internal static class PropertyAtoms
+    {
+        public static readonly int BuiltIn = AtomTable.Intern("built_in", permanent: true).Id;
+        public static readonly int Dynamic = AtomTable.Intern("dynamic", permanent: true).Id;
+        public static readonly int Static = AtomTable.Intern("static", permanent: true).Id;
+        public static readonly int Defined = AtomTable.Intern("defined", permanent: true).Id;
+        public static readonly int Redefined = AtomTable.Intern("redefined", permanent: true).Id;
+        public static readonly int Iso = AtomTable.Intern("iso", permanent: true).Id;
+        public static readonly int Exported = AtomTable.Intern("exported", permanent: true).Id;
+        public static readonly int Multifile = AtomTable.Intern("multifile", permanent: true).Id;
+        public static readonly int NonTerminal = AtomTable.Intern("non_terminal", permanent: true).Id;
     }
 
     private List<Clause> GetOrCreateDynamicSlot(int fid) => _dynStore.Slot(fid);
@@ -1739,6 +1782,10 @@ public sealed partial class PrologEngine
                 "implicit_dynamic mid-query trampoline materialise: "
                 + "CurrentFunctorAddresses is not a mutable Dictionary — "
                 + "no auto-promote path available.");
+        // A predicate a consult turned dynamic leaves its static entry, which
+        // code linked before calls: that entry leads to the trampoline now.
+        if (mutableMap.TryGetValue(fid, out int staticEntry))
+            RedirectStaticEntry(engine, fid, staticEntry, trampolineAddr);
         mutableMap[fid] = trampolineAddr;
 
         // Populate _dynChains[fid] manually. We can't use
@@ -1764,7 +1811,7 @@ public sealed partial class PrologEngine
         };
         // record into this engine's chain table: the
         // trampoline lives in this engine's buffer.
-        GetOrCreateChainTable(engine).Chains[fid] = chain;
+        GetOrCreateChainTable(engine).Register(fid, chain);
 
         // Sync the host's persistent program reference — engine.AppendCode
         // may have reallocated the buffer (owner engine); a non-owner
@@ -1779,6 +1826,55 @@ public sealed partial class PrologEngine
     /// <summary>Trampolines made for dynamic predicates a running goal had no
     /// entry for, and chains of a goal built again. For tests.</summary>
     internal long LiveTrampolinesMade, ChainViewRebuilds;
+
+    /// <summary>Dynamic predicates a running goal's view was compared with
+    /// the store for, clause by clause (ReconcileEngineDynamicView).</summary>
+    internal long ViewsCompared;
+
+    /// <summary>Times a load read the heads of every clause its module had,
+    /// to tell a name it makes local from one the module defined already
+    /// (ConsultPipeline.ShadowedCallers).</summary>
+    internal long ShadowHeadScans;
+
+    /// <summary>Modules whose clauses a load read for the callers of a
+    /// meta-predicate whose template it changed.</summary>
+    internal long MetaCallerScans;
+
+    /// <summary>Static entries <see cref="RedirectStaticEntry"/> turned into a
+    /// jump to a trampoline. For tests.</summary>
+    internal long StaticEntriesRedirected;
+
+    // The entry of fid's own static code, in the buffer of a goal that runs
+    // while fid turns dynamic, becomes `execute <trampoline>`. Every predicate
+    // entry is >= 5 bytes, and only fresh calls read it (a CP's bp points at a
+    // later clause). The code there is fid's own, or the user module's local
+    // of that name (the bare name is its alias); an address shared with
+    // another predicate (an import, a library's alias) stays. The address keeps
+    // naming the static predicate: a CallIl site of it heals to the entry, and
+    // the view it was built in never promotes it again (ChangedAfter).
+    private void RedirectStaticEntry(Activation engine, int fid, int entry, int trampoline)
+    {
+        byte[] prog = engine.CurrentProgram!;
+        if (entry < 0 || Shumway.Core.CallTarget.IsUnresolved(entry) || Activation.IsResumeMarker(entry)
+            || entry + 5 > engine.ProgramLength
+            || (Opcode)prog[entry] == Opcode.EnterDynamic
+            || engine.HostProgram is not LinkedProgram { Map: { } linked }
+            || !linked.TryGetValue(entry, out var old)
+            || (old.FunctorId != fid && old.FunctorId != MangleFunctor(DefaultModuleName, fid)))
+            return;
+        prog[entry] = (byte)Opcode.Execute;
+        Shumway.Core.BytecodeIO.WriteInt32(prog, entry + 1, trampoline);
+        // Compiled code of the static predicate, and code that copied its
+        // clauses in, leaves new calls.
+        InvalidateIlForFunctor(fid);
+        IlPromotion.StaticClausesChanged(fid);
+        if (old.FunctorId != fid)
+        {
+            InvalidateIlForFunctor(old.FunctorId);
+            IlPromotion.StaticClausesChanged(old.FunctorId);
+        }
+        StaticEntriesRedirected++;
+    }
 
     // Trampolines a goal made in the host's buffer, with the count of
     // invalidations when it did: the next setup adopts those whose buffer it
@@ -1891,11 +1987,36 @@ public sealed partial class PrologEngine
     /// forward references to predicates a later batch defines are re-patched
     /// as those addresses become known.</para>
     /// </summary>
+    /// <summary>ADR-015 (clause selection amendment): by module, the predicates
+    /// whose compiled code may hold a copy of one of the module's wrappers
+    /// (<see cref="MetaWrapperUnfold"/>), by wrapper. A load that changes a
+    /// wrapper's clauses links them again. Only grows: a predicate linked
+    /// again from its clauses is right with the copy gone too.</summary>
+    private readonly Dictionary<string, Dictionary<int, HashSet<int>>> _unfoldedCallers = new();
+
+    internal Dictionary<int, HashSet<int>>? UnfoldedCallersOf(string module)
+        => _unfoldedCallers.TryGetValue(module, out var record) ? record : null;
+
+    /// <summary>Unfolds the wrappers of <paramref name="clauses"/>, clauses of
+    /// <paramref name="module"/>, recording the predicates that copied each
+    /// one in.</summary>
+    internal IReadOnlyList<Clause> UnfoldWrappers(string module, IReadOnlyList<Clause> clauses)
+    {
+        _unfoldedCallers.TryGetValue(module, out var record);
+        return MetaWrapperUnfold.Apply(clauses, (caller, name, arity) =>
+        {
+            if (record is null) _unfoldedCallers[module] = record = new Dictionary<int, HashSet<int>>();
+            int wrapper = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+            if (!record.TryGetValue(wrapper, out var callers)) record[wrapper] = callers = new HashSet<int>();
+            callers.Add(ConsultPipeline.HeadFunctorIdOf(caller));
+        });
+    }
+
     /// <summary>The batch a live link compiles: a predicate the consult extends
     /// brings the clauses earlier sources gave it, in the manifest's order,
     /// since consult/1 appends. Linked from the new clauses alone, the running
     /// query saw only those, and the next query all of them.</summary>
-    private static IReadOnlyList<Clause> WithEarlierClauses(
+    private IReadOnlyList<Clause> WithEarlierClauses(
         ModuleManifest manifest, IReadOnlyList<Clause> batch)
     {
         var inBatch = new HashSet<Clause>(ReferenceEqualityComparer.Instance);
@@ -1908,24 +2029,19 @@ public sealed partial class PrologEngine
             int fid = ConsultPipeline.HeadFunctorIdOf(c);
             if (defined.Add(fid)) heads.Add(fid);
         }
-        Dictionary<int, List<Clause>>? all = null;
+        // By the module's index of heads, not a pass over the module: that
+        // is the module's size per load.
+        var index = HeadsOf(manifest);
+        System.Diagnostics.Debug.Assert(index.IsCurrent(),
+            "a module's clause list changed without StaticClausesEdited");
         bool extends = false;
-        foreach (var c in manifest.Clauses)
-        {
-            if (c.Kind == ClauseKind.Directive) continue;
-            int fid = ConsultPipeline.HeadFunctorIdOf(c);
-            if (!defined.Contains(fid)) continue;
-            all ??= new Dictionary<int, List<Clause>>();
-            if (!all.TryGetValue(fid, out var list)) all[fid] = list = new List<Clause>();
-            list.Add(c);
-            extends |= !inBatch.Contains(c);
-        }
+        foreach (int fid in heads)
+            if (index.HasClauseOutside(fid, inBatch)) { extends = true; break; }
         if (!extends) return batch;
         var merged = new List<Clause>(batch.Count);
         foreach (var c in batch)
             if (c.Kind == ClauseKind.Directive) merged.Add(c);
-        foreach (int fid in heads)
-            if (all!.TryGetValue(fid, out var list)) merged.AddRange(list);
+        foreach (int fid in heads) index.AppendClausesOf(fid, merged);
         return merged;
     }
 
@@ -1956,6 +2072,9 @@ public sealed partial class PrologEngine
         }
         // capture buffer ownership before AppendCode below.
         bool ownsHost = EngineOwnsHostBuffer(engine);
+        // A load whose link the host may adopt (ADR-015, clause selection amendment).
+        var deferred = ownsHost && _deferredLoads is { Cancelled: false, Depth: > 0 } loads
+            && ReferenceEquals(loads.Engine, engine) ? loads : null;
         newStaticClauses = WithEarlierClauses(manifest, newStaticClauses);
 
         // --- same transform pipeline as the setup static branch --------
@@ -1965,7 +2084,7 @@ public sealed partial class PrologEngine
         bool opaqueModule = _nonDebuggableModules.Contains(moduleName);
         var unfolded = (_flags.DebugCodegen && !opaqueModule)
             ? newStaticClauses
-            : MetaWrapperUnfold.Apply(newStaticClauses);
+            : UnfoldWrappers(moduleName, newStaticClauses);
         var transformed = TransformClauses(unfolded, moduleName, EnableInlineIte);
         // Body-call mangling locals: the batch's own head functors, and below
         // the module's other predicates.
@@ -1974,15 +2093,13 @@ public sealed partial class PrologEngine
             locals.UnionWith(bundleLocals);
         // And the module's other predicates, as the setup's rewrite has them:
         // a call to a name the module defines calls the module's own, not an
-        // import or a library predicate of that name.
-        foreach (var c in manifest.Clauses)
-        {
-            if (c.Kind == ClauseKind.Directive) continue;
-            int head = HeadFunctorIdOf(c);
-            if (!manifest.PublicFunctors.Contains(head) && !IsGlobalHookFunctor(head)) locals.Add(head);
-        }
+        // import or a library predicate of that name. Asked of the module's
+        // index of heads, not a set of them all made for each file.
+        var moduleHeads = HeadsOf(manifest);
+        var publics = manifest.PublicFunctors;
         var ctx = NewRewriteContext(moduleName, locals, manifest.Imports, manifest.OwnsDynamics,
-            qualifiedResolver: true, scopesOperators: manifest.IsExportQualified);
+            qualifiedResolver: true, scopesOperators: manifest.IsExportQualified,
+            alsoLocal: head => moduleHeads.Defines(head) && !publics.Contains(head) && !IsGlobalHookFunctor(head));
         var rewritten = new List<Clause>(transformed.Count);
         foreach (var c in transformed)
             rewritten.Add(ModuleRewrite.Rewrite(c, ctx));
@@ -2006,6 +2123,7 @@ public sealed partial class PrologEngine
                 _literalPools, dynamicFunctors: _dynStore.Functors,
                 failStubAddr: failStubAddr);
             (loadOffset, tableBase, reserved) = PlaceLiveLink(engine, module.Predicates, switchTables);
+            if (deferred is not null) tableBase = AdoptableTableBase(module.Predicates, switchTables, tableBase);
             link = new Shumway.Compiler.Wam.Linker().Link(
                 module.Predicates, loadOffset,
                 externalSymbols: new OutlivingSymbols(engine, addrMap),
@@ -2024,7 +2142,8 @@ public sealed partial class PrologEngine
         }
 
         var source = new VersionSource(moduleName, newStaticClauses);
-        PublishLiveLink(engine, link, loadOffset, tableBase, addrMap, switchTables, ownsHost, source);
+        var published = PublishLiveLink(engine, link, loadOffset, tableBase, addrMap, switchTables, ownsHost, source);
+        if (deferred is { Cancelled: false }) deferred.Publishes.Add(published);
     }
 
     /// <summary>Gives a running goal what a load did to predicates outside the
@@ -2217,6 +2336,20 @@ public sealed partial class PrologEngine
     /// the adopted code's.</summary>
     internal const int AdoptedTableGap = 1024;
 
+    // Code the host may adopt takes its tables past the gap after the dynamic
+    // region's, which grow in place when a predicate turns hot.
+    private int AdoptableTableBase(IReadOnlyList<Shumway.Compiler.Wam.CompiledPredicate> preds,
+        List<Shumway.Core.SwitchTable> switchTables, int placed)
+    {
+        int tables = 0;
+        foreach (var pred in preds) tables += pred.SwitchTables.Count;
+        if (tables == 0 || _staticLink is null || _dynamicLink is null) return placed;
+        int at = FreeTableRun(switchTables, tables,
+            _staticLink.SwitchTables.Count + _dynamicLink.SwitchTables.Count + AdoptedTableGap);
+        while (switchTables.Count < at) switchTables.Add(null!);
+        return at;
+    }
+
     private static int FreeTableRun(List<Shumway.Core.SwitchTable> tables, int count, int from = 0)
     {
         if (from >= tables.Count) return from;
@@ -2269,7 +2402,7 @@ public sealed partial class PrologEngine
             DynamicCodePatcher.FreeBytes(GetOrCreateChainTable(engine).FreeChunks, offset, reserved);
     }
 
-    private void PublishLiveLink(Activation engine, Shumway.Compiler.Wam.Linker.LinkResult link,
+    private LivePublish PublishLiveLink(Activation engine, Shumway.Compiler.Wam.Linker.LinkResult link,
         int loadOffset, int tableBase, Shumway.Core.LayeredIntMap<int> addrMap,
         List<Shumway.Core.SwitchTable> switchTables, bool ownsHost, VersionSource? source = null)
     {
@@ -2387,8 +2520,9 @@ public sealed partial class PrologEngine
         SyncOrInvalidateAfterMutation(engine, ownsHost);
         RefreshLiteralPoolsIfChanged(engine);
         engine.BumpProgramGeneration();
-        if (_captureLivePublish)
-            _lastLivePublish = new LivePublish(engine, link, tableBase, entries, retargeted is not null);
+        var published = new LivePublish(engine, link, tableBase, entries, retargeted, source?.Module);
+        if (_captureLivePublish) _lastLivePublish = published;
+        return published;
     }
 
     /// <summary>
@@ -2574,12 +2708,7 @@ public sealed partial class PrologEngine
     {
         foreach (var c in clauses)
         {
-            if (TryExtractDefinedHead(c, out string n, out int a))
-            {
-                int cfid = FunctorTable.Intern(
-                    AtomTable.Intern(n, permanent: true).Id, a);
-                if (cfid == fid) return true;
-            }
+            if (TryDefinedHeadFid(c, out int cfid) && cfid == fid) return true;
         }
         return false;
     }
@@ -2602,8 +2731,7 @@ public sealed partial class PrologEngine
         if (TryDemangleModule(fid, out string module, out int bare) && _modules[module].OwnsDynamics)
         {
             foreach (var c in _modules[module].InspectableClauses)
-                if (TryExtractDefinedHead(c, out string n, out int a)
-                    && FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a) == bare)
+                if (TryDefinedHeadFid(c, out int cfid) && cfid == bare)
                     return true;
             return false;
         }
@@ -2616,12 +2744,7 @@ public sealed partial class PrologEngine
             if (manifest.OwnsDynamics) continue;
             foreach (var c in manifest.InspectableClauses)
             {
-                if (TryExtractDefinedHead(c, out string n, out int a))
-                {
-                    int cfid = FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a);
-                    if (cfid == fid) return true;
-                }
+                if (TryDefinedHeadFid(c, out int cfid) && cfid == fid) return true;
             }
         }
         return false;
@@ -2877,13 +3000,20 @@ public sealed partial class PrologEngine
     /// fast path is gated on <c>!Modes.AllModesDeterministic</c>. Returns
     /// <c>null</c> when the transform produced nothing (the pre-427
     /// <c>rewritten.Count == 0</c> guard).</summary>
+    // The emitter of an asserted clause's chunk, and
+    private BytecodeEmitter? _chunkEmitter;
+
+    // The scratch of an asserted fact's compile: asserts run one at a time.
+    private Shumway.Compiler.Wam.FactImageCompiler.Scratch? _factImageScratch;
+
     internal Shumway.Compiler.Wam.CompiledClause? CompileRuntimeAssertClause(
         Activation engine, int functorId, Clause newClause)
     {
         // ADR-063: a fact kept as the image of its head compiles from the
         // image, without the clause compiler.
         if (newClause.HeadImage is { } image)
-            return Shumway.Compiler.Wam.FactImageCompiler.Compile(image, functorId, _literalPools);
+            return Shumway.Compiler.Wam.FactImageCompiler.Compile(image, functorId, _literalPools,
+                _factImageScratch ??= new Shumway.Compiler.Wam.FactImageCompiler.Scratch());
         Clause toCompile;
         if (newClause.Kind == Shumway.Compiler.Ast.ClauseKind.Fact
             && !Modes.AllModesDeterministic(functorId))
@@ -3377,19 +3507,31 @@ public sealed partial class PrologEngine
         foreach (int fid in fids)
         {
             if (!tbl.Chains.TryGetValue(fid, out var chain)) continue;
+            // Neither side changed since they were found the same. Not
+            // compared again: that is the store's size per load.
+            long stamp = _dynStore.ChangeStamp(fid);
+            if (chain.KnownSameAsStore(stamp)) continue;
+            ViewsCompared++;
             var store = _dynStore.TryGetClauses(fid, out var cs)
                 ? cs : (IReadOnlyList<Clause>)Array.Empty<Clause>();
             // Set-compare by clause identity: equal → the view is exact.
             // Retired entries are not part of the view: they are the chain's
             // deferred bookkeeping, not clauses.
             bool diverged = store.Count != chain.LiveCount;
-            if (!diverged)
+            if (!diverged && !EachHasItsOwnLiveEntry(chain, store))
             {
-                var storeSet = new HashSet<Clause>(store, ReferenceEqualityComparer.Instance);
+                // Not ReferenceEqualityComparer: a Clause is equal only to
+                // itself, and its own hash is cheap where the runtime's
+                // identity hash is slow the first time an object is hashed.
+                var storeSet = new HashSet<Clause>(store);
                 foreach (var e in chain.Entries)
                     if (!e.Retired && !storeSet.Contains(e.Clause)) { diverged = true; break; }
             }
-            if (!diverged) continue;
+            if (!diverged)
+            {
+                chain.NoteSameAsStore(stamp);
+                continue;
+            }
             // Any divergence → rebuild wholesale. A fine-grained diff-append
             // is unsound for a view whose real layout the chain table
             // doesn't describe (indexed buckets — the appends would land in
@@ -3398,6 +3540,16 @@ public sealed partial class PrologEngine
             // compares equal.
             RebuildEngineFidChainView(engine, fid);
         }
+    }
+
+    // As many stored clauses as live entries, each with a live entry of its
+    // own: the same clauses, with no set to build. False when a clause has no
+    // sole entry (none, or more than one), which the set compare settles.
+    private static bool EachHasItsOwnLiveEntry(DynChainState chain, IReadOnlyList<Clause> store)
+    {
+        for (int i = 0; i < store.Count; i++)
+            if (!chain.TryGetSoleEntry(store[i], out _)) return false;
+        return true;
     }
 
     /// <summary>rebuilds one functor's dynamic-dispatch view in
@@ -3442,7 +3594,7 @@ public sealed partial class PrologEngine
         {
             // Drop the stale chain record so MaterializeDynamicTrampoline
             // builds fresh state, then re-link the current store.
-            GetOrCreateChainTable(target).Chains.Remove(functorId);
+            GetOrCreateChainTable(target).Drop(functorId);
             MaterializeDynamicTrampoline(target, functorId);
             if (_dynStore.TryGetClauses(functorId, out var cs))
                 foreach (var c in cs)
@@ -3601,14 +3753,18 @@ public sealed partial class PrologEngine
         //   retry_me_else <fail-stub>   (5 bytes — chain op, <next>=fail-stub)
         //   check_visible <born> <died> (17 bytes)
         //   <body bytes>
-        var emitter = new BytecodeEmitter();
+        var emitter = _chunkEmitter ??= new BytecodeEmitter();
+        emitter.Reset();
         emitter.EmitRetryMeElse(engine.DynamicFailStubAddr);
         const int NextOperandLocal = 1;        // position of <next> operand
         emitter.EmitCheckVisible(born: _dbGeneration.Value, died: long.MaxValue);
         const int DiedOperandLocal = 5 + 9;    // retry_me_else (5) + opcode (1) + born (8)
         int bodyStartLocal = emitter.Position;
         emitter.AppendBytes(compiledClause.Bytecode);
-        byte[] chunk = emitter.ToBytes();
+        // The chunk stays in the emitter's array until it is copied where
+        // it goes: an array of its own was one more copy of the clause's
+        // code at every assert.
+        int chunkLength = emitter.Position;
 
         // try the free-list (chunks reclaimed by a prior
         // GC) before extending the program buffer. Tripwire: a reused
@@ -3616,20 +3772,20 @@ public sealed partial class PrologEngine
         // copying into it would destroy the live tail and the patch below
         // would write the chunk's own address into its own <next> operand
         // (a self-referential chain = an unbreakable dispatch cycle).
-        int chunkAddr = TryReuseFreeChunk(chainTable.FreeChunks, chunk.Length);
+        int chunkAddr = TryReuseFreeChunk(chainTable.FreeChunks, chunkLength);
         if (chunkAddr >= 0
             && chain.TailNextAddr >= chunkAddr
-            && chain.TailNextAddr < chunkAddr + chunk.Length)
+            && chain.TailNextAddr < chunkAddr + chunkLength)
         {
             ChainCorruptionRecover(
                 "assertz-chain-reuse", engine, functorId,
-                $"reused chunk [{chunkAddr}..{chunkAddr + chunk.Length}) contains tail slot {chain.TailNextAddr}");
+                $"reused chunk [{chunkAddr}..{chunkAddr + chunkLength}) contains tail slot {chain.TailNextAddr}");
             return;
         }
         if (chunkAddr >= 0)
-            Array.Copy(chunk, 0, engine.CurrentProgram!, chunkAddr, chunk.Length);
+            Array.Copy(emitter.Buffered, 0, engine.CurrentProgram!, chunkAddr, chunkLength);
         else
-            chunkAddr = engine.AppendCode(chunk);
+            chunkAddr = engine.AppendCode(emitter.Buffered, chunkLength);
         var program = engine.CurrentProgram!;
 
         // Patch call sites inside the body to absolute targets.
@@ -3648,7 +3804,7 @@ public sealed partial class PrologEngine
         // self-cycle — unreachable given the staleness check above, kept
         // as the last line of defense before the corrupting write.
         if (chain.TailNextAddr >= chunkAddr
-            && chain.TailNextAddr < chunkAddr + chunk.Length)
+            && chain.TailNextAddr < chunkAddr + chunkLength)
         {
             ChainCorruptionRecover(
                 "assertz-chain-patch", engine, functorId,
@@ -3663,9 +3819,10 @@ public sealed partial class PrologEngine
             died: chunkAddr + DiedOperandLocal,
             next: chunkAddr + NextOperandLocal,
             chunkAddr: chunkAddr,
-            chunkLength: chunk.Length));
+            chunkLength: chunkLength));
+        chain.FollowStore(_dynStore.LastChange(functorId), newClause, added: true);
         chain.TailNextAddr = chunkAddr + NextOperandLocal;
-        ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunk.Length, compiledClause.Bytecode,
+        ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunkLength, compiledClause.Bytecode,
             Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
 
         // AppendCode may have reallocated the buffer;
@@ -3800,33 +3957,37 @@ public sealed partial class PrologEngine
         int oldHead = chain.HeadClauseAddr;
         int chainHeadTarget = oldHead >= 0 ? oldHead : engine.DynamicFailStubAddr;
 
-        var emitter = new BytecodeEmitter();
+        var emitter = _chunkEmitter ??= new BytecodeEmitter();
+        emitter.Reset();
         emitter.EmitTryMeElse(chainHeadTarget, arity);
         const int NextOperandLocal = 1;
         emitter.EmitCheckVisible(born: _dbGeneration.Value, died: long.MaxValue);
         const int DiedOperandLocal = 9 + 9;            // try_me_else (9) + opcode (1) + born (8)
         int bodyStartLocal = emitter.Position;
         emitter.AppendBytes(compiledClause.Bytecode);
-        byte[] chunk = emitter.ToBytes();
+        // The chunk stays in the emitter's array until it is copied where
+        // it goes: an array of its own was one more copy of the clause's
+        // code at every assert.
+        int chunkLength = emitter.Position;
 
         // try the free-list before extending the program.
         // Tripwire (mirrors the assertz path): a reused chunk must not
         // contain the trampoline operand or the old head we patch below.
-        int chunkAddr = TryReuseFreeChunk(chainTable.FreeChunks, chunk.Length);
+        int chunkAddr = TryReuseFreeChunk(chainTable.FreeChunks, chunkLength);
         if (chunkAddr >= 0
             && ((chain.TrampolineExecuteOperandAddr >= chunkAddr
-                 && chain.TrampolineExecuteOperandAddr < chunkAddr + chunk.Length)
-                || (oldHead >= chunkAddr && oldHead < chunkAddr + chunk.Length)))
+                 && chain.TrampolineExecuteOperandAddr < chunkAddr + chunkLength)
+                || (oldHead >= chunkAddr && oldHead < chunkAddr + chunkLength)))
         {
             ChainCorruptionRecover(
                 "asserta-chain-reuse", engine, functorId,
-                $"reused chunk [{chunkAddr}..{chunkAddr + chunk.Length}) overlaps live patch slots");
+                $"reused chunk [{chunkAddr}..{chunkAddr + chunkLength}) overlaps live patch slots");
             return;
         }
         if (chunkAddr >= 0)
-            Array.Copy(chunk, 0, engine.CurrentProgram!, chunkAddr, chunk.Length);
+            Array.Copy(emitter.Buffered, 0, engine.CurrentProgram!, chunkAddr, chunkLength);
         else
-            chunkAddr = engine.AppendCode(chunk);
+            chunkAddr = engine.AppendCode(emitter.Buffered, chunkLength);
         var program = engine.CurrentProgram!;
 
         // Patch the body's call sites.
@@ -3864,8 +4025,9 @@ public sealed partial class PrologEngine
             died: chunkAddr + DiedOperandLocal,
             next: chunkAddr + NextOperandLocal,
             chunkAddr: chunkAddr,
-            chunkLength: chunk.Length), oldHead);
-        ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunk.Length, compiledClause.Bytecode,
+            chunkLength: chunkLength), oldHead);
+        chain.FollowStore(_dynStore.LastChange(functorId), newClause, added: true);
+        ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunkLength, compiledClause.Bytecode,
             Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
         // If this was the first ever clause, the new chunk is also the tail.
         if (chain.TailNextAddr < 0)
@@ -3929,11 +4091,17 @@ public sealed partial class PrologEngine
             chain.ResetVerification();
             return true;
         }
-        int from = ReferenceEquals(program, chain.VerifiedProgram)
-            ? chain.VerifiedCount : 0;
-        if (from > chain.Entries.Count) from = 0;
-        for (int i = from; i < chain.Entries.Count; i++)
+        // The entries from `from` up to `to` were validated against this
+        // buffer: the ones before and after them are looked at.
+        bool same = ReferenceEquals(program, chain.VerifiedProgram);
+        int from = same ? chain.VerifiedFrom : 0, to = same ? chain.VerifiedCount : 0;
+        int count = chain.Entries.Count;
+        if (to > count || from > to) { from = 0; to = 0; }
+        int looked = 0;
+        for (int i = 0; i < count; i++)
         {
+            if (i == from && to > from) { i = to - 1; continue; }
+            looked++;
             var e = chain.Entries[i];
             if (Bad(e.NextOperandAddr, length)
                 || Bad(e.DiedOperandAddr, length)
@@ -3943,9 +4111,10 @@ public sealed partial class PrologEngine
                 return true;
             }
         }
-        ChainEntriesVerified += chain.Entries.Count - from;
+        ChainEntriesVerified += looked;
         chain.VerifiedProgram = program;
-        chain.VerifiedCount = chain.Entries.Count;
+        chain.VerifiedFrom = 0;
+        chain.VerifiedCount = count;
         return false;
     }
 
@@ -4042,6 +4211,7 @@ public sealed partial class PrologEngine
                 RetireChainEntry(chain, entry, program, ref matched, ref patched);
             }
         }
+        chain.FollowStore(_dynStore.LastChange(functorId), clause, added: false);
         if (diag) StackDiag($"died-m{matched}p{patched}", engine, functorId);
         return matched;
     }
@@ -4059,7 +4229,7 @@ public sealed partial class PrologEngine
         }
         if (entry.ChunkAddr >= 0)
             chain.DeadChunks.Add((entry.ChunkAddr, entry.ChunkLength));
-        chain.RetireEntry(entry);
+        chain.RetireEntry(entry, _dbGeneration.Value);
     }
 
     /// <summary>Builds the per-functor chain state by walking the linked
@@ -4074,7 +4244,7 @@ public sealed partial class PrologEngine
         IReadOnlyDictionary<int, int> addressMap,
         IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate> predicatesByAddress)
     {
-        DynChains.Chains.Clear();
+        DynChains.DropAll();
         var seen = new HashSet<int>();
         foreach (int fid in _dynStore.Functors)
             if (seen.Add(fid))
@@ -4137,7 +4307,7 @@ public sealed partial class PrologEngine
     private void PopulateDynChainFor(
         int fid, byte[] program, int predAddr, int predByteLength)
     {
-        DynChains.Chains.Remove(fid);
+        DynChains.Drop(fid);
         // Empty dynamic predicates still need chain state for incremental
         // assertz — the empty-stub clause's try_me_else <fail-stub> is the
         // first patch target. So default to an empty clause list rather
@@ -4233,12 +4403,17 @@ public sealed partial class PrologEngine
             && program[predAddr] == (byte)Shumway.Core.Opcode.EnterDynamic
             && program[predAddr + 1] == (byte)Shumway.Core.Opcode.SwitchOnTerm)
             DynamicCodePatcher.CollectIndexedVarEntries(program, predAddr, clauses, chain.IndexedVarEntries);
+        // The indexed layout has chains of its own; the selection by key is
+        // the flat chain's (ADR-041, amendment).
+        chain.Indexed = predByteLength > 2
+            && program[predAddr] == (byte)Shumway.Core.Opcode.EnterDynamic
+            && program[predAddr + 1] != (byte)Shumway.Core.Opcode.Execute;
         // Always record chain state when a tail-next exists, even when
         // _dynamicClauses is empty (declared-but-never-asserted dynamic
         // predicates have the empty-stub clause as the patch target for
         // the first incremental assertz).
         if (chain.Entries.Count > 0 || tailNextOperand >= 0)
-            DynChains.Chains[fid] = chain;
+            DynChains.Register(fid, chain);
     }
 
 }

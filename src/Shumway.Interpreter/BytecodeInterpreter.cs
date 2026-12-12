@@ -1493,6 +1493,27 @@ public sealed partial class BytecodeInterpreter
                         && codeArr[padPc]
                            == (byte)Opcode.Nop;
                     int afterPc = pc + (demoted ? 9 : 5);
+                    // ADR-041, amendment: an entry of a dynamic chain, resumed
+                    // with the call's first argument bound, leaves its choice
+                    // point at the next entry that argument could match, not
+                    // at the next entry. After the retry above, which is what
+                    // restores the call's registers and its view of the
+                    // database: before it they are whatever ran last.
+                    if (afterPc < codeLen && codeArr[afterPc] == (byte)Opcode.CheckVisible
+                        && _engine.DynChainNext is { } nextCandidate)
+                    {
+                        Cell a0 = _engine.GetRegister(0);
+                        if (a0.Tag != Tag.Ref
+                            || _engine.GetHeap(_engine.Deref(a0.AsHeapIndex)).Tag != Tag.Ref)
+                        {
+                            int candidate = nextCandidate(_engine, pc, nextClause);
+                            if (candidate != nextClause)
+                            {
+                                nextClause = candidate;
+                                _engine.SetChoicePointAlternative(candidate);
+                            }
+                        }
+                    }
                     // Peephole fusion (see TryMeElse).
                     if (!TryInlineCheckVisible(code, codeArr, codeLen, afterPc,
                             deadSkipTo: nextClause))
@@ -1512,6 +1533,12 @@ public sealed partial class BytecodeInterpreter
                     }
                     break;
                 }
+
+                // ADR-007, amendment: an index sent the call here because no
+                // clause can match it.
+                case Opcode.Fail:
+                    if (!TryBacktrack()) return InterpreterResult.Failed;
+                    break;
 
                 // ADR-025 — unconditional intra-predicate branch (inline
                 // if-then-else: the then branch jumps over the else). The
@@ -1557,7 +1584,11 @@ public sealed partial class BytecodeInterpreter
                         int sel = select(_engine, pc);
                         if (sel >= 0)
                         {
-                            _engine.SetPc(sel); inClause = true;
+                            // ADR-041, clause selection amendment: building a
+                            // snapshot at this call appended to the program,
+                            // and the view must be read again before it runs.
+                            _engine.SetPc(sel);
+                            inClause = !engineDriven || _engine.ProgramGeneration == cachedGen;
                             break;
                         }
                         if (sel == -1)
@@ -1651,7 +1682,7 @@ public sealed partial class BytecodeInterpreter
                     Cell a1 = DerefA1();
                     int target = a1.Tag == Tag.Atom
                         ? table.Lookup(a1.AsAtomId)
-                        : table.DefaultAddress;
+                        : table.ForUnkeyed(a1);
                     _engine.SetPc(target);
                     break;
                 }
@@ -1670,11 +1701,11 @@ public sealed partial class BytecodeInterpreter
                         // the table and fall to default.
                         target = value >= int.MinValue && value <= int.MaxValue
                             ? table.Lookup((int)value)
-                            : table.DefaultAddress;
+                            : table.MissAddress;
                     }
                     else
                     {
-                        target = table.DefaultAddress;
+                        target = table.ForUnkeyed(a1);
                     }
                     _engine.SetPc(target);
                     break;
@@ -1696,8 +1727,8 @@ public sealed partial class BytecodeInterpreter
                     {
                         // Lis would have routed through switch_on_term's list
                         // branch already; anything else here is a type
-                        // mismatch and falls to the default chain.
-                        target = table.DefaultAddress;
+                        // mismatch.
+                        target = table.ForUnkeyed(a1);
                     }
                     _engine.SetPc(target);
                     break;
@@ -1735,7 +1766,7 @@ public sealed partial class BytecodeInterpreter
                     Cell ak = DerefArg(argIdx);
                     int target = ak.Tag == Tag.Atom
                         ? table.Lookup(ak.AsAtomId)
-                        : table.DefaultAddress;
+                        : table.ForUnkeyed(ak);
                     _engine.SetPc(target);
                     break;
                 }
@@ -1752,11 +1783,11 @@ public sealed partial class BytecodeInterpreter
                         long value = ak.AsInt;
                         target = value >= int.MinValue && value <= int.MaxValue
                             ? table.Lookup((int)value)
-                            : table.DefaultAddress;
+                            : table.MissAddress;
                     }
                     else
                     {
-                        target = table.DefaultAddress;
+                        target = table.ForUnkeyed(ak);
                     }
                     _engine.SetPc(target);
                     break;
@@ -1777,7 +1808,7 @@ public sealed partial class BytecodeInterpreter
                     }
                     else
                     {
-                        target = table.DefaultAddress;
+                        target = table.ForUnkeyed(ak);
                     }
                     _engine.SetPc(target);
                     break;
@@ -1792,9 +1823,10 @@ public sealed partial class BytecodeInterpreter
                     int sub1    = BytecodeIO.ReadInt32(code, pc + 9);
                     int tableId = BytecodeIO.ReadInt32(code, pc + 13);
                     var table = _switchTables[tableId];
-                    int target = TrySubCell(DerefArg(argIdx), sub0, sub1, out Cell sub) && sub.Tag == Tag.Atom
-                        ? table.Lookup(sub.AsAtomId)
-                        : table.DefaultAddress;
+                    // A path that cannot be followed keeps the default.
+                    int target = !TrySubCell(DerefArg(argIdx), sub0, sub1, out Cell sub) ? table.DefaultAddress
+                        : sub.Tag == Tag.Atom ? table.Lookup(sub.AsAtomId)
+                        : table.ForUnkeyed(sub);
                     _engine.SetPc(target);
                     break;
                 }
@@ -1807,10 +1839,14 @@ public sealed partial class BytecodeInterpreter
                     int tableId = BytecodeIO.ReadInt32(code, pc + 13);
                     var table = _switchTables[tableId];
                     int target = table.DefaultAddress;
-                    if (TrySubCell(DerefArg(argIdx), sub0, sub1, out Cell sub) && sub.Tag == Tag.Int)
+                    if (TrySubCell(DerefArg(argIdx), sub0, sub1, out Cell sub))
                     {
-                        long v = sub.AsInt;
-                        if (v >= int.MinValue && v <= int.MaxValue) target = table.Lookup((int)v);
+                        if (sub.Tag != Tag.Int) target = table.ForUnkeyed(sub);
+                        else
+                        {
+                            long v = sub.AsInt;
+                            target = v >= int.MinValue && v <= int.MaxValue ? table.Lookup((int)v) : table.MissAddress;
+                        }
                     }
                     _engine.SetPc(target);
                     break;
@@ -1835,7 +1871,9 @@ public sealed partial class BytecodeInterpreter
                             target = table.Lookup(_engine.GetHeap(sub.AsHeapIndex).AsFunctorId);
                         else if (sub.Tag == Tag.Lis
                             || (sub.Tag == Tag.Pstr && sub.AsPstrLength > 0))
-                            target = table.Lookup(AtomTable.ConsFunctorId);
+                            target = table.Lookup(FunctorTable.Cons);
+                        else
+                            target = table.ForUnkeyed(sub);
                     }
                     _engine.SetPc(target);
                     break;

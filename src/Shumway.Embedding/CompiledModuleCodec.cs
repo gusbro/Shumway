@@ -334,7 +334,7 @@ public static class CompiledModuleCodec
 
     // ---------- Switch tables ----------
 
-    private static SwitchTableKind[] InferSwitchTableKinds(CompiledPredicate pred)
+    internal static SwitchTableKind[] InferSwitchTableKinds(CompiledPredicate pred)
     {
         var kinds = new SwitchTableKind[pred.SwitchTables.Count];
         // Default to Integer so a switch table with no recorded site (shouldn't
@@ -383,6 +383,10 @@ public static class CompiledModuleCodec
                 {
                     Opcode.SwitchOnAtomSub => SwitchTableKind.Atom,
                     Opcode.SwitchOnIntegerSub => SwitchTableKind.Integer,
+                    // ADR-028. Left out, its functor ids went raw as the
+                    // atoms' once did, and no key of the table was found in
+                    // another process.
+                    Opcode.SwitchOnStructureSub => SwitchTableKind.Structure,
                     _ => null,
                 };
             }
@@ -391,12 +395,13 @@ public static class CompiledModuleCodec
         return kinds;
     }
 
-    private enum SwitchTableKind : byte { Integer = 0, Atom = 1, Structure = 2 }
+    internal enum SwitchTableKind : byte { Integer = 0, Atom = 1, Structure = 2 }
 
     private static void WriteSwitchTable(BinaryWriter bw, SwitchTable table, SwitchTableKind kind)
     {
         bw.Write((byte)kind);
         bw.Write(table.DefaultAddress);
+        bw.Write(table.MissAddress);
         bw.Write(table.Count);
         for (int i = 0; i < table.Count; i++)
         {
@@ -430,6 +435,7 @@ public static class CompiledModuleCodec
     {
         var kind = (SwitchTableKind)br.ReadByte();
         int defaultAddr = br.ReadInt32();
+        int missAddr = br.ReadInt32();
         int count = br.ReadInt32();
         int[] keys = new int[count];
         int[] values = new int[count];
@@ -457,7 +463,7 @@ public static class CompiledModuleCodec
             }
             values[i] = br.ReadInt32();
         }
-        return new SwitchTable(keys, values, defaultAddr);
+        return new SwitchTable(keys, values, defaultAddr, missAddr);
     }
 
     // ---------- Bytecode operand abstraction ----------

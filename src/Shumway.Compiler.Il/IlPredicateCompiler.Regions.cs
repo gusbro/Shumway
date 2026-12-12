@@ -1131,10 +1131,15 @@ public sealed partial class IlPredicateCompiler
                 $"Region member fid={member.FunctorId} is multi-clause but not a try_me_else chain.");
         var clauses = chain.Clauses;
         int n = clauses.Count;
-        // ADR-049 (point 14): Tier-0's choice point names the clause's dispatch instruction.
+        // ADR-049 (point 14): Tier-0's choice point names the clause's dispatch
+        // instruction. A CP-free guard's choice point, pushed late, names the
+        // alternative itself, not its resume entry.
         for (int i = 1; i < n; i++)
-            NoteResumePoint(ctx.RegionFid, ctx.ResumeCursor[ctx.ClauseAltCursor[(mi, i)]],
-                clauses[i - 1].End, member.FunctorId, alt: true);
+        {
+            int alt = ctx.ClauseAltCursor[(mi, i)];
+            NoteResumePoint(ctx.RegionFid, ctx.ResumeCursor[alt], clauses[i - 1].End, member.FunctorId, alt: true);
+            NoteResumePoint(ctx.RegionFid, alt, clauses[i - 1].End, member.FunctorId, alt: true);
+        }
         for (int i = 0; i < n; i++)
         {
             if (i > 0)
@@ -1298,10 +1303,14 @@ public sealed partial class IlPredicateCompiler
         int K = info.Nodes.Count;
         int N = info.Clauses.Count;
         string salt = $"_rm{mi}";
-        for (int n = 0; n < K; n++)   // ADR-049 (point 14)
+        // ADR-049 (point 14): a bucket guard's choice point names the node itself.
+        for (int n = 0; n < K; n++)
             if (info.Nodes[n].Pc >= 0)
-                NoteResumePoint(ctx.RegionFid, ctx.ResumeCursor[ctx.IndexNodeCursor[(mi, n)]],
-                    info.Nodes[n].Pc, member.FunctorId, alt: true);
+            {
+                int node = ctx.IndexNodeCursor[(mi, n)];
+                NoteResumePoint(ctx.RegionFid, ctx.ResumeCursor[node], info.Nodes[n].Pc, member.FunctorId, alt: true);
+                NoteResumePoint(ctx.RegionFid, node, info.Nodes[n].Pc, member.FunctorId, alt: true);
+            }
 
         // Node entry = the region cursor label (shared forward-resolve + backtrack
         // re-entry). Body labels are local to this member's block.
@@ -1314,7 +1323,7 @@ public sealed partial class IlPredicateCompiler
 
         // ---- Resolve (member entry, forward): pick the entry node from the indexed
         //      argument. Inline when the graph builds; else the runtime resolver. ----
-        if (!TryEmitInlineIndexResolve(emit, info, nodeLabels, salt))
+        if (!TryEmitInlineIndexResolve(emit, info, nodeLabels, ctx.FailLabel, salt))
         {
             var entry = emit.DeclareLocal<int>($"ridx_entry{salt}");
             emit.LoadArgument(0);
@@ -1327,7 +1336,7 @@ public sealed partial class IlPredicateCompiler
                 emit.LoadConstant(n);
                 emit.BranchIfEqual(nodeLabels[n]);
             }
-            emit.Branch(ctx.FailLabel);   // unreachable: resolver returns a valid node
+            emit.Branch(ctx.FailLabel);   // the resolver's FailCursor: no clause can match
         }
 
         // ---- Chain nodes: push the next-node region CP (if any), run the body.
@@ -1934,6 +1943,7 @@ public sealed partial class IlPredicateCompiler
         Opcode.SwitchOnAtomArg or Opcode.SwitchOnIntegerArg or Opcode.SwitchOnStructureArg => true,
         Opcode.Try or Opcode.Retry or Opcode.Trust => true,
         Opcode.TryMeElse or Opcode.RetryMeElse or Opcode.TrustMe => true,
+        Opcode.Fail => true,   // ADR-007, amendment: the index's miss
         Opcode.Nop => true,
         _ => false,
     };

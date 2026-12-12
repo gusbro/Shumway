@@ -250,6 +250,8 @@ Implementation strategy: when a predicate is declared `:- dynamic`, the compiler
 
 The bytecode encoding leaves room for this: the dynamic predicate.s Phase-1 bytecode is just `try_me_else` chains; in later work a separate code path or runtime decision can dispatch to an indexed version.
 
+ADR-041 (clause selection amendment) gives this intent its run-time form on Tier 0: once a predicate's calls have gone through many of its clauses since it last changed, an index over its chain is built at a call, and its calls go through it until an `assertz`, an `asserta` or the sweep changes the chain.
+
 ### Auto-declaration of dynamic predicates
 
 When the first operation on a previously unknown predicate is an `assertz`/`asserta` (no prior `consult` or declaration), the predicate is **auto-declared as dynamic** with a warning. This matches SWI-Prolog's default and is the principle of least surprise.
@@ -338,6 +340,54 @@ PSTR and FOREIGN as first arguments in clause heads are treated as variable-like
 - **Switch table size threshold**: tables with ≤16 entries use linear scan; larger use Dictionary; both produce correct results.
 - **Indexed and non-indexed performance**: benchmark a 1000-fact predicate with indexing vs. without to confirm the expected speedup.
 - **Dynamic predicate without indexing**: assertz adds a clause; subsequent calls find it; no indexing applied.
+
+## Amendment (2026-11-30): a key no clause has goes to `fail`
+
+**The rule.** A call whose key a level has no clause for can match only the
+clauses with a variable at that argument. With one such clause the call goes
+to it, with several to a chain of them, and with none to `fail`. The rule
+holds at each indexed argument on its own.
+
+**What counts as a miss.** The argument is bound, and no clause of the level
+can unify with it: an atom, an integer or a functor the table does not have,
+or a term of a kind no clause has. An argument that is unbound, or an
+attributed variable, is never a miss and runs every clause. A clause whose
+argument is a float, a big integer or a string is kept with the variable
+clauses.
+
+**The instruction.** `fail` is an opcode of one byte with no operand: it
+backtracks, and pushes or pops nothing. A predicate that needs it has one,
+in its dispatch area, and the targets that reach it are ordinary addresses
+of the predicate. The fail stub of the launcher (ADR-015) is not this: it
+starts with `trust_me`, which pops a choice point, and a jump to it from an
+index would pop a choice point of the caller.
+
+**The tiers.** Tier-0 runs the instruction. Tier-1 IL gives such a target
+the entry cursor `IlIndexedDispatch.FailCursor`, which is no node, and
+branches to the method's fail label. The wasm tier makes the instruction a
+place of its own that fails. The three decide a nested switch's fall-back
+by the same rule (`SwitchTable.ForUnkeyed`).
+
+**Inside a bucket.** A nested switch (ADR-027, ADR-028) has two addresses:
+
+- `DefaultAddress`, for a discriminator that is not bound yet, or that
+  `switch_on_term` does not classify: the whole bucket runs, which is
+  always sound.
+- `MissAddress`, for a discriminator that is bound and has no clause in the
+  bucket: the call goes to the bucket's clauses with a variable there, or to
+  `fail` when there is none.
+
+They are the same in a table of the first level. A bundle stores both, and
+stores the keys of every table by name, the structure switch on a path
+included.
+
+**Left as it was.** A dynamic predicate with a compiled index
+(`CompileIndexedDynamic`) keeps the chain as its miss, at both levels: its
+layout takes clauses in place.
+
+Tests: `Shumway.Tests.Compiler.Wam.IndexMissTests` (where a miss goes, on
+the bytecode), `Shumway.Tests.Embedding.IndexMissTests` (Tier-0 and Tier-1,
+with and without the WAM), `Shumway.Tests.Wasm.WasmIndexMissTests`.
 
 ## Related ADRs
 

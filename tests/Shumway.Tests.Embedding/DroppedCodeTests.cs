@@ -15,6 +15,7 @@ public sealed class DroppedCodeTests
 {
     static DroppedCodeTests()
     {
+        BuiltinsRegistry.Register("$dropped_code_count", 1, DroppedCount);
         BuiltinsRegistry.Register("$dropped_code_length", 1, a =>
             a.UnifyRegisterWithCell(0, Shumway.Core.Cell.Int(a.ProgramLength)));
         // The bytes, the switch tables and the address-map entries the query holds.
@@ -38,6 +39,11 @@ public sealed class DroppedCodeTests
                 && a.UnifyRegisterWithCell(3, Shumway.Core.Cell.Int(a.DynamicFailStubAddr));
         });
     }
+
+    // The code dropped from the buffer the query runs on that is still held.
+    private static bool DroppedCount(Shumway.Core.Activation a)
+        => a.UnifyRegisterWithCell(0, Shumway.Core.Cell.Int(
+            ((PrologEngine)a.Host!).GetChainTable(a)?.Dropped?.Count ?? 0));
 
     private static PrologEngine Engine(string program)
     {
@@ -214,6 +220,49 @@ public sealed class DroppedCodeTests
 
         Assert.True(answer.Success);
         Assert.Equal("3.0625", answer.Bindings["V"].ToString());
+    }
+
+    // The rule goes on running while it retracts itself and every fact after
+    // it: its continuation reaches its chunk, and each dead chunk's <next> the
+    // dead chunk after it, so no pass frees any of them.
+    private const string Drain = """
+        :- dynamic(q/1). :- dynamic(junk/1).
+        done.
+        fill(N) :- assertz(q(first)), assertz((q(go) :- drain, done)),
+                   ( between(1, N, I), assertz(q(I)), fail ; true ).
+        drain :- retract((q(go) :- _)), ( retract(q(I)), integer(I), fail ; true ).
+        """;
+
+    [Fact]
+    public void AClauseThatRetractsTheRestWhileItRunsPaysForThePassesOnce()
+    {
+        const int n = 4000;
+        var e = Engine(Drain);
+        Assert.True(e.Query($"fill({n}).").Success);
+        long before = e.ReleasePassEntries;
+
+        Assert.True(e.Query("q(go).").Success);
+
+        long looked = e.ReleasePassEntries - before;
+        // The passes ran and found the dead chunks held, or the bound says nothing.
+        Assert.True(looked >= n / 2, $"the passes looked at {looked} dropped ranges for {n} retracts");
+        Assert.True(looked < 20 * n, $"the passes looked at {looked} dropped ranges for {n} retracts");
+    }
+
+    [Fact]
+    public void WhatAQueryKeptIsFreedWhenItEnds()
+    {
+        const int n = 4000;
+        var e = Engine(Drain);
+        Assert.True(e.Query($"fill({n}).").Success);
+        var held = e.Query("q(go), '$dropped_code_count'(C).");
+        Assert.True(held.Success);
+        Assert.True(long.Parse(held.Bindings["C"].ToString()!) >= n / 2, $"the query held {held.Bindings["C"]}");
+
+        var after = e.Query("'$dropped_code_count'(C).");
+
+        Assert.True(after.Success);
+        Assert.True(long.Parse(after.Bindings["C"].ToString()!) < 16, $"{after.Bindings["C"]} dropped ranges still held");
     }
 
     [Fact]
