@@ -1003,23 +1003,36 @@ program linked. Built so far:
   heads. The caches only a layout reads stay as they were; the derivation
   of the program is marked stale, and the next build of the compiled
   program transforms the changed modules again and lays out both links.
-- **What is adopted**: loads that give static predicates clauses, new or
-  added to, and link again the callers of a name they make local.
-- **What is not**, and lays the program out at the next setup: a reload or
-  withdrawn clauses, imports, meta-predicate declarations, the views of
-  dynamic predicates, clauses for another module, expansion hooks, attached
-  libraries; a load after which a module's cached transform would resolve a
-  name differently (`ModuleTransformsStillResolve`: a public a module took
-  for its own); a setup during a load, and any other stale mark before the
-  next setup. Only the transform check has a test that fails without it.
-  The others mark what has been compared with a cold engine so far.
+- **What is adopted**:
+  - A load that gives static predicates clauses, new or added to, and links
+    again the callers of a name it makes local.
+  - A module loaded again, with predicates changed or withdrawn. The entry
+    of a withdrawn predicate leads to the undefined predicate, and the
+    adoption takes it out of the predicates by address, so no tier compiles
+    it for the code around it.
+  - A module whose exports user imports. The goal links the import into its
+    buffer, and the mark of the import waits with the load's.
+  - A predicate of user with static clauses that the load declares dynamic.
+    The goal's trampoline joins the layout, and what a tier finds at the
+    entry of the static code is the dynamic predicate.
+  - A load that compiles the view of a dynamic predicate again.
+- **What is not**, and lays the program out at the next setup: the imports
+  a file declares, meta-predicate declarations, clauses for another module,
+  expansion hooks, attached libraries; a predicate of another module turned
+  dynamic; a withdrawn predicate that a load of a goal had put at its entry;
+  a load after which a module's cached transform would resolve a name
+  differently (`ModuleTransformsStillResolve`: a public a module took for
+  its own); a setup during a load, and any other stale mark before the next
+  setup. A refusal marks what has not been compared with a cold engine.
 
 The layout stays the reference: every test compares what a load leaves, in
-the goal and in the next query, with a cold engine.
+the goal and in the queries after it, with a cold engine, on Tier-0, Tier-1
+and the wasm tier. An adopted load leaves the product and the layout as
+they were at the first query after the goal.
 
 Not built:
 
-- Adopting the loads left out above, one case at a time.
+- Adopting the loads left out above.
 - A load from outside a goal (`ConsultString`, `ConsultFile`) linking on the
   host's buffer as a goal's load does.
 - A compaction that moves the blocks still reached and patches the
@@ -1037,8 +1050,8 @@ dropped code is twice what the last pass kept, and when an activation
 leaves the buffer at the end of its query.
 
 Tests: `StaticTurnedDynamicTests`, `DynamicChainSnapshotTests`,
-`LoadInAGoalTests`, `LoadInAGoalAdoptionTests`, `LoadInAGoalCostTests`,
-`DroppedCodeTests`, `EngineCodeAtomTests`.
+`LoadInAGoalTests`, `LoadInAGoalAdoptionTests`, `LoadInAGoalWasmTests`,
+`LoadInAGoalCostTests`, `DroppedCodeTests`, `EngineCodeAtomTests`.
 
 ## Quick reference
 
