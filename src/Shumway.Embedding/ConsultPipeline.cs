@@ -3336,7 +3336,10 @@ internal sealed class ConsultPipeline
         // module has not been compared with a cold engine.
         bool turnedInUser = staticTurnedDynamic is not null && moduleName == PrologEngine.DefaultModuleName;
         if (deferred && turnedInUser)
-            E.NoteTurnedDynamic(E._consultDepth, staticTurnedDynamic!);
+            E.NoteTurnedDynamic(E._consultDepth, moduleName, staticTurnedDynamic!);
+        // And one a module's new load declares dynamic.
+        if (deferred && removedHeads is not null)
+            E.NoteTurnedDynamic(E._consultDepth, moduleName, removedHeads);
         if (deferred)
             E.EndDeferredLoad(E._consultDepth, adopt: (staticTurnedDynamic is null || turnedInUser)
                 && metaTemplatesChanged is null

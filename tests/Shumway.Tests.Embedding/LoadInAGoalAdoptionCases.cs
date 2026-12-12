@@ -539,6 +539,32 @@ made(3)." },
             new[] { "base.pl" }, new[] { "one.pl", "two.pl" }, @"all_made(R)", @"all_made(_), first_made(_), made(_)",
             new[] { @"retract(made(1)), assertz(made(4)), R = ok", @"all_made(R)", @"findall(X, first_made(X), R)" }),
 
+        // A module loaded again, which declares dynamic a predicate that
+        // had static clauses; its callers compiled before the load, and the
+        // calls it took as a static predicate make it hot.
+        ["a_module_loaded_again_that_declares_a_predicate_dynamic"] = new(
+            new[] { "base.pl", @"x.", "one.pl", @":- module(md, [all_md/1]).
+kept_md(1).
+all_md(R) :- findall(X, kept_md(X), R).", "two.pl", @":- module(md, [all_md/1]).
+:- dynamic kept_md/1.
+kept_md(2).
+all_md(R) :- findall(X, kept_md(X), R)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl" }, @"all_md(R)", @"all_md(_)",
+            new[] { @"assertz(md:kept_md(3)), R = ok", @"all_md(R)", @"retract(md:kept_md(2)), R = ok", @"all_md(R)" },
+            Before: new[] { @"all_md(_)" }),
+
+        // A module loaded again without a predicate, which a later goal
+        // asserts clauses for.
+        ["a_withdrawn_predicate_a_later_goal_asserts"] = new(
+            new[] { "base.pl", @"x.", "one.pl", @":- module(wa, [all_wa/1, left_wa/1]).
+left_wa(1).
+left_wa(2).
+all_wa(R) :- catch(findall(X, left_wa(X), R), error(R, _), true).", "two.pl", @":- module(wa, [all_wa/1]).
+all_wa(R) :- catch(findall(X, left_wa(X), R), error(R, _), true)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl" }, @"all_wa(R)", @"all_wa(_)",
+            new[] { @"assertz(wa:left_wa(5)), R = ok", @"all_wa(R)", @"findall(X, wa:left_wa(X), R)" },
+            Before: new[] { @"all_wa(_)" }),
+
         // ---- a dynamic predicate's view compiled again ----
 
         // The rule was asserted by a query, and has run.

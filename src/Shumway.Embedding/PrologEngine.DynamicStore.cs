@@ -2222,7 +2222,7 @@ public sealed partial class PrologEngine
         (table.StableEntries ??= new Dictionary<int, int>())[fid] = entry;
         (table.UnlinkedEntries ??= new HashSet<int>()).Add(entry);
         (table.UnlinkedFids ??= new HashSet<int>()).Add(fid);
-        NoteWithdrawnByLoad(engine, entry);
+        NoteWithdrawnByLoad(engine, entry, fid);
         engine.LiveConsultVisibleFids?.Remove(fid);
         InvalidateIlForFunctor(fid, load: true);
         engine.BumpProgramGeneration();

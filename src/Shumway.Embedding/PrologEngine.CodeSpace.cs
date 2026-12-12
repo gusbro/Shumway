@@ -379,29 +379,35 @@ public sealed partial class PrologEngine
         public List<int>? Outer;
         public bool Cancelled;
         public readonly List<LivePublish> Publishes = new();
-        // The predicates of user the loads turned from static to dynamic:
-        // the entry of the static code leads to the trampoline in the goal's
-        // buffer. The bare name, with the name of user's local.
+        // The predicates the loads turned from static to dynamic: the entry
+        // of the static code leads to the trampoline in the goal's buffer.
+        // The name the store has it under, with its other name (the bare
+        // one, or the module's own).
         public Dictionary<int, int>? TurnedDynamic;
-        // The entries of the static predicates the loads withdrew.
-        public List<int>? Withdrawn;
+        // The static predicates the loads withdrew, with their entries.
+        public List<(int Entry, int Fid)>? Withdrawn;
     }
 
     /// <summary>A load of <paramref name="engine"/> withdrew the static
-    /// predicate whose code is at <paramref name="entry"/>.</summary>
-    internal void NoteWithdrawnByLoad(Activation engine, int entry)
+    /// predicate <paramref name="fid"/>, whose code is at <paramref name="entry"/>.</summary>
+    internal void NoteWithdrawnByLoad(Activation engine, int entry, int fid)
     {
         if (_deferredLoads is { Cancelled: false } loads && loads.Depth != 0 && ReferenceEquals(loads.Engine, engine))
-            (loads.Withdrawn ??= new()).Add(entry);
+            (loads.Withdrawn ??= new()).Add((entry, fid));
     }
 
-    /// <summary>The load at <paramref name="depth"/> declared dynamic
-    /// predicates of user that had static clauses.</summary>
-    internal void NoteTurnedDynamic(int depth, HashSet<int> bareFids)
+    /// <summary>The load at <paramref name="depth"/> left predicates of
+    /// <paramref name="module"/> that had static clauses without them: those
+    /// that are dynamic now.</summary>
+    internal void NoteTurnedDynamic(int depth, string module, HashSet<int> bareFids)
     {
         if (_deferredLoads is not { Cancelled: false } loads || loads.Depth != depth) return;
-        var turned = loads.TurnedDynamic ??= new Dictionary<int, int>();
-        foreach (int bare in bareFids) turned[bare] = MangleFunctor(DefaultModuleName, bare);
+        foreach (int bare in bareFids)
+        {
+            int own = MangleFunctor(module, bare);
+            if (_dynStore.IsDynamic(own)) (loads.TurnedDynamic ??= new())[own] = bare;
+            else if (_dynStore.IsDynamic(bare)) (loads.TurnedDynamic ??= new())[bare] = own;
+        }
     }
 
     // What AdoptLoads kept of them, for the adoption of the goal's trampolines
@@ -493,11 +499,27 @@ public sealed partial class PrologEngine
         // before or after it went, has not been compared with a cold engine.
         if (loads.Withdrawn is { } withdrawn)
         {
-            foreach (int entry in withdrawn)
+            foreach (var (entry, _) in withdrawn)
                 if (_adoptedStatics.ContainsKey(entry) || _adoptedEntries.ContainsKey(entry)) return false;
             var byAddress = new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!);
-            foreach (int entry in withdrawn) byAddress.Remove(entry);
+            foreach (var (entry, _) in withdrawn) byAddress.Remove(entry);
             _persistentPredsByAddressCache = byAddress;
+        }
+        // The derivation kept has the source clauses of a predicate that is
+        // no longer static, and a snapshot of the dynamic predicate of that
+        // name starts with a module's source clauses for it.
+        if (_staticRewriteHeadFids is { } heads)
+        {
+            HashSet<int>? left = null;
+            void Leaves(int fid)
+            {
+                if (heads.Contains(fid)) (left ??= new HashSet<int>(heads)).Remove(fid);
+            }
+            if (loads.Withdrawn is not null)
+                foreach (var (_, fid) in loads.Withdrawn) Leaves(fid);
+            if (loads.TurnedDynamic is not null)
+                foreach (int name in loads.TurnedDynamic.Keys) Leaves(name);
+            if (left is not null) _staticRewriteHeadFids = left;
         }
         // New sets: a set's identity keys the rewrite of dynamic clauses.
         Dictionary<string, HashSet<int>>? updated = null;
