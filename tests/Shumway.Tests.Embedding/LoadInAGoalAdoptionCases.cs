@@ -210,7 +210,68 @@ item(1).", "extra.pl", @"store:item(2).
 store:more(3)." },
             new[] { "base.pl" }, new[] { "extra.pl" },
             @"findall(X, stored(X), A), findall(X, store:more(X), B), R = A-B", @"stored(_)",
-            System.Array.Empty<string>(), Adopted: false),
+            System.Array.Empty<string>()),
+
+        // The other module's code, and a caller of its export, compiled
+        // before the load.
+        ["clauses_for_another_module_compiled_before"] = new(
+            new[] { "base.pl", @":- module(store2, [stored2/1]).
+stored2(X) :- item(X).
+item(1).", "user.pl", @"uses2(R) :- findall(X, stored2(X), R).", "extra.pl", @"store2:item(2).
+store2:item(3).
+store2:more(4)." },
+            new[] { "base.pl", "user.pl" }, new[] { "extra.pl" },
+            @"uses2(A), findall(X, store2:more(X), B), R = A-B", @"uses2(_)",
+            System.Array.Empty<string>(), Before: new[] { @"uses2(_)", @"stored2(_)" }),
+
+        // The export itself gets the clauses: the callers that copied it in.
+        ["clauses_for_the_export_of_another_module"] = new(
+            new[] { "base.pl", @":- module(wrap, [w/1]).
+w(X) :- inner(X).
+inner(1).", "user.pl", @"runs_w(R) :- findall(X, w(X), R).", "extra.pl", @"wrap:w(9)." },
+            new[] { "base.pl", "user.pl" }, new[] { "extra.pl" }, @"runs_w(R)", @"runs_w(_)",
+            System.Array.Empty<string>(), Before: new[] { @"runs_w(_)" }),
+
+        // A module that gave another clauses is loaded again and gives it
+        // fewer: one predicate changes, the other goes.
+        ["a_module_that_gives_another_fewer_clauses"] = new(
+            new[] { "base.pl", @":- module(store3, [stored3/1]).
+stored3(X) :- item(X).
+item(1).", "one.pl", @":- module(giver, []).
+store3:item(2).
+store3:more(3).", "two.pl", @":- module(giver, []).
+store3:item(5)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl" },
+            @"findall(X, stored3(X), A), catch(findall(X, store3:more(X), B), error(E, _), B = E), R = A-B",
+            @"stored3(_)",
+            System.Array.Empty<string>(), Before: new[] { @"stored3(_)" }),
+
+        // A module gives user a predicate that code of user linked and
+        // compiled before calls.
+        ["a_module_that_gives_user_a_predicate"] = new(
+            new[] { "base.pl", @"helped(R) :- catch(findall(X, helper(X), R), error(R, _), true).", "extra.pl", @":- module(gives_user, []).
+user:helper(1).
+user:helper(2)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"helped(R)", @"helped(_)",
+            System.Array.Empty<string>(), Before: new[] { @"helped(_)" }),
+
+        // Clauses for a module there was nothing of.
+        ["clauses_for_a_module_not_there_yet"] = new(
+            new[] { "base.pl", @"x.", "extra.pl", @"fresh_mod:thing(1).
+fresh_mod:thing(2).
+things(R) :- findall(X, fresh_mod:thing(X), R)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"things(R)", @"things(_)",
+            System.Array.Empty<string>()),
+
+        // Clauses for a dynamic predicate of another module.
+        ["clauses_for_a_dynamic_predicate_of_another_module"] = new(
+            new[] { "base.pl", @":- module(dstore, [dstored/1]).
+:- dynamic ditem/1.
+ditem(1).
+dstored(X) :- ditem(X).", "extra.pl", @"dstore:ditem(2)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"findall(X, dstored(X), R)", @"dstored(_)",
+            new[] { @"assertz(dstore:ditem(3)), R = ok", @"findall(X, dstored(X), R)" },
+            Before: new[] { @"dstored(_)" }),
 
         // A static predicate the load declares dynamic and adds to.
         ["a_static_predicate_declared_dynamic"] = new(

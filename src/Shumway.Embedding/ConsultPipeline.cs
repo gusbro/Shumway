@@ -526,7 +526,10 @@ internal sealed class ConsultPipeline
         }
         if (!changed) return touched;
         E._skipCompileMergedCache = null;
-        E._staticLink = null;
+        // A deferred load keeps the static link: the goal links what changed
+        // into its buffer, and the adoption reads the link (ADR-015, clause
+        // selection amendment).
+        if (!E.DefersLoad(E._consultDepth)) E._staticLink = null;
         E.DropStaticClauseCaches();
         E._hookIndexValid = false;
         if (E._liveConsultEngine is null) E.InvalidatePersistent();
@@ -3335,10 +3338,9 @@ internal sealed class ConsultPipeline
         if (deferred && turnedInUser)
             E.NoteTurnedDynamic(E._consultDepth, staticTurnedDynamic!);
         if (deferred)
-            E.EndDeferredLoad(E._consultDepth, adopt: touched is null
-                && (staticTurnedDynamic is null || turnedInUser)
+            E.EndDeferredLoad(E._consultDepth, adopt: (staticTurnedDynamic is null || turnedInUser)
                 && pendingImports is null
-                && newImports is null && metaTemplatesChanged is null && foreignAddedFrom is null
+                && newImports is null && metaTemplatesChanged is null
                 && pendingAttachedLibraries is null && !earlyHooksActive);
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them
