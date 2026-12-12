@@ -25,10 +25,12 @@ public sealed class LoadInAGoalAdoptionTests : LoadInAGoalBase
     /// <c>Then</c> runs, and <c>Probe</c> again once <c>Warm</c> has run until
     /// its promotions settle. The reference consults every file before its
     /// first query. A case not <c>Adopted</c> lays the program out after the
-    /// goal.</summary>
+    /// goal. The queries of <c>Before</c> run before the goal, each until its
+    /// promotions settle: the load finds their code compiled. The reference
+    /// runs them after its files.</summary>
     private sealed record Adoption(
         string[] Files, string[] Start, string[] Loaded, string Probe, string Warm, string[] Then,
-        bool Adopted = true);
+        bool Adopted = true, string[]? Before = null);
 
     private static readonly Dictionary<string, Adoption> Cases = new()
     {
@@ -148,6 +150,187 @@ later(1).
 later(2)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"findall(X, call_later(X), R)", @"call_later(_)",
             System.Array.Empty<string>(), Adopted: false),
+
+        // A module the goal loads, whose exports user imports.
+        ["a_module_user_imports"] = new(
+            new[] { "base.pl", @"x.", "extra.pl", @":- module(shapes, [side/2]).
+side(square, 4).
+side(triangle, 3).
+inner(X) :- side(X, _)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"findall(S-N, side(S, N), R)", @"side(_, _)",
+            System.Array.Empty<string>(), Adopted: false),
+
+        // The module's exports called by code linked before the load.
+        ["a_module_whose_export_code_linked_before_calls"] = new(
+            new[] { "base.pl", @"sides(R) :- findall(N, side(_, N), R).", "extra.pl", @":- module(shapes2, [side/2]).
+side(square, 4).
+side(triangle, 3)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"sides(R)", @"sides(_)",
+            System.Array.Empty<string>(), Adopted: false),
+
+        // A module loaded again from another file, without one of its
+        // predicates and with another changed.
+        ["a_module_loaded_again_without_a_predicate"] = new(
+            new[] { "base.pl", @"x.", "one.pl", @":- module(turns, [turn/1, gone/1]).
+turn(1).
+gone(1).", "two.pl", @":- module(turns, [turn/1]).
+turn(2).
+turn(3)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl" },
+            @"findall(X, turn(X), A), (catch(gone(_), _, fail) -> G = yes ; G = no), R = A-G", @"turn(_)",
+            System.Array.Empty<string>(), Adopted: false),
+
+        // A file that imports a library, and calls what it imports.
+        ["a_file_that_imports_a_library"] = new(
+            new[] { "base.pl", @"x.", "extra.pl", @":- use_module(library(lists)).
+ends(L, X) :- last(L, X)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"ends([a, b, c], R)", @"ends([a], _)",
+            System.Array.Empty<string>()),
+
+        // A meta-predicate the load declares, called by code linked before.
+        ["a_meta_predicate_declared_by_the_load"] = new(
+            new[] { "base.pl", @"twice_of(X, R) :- findall(X, twice(member(X, [a, b])), R).", "extra.pl", @":- meta_predicate twice(0).
+twice(G) :- call(G).
+twice(G) :- call(G)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"twice_of(_, R)", @"twice_of(_, _)",
+            System.Array.Empty<string>(), Adopted: false),
+
+        // Clauses the file gives another module.
+        ["clauses_for_another_module"] = new(
+            new[] { "base.pl", @":- module(store, [stored/1]).
+stored(X) :- item(X).
+item(1).", "extra.pl", @"store:item(2).
+store:more(3)." },
+            new[] { "base.pl" }, new[] { "extra.pl" },
+            @"findall(X, stored(X), A), findall(X, store:more(X), B), R = A-B", @"stored(_)",
+            System.Array.Empty<string>(), Adopted: false),
+
+        // A static predicate the load declares dynamic and adds to.
+        ["a_static_predicate_declared_dynamic"] = new(
+            new[] { "base.pl", @"seen(1).
+all_seen(R) :- findall(X, seen(X), R).", "extra.pl", @":- dynamic seen/1.
+seen(2)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"all_seen(R)", @"all_seen(_)",
+            new[] { @"assertz(seen(3)), R = ok", @"all_seen(R)" }, Adopted: false),
+
+        // A dynamic predicate the load declares, with clauses.
+        ["a_dynamic_predicate_with_clauses"] = new(
+            new[] { "base.pl", @"all_kept(R) :- findall(X, kept(X), R).", "extra.pl", @":- dynamic kept/1.
+kept(1).
+kept(2)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"all_kept(R)", @"all_kept(_)",
+            new[] { @"assertz(kept(3)), R = ok", @"all_kept(R)" }),
+
+        // A dynamic rule that calls a library's name, which the load defines
+        // for user: its view is compiled again.
+        ["a_dynamic_rule_whose_callee_the_load_defines"] = new(
+            new[] { "base.pl", @":- dynamic pick/1.
+pick(R) :- last([a, b], R).", "extra.pl", @"last(_, mine)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"pick(R)", @"pick(_)",
+            System.Array.Empty<string>(), Adopted: false),
+
+        // A file that loads another: a load inside a load.
+        ["a_file_that_loads_another"] = new(
+            new[] { "base.pl", @"x.", "inner.pl", @"deep(1).
+deep(2).", "extra.pl", @":- consult('$/inner.pl').
+shallow(X) :- deep(X)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"findall(X, shallow(X), R)", @"shallow(_)",
+            System.Array.Empty<string>()),
+
+        // A file loaded again by the goal, as it was.
+        ["a_file_of_user_consulted_again"] = new(
+            new[] { "base.pl", @"x.", "extra.pl", @"n(1).
+n(2)." },
+            new[] { "base.pl", "extra.pl" }, new[] { "extra.pl" }, @"findall(X, n(X), R)", @"n(_)",
+            System.Array.Empty<string>()),
+
+        // ---- a module loaded again ----
+
+        // The same file again, as it was.
+        ["a_module_consulted_again"] = new(
+            new[] { "base.pl", @"x.", "mod.pl", @":- module(again, [val/1]).
+val(1).
+val(2)." },
+            new[] { "base.pl", "mod.pl" }, new[] { "mod.pl" }, @"findall(X, val(X), R)", @"val(_)",
+            System.Array.Empty<string>(), Before: new[] { @"val(_)" }),
+
+        // An export that goes, called by code of user linked and compiled
+        // before the load.
+        ["a_withdrawn_export_code_of_user_calls"] = new(
+            new[] { "base.pl", @"uses(R) :- catch((gone(X), R = got(X)), error(E, _), R = E).", "one.pl", @":- module(wd, [turn/1, gone/1]).
+turn(1).
+gone(1).", "two.pl", @":- module(wd, [turn/1]).
+turn(2)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl" }, @"uses(R)", @"uses(_)",
+            System.Array.Empty<string>(), Adopted: false, Before: new[] { @"uses(_)" }),
+
+        // A predicate of the module that its own code calls changes its
+        // clauses; another one goes.
+        ["a_changed_predicate_the_module_calls"] = new(
+            new[] { "base.pl", @"x.", "one.pl", @":- module(chg, [all/1, helper_gone/1]).
+all(R) :- findall(X, item(X), R).
+item(1).
+item(2).
+helper_gone(X) :- item(X).", "two.pl", @":- module(chg, [all/1]).
+all(R) :- findall(X, item(X), R).
+item(7)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl" },
+            @"all(A), (catch(helper_gone(_), _, fail) -> G = yes ; G = no), R = A-G", @"all(_)",
+            System.Array.Empty<string>(), Adopted: false, Before: new[] { @"all(_)" }),
+
+        // An indexed predicate that comes back with one clause.
+        ["an_indexed_predicate_loaded_again_with_one_clause"] = new(
+            new[] { "base.pl", @"x.", "one.pl", @":- module(idx, [k/2]).
+k(a, 1).
+k(b, 2).
+k(c, 3).
+k(d, 4).
+k(e, 5).
+k(f, 6).", "two.pl", @":- module(idx, [k/2]).
+k(c, 30)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl" },
+            @"findall(K-V, k(K, V), A), findall(V, k(c, V), B), findall(V, k(a, V), C), R = A/B/C", @"k(c, _)",
+            System.Array.Empty<string>(), Before: new[] { @"k(c, _)" }),
+
+        // A predicate the module gains, which code of user linked before
+        // calls and found undefined.
+        ["a_predicate_the_module_gains"] = new(
+            new[] { "base.pl", @"uses(R) :- catch((fresh(X), R = got(X)), error(E, _), R = E).", "one.pl", @":- module(gain, [old/1]).
+old(1).", "two.pl", @":- module(gain, [old/1, fresh/1]).
+old(1).
+fresh(2)." },
+            new[] { "base.pl", "one.pl" }, new[] { "two.pl" }, @"uses(R)", @"uses(_)",
+            System.Array.Empty<string>(), Adopted: false, Before: new[] { @"uses(_)" }),
+
+        // ---- a static predicate turned dynamic ----
+
+        // Its callers compiled before the load.
+        ["a_static_predicate_declared_dynamic_callers_compiled"] = new(
+            new[] { "base.pl", @"seen(1).
+all_seen(R) :- findall(X, seen(X), R).", "extra.pl", @":- dynamic seen/1.
+seen(2)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"all_seen(R)", @"all_seen(_)",
+            new[] { @"retract(seen(1)), R = ok", @"all_seen(R)", @"assertz(seen(9)), R = ok", @"all_seen(R)" },
+            Adopted: false, Before: new[] { @"all_seen(_)", @"seen(_)" }),
+
+        // Declared dynamic with no clause added.
+        ["a_static_predicate_declared_dynamic_and_no_clause"] = new(
+            new[] { "base.pl", @"seen(1).
+seen(2).
+all_seen(R) :- findall(X, seen(X), R).", "extra.pl", @":- dynamic seen/1.
+other(1)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"all_seen(R)", @"all_seen(_)",
+            new[] { @"retract(seen(1)), R = ok", @"all_seen(R)" },
+            Adopted: false, Before: new[] { @"all_seen(_)" }),
+
+        // ---- a dynamic predicate's view compiled again ----
+
+        // The rule was asserted by a query, and has run.
+        ["an_asserted_rule_whose_callee_the_load_defines"] = new(
+            new[] { "base.pl", @"x.", "extra.pl", @"last(_, mine)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"pick(R)", @"pick(_)",
+            new[] { @"assertz((pick(R) :- last([c, d], R0), R = again(R0))), R = ok", @"findall(X, pick(X), R)" },
+            Adopted: false, Before: new[] { @"assertz((pick(R) :- last([a, b], R)))", @"pick(_)" }),
     };
 
     public static IEnumerable<object[]> All()
@@ -211,10 +394,17 @@ later(2)." },
             bool tier1 = tier != "tier0";
 
             var cold = Started(c, tier1, withLoaded: true);
+            foreach (string q in c.Before ?? System.Array.Empty<string>())
+                Assert.True(cold.Query($"warm([{q}]).").Success);
             List<string> expected = After(cold, c);
 
             var e = Started(c, tier1, withLoaded: false);
             Assert.True(e.Query("true.").Success);
+            foreach (string q in c.Before ?? System.Array.Empty<string>())
+            {
+                Assert.True(e.Query($"warm([{q}]).").Success);
+                Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+            }
             string goal = Answer(e, LoadGoal(c) + c.Probe);
             long adopted = e.LoadsAdopted, builds = e.ProgramProductBuilds, layouts = e.PersistentInvalidations;
             List<string> after = After(e, c);
