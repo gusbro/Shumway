@@ -3329,11 +3329,17 @@ internal sealed class ConsultPipeline
         FinishLiveRelink(changedHeads, runningCodeError);
         // Step 2 adopts a load that adds static clauses and links callers
         // again; the others lay the program out.
+        // A predicate of user turned dynamic is adopted; one of another
+        // module has not been compared with a cold engine.
+        bool turnedInUser = staticTurnedDynamic is not null && moduleName == PrologEngine.DefaultModuleName;
+        if (deferred && turnedInUser)
+            E.NoteTurnedDynamic(E._consultDepth, staticTurnedDynamic!);
         if (deferred)
             E.EndDeferredLoad(E._consultDepth, adopt: removedHeads is null && touched is null
+                && (staticTurnedDynamic is null || turnedInUser)
                 && pendingImports is null && importedIntoUser is null
                 && newImports is null && metaTemplatesChanged is null && foreignAddedFrom is null
-                && pendingAttachedLibraries is null && !earlyHooksActive && shadow.KeepsDynamicViews);
+                && pendingAttachedLibraries is null && !earlyHooksActive);
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them
         // before the initialization goals run — those goals are the program, and a breakpoint

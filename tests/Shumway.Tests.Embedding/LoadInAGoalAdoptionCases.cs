@@ -15,10 +15,11 @@ internal static class LoadInAGoalAdoptionCases
     /// first query. A case not <c>Adopted</c> lays the program out after the
     /// goal. The queries of <c>Before</c> run before the goal, each until its
     /// promotions settle: the load finds their code compiled. The reference
-    /// runs them after its files.</summary>
+    /// runs them after its files. <c>Load</c>, when given, is the goal that
+    /// loads the files, which the reference runs as a directive.</summary>
     internal sealed record Adoption(
         string[] Files, string[] Start, string[] Loaded, string Probe, string Warm, string[] Then,
-        bool Adopted = true, string[]? Before = null);
+        bool Adopted = true, string[]? Before = null, string? Load = null);
 
     internal static readonly Dictionary<string, Adoption> Cases = new()
     {
@@ -225,7 +226,7 @@ kept(2)." },
             new[] { "base.pl", @":- dynamic pick/1.
 pick(R) :- last([a, b], R).", "extra.pl", @"last(_, mine)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"pick(R)", @"pick(_)",
-            System.Array.Empty<string>(), Adopted: false),
+            System.Array.Empty<string>()),
 
         // A file that loads another: a load inside a load.
         ["a_file_that_loads_another"] = new(
@@ -333,6 +334,27 @@ seen(3)." },
                 @"findall(X, seen(X), R)" },
             Before: new[] { @"first_seen(_)", @"seen(_)" }),
 
+        // The program is laid out again later, and its tier changes.
+        ["a_static_predicate_declared_dynamic_then_laid_out_again"] = new(
+            new[] { "base.pl", @"seen(1).
+seen(2).
+first_seen(X) :- seen(X), X > 0.", "extra.pl", @":- dynamic seen/1.
+seen(3)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"findall(X, first_seen(X), R)", @"first_seen(_), seen(_)",
+            new[] { @"jit_compile(off), R = off", @"findall(X, first_seen(X), R)", @"assertz(seen(4)), R = ok",
+                @"findall(X, first_seen(X), R)", @"jit_compile(on), R = on", @"retract(seen(1)), R = ok" },
+            Before: new[] { @"first_seen(_)", @"seen(_)" }),
+
+        // One load of the goal defines it, the next turns it dynamic.
+        ["a_predicate_one_load_defines_and_the_next_declares_dynamic"] = new(
+            new[] { "base.pl", @"x.", "one.pl", @"made(1).
+made(2).
+all_made(R) :- findall(X, made(X), R).
+first_made(X) :- made(X), X > 0.", "two.pl", @":- dynamic made/1.
+made(3)." },
+            new[] { "base.pl" }, new[] { "one.pl", "two.pl" }, @"all_made(R)", @"all_made(_), first_made(_), made(_)",
+            new[] { @"retract(made(1)), assertz(made(4)), R = ok", @"all_made(R)", @"findall(X, first_made(X), R)" }),
+
         // ---- a dynamic predicate's view compiled again ----
 
         // The rule was asserted by a query, and has run.
@@ -340,6 +362,18 @@ seen(3)." },
             new[] { "base.pl", @"x.", "extra.pl", @"last(_, mine)." },
             new[] { "base.pl" }, new[] { "extra.pl" }, @"pick(R)", @"pick(_)",
             new[] { @"assertz((pick(R) :- last([c, d], R0), R = again(R0))), R = ok", @"findall(X, pick(X), R)" },
-            Adopted: false, Before: new[] { @"assertz((pick(R) :- last([a, b], R)))", @"pick(_)" }),
+            Before: new[] { @"assertz((pick(R) :- last([a, b], R)))", @"pick(_)" }),
+
+        // A dynamic rule compiled and run before the load, in a module, that
+        // calls a name of user the load defines; the rule is extended after.
+        ["a_dynamic_rule_run_before_whose_callee_the_load_defines"] = new(
+            new[] { "base.pl", @":- dynamic choose/1.
+choose(R) :- last([a, b], R).
+choose(R) :- last([c], R0), R = second(R0).
+chosen(R) :- findall(X, choose(X), R).", "extra.pl", @"last(_, mine)." },
+            new[] { "base.pl" }, new[] { "extra.pl" }, @"chosen(R)", @"chosen(_), choose(_)",
+            new[] { @"assertz((choose(R) :- last([z], R0), R = third(R0))), R = ok", @"chosen(R)",
+                @"retract((choose(second(_)) :- _)), R = ok", @"chosen(R)" },
+            Before: new[] { @"chosen(_)", @"choose(_)" }),
     };
 }

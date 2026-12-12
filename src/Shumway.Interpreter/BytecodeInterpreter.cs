@@ -3331,6 +3331,11 @@ public sealed partial class BytecodeInterpreter
         bool isExecute)
     {
         int addr = Tier1Dispatcher?.AddressOfFunctor(functorId) ?? -1;
+        // A static predicate a load turned dynamic: its entry, which the
+        // address map still names, leads to the dynamic predicate.
+        if (addr < 0 && _engine.CurrentFunctorAddresses is { } linked
+            && linked.TryGetValue(functorId, out int entry) && !Shumway.Core.CallTarget.IsUnresolved(entry))
+            addr = entry;
         if (addr < 0)
             throw new InvalidOperationException(
                 $"{(isExecute ? "ExecuteIl" : "CallIl")}: no IL delegate and no "

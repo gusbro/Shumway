@@ -1891,6 +1891,8 @@ public sealed partial class PrologEngine
     {
         var made = _goalTrampolines;
         _goalTrampolines = null;
+        var turned = _turnedDynamicAdopted;
+        _turnedDynamicAdopted = null;
         var promoted = _autoPromotedSinceSetup.Count > 0 ? new HashSet<int>(_autoPromotedSinceSetup) : null;
         _autoPromotedSinceSetup.Clear();
         bool keep = made is not null && _persistentProgram is not null && _programProduct is not null
@@ -1906,7 +1908,13 @@ public sealed partial class PrologEngine
                 // One the layout has keeps its entry, unless a rebuild of its
                 // chain left an execute there: the goal's newest trampoline
                 // is the entry then.
-                if (layout != PersistentInvalidations || !_dynStore.IsDynamic(fid) || IsSourceLocal(fid))
+                // A source local an adopted load turned dynamic is kept too:
+                // the callers compiled against its static code reach the
+                // trampoline through that code's entry.
+                int otherName = -1;
+                bool wasStatic = turned is not null && turned.TryGetValue(fid, out otherName);
+                if (layout != PersistentInvalidations || !_dynStore.IsDynamic(fid)
+                    || (IsSourceLocal(fid) && !wasStatic))
                     continue;
                 if (_persistentAddressesCache!.TryGetValue(fid, out int entry)
                     && (Opcode)_persistentProgram![entry] == Opcode.EnterDynamic)
@@ -1918,6 +1926,14 @@ public sealed partial class PrologEngine
                 baseMap[fid] = at;
                 byAddress[at] = pred;
                 _liveDeclaredDynamics.Add(fid);
+                // The static code's entry leads here: a tier that asks what
+                // is at the entry finds the dynamic predicate, not the clauses
+                // it had.
+                if (wasStatic)
+                    foreach (int name in new[] { fid, otherName })
+                        if (_persistentAddressesCache!.TryGetValue(name, out int staticEntry) && staticEntry != at
+                            && byAddress.ContainsKey(staticEntry))
+                            byAddress[staticEntry] = pred;
                 // Its chain is the plain one of a cold compile.
                 if (_jitIndexProfile.CompileDecision(fid) is null) _jitIndexProfile.RecordCompileDecision(fid, false);
             }

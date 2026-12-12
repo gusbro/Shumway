@@ -40,13 +40,15 @@ public sealed class LoadInAGoalAdoptionTests : LoadInAGoalBase
         if (!tier1) e.IlPromotion.Threshold = 0;
         e.ConsultString(Probe);
         foreach (string f in c.Start) e.ConsultFile(Path.Combine(CaseDir, f));
-        if (withLoaded)
+        if (withLoaded && c.Load is not null) e.ConsultString($":- {Expand(c.Load)}.");
+        else if (withLoaded)
             foreach (string f in c.Loaded) e.ConsultFile(Path.Combine(CaseDir, f));
         return e;
     }
 
     private string LoadGoal(Adoption c)
     {
+        if (c.Load is not null) return Expand(c.Load) + ", ";
         var goal = new System.Text.StringBuilder();
         foreach (string f in c.Loaded) goal.Append($"consult('{Dir}/{f}'), ");
         return goal.ToString();
@@ -54,9 +56,11 @@ public sealed class LoadInAGoalAdoptionTests : LoadInAGoalBase
 
     // The answers of the queries after the load: the probe, each later query,
     // and the probe once the warm-up promoted what it could.
-    private static List<string> After(PrologEngine e, Adoption c)
+    private static List<string> After(PrologEngine e, Adoption c, out (long Adopted, long Builds, long Layouts) atFirst)
     {
         var answers = new List<string> { Answer(e, c.Probe) };
+        // Read here: a predicate the warm-up makes hot is laid out again.
+        atFirst = (e.LoadsAdopted, e.ProgramProductBuilds, e.PersistentInvalidations);
         foreach (string q in c.Then) answers.Add(Answer(e, q));
         Assert.True(e.Query($"warm([{c.Warm}]).").Success);
         Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
@@ -84,7 +88,7 @@ public sealed class LoadInAGoalAdoptionTests : LoadInAGoalBase
             var cold = Started(c, tier1, withLoaded: true);
             foreach (string q in c.Before ?? System.Array.Empty<string>())
                 Assert.True(cold.Query($"warm([{q}]).").Success);
-            List<string> expected = After(cold, c);
+            List<string> expected = After(cold, c, out _);
 
             var e = Started(c, tier1, withLoaded: false);
             Assert.True(e.Query("true.").Success);
@@ -95,15 +99,15 @@ public sealed class LoadInAGoalAdoptionTests : LoadInAGoalBase
             }
             string goal = Answer(e, LoadGoal(c) + c.Probe);
             long adopted = e.LoadsAdopted, builds = e.ProgramProductBuilds, layouts = e.PersistentInvalidations;
-            List<string> after = After(e, c);
+            List<string> after = After(e, c, out var atFirst);
             Assert.True(goal == expected[0], $"\nexpected {expected[0]}\ngoal     {goal}");
             for (int i = 0; i < expected.Count; i++)
                 Assert.True(after[i] == expected[i], $"\nquery {i} after the goal\nexpected {expected[i]}\nanswered {after[i]}");
-            Assert.Equal(adopted + (c.Adopted ? 1 : 0), e.LoadsAdopted);
-            if (c.Adopted && c.Then.Length == 0)
+            Assert.Equal(adopted + (c.Adopted ? 1 : 0), atFirst.Adopted);
+            if (c.Adopted)
             {
-                Assert.Equal(builds, e.ProgramProductBuilds);
-                Assert.Equal(layouts, e.PersistentInvalidations);
+                Assert.Equal(builds, atFirst.Builds);
+                Assert.Equal(layouts, atFirst.Layouts);
             }
         }
         finally

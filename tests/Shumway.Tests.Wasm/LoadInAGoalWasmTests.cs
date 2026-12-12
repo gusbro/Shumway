@@ -84,7 +84,8 @@ warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ;
         cold.IlPromotion.Threshold = 0;
         cold.ConsultString(Probe);
         foreach (string f in c.Start) cold.ConsultFile(Path.Combine(_dir, f));
-        foreach (string f in c.Loaded) cold.ConsultFile(Path.Combine(_dir, f));
+        if (c.Load is not null) cold.ConsultString($":- {Expand(c.Load)}.");
+        else foreach (string f in c.Loaded) cold.ConsultFile(Path.Combine(_dir, f));
         foreach (string q in before) Assert.True(cold.Query($"warm([{q}]).").Success);
         List<string> expected = AfterTheGoal(cold, c);
 
@@ -94,9 +95,13 @@ warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ;
         Assert.True(e.Query("true.").Success);
         foreach (string q in before) Assert.True(e.Query($"warm([{q}]).").Success);
         var load = new System.Text.StringBuilder();
-        foreach (string f in c.Loaded) load.Append($"consult('{Dir}/{f}'), ");
+        if (c.Load is not null) load.Append(Expand(c.Load) + ", ");
+        else foreach (string f in c.Loaded) load.Append($"consult('{Dir}/{f}'), ");
         string goal = Answer(e, load + c.Probe);
+        long adopted = e.LoadsAdopted;
         List<string> after = AfterTheGoal(e, c);
+        // Anti-vacuity: the tier answers over the program the host adopted.
+        if (c.Adopted) Assert.True(e.LoadsAdopted > adopted, "the load was not adopted");
         Assert.True(goal == expected[0], $"\nexpected {expected[0]}\ngoal     {goal}");
         for (int i = 0; i < expected.Count; i++)
             Assert.True(after[i] == expected[i], $"\nquery {i} after the goal\nexpected {expected[i]}\nanswered {after[i]}");

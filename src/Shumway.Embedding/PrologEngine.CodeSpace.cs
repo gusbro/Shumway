@@ -377,7 +377,24 @@ public sealed partial class PrologEngine
         public int Depth;
         public bool Cancelled;
         public readonly List<LivePublish> Publishes = new();
+        // The predicates of user the loads turned from static to dynamic:
+        // the entry of the static code leads to the trampoline in the goal's
+        // buffer. The bare name, with the name of user's local.
+        public Dictionary<int, int>? TurnedDynamic;
     }
+
+    /// <summary>The load at <paramref name="depth"/> declared dynamic
+    /// predicates of user that had static clauses.</summary>
+    internal void NoteTurnedDynamic(int depth, HashSet<int> bareFids)
+    {
+        if (_deferredLoads is not { Cancelled: false } loads || loads.Depth != depth) return;
+        var turned = loads.TurnedDynamic ??= new Dictionary<int, int>();
+        foreach (int bare in bareFids) turned[bare] = MangleFunctor(DefaultModuleName, bare);
+    }
+
+    // What AdoptLoads kept of them, for the adoption of the goal's trampolines
+    // at the same setup.
+    private Dictionary<int, int>? _turnedDynamicAdopted;
 
     internal DeferredLoads? _deferredLoads;
 
@@ -466,6 +483,7 @@ public sealed partial class PrologEngine
         if (updated is not null) _staticRewriteModuleLocals = updated;
         _derivationGen++;
         _programProduct!.DerivationGen = _derivationGen;
+        _turnedDynamicAdopted = loads.TurnedDynamic;
         LoadsAdopted++;
         return true;
     }
