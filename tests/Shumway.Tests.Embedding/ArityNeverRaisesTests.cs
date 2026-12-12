@@ -36,7 +36,6 @@ public sealed class ArityNeverRaisesTests
         t(errcode) :- errcode(_, foo).
         t(erase) :- erase(a).
         t(clause) :- clause(_, _).
-        t(atom_string) :- atom_string(_, _).
         t(put) :- put(-1).
         t(open_bound) :- open(f, read, s).
         t(assert_builtin) :- assert(arg(1, 2, 3)).
@@ -69,7 +68,7 @@ public sealed class ArityNeverRaisesTests
         {
             "arg", "functor", "functor_arity", "univ", "name", "assert", "asserta", "retract", "call", "op",
             "sort", "keysort", "string_length", "string_search", "read_stream", "close", "ctr_set", "fileerrors",
-            "errcode", "erase", "clause", "atom_string", "put", "open_bound", "assert_builtin", "op_comma",
+            "errcode", "erase", "clause", "put", "open_bound", "assert_builtin", "op_comma",
             "clause_builtin",
         };
         foreach (string tier in new[] { "default", "tier0", "tier1" })

@@ -320,6 +320,12 @@ too: `concat/2,3`, `int_text/2`, `float_text/3`, `list_text/2`,
 `removeallh/1`), `create/2`, and `gc/0` and `expunge/0`, which the engine
 has nothing to do for. A program's own helpers keep living in the program.
 
+`atom_string/2` is the library's as well (amendment of 2026-12-11). The
+engine's relates an atom to a packed string, which a program of the dialect
+never has: its `$text$` is an atom. For such a program the atom is its own
+string, in both directions, and the call fails when neither argument is an
+atom, so `atom_string(41, S)` leaves the next clause to be tried.
+
 The error settings are the engine's, kept with its streams. `fileerrors/2`
 and `syntaxerrors/2` turn file and syntax errors on, as everywhere, or off,
 as Arity's manual says: off, a file that `open/3,4`, `see/1`, `tell/1`,

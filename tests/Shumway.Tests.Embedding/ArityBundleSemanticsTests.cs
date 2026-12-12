@@ -145,4 +145,24 @@ public class ArityBundleSemanticsTests
         }
         finally { System.IO.File.Delete(file); }
     }
+
+    // A program compiled for the mode gets atom_string/2 from the mode's
+    // library: a string is an atom there, so the atom is its own string, and
+    // a number has none, which leaves the clause after it to be tried.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnArityProgram_RelatesAnAtomToItsString(bool startFromIt)
+    {
+        var engine = LoadProgram(@"
+            :- public dq/1.
+            dq(t(Name, Text, Number)) :-
+                concat($E$, $11$, Joined), atom_string(Name, Joined),
+                atom_string(abc, Text),
+                text_of(41, Number).
+            text_of(Atom, Text) :- atom_string(Atom, Text).
+            text_of(Number, Text) :- int_text(Number, Text).
+            ", arityCompat: true, startFromIt);
+        Assert.True(engine.Query("dq(T), T == t('E11', abc, '41').").Success);
+    }
 }

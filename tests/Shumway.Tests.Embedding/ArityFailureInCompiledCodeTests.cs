@@ -35,7 +35,7 @@ public sealed class ArityFailureInCompiledCodeTests
         by_goal_or(X, T) :- G = arg(X, pair(left, right), A), call(G), T = got(A).
         by_goal_or(_, none).
 
-        unbound_text(T) :- ( atom_string(_, S) -> T = S ; T = none ).
+        unbound_text(T) :- ( name(_, S) -> T = S ; T = none ).
         by_refusal(T) :- ( '$arity_refuses_for_the_test'(no) -> T = held ; T = refused ).
         ";
 

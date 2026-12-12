@@ -127,6 +127,8 @@ public sealed class ArityLibraryPredicatesTests
     [InlineData("float_text(3.14159, T, fixed(2)), T == '3.14', float_text(2.6, U, fixed(0)), U == '3'.")]
     [InlineData("float_text(7, T, general), T == '7', float_text(N, '1.5', general), N =:= 1.5.")]
     [InlineData("list_text([0'a, 0'b], T), T == ab, list_text(L, cd), L == [0'c, 0'd].")]
+    [InlineData("atom_string(A, $E11$), A == 'E11', atom_string(abc, S), S == $abc$, atom_string(ab, $ab$).")]
+    [InlineData(@"\+ atom_string(41, _), \+ atom_string(_, 41), \+ atom_string(_, _), \+ atom_string(ab, cd).")]
     [InlineData(@"substring(abcdef, 1, 3, S), S == bcd, \+ substring(abc, 2, 5, _), \+ substring(abc, -1, 1, _).")]
     [InlineData(@"nth_char(0, abc, C), C == 0'a, nth_char(2, abc, D), D == 0'c, \+ nth_char(3, abc, _).")]
     [InlineData("string_upper('aBc1', U), U == 'ABC1', string_lower('aBc1', L), L == 'abc1'.")]

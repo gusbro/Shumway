@@ -13,6 +13,7 @@
                          chmod/2, read_line/2, assert/2, recorded/3,
                          recorded_tro/3, hard_erase/1,
                          concat/2, concat/3, int_text/2, float_text/3, list_text/2,
+                         atom_string/2,
                          substring/4, nth_char/3, string_upper/2, string_lower/2,
                          inc/2, dec/2, date/1,
                          recordh/3, retrieveh/3, replaceh/4, removeallh/1,
@@ -156,6 +157,9 @@ float_text(Number, Text, _) :-
 
 %! list_text(?Codes, ?Text) | Arity compatibility | Relates a list of character codes to the atom of those characters.
 list_text(Codes, Text) :- atom_codes(Text, Codes).
+
+%! atom_string(?Atom, ?String) | Arity compatibility | Relates an atom to the string of its characters. Under arity_compat a `$text$` is read as an atom, so the two are the same atom; fails when neither is one.
+atom_string(Atom, String) :- Atom = String, atom(Atom).
 
 %! substring(+Text, +From, +Length, ?Sub) | Arity compatibility | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there.
 substring(Text, From, Length, Sub) :-
