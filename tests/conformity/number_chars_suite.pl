@@ -1,4 +1,4 @@
-% number_chars_suite.pl — the Neumerkel number_chars/2 suite: 67 tests.
+% number_chars_suite.pl — the Neumerkel number_chars/2 suite.
 % Pipeline: the fetched number_chars_cont page -> artifacts/nc_tests.tsv
 % (extract) -> artifacts/nc_facts.pl (generate: binding expecteds compile
 % into the goal — `X = 1.2` becomes `(Q), (X == 1.2)`) -> run. STRICT ISO
@@ -6,7 +6,7 @@
 %
 %% entry: nc_extract/0    page HTML -> artifacts/nc_tests.tsv
 %% entry: nc_generate/0   tsv -> artifacts/nc_facts.pl
-%% entry: nc_run/0        run the 67, report via cf_report
+%% entry: nc_run/0        run the suite, report via cf_report
 
 :- dynamic(nc_test/3).
 
@@ -25,10 +25,11 @@ nc_extract :-
 nc_x_rows([], _, C, C).
 nc_x_rows([R|Rs], S, C0, C) :-
     ( nc_x_row(R, NC, Q0)
-      -> nc_x_exp(R, E0),
-         scan_trim(E0, E),
+      -> nc_x_exp(R, E0, Alts),
+         scan_trim(E0, E1),
          nc_x_query(Q0, Q),
-         nc_x_class(E, Cls),
+         nc_x_class(E1, Cls),
+         nc_x_join(E1, Alts, E),
          nc_x_emit(S, NC, Cls, E, Q),
          C1 is C0 + 1
       ;  C1 = C0 ),
@@ -42,12 +43,34 @@ nc_x_row(Row, NC, Q) :-
     cf_append([0'<,0'/,0'a,0'>,0'<,0't,0'd,0'>], R5, R4),
     scan_upto_nl(R5, Q), !.
 
-nc_x_exp(Row, E) :-
+nc_x_exp(Row, E, Alts) :-
     scan_after([0'<,0't,0'd,0' ,0'c,0'l,0'a,0's,0's,0'=,0'c,0'o,0'd,0'x,0'>,
                 0'<,0'!,0'-,0'-], Row, R1),
     nc_codx_end(R1, R2), !,
-    scan_upto_nl_or_lt(R2, E).
-nc_x_exp(_, []).
+    scan_upto_nl_or_lt(R2, E),
+    nc_x_alts(R2, Alts).
+nc_x_exp(_, [], []).
+
+% An expected cell may accept several outcomes: the first on its own line,
+% each other on a line `<br>| Outcome`. They travel in the expected column
+% of the tsv, separated by code 1.
+nc_x_alts(L, Alts) :-
+    ( scan_split_first(L, 10, _, L1),
+      cf_append([0'<,0'b,0'r,0'>,0'|], L2, L1)
+      -> scan_ws_run(L2, L3),
+         ( cf_append([0'<,0'!,0'-,0'-], L4, L3), nc_codx_end(L4, L5)
+           -> true
+           ;  L5 = L3 ),
+         scan_upto_nl_or_lt(L5, A0),
+         scan_trim(A0, A),
+         Alts = [A|As],
+         nc_x_alts(L1, As)
+      ;  Alts = [] ).
+
+nc_x_join(E, [], E).
+nc_x_join(E, [A|As], Out) :-
+    cf_append(E, [1|R], Out),
+    nc_x_join(A, As, R).
 nc_codx_end([0'-, 0'-, 0'> | R], R) :- !.
 nc_codx_end([C|T], R) :- C =\= 0'>, nc_codx_end(T, R).
 
@@ -108,7 +131,14 @@ nc_g_split(L, A, B, C, D) :-
 nc_g_row(Out, NumC, Exp, CodesC) :-
     nc_g_codes(CodesC, Q0),
     nc_g_clean(Q0, Q),
-    nc_g_classify(Exp, Q, ChkText, Goal),
+    nc_g_outcomes(Exp, Exps),
+    ( Exps = [Only]
+      -> nc_g_classify(Only, Q, ChkText, Goal)
+      ;  nc_g_any(Exps, Q, Pairs),
+         Pairs = [_|_],
+         nc_g_commas(Pairs, List),
+         nc_appall([[0'a,0'n,0'y,0'(,0'[], List, [0'],0')]], ChkText),
+         atom_codes(true, Goal) ),
     cf_put_codes(Out, [0'n, 0'c, 0'_, 0't, 0'e, 0's, 0't, 0'(]),
     cf_put_codes(Out, NumC),
     cf_put_codes(Out, [0',, 0' ]),
@@ -130,6 +160,34 @@ nc_g_clean(Q0, Q) :-
       -> scan_ws_run(T1, Q1) ; Q1 = Q0 ),
     scan_trim_trailing(Q1, Q2),
     ( cf_append(Q, [0'.], Q2) -> true ; Q = Q2 ).
+
+% ---- several accepted outcomes: any([Check-(Goal), ...]) ---------------
+% An outcome this file cannot classify is left out; the row passes on one
+% of the others.
+
+nc_g_outcomes(Exp, [E|Es]) :-
+    ( scan_split_first(Exp, 1, E, Rest)
+      -> nc_g_outcomes(Rest, Es)
+      ;  E = Exp, Es = [] ).
+
+nc_g_any([], _, []).
+nc_g_any([E0|Es], Q, Pairs) :-
+    nc_g_note(E0, E1),
+    scan_trim(E1, E),
+    ( nc_g_classify(E, Q, Chk, Goal)
+      -> nc_appall([Chk, [0'-,0'(], Goal, [0')]], Pair),
+         Pairs = [Pair|Pairs1]
+      ;  Pairs = Pairs1 ),
+    nc_g_any(Es, Q, Pairs1).
+
+% `Outcome % note`: the note goes.
+nc_g_note(E0, E) :-
+    ( cf_append(E, [0' ,0'%,0' |_], E0) -> true ; E = E0 ).
+
+nc_g_commas([P], P) :- !.
+nc_g_commas([P|Ps], Out) :-
+    cf_append(P, [0',,0' |R], Out),
+    nc_g_commas(Ps, R).
 
 % ---- expected classification (fails = no fact emitted = skipped) -----
 
@@ -174,12 +232,31 @@ nc_g_classify(Exp, Q, ChkText, Goal) :-
     ; nc_tail_end(R5),
       nc_eq_goal(Q, V1, A1, Goal) ), !,
     atom_codes(succeeds, ChkText).
+% Var = Value {, Var = Value}: a Value is a number, a quoted atom, or `...`
+% for any value. The goal checks the ones that name a value.
+nc_g_classify(Exp, Q, ChkText, Goal) :-
+    nc_bindings(Exp, Checks), !,
+    atom_codes(succeeds, ChkText),
+    nc_appall([[0'(], Q, [0')] | Checks], Goal).
 nc_g_classify(Exp, Q, ChkText, Q) :-
     ( Exp == []
     ; scan_contains([0' ,0'o,0'r,0' ], Exp)
     ; atom_codes(maybe, M), scan_contains(M, Exp) ), !,
     % unspecified / multiple-acceptable: must TERMINATE; any outcome OK.
     atom_codes(lenient, ChkText).
+
+nc_bindings(L, Checks) :-
+    nc_var(L, R1, V),
+    scan_ws_run(R1, R2), R2 = [0'=|R3], scan_ws_run(R3, R4),
+    ( R4 = [0'., 0'., 0'.|R5]
+      -> Checks = Checks1
+      ;  ( nc_number(R4, R5, Val) -> true ; nc_quoted(R4, R5, Val) ),
+         nc_eq_pair(V, Val, P),
+         Checks = [[0',, 0' ], P | Checks1] ),
+    scan_ws_run(R5, R6),
+    ( R6 = [0',|R7]
+      -> scan_ws_run(R7, R8), nc_bindings(R8, Checks1)
+      ;  nc_tail_end(R6), Checks1 = [] ).
 
 nc_eq_goal(Q, V, Val, Goal) :-
     nc_eq_pair(V, Val, P),
@@ -256,6 +333,9 @@ nc_check(succeeds, G) :- nc_outcome(G, succeeds).
 nc_check(fails, G)    :- nc_outcome(G, fails).
 nc_check(error(C), G) :- nc_outcome(G, error(C)).
 nc_check(lenient, G)  :- nc_outcome(G, _).
+nc_check(any(Alts), _) :- nc_any(Alts).
+
+nc_any([K-G|T]) :- ( nc_check(K, G) -> true ; nc_any(T) ).
 
 nc_run :-
     nc_load_facts,

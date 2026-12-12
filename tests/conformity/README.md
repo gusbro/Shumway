@@ -2,7 +2,7 @@
 
 Runners for Ulrich Neumerkel's ISO-Prolog conformity test sets
 (<https://www.complang.tuwien.ac.at/ulrich/iso-prolog/conformity_testing>):
-the **Syntax (Part I)** suite (365 tests), **number_chars/2** (67),
+the **Syntax (Part I)** suite (380 tests), **number_chars/2** (89),
 **variable_names/1** (63), **dif/2** (26), **length/2** (37),
 **phrase/2,3** (58) and **setup_call_cleanup/3** (23).
 
@@ -49,8 +49,8 @@ real terminal.)
 | `run_<engine>.pl` | per-engine DRIVER: the glue hooks + loads the rest + `conformity_main` |
 | `conformity.pl` | engine-agnostic main: fetch → extract → generate → run; reporting |
 | `html_scan.pl` | shared scanning and ISO-only utility predicates (`cf_`/`scan_` prefixes) |
-| `syntax_suite.pl` | the 365: extract + generate + harness + `syntax_run` / `syntax_audit` |
-| `number_chars_suite.pl` | the 67: extract + generate + `nc_run` |
+| `syntax_suite.pl` | syntax: extract + generate + harness + `syntax_run` / `syntax_audit` |
+| `number_chars_suite.pl` | number_chars: extract + generate + `nc_run` |
 | `variable_names_suite.pl` | the 63: generate + `vn_run` |
 | `dif_suite.pl` | the 26: generate + `dif_run` |
 | `quad_suites.pl` | length (37) + phrase (58), parsed from the site's MACHINE-READABLE `*_quad.pl` files by one shared parser; `length_run` / `phrase_run` |
@@ -108,7 +108,29 @@ Per-engine notes:
   skipped. `number_chars` #46 (a cyclic char list) segfaults the engine —
   an uncatchable crash — so the driver lists it in `conformity_skips`.
 
+## Results (2026-12-12)
+
+The site's pages grow: these are the rows it had on this date.
+
+| Suite | Shumway | SWI 10.0.2 |
+|---|---|---|
+| syntax (380) | **380** | 282 |
+| number_chars (89) | **89** | 66 |
+| variable_names (63) | **63** | 39 |
+| dif (26) | **26** | 25 |
+| length (37) | **37** | 24 (+1 skip) |
+| phrase (58) | **58** | 45 |
+| cleanup (23) | **23** | 23 |
+
+A number_chars row may accept several outcomes: its expected cell lists
+the first on its own line and each other on a line `| Outcome`. The
+row passes on any of them. The two rows about the character of code 0
+(85 and 86) accept `representation_error(character_code)` or the
+value; Shumway gives the value, code 0 being a character like any other.
+
 ## Results (2026-08-31)
+
+The four engines on the rows the pages had then.
 
 | Suite | Shumway | Scryer 0.10.0 (e7ac3ae) | GNU Prolog 1.5.0 | SWI 10.0.2 |
 |---|---|---|---|---|
