@@ -787,14 +787,17 @@ public sealed partial class PrologEngine
         var program = engine.CurrentProgram;
         foreach (var entry in chain.Entries)
         {
+            // A retired entry is left alone: its retract stamped its death,
+            // and its chunk is staged or already freed by a sweep. Freed, its
+            // bytes may hold another clause by now, and a stamp would land in
+            // that clause's code; staged again, the free list would hand the
+            // bytes out twice.
+            if (entry.Retired) continue;
             if (entry.DiedOperandAddr > 0
                 && entry.DiedOperandAddr + sizeof(long) <= program.Length)
                 Shumway.Core.BytecodeIO.WriteInt64(
                     program, entry.DiedOperandAddr, _dbGeneration.Value);
-            // Stage the chunks of the live entries for reclamation. A retired
-            // entry's chunk is dead already, staged or freed by a retract's
-            // sweep: staged again, the free list would hand its bytes out twice.
-            if (!entry.Retired && entry.ChunkAddr >= 0)
+            if (entry.ChunkAddr >= 0)
                 chain.DeadChunks.Add((entry.ChunkAddr, entry.ChunkLength));
         }
         chain.ClearEntries();
