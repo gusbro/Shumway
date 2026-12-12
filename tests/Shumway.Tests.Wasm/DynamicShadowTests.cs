@@ -187,6 +187,8 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
     public void ARebuiltCodeSpaceEvictsTheSnapshot()
     {
         var (plain, tiered) = Both();
+        // The load is here for the layout it leads to.
+        plain.HostLoadsRunAsGoals = tiered.HostLoadsRunAsGoals = false;
         Agree(plain, tiered, "run(5).");
         int fid = Fid("d", 1);
         var wasm = tiered.IlPromotion.Wasm!;

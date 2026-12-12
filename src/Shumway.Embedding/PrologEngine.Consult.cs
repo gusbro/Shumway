@@ -50,6 +50,11 @@ public sealed partial class PrologEngine
     /// <summary>Loads the host asked for that ran as a goal. For tests.</summary>
     internal long HostLoadsAsGoals;
 
+    /// <summary>Off, a load the host asks for marks the program stale and the
+    /// next setup lays it out, as it does before the program is linked. For
+    /// the tests of that layout.</summary>
+    internal bool HostLoadsRunAsGoals = true;
+
     internal const string HostLoadGoal = "$host_load";
 
     // The engine never sees what the load threw: it would name the builtin in
@@ -85,7 +90,7 @@ public sealed partial class PrologEngine
     // a load is the outer one's: it has not been compared with a cold engine
     // as a goal of its own.
     private bool HostLoadRunsAsGoal()
-        => _liveConsultEngine is null && _consultDepth == 0
+        => HostLoadsRunAsGoals && _liveConsultEngine is null && _consultDepth == 0
            && _persistentProgram is not null && _staticLink is not null && _dynamicLink is not null
            && _programProduct is not null && _persistentAddressesCache is not null
            && _persistentAddressBaseCache is not null && _persistentPredsByAddressCache is not null

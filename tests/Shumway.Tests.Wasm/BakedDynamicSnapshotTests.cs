@@ -158,6 +158,8 @@ public class BakedDynamicSnapshotTests
         var bundle = Linked(Library);
         int hop = Hop(bundle);
         var host = Host();
+        // The load is here for the layout it leads to.
+        host.HostLoadsRunAsGoals = false;
         host.LoadBundle(bundle);
         var wasm = host.IlPromotion.Wasm!;
         Assert.True(host.Query(Goal()).Success);
