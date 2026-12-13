@@ -1531,6 +1531,8 @@ public sealed partial class PrologEngine
                     $"warning: {IndicatorList(fids)} already imported from "
                     + $"'{winner}' — keeping '{winner}', ignoring '{sourceModule}'.");
         if (added is not null) WarnImportsShadowGlobals(added, sourceModule);
+        if (addedFrom is not null)
+            foreach (var (fid, provider) in addedFrom) NoteImportSet(userManifest, fid, provider);
         // A load that defers its marks links the import in the goal's buffer,
         // which the next setup adopts.
         if (changed && !DefersLoad(_consultDepth)) InvalidatePersistent();
@@ -1619,10 +1621,12 @@ public sealed partial class PrologEngine
                         $"warning: {IndicatorList(new List<int> { fid })} import from "
                         + $"'{src}' replaces the earlier import from '{existing}'.");
                     userManifest.Imports[fid] = src;
+                    NoteImportSet(userManifest, fid, src);
                 }
                 continue;
             }
             userManifest.Imports[fid] = src;
+            NoteImportSet(userManifest, fid, src);
             addedBySource ??= new Dictionary<string, List<int>>();
             if (!addedBySource.TryGetValue(src, out var list))
                 addedBySource[src] = list = new List<int>();

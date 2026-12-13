@@ -2411,19 +2411,28 @@ public sealed partial class PrologEngine
             addrMap[fid] = a;
             visible.Add(fid);
             any = true;
+            ImportsLinkedLive++;
         }
         if (any) engine.BumpProgramGeneration();
     }
 
-    /// <summary><see cref="LinkImportsLive"/> for every import of
-    /// <c>user</c> whose definition is linked by now.</summary>
-    internal void LinkUserImportsLive(Activation engine)
+    /// <summary>Imports a running goal was given the address of. For tests.</summary>
+    internal long ImportsLinkedLive;
+
+    /// <summary><see cref="LinkImportsLive"/> for the names <c>user</c>
+    /// imports from <paramref name="provider"/>, whose definitions a load
+    /// just linked: read from the provider's exports, not from every import
+    /// of <c>user</c>.</summary>
+    internal void LinkUserImportsFromLive(Activation engine, string provider)
     {
-        if (!_modules.TryGetValue(DefaultModuleName, out var user) || user.Imports.Count == 0)
+        if (!_modules.TryGetValue(DefaultModuleName, out var user) || user.Imports.Count == 0
+            || !_modules.TryGetValue(provider, out var source) || source.ExportFunctors.Count == 0)
             return;
-        var imports = new List<(int, string)>(user.Imports.Count);
-        foreach (var (fid, provider) in user.Imports) imports.Add((fid, provider));
-        LinkImportsLive(engine, imports);
+        List<(int, string)>? imports = null;
+        foreach (int fid in source.ExportFunctors)
+            if (user.Imports.TryGetValue(fid, out string? from) && from == provider)
+                (imports ??= new List<(int, string)>()).Add((fid, provider));
+        if (imports is not null) LinkImportsLive(engine, imports);
     }
 
     /// <summary>Appends a link made against a live query's address map to
@@ -2839,6 +2848,10 @@ public sealed partial class PrologEngine
     /// the case the clause scan cannot see (a linked bundle carries no
     /// clauses, which is how a bundle-booted engine let assertz shadow
     /// length/2).</summary>
+    /// <summary>Times the clauses of the modules were read to answer whether
+    /// a name has static clauses. For tests.</summary>
+    internal long StaticClauseScans;
+
     private bool HasStaticDefinition(int fid)
         => Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)
         || _precompiledStaticPredicates.ContainsKey(fid)
@@ -2848,7 +2861,13 @@ public sealed partial class PrologEngine
     {
         // A modern module's predicate is keyed by its mangled name; the
         // module's static clauses carry the bare head (ADR-038, amendment).
-        if (TryDemangleModule(fid, out string module, out int bare) && _modules[module].OwnsDynamics)
+        bool owned = TryDemangleModule(fid, out string module, out int bare) && _modules[module].OwnsDynamics;
+        // No module has a clause under the head: the index of clauses by
+        // head says so, and the modules' clauses are not read. A name the
+        // program gives its first clause with assert is the common case.
+        if (StaticClausesFor(owned ? bare : fid).Count == 0) return false;
+        StaticClauseScans++;
+        if (owned)
         {
             foreach (var c in _modules[module].InspectableClauses)
                 if (TryDefinedHeadFid(c, out int cfid) && cfid == bare)

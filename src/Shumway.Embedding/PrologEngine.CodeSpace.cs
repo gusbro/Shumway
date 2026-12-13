@@ -309,11 +309,14 @@ public sealed partial class PrologEngine
         // transform derivation funnels through here (consult, bundle
         // load, abolish, restore_state, dynamic-functor-set changes);
         // advance the derivation generation so the static / dynamic
-        // rewrite caches recompute at the next query setup. The
+        // rewrite caches recompute at the next query setup, and the
+        // runtime import map with them (a load that waits for the next
+        // setup says itself when it changes an import table). The
         // persistent link-metadata caches need no explicit nulling:
         // they are rebuilt whenever the persistent buffer is
         // (builtPersistentNow), which this method forces.
         _derivationGen++;
+        NoteImportsChanged();
         // chain state + free-list describe offsets in the
         // now-invalidated buffer; start a fresh table for the rebuild.
         // Live engines still running on the old buffer keep their own

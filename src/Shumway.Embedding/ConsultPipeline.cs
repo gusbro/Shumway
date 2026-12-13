@@ -3078,6 +3078,7 @@ internal sealed class ConsultPipeline
             if (pendingModes is not null)
                 foreach (var (fid, modes) in pendingModes) manifest.ModeDeclarations[fid] = modes;
             E._modules[moduleName] = manifest;
+            E.NoteModuleCommitted(manifest, replacedManifest);
             // ADR-055: what other sources defined for this module stays,
             // except a predicate this module's own source now defines.
             {
@@ -3293,8 +3294,9 @@ internal sealed class ConsultPipeline
                         E.LinkConsultedStaticPredicatesLive(other, clauses, moduleName);
                     }
             }
-            // The auto-import into user ran before these predicates linked.
-            E.LinkUserImportsLive(liveEng);
+            // The auto-import into user ran before these predicates linked:
+            // the names user imports from this module take their addresses.
+            E.LinkUserImportsFromLive(liveEng, moduleName);
             E.RefreshImportMapLive(liveEng);
             if (E.OtherLiveEnginesByTable(liveEng) is { } importers)
                 foreach (var other in importers) E.RefreshImportMapLive(other);

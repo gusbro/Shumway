@@ -197,6 +197,21 @@ public sealed partial class Activation
             if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) Reach(holder.ReturnPc, starts, ends, reached);
     }
 
+    /// <summary>Adds to <paramref name="words"/> every word of the control
+    /// state that can hold a code address: the ones
+    /// <see cref="MarkReachedCode"/> reads.</summary>
+    public void CollectCodeWords(List<int> words)
+    {
+        words.Add(_cp);
+        words.Add(_p);
+        words.Add(BuiltinReturnPc);
+        for (int i = 0; i < _stackTop; i++)
+            if (_stack[i].Tag == Tag.RawInt) words.Add((int)_stack[i].Data);
+        for (int i = 0; i < _catchFrames.Count; i++) words.Add(_catchFrames[i].RecoveryCp);
+        for (int i = 0; i < _ilCpTop; i++)
+            if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) words.Add(holder.ReturnPc);
+    }
+
     /// <summary>Sets <c>reached[i]</c> for each of <paramref name="functorIds"/>
     /// (ascending) that a resume marker among this activation's control words
     /// names: compiled code of that predicate it can still resume into. The

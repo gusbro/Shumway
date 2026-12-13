@@ -1056,6 +1056,27 @@ program linked. Built so far:
   address of its code: the entry of a predicate loaded again is a jump to
   its version and holds none of them, and a version a load replaced is no
   longer among the program's predicates by address.
+- **A load costs what it loads, and a query what it asks.** What the engine
+  keeps about the whole program is brought up to date where a load changes
+  it, and is not read again from the program by the load or by the query
+  after it:
+  - The set of the heads the static clauses define records what each module
+    gave it. A load that edits a module takes that module's part back and
+    reads its clauses again.
+  - The map a goal built at run time resolves imports through is kept while
+    the import tables stand. A load that imports adds its entries to it; a
+    module that sees every import of `user` has it built again.
+  - The goal that loads a module is given the addresses of the names `user`
+    imports from that module.
+  - The code a goal still runs is found from the words of its control
+    state, each looked up by its address among the versions of the buffer,
+    which are kept in address order.
+  - Whether a name has static clauses, asked when a goal asserts its first
+    clause, is answered from the clauses by head.
+  - The publics of every module are checked for uniqueness at the first
+    setup after a change of the modules' declarations (ADR-008), and the
+    entries a query's address map takes for compiled predicates are written
+    again from the last walk while the compiled code and the program stand.
 - **What is not**, and lays the program out at the next setup: a library
   that comes from a bundle, meta-predicate declarations, expansion hooks,
   attached libraries; a reconsult that gives a dynamic predicate laid out
@@ -1105,7 +1126,9 @@ leaves the buffer at the end of its query.
 Tests: `StaticTurnedDynamicTests`, `DynamicChainSnapshotTests`,
 `LoadInAGoalTests`, `LoadInAGoalAdoptionTests`, `LoadInAGoalWasmTests`,
 `LoadInAGoalCostTests`, `LoadReplacedCallSiteTests`, `LoadCallSiteRecordTests`,
-`AdoptedLoadMapsTests`, `HostLoadTests`, `DroppedCodeTests`,
+`AdoptedLoadMapsTests`, `StaticHeadSetTests`, `RuntimeImportMapTests`,
+`RunningCodeLookupTests`, `VersionsByAddressTests`, `PublicUniquenessCheckTests`,
+`CompiledCodeMarkerTests`, `HostLoadTests`, `DroppedCodeTests`,
 `EngineCodeAtomTests`.
 
 ## Quick reference

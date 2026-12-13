@@ -104,6 +104,7 @@ internal sealed partial class DynamicCodePatcher
                 E.DropCode(version.Atoms);
             }
             table.Versions = null;
+            table.VersionsByStart = null;
         }
         if (table.Dropped is { } dropped)
         {
@@ -343,9 +344,12 @@ internal sealed partial class DynamicCodePatcher
                 }
                 Drop(table, new DroppedCode(trampoline ? old.Start + TrampolineSize : old.Start,
                     old.End, old.Literals, old.Atoms, recycle: true, Forget(old, trampoline), old));
+                table.RemoveByStart(old);
             }
-            versions[pred.FunctorId] = new LinkedVersion(addr, addr + pred.Bytecode.Length, atoms, code,
+            var version = new LinkedVersion(addr, addr + pred.Bytecode.Length, atoms, code,
                 tables, tableAt, pred.SwitchTables.Count, host, pred, sourceOf?.Invoke(pred.FunctorId));
+            versions[pred.FunctorId] = version;
+            table.AddByStart(version);
             tableAt += pred.SwitchTables.Count;
         }
         ReleaseUnreached(table);
@@ -3148,6 +3152,61 @@ internal sealed class DynChainTable
 
     /// <summary>The version of each predicate laid in whole (NoteLinkedVersions).</summary>
     public Dictionary<int, LinkedVersion>? Versions;
+
+    /// <summary>The versions of <see cref="Versions"/> by ascending address,
+    /// kept by the link that records each: which version holds an address is
+    /// a bisection, with no pass over the versions of the buffer.</summary>
+    public List<LinkedVersion>? VersionsByStart;
+
+    // New code mostly goes after the code there is: an append. Code laid in
+    // a hole is inserted at its place.
+    public void AddByStart(LinkedVersion version)
+    {
+        var list = VersionsByStart ??= new List<LinkedVersion>();
+        if (list.Count == 0 || list[list.Count - 1].Start < version.Start)
+        {
+            list.Add(version);
+            return;
+        }
+        int at = FirstFrom(list, version.Start);
+        list.Insert(at, version);
+    }
+
+    public void RemoveByStart(LinkedVersion version)
+    {
+        if (VersionsByStart is not { } list) return;
+        int at = FirstFrom(list, version.Start);
+        if (at < list.Count && ReferenceEquals(list[at], version)) list.RemoveAt(at);
+    }
+
+    // The first index whose version starts at or after start.
+    private static int FirstFrom(List<LinkedVersion> list, int start)
+    {
+        int lo = 0, hi = list.Count;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >> 1;
+            if (list[mid].Start < start) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    /// <summary>The version of <paramref name="sorted"/>, ascending by
+    /// address, whose code holds <paramref name="address"/>, or null.</summary>
+    public static LinkedVersion? Holding(List<LinkedVersion> sorted, int address)
+    {
+        int lo = 0, hi = sorted.Count - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >> 1;
+            var v = sorted[mid];
+            if (address < v.Start) hi = mid - 1;
+            else if (address >= v.End) lo = mid + 1;
+            else return v;
+        }
+        return null;
+    }
 
     /// <summary>The trampoline each predicate reloaded while the buffer runs
     /// enters through: its first entry, retargeted at every reload.</summary>

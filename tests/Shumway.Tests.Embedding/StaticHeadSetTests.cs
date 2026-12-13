@@ -132,4 +132,23 @@ stays(a)." });
         Assert.Single(e.StaticClausesFor(Fid("stays/1")));
         Assert.True(e.Query("findall(X, keeps(X), [2, 3]).").Success);
     }
+
+    // The first clause a goal asserts for a name asks whether the name has
+    // static clauses: answered from the clauses by head, with no module read.
+    [Fact]
+    public void ANameWithNoStaticClause_IsMadeDynamicWithNoModuleRead()
+    {
+        Directory.CreateDirectory(CaseDir);
+        WriteFiles(new[] { "u.pl", @"keeps(1).
+stays(a)." });
+        var e = Loaded("u.pl");
+        Assert.True(e.Query("assertz(warm_up(1)).").Success);
+        long scans = e.StaticClauseScans;
+        Assert.True(e.Query("assertz(fresh_one(1)), assertz(fresh_two(2)), fresh_one(X), X == 1.").Success);
+        Assert.True(e.Query("fresh_two(X), X == 2.").Success);
+        Assert.Equal(scans, e.StaticClauseScans);
+        // A name with static clauses is still refused.
+        Assert.Throws<ShumwayPrologException>(() => e.Query("assertz(keeps(9))."));
+        Assert.True(e.Query("findall(X, keeps(X), [1]).").Success);
+    }
 }

@@ -534,6 +534,7 @@ public sealed partial class IlPromotionStore
         _artifacts[functorId] = artifact;
         if (artifact.Atoms.Length > 0) RetainAtoms?.Invoke(artifact.Atoms);
         _delegates[functorId] = del;
+        DelegatesStamp++;
         NoteCode(functorId, CodeInstalled);
         _dispatchWrappers.Remove(functorId);
         _resumeWrappers.Remove(functorId);
@@ -1000,6 +1001,7 @@ public sealed partial class IlPromotionStore
             return;
         }
         EvictionStamp++;
+        DelegatesStamp++;
         ForgetCode(functorId, CodeInstalled);
         OnDelegateEvicted?.Invoke(functorId);
         CalleeChanged?.Invoke(functorId);
@@ -2058,6 +2060,10 @@ public sealed partial class IlPromotionStore
             : _counters.TryGetValue(functorId, out int c) ? c : 0;
 
     public int PromotedCount => _delegates.Count;
+
+    /// <summary>Advances when a predicate takes compiled code, a new form of
+    /// it, or loses it.</summary>
+    internal int DelegatesStamp { get; private set; }
     public int UnpromotableCount => _unpromotable.Count;
     public int TrackedCount => _counters.Count;
 
