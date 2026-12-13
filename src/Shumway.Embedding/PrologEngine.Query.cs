@@ -2958,6 +2958,12 @@ public sealed partial class PrologEngine
     /// public — the public namespace is flat across all loaded modules.</summary>
     private void ValidatePublicUniqueness()
     {
+        // The answer is a function of the modules' declarations, and every
+        // change of one advances the derivation generation before the next
+        // setup (InvalidatePersistent, AdoptLoads): a query that follows no
+        // such change has nothing to check.
+        if (_publicsUniqueAtGen == _derivationGen) return;
+        PublicUniquenessChecks++;
         var owner = new Dictionary<int, string>();
         foreach (var (name, manifest) in _modules)
         {
@@ -2987,7 +2993,13 @@ public sealed partial class PrologEngine
                 owner[fid] = name;
             }
         }
+        _publicsUniqueAtGen = _derivationGen;
     }
+
+    private int _publicsUniqueAtGen = -1;
+
+    /// <summary>Setups that checked the publics of every module. For tests.</summary>
+    internal long PublicUniquenessChecks;
 
     // A modern module records the declaration under its own predicate.
     private static bool DeclaresMultifile(ModuleManifest m, string module, int fid)
