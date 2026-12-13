@@ -505,7 +505,9 @@ public sealed partial class PrologEngine
         {
             foreach (var (entry, _) in withdrawn)
                 if (_adoptedStatics.ContainsKey(entry) || _adoptedEntries.ContainsKey(entry)) return false;
-            var byAddress = new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!);
+            var byAddress = MapsInUse
+                ? new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!)
+                : _persistentPredsByAddressCache!;
             foreach (var (entry, _) in withdrawn) byAddress.Remove(entry);
             _persistentPredsByAddressCache = byAddress;
         }
@@ -653,7 +655,7 @@ public sealed partial class PrologEngine
     internal bool AdoptLiveLink(Activation engine, LivePublish published)
         => AdoptLiveLinks(engine, new[] { published });
 
-    /// <summary>The same for several links at once, with one copy of the maps.
+    /// <summary>The same for several links at once, with at most one copy of the maps.
     /// With <paramref name="retargets"/>, a link may have put a new version
     /// behind the entry of a predicate the program had: the entry names it.</summary>
     internal bool AdoptLiveLinks(Activation engine, IReadOnlyList<LivePublish> publishes, bool retargets = false)
@@ -663,15 +665,19 @@ public sealed partial class PrologEngine
             if (!ReferenceEquals(published.Engine, engine) || (published.Retargeted is not null && !retargets))
                 return false;
 
-        // New maps, not the ones in use: an activation suspended on this
-        // buffer reads them, and it has neither these tables in its list nor
-        // a reason to see a predicate appear under it.
-        var addresses = new Dictionary<int, int>(_persistentAddressesCache!);
-        var baseMap = new Dictionary<int, int>(_persistentAddressBaseCache!);
-        var aliasBase = _persistentAliasBaseCache is null
-            ? new Dictionary<int, int>() : new Dictionary<int, int>(_persistentAliasBaseCache);
-        var byAddress = new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!);
-        AdoptionMapCopies++;
+        // An activation on this buffer reads the maps in use, and has neither
+        // these tables in its list nor a reason to see a predicate appear
+        // under it: it keeps them and the host takes new ones. With none on
+        // the buffer the maps in use take the entries.
+        bool inUse = MapsInUse;
+        var addresses = inUse ? new Dictionary<int, int>(_persistentAddressesCache!) : _persistentAddressesCache!;
+        var baseMap = inUse ? new Dictionary<int, int>(_persistentAddressBaseCache!) : _persistentAddressBaseCache!;
+        var aliasBase = _persistentAliasBaseCache is null ? new Dictionary<int, int>()
+            : inUse ? new Dictionary<int, int>(_persistentAliasBaseCache) : _persistentAliasBaseCache;
+        var byAddress = inUse
+            ? new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!)
+            : _persistentPredsByAddressCache!;
+        if (inUse) AdoptionMapCopies++;
         var entries = publishes.Count == 1 ? publishes[0].Entries : new Dictionary<int, int>();
         foreach (var published in publishes)
         {
@@ -735,6 +741,10 @@ public sealed partial class PrologEngine
 
     /// <summary>Copies of the address maps made to adopt links. For tests.</summary>
     internal long AdoptionMapCopies;
+
+    /// <summary>Whether an activation runs on the host's buffer: each one
+    /// reads the host's address maps under its own, by reference.</summary>
+    private bool MapsInUse => DynChains.Attached > 0;
 
     /// <summary>What a live link published, for <see cref="AdoptLiveLink"/>:
     /// the link, where its switch tables went, and each predicate's entry.</summary>

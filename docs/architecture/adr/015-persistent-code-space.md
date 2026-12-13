@@ -996,9 +996,15 @@ program linked. Built so far:
   recorded predicate compiles its recorders again. A frame that runs a
   recorder at the load keeps the copy it runs.
 - **The next setup adopts the goal's loads** (`AdoptLoads`), all at once:
-  the code where the loads put it, one copy of the address maps, and the
-  switch tables past a gap that leaves a later in-place layout room. It
-  lays nothing out and compiles the query's own code. The locals the
+  the code where the loads put it, their entries in the address maps, and
+  the switch tables past a gap that leaves a later in-place layout room. It
+  lays nothing out and compiles the query's own code. Every query on the
+  buffer reads the host's address maps under its own entries. With no query
+  open on the buffer the maps in use take the loads' entries, at the cost
+  of what was loaded. A query still open reads those maps and has no slots
+  for the new tables: it keeps them, and the host takes a copy with the
+  entries. The same holds for a predicate a goal made with assert, which
+  joins the maps at that setup. The locals the
   query's rewrite reads follow the loads, from each module's index of
   heads. The caches only a layout reads stay as they were; the derivation
   of the program is marked stale, and the next build of the compiled
@@ -1098,8 +1104,9 @@ leaves the buffer at the end of its query.
 
 Tests: `StaticTurnedDynamicTests`, `DynamicChainSnapshotTests`,
 `LoadInAGoalTests`, `LoadInAGoalAdoptionTests`, `LoadInAGoalWasmTests`,
-`LoadInAGoalCostTests`, `LoadReplacedCallSiteTests`, `HostLoadTests`,
-`DroppedCodeTests`, `EngineCodeAtomTests`.
+`LoadInAGoalCostTests`, `LoadReplacedCallSiteTests`, `LoadCallSiteRecordTests`,
+`AdoptedLoadMapsTests`, `HostLoadTests`, `DroppedCodeTests`,
+`EngineCodeAtomTests`.
 
 ## Quick reference
 

@@ -1923,21 +1923,25 @@ public sealed partial class PrologEngine
                 if (_persistentAddressesCache!.TryGetValue(fid, out int entry)
                     && (Opcode)_persistentProgram![entry] == Opcode.EnterDynamic)
                     continue;
-                addresses ??= new Dictionary<int, int>(_persistentAddressesCache);
-                baseMap ??= new Dictionary<int, int>(_persistentAddressBaseCache!);
-                byAddress ??= new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!);
-                addresses[fid] = at;
-                baseMap[fid] = at;
-                byAddress[at] = pred;
-                _liveDeclaredDynamics.Add(fid);
+                // New maps only for an activation that reads the ones in use (AdoptLiveLinks).
+                bool inUse = MapsInUse;
+                addresses ??= inUse ? new Dictionary<int, int>(_persistentAddressesCache) : _persistentAddressesCache;
+                baseMap ??= inUse ? new Dictionary<int, int>(_persistentAddressBaseCache!) : _persistentAddressBaseCache!;
+                byAddress ??= inUse
+                    ? new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!)
+                    : _persistentPredsByAddressCache!;
                 // The static code's entry leads here: a tier that asks what
                 // is at the entry finds the dynamic predicate, not the clauses
-                // it had.
+                // it had. Read before the maps take the trampoline's address.
                 if (wasStatic)
                     foreach (int name in new[] { fid, otherName })
                         if (_persistentAddressesCache!.TryGetValue(name, out int staticEntry) && staticEntry != at
                             && byAddress.ContainsKey(staticEntry))
                             byAddress[staticEntry] = pred;
+                addresses[fid] = at;
+                baseMap[fid] = at;
+                byAddress[at] = pred;
+                _liveDeclaredDynamics.Add(fid);
                 // Its chain is the plain one of a cold compile.
                 if (_jitIndexProfile.CompileDecision(fid) is null) _jitIndexProfile.RecordCompileDecision(fid, false);
             }
