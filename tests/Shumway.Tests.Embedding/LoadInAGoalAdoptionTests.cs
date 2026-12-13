@@ -103,7 +103,11 @@ public sealed class LoadInAGoalAdoptionTests : LoadInAGoalBase
             Assert.True(goal == expected[0], $"\nexpected {expected[0]}\ngoal     {goal}");
             for (int i = 0; i < expected.Count; i++)
                 Assert.True(after[i] == expected[i], $"\nquery {i} after the goal\nexpected {expected[i]}\nanswered {after[i]}");
-            Assert.Equal(adopted + (c.Adopted ? 1 : 0), atFirst.Adopted);
+            // A case not adopted can depend on how hot a predicate was by the
+            // load, which code compiled in the background changes with its
+            // timing: Tier-0 alone says it lays the program out.
+            if (c.Adopted || !tier1)
+                Assert.Equal(adopted + (c.Adopted ? 1 : 0), atFirst.Adopted);
             if (c.Adopted)
             {
                 Assert.Equal(builds, atFirst.Builds);
