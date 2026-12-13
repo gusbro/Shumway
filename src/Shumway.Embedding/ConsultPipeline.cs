@@ -3015,6 +3015,7 @@ internal sealed class ConsultPipeline
                     clauses[i] = GuardHookClause(clauses[i], i);
                 }
         ModuleManifest committedManifest;
+        ModuleManifest? replacedManifest = null;
         int consultBaseOffset;
         // Whether the commit only adds clauses: to a module that had some, or
         // a module's first load.
@@ -3045,6 +3046,7 @@ internal sealed class ConsultPipeline
             }
             var manifest = new ModuleManifest(moduleName);
             committedManifest = manifest;
+            replacedManifest = previousManifest;
             consultBaseOffset = 0;
             addsOnly = previousManifest is null;
             // ADR-040 — dialect library definitions replaced by the engine's
@@ -3231,6 +3233,14 @@ internal sealed class ConsultPipeline
         // adds their heads; any other drops the set.
         if (addsOnly && E.StaticClauseEdits == editsBefore && pendingAttachedLibraries is null)
             E.StaticClausesAppended(committedManifest, consultBaseOffset);
+        else if (pendingAttachedLibraries is null)
+        {
+            // The load edited this module, the one it took the name from,
+            // and whatever others StaticClausesEdited was told of.
+            E.StaticHeadsEdited(committedManifest);
+            if (replacedManifest is not null) E.StaticHeadsEdited(replacedManifest);
+            E._staticClausesByHead = null;
+        }
         else
             E.DropStaticClauseCaches();
         E._hookIndexValid = false;   // hook discriminator index reads the same clauses
