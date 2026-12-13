@@ -65,7 +65,26 @@ public sealed partial class PrologEngine
         List<Shumway.Compiler.Wam.CompiledPredicate> staticPreds, int loadOffset)
         => Bundles.GetOrLinkStatic(staticPreds, loadOffset);
 
-    internal void ForgetCallSites() => _bundleLoader?.ForgetCallSites();
+    /// <summary>Setups that walked the call sites of the whole program. For tests.</summary>
+    internal long CallSiteWalks;
+
+    internal void ForgetCallSitesOf(Shumway.Compiler.Wam.CompiledPredicate pred, int addr)
+        => _bundleLoader?.ForgetCallSitesOf(pred, addr);
+
+    internal List<(int Callee, int At, bool IsExecute)> RecordedCallSites()
+        => _bundleLoader?.RecordedCallSites() ?? new();
+
+    internal void CallSitesMoved(byte[] from, byte[] to) => _bundleLoader?.CallSitesMoved(from, to);
+
+    // The call sites recorded in the code new calls of fid ran until now.
+    // Its version's, at the version's address: an entry loaded again holds
+    // only the jump.
+    private void ForgetCallSitesOf(Activation engine, int fid)
+    {
+        if (_bundleLoader is { } loader && EngineOwnsHostBuffer(engine)
+            && GetOrCreateChainTable(engine).Versions is { } versions && versions.TryGetValue(fid, out var version))
+            loader.ForgetCallSitesOf(version.Pred, version.Start);
+    }
 
     internal void InstallCallIlRewrites(
         Shumway.Interpreter.BytecodeInterpreter interp,

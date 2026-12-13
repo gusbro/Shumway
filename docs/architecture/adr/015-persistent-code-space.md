@@ -1040,11 +1040,16 @@ program linked. Built so far:
   laid out again, and nothing is written at a listed place inside one.
 
   The same holds for the calls a setup records, by place, to turn into
-  direct calls of compiled code once their callee is compiled. A load that
-  writes over code of the host's buffer drops that record, and the next
-  setup walks the buffer again. The walk reads a predicate's calls at the
+  direct calls of compiled code once their callee is compiled. A load keeps
+  that record as a walk of the whole program builds it: the calls of the
+  code it replaced, withdrew or turned dynamic leave the record, and the
+  calls of the code it linked are classified and enter it. The goal that
+  loads runs with the record a later query would build, and the setup after
+  the load walks nothing. A buffer that grows keeps the record, since the
+  code is at the same places. A walk reads a predicate's calls at the
   address of its code: the entry of a predicate loaded again is a jump to
-  its version and holds none of them.
+  its version and holds none of them, and a version a load replaced is no
+  longer among the program's predicates by address.
 - **What is not**, and lays the program out at the next setup: a library
   that comes from a bundle, meta-predicate declarations, expansion hooks,
   attached libraries; a reconsult that gives a dynamic predicate laid out

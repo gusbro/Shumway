@@ -682,6 +682,14 @@ public sealed partial class PrologEngine
                 if (publishes.Count > 1) entries[fid] = at;
             }
             AddBareLocalAliases(baseMap, aliasBase, published.Entries);
+            // Before this link's own predicates: one of them may lie where a
+            // version an earlier link replaced was.
+            if (published.Replaced is { } gone)
+                foreach (int at in gone)
+                {
+                    byAddress.Remove(at);
+                    _adoptedStatics.Remove(at);
+                }
             foreach (var (at, pred) in published.Link.PredicatesByAddress)
             {
                 byAddress[at] = pred;
@@ -731,7 +739,7 @@ public sealed partial class PrologEngine
     /// the link, where its switch tables went, and each predicate's entry.</summary>
     internal sealed record LivePublish(Activation Engine, Shumway.Compiler.Wam.Linker.LinkResult Link,
         int TableBase, Dictionary<int, int> Entries,
-        Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? Retargeted, string? Module);
+        Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? Retargeted, List<int>? Replaced, string? Module);
 
     internal LivePublish? _lastLivePublish;
     internal bool _captureLivePublish;

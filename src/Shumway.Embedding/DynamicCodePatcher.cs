@@ -334,7 +334,13 @@ internal sealed partial class DynamicCodePatcher
                 if (table.LiveConsultUnresolved is { Count: > 0 } pending)
                     pending.RemoveAll(site => site.AbsPos >= old.Start && site.AbsPos < old.End);
                 // And the ones the static region's link lists, by range.
-                if (ReferenceEquals(table, Chains)) E.NoteStaticCodeGone(old.Start, old.End);
+                if (ReferenceEquals(table, Chains))
+                {
+                    E.NoteStaticCodeGone(old.Start, old.End);
+                    // And the ones a setup recorded to link once their callee
+                    // is compiled.
+                    E.ForgetCallSitesOf(old.Pred, old.Start);
+                }
                 Drop(table, new DroppedCode(trampoline ? old.Start + TrampolineSize : old.Start,
                     old.End, old.Literals, old.Atoms, recycle: true, Forget(old, trampoline), old));
             }
@@ -2428,6 +2434,8 @@ internal sealed partial class DynamicCodePatcher
     internal void SyncPersistentFromEngine(Activation engine)
     {
         if (engine.CurrentProgram is null) return;
+        if (E._persistentProgram is { } was && !ReferenceEquals(was, engine.CurrentProgram))
+            E.CallSitesMoved(was, engine.CurrentProgram);
         E._persistentProgram = engine.CurrentProgram;
         E._persistentLength = engine.ProgramLength;
     }

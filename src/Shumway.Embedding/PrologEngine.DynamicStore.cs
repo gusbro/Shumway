@@ -1866,11 +1866,8 @@ public sealed partial class PrologEngine
             return;
         prog[entry] = (byte)Opcode.Execute;
         Shumway.Core.BytecodeIO.WriteInt32(prog, entry + 1, trampoline);
-        if (EngineOwnsHostBuffer(engine))
-        {
-            NoteStaticCodeGone(entry, entry + 5);
-            ForgetCallSites();
-        }
+        if (EngineOwnsHostBuffer(engine)) NoteStaticCodeGone(entry, entry + 5);
+        ForgetCallSitesOf(engine, old.FunctorId);
         // Compiled code of the static predicate, and code that copied its
         // clauses in, leaves new calls.
         InvalidateIlForFunctor(fid);
@@ -2230,11 +2227,8 @@ public sealed partial class PrologEngine
         (table.StableEntries ??= new Dictionary<int, int>())[fid] = entry;
         (table.UnlinkedEntries ??= new HashSet<int>()).Add(entry);
         (table.UnlinkedFids ??= new HashSet<int>()).Add(fid);
-        if (EngineOwnsHostBuffer(engine))
-        {
-            NoteStaticCodeGone(entry, entry + 5);
-            ForgetCallSites();
-        }
+        if (EngineOwnsHostBuffer(engine)) NoteStaticCodeGone(entry, entry + 5);
+        ForgetCallSitesOf(engine, fid);
         NoteWithdrawnByLoad(engine, entry, fid);
         engine.LiveConsultVisibleFids?.Remove(fid);
         InvalidateIlForFunctor(fid, load: true);
@@ -2440,7 +2434,6 @@ public sealed partial class PrologEngine
             Array.Copy(link.Bytecode, 0, engine.CurrentProgram!, loadOffset, link.Bytecode.Length);
         else
             engine.AppendCode(link.Bytecode);
-        if (ownsHost) ForgetCallSites();
         NoteLiveLinked(engine, link.PredicatesByAddress);
         byte[] prog = engine.CurrentProgram!;
         var table = GetOrCreateChainTable(engine);
@@ -2459,11 +2452,15 @@ public sealed partial class PrologEngine
         var stable = table.StableEntries ??= new Dictionary<int, int>();
         var entries = new Dictionary<int, int>(link.Addresses.Count);
         Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? retargeted = null;
+        List<int>? replaced = null;
         foreach (var (fid, a) in link.Addresses)
         {
             int entry = a;
             if (stable.TryGetValue(fid, out int stub))
             {
+                // The version the entry led to is no predicate's code from
+                // here on: the program's map by address drops it.
+                (replaced ??= new()).Add(Shumway.Core.BytecodeIO.ReadInt32(prog, stub + 1));
                 Shumway.Core.BytecodeIO.WriteInt32(prog, stub + 1, a);
                 entry = stub;
                 table.UnlinkedEntries?.Remove(stub);
@@ -2549,9 +2546,10 @@ public sealed partial class PrologEngine
         // the program generation so the dispatch loop refreshes its
         // cached view over the grown buffer.
         SyncOrInvalidateAfterMutation(engine, ownsHost);
+        if (ownsHost) _bundleLoader?.LinkCallSitesOf(engine, link.PredicatesByAddress);
         RefreshLiteralPoolsIfChanged(engine);
         engine.BumpProgramGeneration();
-        var published = new LivePublish(engine, link, tableBase, entries, retargeted, source?.Module);
+        var published = new LivePublish(engine, link, tableBase, entries, retargeted, replaced, source?.Module);
         if (_captureLivePublish) _lastLivePublish = published;
         return published;
     }
