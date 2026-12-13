@@ -1866,7 +1866,11 @@ public sealed partial class PrologEngine
             return;
         prog[entry] = (byte)Opcode.Execute;
         Shumway.Core.BytecodeIO.WriteInt32(prog, entry + 1, trampoline);
-        if (EngineOwnsHostBuffer(engine)) NoteStaticCodeGone(entry, entry + 5);
+        if (EngineOwnsHostBuffer(engine))
+        {
+            NoteStaticCodeGone(entry, entry + 5);
+            ForgetCallSites();
+        }
         // Compiled code of the static predicate, and code that copied its
         // clauses in, leaves new calls.
         InvalidateIlForFunctor(fid);
@@ -2226,7 +2230,11 @@ public sealed partial class PrologEngine
         (table.StableEntries ??= new Dictionary<int, int>())[fid] = entry;
         (table.UnlinkedEntries ??= new HashSet<int>()).Add(entry);
         (table.UnlinkedFids ??= new HashSet<int>()).Add(fid);
-        if (EngineOwnsHostBuffer(engine)) NoteStaticCodeGone(entry, entry + 5);
+        if (EngineOwnsHostBuffer(engine))
+        {
+            NoteStaticCodeGone(entry, entry + 5);
+            ForgetCallSites();
+        }
         NoteWithdrawnByLoad(engine, entry, fid);
         engine.LiveConsultVisibleFids?.Remove(fid);
         InvalidateIlForFunctor(fid, load: true);
@@ -2432,6 +2440,7 @@ public sealed partial class PrologEngine
             Array.Copy(link.Bytecode, 0, engine.CurrentProgram!, loadOffset, link.Bytecode.Length);
         else
             engine.AppendCode(link.Bytecode);
+        if (ownsHost) ForgetCallSites();
         NoteLiveLinked(engine, link.PredicatesByAddress);
         byte[] prog = engine.CurrentProgram!;
         var table = GetOrCreateChainTable(engine);

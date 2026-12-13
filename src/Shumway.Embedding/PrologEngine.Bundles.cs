@@ -65,6 +65,8 @@ public sealed partial class PrologEngine
         List<Shumway.Compiler.Wam.CompiledPredicate> staticPreds, int loadOffset)
         => Bundles.GetOrLinkStatic(staticPreds, loadOffset);
 
+    internal void ForgetCallSites() => _bundleLoader?.ForgetCallSites();
+
     internal void InstallCallIlRewrites(
         Shumway.Interpreter.BytecodeInterpreter interp,
         IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate> predicatesByAddress,

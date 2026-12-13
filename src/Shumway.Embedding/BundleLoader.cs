@@ -600,6 +600,15 @@ internal sealed class BundleLoader
     }
     private CallSiteRewriteCache? _callSiteCache;
 
+    /// <summary>A load wrote over code of the host's buffer: the call sites
+    /// recorded by position (ADR-015, clause selection amendment) may hold a
+    /// jump or other code now. The next setup walks the buffer again.</summary>
+    internal void ForgetCallSites()
+    {
+        _callSiteCache = null;
+        _promotableCallSites?.Clear();
+    }
+
     internal void InstallCallIlRewrites(
         Shumway.Interpreter.BytecodeInterpreter interp,
         IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate> predicatesByAddress,
@@ -720,8 +729,14 @@ internal sealed class BundleLoader
         //   - Call: callee may still earn IL via JIT promotion later.
         // Walks the whole buffer, the query's code in it. Execute is left
         // alone for now.
+        // A reloaded predicate's entry is `execute <its version>`, listed under
+        // the version's predicate: the offsets of its call sites are the
+        // version's, and at the entry they name bytes of other code.
+        HashSet<int>? trampolines = E.DynChains.StableEntries is { Count: > 0 } stable
+            ? new HashSet<int>(stable.Values) : null;
         foreach (var (predAddr, pred) in predicatesByAddress)
         {
+            if (trampolines is not null && trampolines.Contains(predAddr)) continue;
             foreach (var site in pred.CallSites)
             {
                 int calleeFid = site.CalleeFunctorId;

@@ -1038,6 +1038,13 @@ program linked. Built so far:
   more: its entry is a jump, and the bytes of a replaced version are free
   for other code. The host keeps the ranges that left until the region is
   laid out again, and nothing is written at a listed place inside one.
+
+  The same holds for the calls a setup records, by place, to turn into
+  direct calls of compiled code once their callee is compiled. A load that
+  writes over code of the host's buffer drops that record, and the next
+  setup walks the buffer again. The walk reads a predicate's calls at the
+  address of its code: the entry of a predicate loaded again is a jump to
+  its version and holds none of them.
 - **What is not**, and lays the program out at the next setup: a library
   that comes from a bundle, meta-predicate declarations, expansion hooks,
   attached libraries; a reconsult that gives a dynamic predicate laid out
