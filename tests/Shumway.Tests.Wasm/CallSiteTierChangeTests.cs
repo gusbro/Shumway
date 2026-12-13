@@ -65,13 +65,15 @@ public sealed class CallSiteTierChangeTests
     }
 
     /// <summary>A lazy-mode store that promotes nothing by itself: the
-    /// tests install what they want by hand.</summary>
+    /// tests install what they want by hand. No dispatch count reaches the
+    /// promoter, whose null would refuse the predicate for good and make the
+    /// calls recorded for it bytecode-only.</summary>
     private static void Attach(PrologEngine engine)
     {
         var store = engine.IlPromotion;
         store.Wasm = new WasmPromotionStore(store)
         {
-            Threshold = 1,
+            Threshold = int.MaxValue,
             Promoter = (_, _) => null,
         };
     }
@@ -186,5 +188,39 @@ public sealed class CallSiteTierChangeTests
         Assert.True(EntriesOf(engine, oracle) > 0, "the tier was never entered");
         engine.IlPromotion.EvictDelegate(Fid(engine, "lo", 1));
         Assert.Equal(0, EntriesOf(engine, oracle));
+    }
+
+    /// <summary>A predicate the tier refuses for good: the calls recorded
+    /// for it become bytecode-only where it is refused, as a walk of the
+    /// program would leave them, and the next setup walks nothing (ADR-011,
+    /// clause selection amendment).</summary>
+    [Fact]
+    public void ARefusedPredicate_HasItsCallsMadeBytecodeOnly()
+    {
+        var engine = new PrologEngine();
+        engine.IlPromotion.Threshold = 0;
+        engine.ConsultString(Corpus);
+        Attach(engine);
+        Assert.True(engine.Query("true.").Success);
+        Assert.True(engine.Query("true.").Success);
+        int lo = Fid(engine, "lo", 1);
+        Assert.Contains(engine.RecordedCallSites(), site => site.Callee == lo);
+        long walks = engine.CallSiteWalks;
+
+        engine.IlPromotion.Wasm!.MarkUnpromotable(lo);
+        var left = engine.RecordedCallSites();
+        Assert.DoesNotContain(left, site => site.Callee == lo);
+        Assert.True(engine.Query("true.").Success);
+        Assert.Equal(walks, engine.CallSiteWalks);
+        byte[] code = engine._persistentProgram!.AsSpan(0, engine._persistentLength).ToArray();
+
+        // A tracer set and cleared: the next setup links every call again.
+        engine.IlPromotion.KeepCallsInterpreted(true);
+        engine.IlPromotion.KeepCallsInterpreted(false);
+        Assert.True(engine.Query("true.").Success);
+        Assert.Equal(walks + 1, engine.CallSiteWalks);
+        Assert.Equal(left, engine.RecordedCallSites());
+        Assert.Equal(code, engine._persistentProgram!.AsSpan(0, engine._persistentLength).ToArray());
+        Assert.Equal(".(2, .(3, []))", Answer(engine));
     }
 }

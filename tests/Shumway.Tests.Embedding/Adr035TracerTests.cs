@@ -326,6 +326,31 @@ public class Adr035TracerTests
     }
 
     [Fact]
+    public void TheSecondTracedQuery_RunsItsBytecodeToo()
+    {
+        var interpreted = new PrologEngine();
+        interpreted.IlPromotion.Threshold = 0;
+        interpreted.ConsultString(Chain);
+        List<string> expected = TraceOn(interpreted, "r(N, M).");
+
+        PrologEngine engine = WithTheChainCompiled();
+        var sink = new StringWriter();
+        engine.SetTracing(true, sink);
+        // The first query under the tracer runs none of the chain's calls,
+        // which stay linked to the compiled code.
+        Assert.Single(engine.QueryAll("t(1)."));
+        sink.GetStringBuilder().Clear();
+        Assert.Single(engine.QueryAll("r(N, M)."));
+        engine.SetTracing(false);
+        var lines = sink.ToString().Split('\n').Select(l => l.TrimEnd('\r'))
+            .Where(l => l.Trim().Length > 0)
+            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"_G?\d+", "_"))
+            .ToList();
+        foreach (string l in lines) _log.WriteLine(l);
+        Assert.Equal(expected, lines);
+    }
+
+    [Fact]
     public void TraceCalledFromAQueryThatWasSetUpCompiled_TracesWhatItCallsNext()
     {
         PrologEngine engine = WithTheChainCompiled();

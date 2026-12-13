@@ -246,6 +246,7 @@ public sealed partial class PrologEngine
             }
             Array.Copy(program, grown, start);
             MoveBreakpointRecord(program, grown, start);
+            CallSitesMoved(program, grown);
             _persistentProgram = grown;
         }
         Array.Copy(code, 0, _persistentProgram!, start, code.Length);

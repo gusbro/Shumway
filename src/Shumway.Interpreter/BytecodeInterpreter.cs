@@ -3330,7 +3330,7 @@ public sealed partial class BytecodeInterpreter
     private void HealIlSite(in Shumway.Core.ProgramView code, int pc, int functorId,
         bool isExecute)
     {
-        int addr = Tier1Dispatcher?.AddressOfFunctor(functorId) ?? -1;
+        int addr = Tier1Dispatcher?.EntryOfFunctor(functorId) ?? -1;
         // A static predicate a load turned dynamic: its entry, which the
         // address map still names, leads to the dynamic predicate.
         if (addr < 0 && _engine.CurrentFunctorAddresses is { } linked
@@ -3343,7 +3343,14 @@ public sealed partial class BytecodeInterpreter
         byte[] buf = code.Primary;
         buf[pc] = isExecute ? (byte)Opcode.Execute : (byte)Opcode.Call;
         BytecodeIO.WriteInt32(buf, pc + 1, addr);
+        IlSiteHealed?.Invoke(this, buf, pc, functorId, isExecute);
     }
+
+    /// <summary>Invoked after a CallIl/ExecuteIl site went back to a plain
+    /// Call/Execute: the buffer, the site, its callee's functor and whether
+    /// it is an Execute. The embedding layer records the site, to link it
+    /// again once the callee has compiled code.</summary>
+    public Action<BytecodeInterpreter, byte[], int, int, bool>? IlSiteHealed { get; set; }
 
     /// <summary>8-byte operand read; see <see cref="ReadI32"/>.</summary>
     [System.Runtime.CompilerServices.MethodImpl(

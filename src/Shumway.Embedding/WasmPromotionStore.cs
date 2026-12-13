@@ -516,7 +516,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
             if (IlPromotionStore.IsExcludedFromPromotion(fid)) continue;
             if (pred.IsDebuggable) continue;
             var del = Promoter(pred, addr);
-            if (del is null) { _unpromotable.Add(fid); continue; }
+            if (del is null) { Refuse(fid); continue; }
             ilStore.RegisterBoundDelegate(fid, del, compiledFrom: pred);
             NoteInstalled(fid, addr, pred);
             installed++;
@@ -526,6 +526,13 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
 
     private readonly Dictionary<int, int> _counters = new();
     private readonly HashSet<int> _unpromotable = new();
+
+    // Refused for good: the IL store tells the engine, whose recorded calls
+    // of it become bytecode-only.
+    private void Refuse(int functorId)
+    {
+        if (_unpromotable.Add(functorId)) ilStore.NoteWasmRefused(functorId);
+    }
 
     public bool Enabled => Threshold > 0 && Promoter is not null;
 
@@ -541,7 +548,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
     /// the compiler's own message.</summary>
     public void MarkUnpromotable(int functorId, string? reason = null)
     {
-        _unpromotable.Add(functorId);
+        Refuse(functorId);
         if (reason is { Length: > 0 }) _refusalReason[functorId] = reason;
     }
 
@@ -605,7 +612,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
         // Mid-consult suspension mirrors the IL store's reasoning too.
         if (IlPromotionStore.IsExcludedFromPromotion(functorId))
         {
-            _unpromotable.Add(functorId);
+            Refuse(functorId);
             settled = true;
             return null;
         }
@@ -671,7 +678,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
         var del = Promoter!(predicate, linkedAddress);
         if (del is null)
         {
-            _unpromotable.Add(functorId);
+            Refuse(functorId);
             settled = true;
             return null;
         }
@@ -718,7 +725,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
         var del = Promoter!(shadow.Snapshot, shadow.Address);
         if (del is null)
         {
-            _unpromotable.Add(functorId);
+            Refuse(functorId);
             settled = true;
             return null;
         }

@@ -217,6 +217,14 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
         return _addressByFid.TryGetValue(functorId, out int a) ? a : -1;
     }
 
+    // A predicate loaded again is called through its entry, the jump to its
+    // version: a later load retargets the jump and the version's bytes are
+    // recycled, so a call site never names a version.
+    public int EntryOfFunctor(int functorId)
+        => _engine?.HostChainTable is DynChainTable { StableEntries: { } stable }
+           && stable.TryGetValue(functorId, out int entry)
+            ? entry : AddressOfFunctor(functorId);
+
     // The store's eviction stamp this cache was built against. Eviction cannot reach
     // wrappers already cached here by address, and a stale wrapper serving an evicted
     // dynamic snapshot violates the logical update view — so one int compare per

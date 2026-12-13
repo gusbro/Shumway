@@ -481,7 +481,7 @@ worker count rule), and `RegionInstalledRootsTests`, unchanged, which pin what
 one worker emits: red with free emission, and with turns but completions in
 any order.
 
-## Amendment (2026-12): clause selection, promotions while a load runs
+## Amendment (2026-12): clause selection, promotions while a load runs, linked calls
 
 No predicate is promoted while program text is loading: a predicate the load
 is still extending must not be compiled from the clauses it has so far. An
@@ -500,8 +500,30 @@ expansion hook runs under that suspension.
   predicate's calls are still counted for its index. The answers are
   dropped when the suspension ends, and the counts go on from where they
   were.
+- **A linked call follows its callee's compiled code.** A query's setup
+  decides each call of the persistent buffer by what its callee is then: it
+  links the call to the callee's compiled code, makes it bytecode-only when
+  the callee will never have any, or leaves it to ask at each call and
+  records its place. Whatever changes that answer for a predicate brings its
+  calls up to date where it happens, so that the buffer, the record and the
+  table of compiled code a query starts with are what a walk of the whole
+  program would leave. Code installed for a predicate (compiled at run time,
+  bound from a bundle or a wasm module, an optimised form in place of the
+  instrumented one, continuation methods that land) enters that table, and
+  the predicate's recorded calls are linked to it. Code evicted leaves the
+  table; a call linked to it goes back to a plain call the first time it
+  runs, and is recorded again. The plain call names the predicate's entry,
+  which for a predicate loaded again is the jump to its version, so it
+  stays right when the predicate is loaded once more. A predicate refused
+  for good has its recorded calls made bytecode-only. The setup after any
+  of these decides the calls
+  of the query's own code and walks nothing else. The calls of the whole
+  program are walked again when the buffer is laid out again, and when a
+  tracer comes or goes or a tier is turned on or off, which change the
+  answer for every call at once.
 
-Tests: `SuspendedPromotionDispatchTests`.
+Tests: `SuspendedPromotionDispatchTests`, `CompiledCodeCallSiteTests`,
+`CpsCallSiteTests`.
 
 ## Related ADRs
 

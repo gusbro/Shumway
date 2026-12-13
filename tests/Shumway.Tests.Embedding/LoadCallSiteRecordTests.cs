@@ -48,30 +48,6 @@ r(2).
         return e;
     }
 
-    private static byte[] Code(PrologEngine e)
-        => e._persistentProgram!.AsSpan(0, e._persistentLength).ToArray();
-
-    // What the goal's load left is what the setup after it finds, with no
-    // walk, and what a walk of the whole program then builds, with no byte
-    // of the code changed by it.
-    private static void SameAsAWalk(PrologEngine e, long walksBefore, string? callee)
-    {
-        var left = e.RecordedCallSites();
-        if (callee is not null) Assert.Contains(left, site => site.Callee == Fid(callee));
-        else Assert.Empty(left);
-        Assert.True(e.Query("true.").Success);
-        Assert.Equal(walksBefore, e.CallSiteWalks);
-        Assert.Equal(left, e.RecordedCallSites());
-        byte[] code = Code(e);
-        // A tracer set and cleared: the next setup links every call again.
-        e.IlPromotion.KeepCallsInterpreted(true);
-        e.IlPromotion.KeepCallsInterpreted(false);
-        Assert.True(e.Query("true.").Success);
-        Assert.Equal(walksBefore + 1, e.CallSiteWalks);
-        Assert.Equal(left, e.RecordedCallSites());
-        Assert.Equal(code, Code(e));
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -84,7 +60,7 @@ c(X) :- b(X), a(_)." });
         var e = tier1 ? Settled("base.pl") : Interpreted("base.pl");
         long walks = e.CallSiteWalks, layouts = e.PersistentInvalidations;
         Assert.Equal("[1,2]", Answer(e, $"consult('{Dir}/new.pl'), findall(X, b(X), R)"));
-        SameAsAWalk(e, walks, tier1 ? "user:r/1" : null);
+        CallSiteRecord.SameAsAWalk(e, walks, tier1 ? "user:r/1" : null);
         Assert.Equal(1, e.LoadsAdopted);
         Assert.Equal(layouts, e.PersistentInvalidations);
     }
@@ -101,7 +77,7 @@ c(X) :- b(X), a(_)." });
         byte[] buffer = e._persistentProgram!;
         Assert.Equal("[1,1,2,2]", Answer(e, $"consult('{Dir}/big.pl'), findall(X, g_7(X), R)"));
         Assert.False(ReferenceEquals(buffer, e._persistentProgram), "the load did not grow the buffer: the test would show nothing");
-        SameAsAWalk(e, walks, "user:r/1");
+        CallSiteRecord.SameAsAWalk(e, walks, "user:r/1");
         Assert.Equal(1, e.LoadsAdopted);
         Assert.Equal(layouts, e.PersistentInvalidations);
     }
@@ -117,12 +93,12 @@ u(X) :- p(X), q(X)." });
         WriteFiles(new[] { "p.pl", @"p(X) :- q(Y), r(Z), X is Y + Z.
 u(X) :- p(X), q(X)." });
         Assert.Equal("[11,12,21,22]", Answer(e, $"reconsult('{Dir}/p.pl'), findall(X, p(X), R)"));
-        SameAsAWalk(e, walks, "user:r/1");
+        CallSiteRecord.SameAsAWalk(e, walks, "user:r/1");
         walks = e.CallSiteWalks;
         WriteFiles(new[] { "p.pl", @"p(X) :- r(X).
 u(X) :- r(X), p(X), q(X)." });
         Assert.Equal("[1,2]", Answer(e, $"reconsult('{Dir}/p.pl'), findall(X, p(X), R)"));
-        SameAsAWalk(e, walks, "user:r/1");
+        CallSiteRecord.SameAsAWalk(e, walks, "user:r/1");
         // The program has one p/1: the version the first load linked left it.
         int versions = 0;
         foreach (var (_, pred) in e.LinkedStatics())
@@ -144,7 +120,7 @@ k(X) :- user:r(X)." });
         WriteFiles(new[] { "w.pl", @":- module(w, [k/1]).
 k(X) :- user:r(X)." });
         Assert.Equal("[1,2]", Answer(e, $"consult('{Dir}/w.pl'), findall(X, w:k(X), R)"));
-        SameAsAWalk(e, walks, "user:r/1");
+        CallSiteRecord.SameAsAWalk(e, walks, "user:r/1");
         Assert.Equal(1, e.LoadsAdopted);
         Assert.Equal(layouts, e.PersistentInvalidations);
     }
@@ -159,7 +135,7 @@ p(new)." });
         var e = Settled("base.pl", "p.pl");
         long walks = e.CallSiteWalks, layouts = e.PersistentInvalidations;
         Assert.Equal("[1,2,new]", Answer(e, $"consult('{Dir}/extra.pl'), findall(X, p(X), R)"));
-        SameAsAWalk(e, walks, "user:r/1");
+        CallSiteRecord.SameAsAWalk(e, walks, "user:r/1");
         Assert.Equal(1, e.LoadsAdopted);
         Assert.Equal(layouts, e.PersistentInvalidations);
     }

@@ -74,6 +74,9 @@ public sealed partial class PrologEngine
     internal List<(int Callee, int At, bool IsExecute)> RecordedCallSites()
         => _bundleLoader?.RecordedCallSites() ?? new();
 
+    internal List<(int Fid, System.Reflection.MethodInfo Runs, Delegate? Code)> CompiledCodeSlots()
+        => _bundleLoader?.CompiledCodeSlots() ?? new();
+
     internal void CallSitesMoved(byte[] from, byte[] to) => _bundleLoader?.CallSitesMoved(from, to);
 
     // The call sites recorded in the code new calls of fid ran until now.
