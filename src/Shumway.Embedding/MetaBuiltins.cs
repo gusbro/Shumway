@@ -478,6 +478,9 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("set_stream_position", 2, SetStreamPosition,
             Io, "set_stream_position(+Stream, +Position)",
             "Moves the stream to a position that stream_property/2 gave.", kind: PredicateKind.Iso);
+        BuiltinsRegistry.Register("open_string", 2, OpenString,
+            Io, "open_string(+Text, -Stream)",
+            "Opens an input stream that reads Text: an atom, or a list of characters or of codes.");
         // ISO read_term/2 — accepts a stream handle in arg 1 and unifies
         // the parsed term with arg 2. delegate to the existing
         // stream-aware reader so the builtin set covers both names.

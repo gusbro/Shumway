@@ -28,7 +28,6 @@ internal static class ServerPredicates
             if (_registered) return;
             BuiltinsRegistry.Register("$jupyter_attach", 0, Attach);
             BuiltinsRegistry.Register("$jupyter_take_output", 1, TakeOutput);
-            BuiltinsRegistry.Register("$jupyter_open_text", 2, OpenText);
             BuiltinsRegistry.Register("$jupyter_error_text", 2, ErrorText);
             BuiltinsRegistry.Register("$jupyter_answer_text", 4, AnswerText);
             BuiltinsRegistry.Register("$jupyter_strict_syntax", 2, StrictSyntax);
@@ -72,18 +71,6 @@ internal static class ServerPredicates
         if (text.EndsWith("\r\n", StringComparison.Ordinal)) text = text[..^2];
         else if (text.EndsWith('\n')) text = text[..^1];
         return RegisterMarshalling.UnifyRegisterWithTerm(activation, 0, Text(text));
-    }
-
-    // '$jupyter_open_text'(+Chars, -Stream): an input stream over a text.
-    private static bool OpenText(Activation activation)
-    {
-        Term source = RegisterMarshalling.ReadRegisterAsTerm(activation, 0);
-        if (!source.TryAsText(out string text))
-            throw new ShumwayPrologException(IsoError.TypeError("text", source));
-        StreamRegistry streams = activation.Streams!;
-        StreamHandle handle = streams.Add(new StreamHandle(streams.NextId(),
-            new PositionTrackingReader(new StringReader(text), translateNewlines: false), "read"));
-        return activation.UnifyRegisterWithCell(1, StreamBuiltins.MakeStreamTerm(activation, handle));
     }
 
     // '$jupyter_error_text'(+Ball, -Chars): the line a top level shows for

@@ -1744,6 +1744,29 @@ not at its end until the end has been read. The reader an embedding host
 gives to `PrologEngine.In` is treated as a console unless it implements
 `IEndOfInputReader`.
 
+### A stream over a text
+
+`open_string(Text, Stream)` opens an input stream that reads `Text`, an
+atom or a list of characters or of codes. The text is copied when the
+stream opens.
+
+```prolog
+open_string("foo(X). bar.", S),
+read(S, T1),        % T1 = foo(_)
+read(S, T2),        % T2 = bar
+read(S, T3),        % T3 = end_of_file
+close(S)
+```
+
+The stream reads the text as it is: a line end is not translated, and
+a CR-LF pair reads as two characters. Its `eof_action` is `eof_code`, so a
+read past the end gives the end again. It reports `encoding('UTF-8')`.
+
+It can be repositioned. `stream_property(S, position(P))` gives a count of
+characters, and `set_stream_position(S, P)` goes back there directly, at the
+same cost however far the place is. `line_count/2` gives the line of the
+new place.
+
 ### Reading one key
 
 `get_unbuffered_char(Char)` and `get_unbuffered_code(Code)` read from the

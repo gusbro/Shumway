@@ -416,6 +416,7 @@ Load with `:- use_module(library(reif)).` (embedding: `engine.UseReif()`).
 | `nl(+Stream)` | iso | Writes a newline to the given stream. |
 | `open(+File, +Mode, -Stream)` | iso | Opens a file as a stream handle. |
 | `open(+File, +Mode, -Stream, +Options)` | iso | Opens a file with options (alias, type, encoding, bom, eof_action). |
+| `open_string(+Text, -Stream)` | engine | Opens an input stream that reads Text: an atom, or a list of characters or of codes. |
 | `partial_string(+Text, ?Ls, ?Ls0)` | engine | Ls is the packed list of Text's characters with Ls0 as its tail. |
 | `peek_byte(-Byte)` | iso | Peeks one byte from the current input binary stream. |
 | `peek_byte(+Stream, -Byte)` | iso | Peeks one byte from a binary stream. |

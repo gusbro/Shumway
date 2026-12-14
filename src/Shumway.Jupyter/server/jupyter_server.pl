@@ -23,7 +23,6 @@
 %   '$jupyter_attach': the streams jupyter_requests and jupyter_responses;
 %   '$jupyter_take_output'(-Chars): what the session wrote since the last
 %     call, to standard output or standard error, less one final line end;
-%   '$jupyter_open_text'(+Chars, -Stream): an input stream over a text;
 %   '$jupyter_error_text'(+Ball, -Chars): the line a top level shows for
 %     an error;
 %   '$jupyter_answer_text'(+Term, +Names, +Priority, -Chars): Term as a top
@@ -410,7 +409,7 @@ without_full_stop(Code, Queries) :-
     catch(text_queries(Stopped, Queries), error(syntax_error(_), _), fail).
 
 text_queries(Code, Queries) :-
-    '$jupyter_open_text'(Code, Stream),
+    open_string(Code, Stream),
     catch(read_queries(Stream, Queries), Error, true),
     close(Stream),
     (   nonvar(Error) -> throw(Error) ; true ).

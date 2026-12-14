@@ -251,6 +251,7 @@ public static partial class MetaBuiltins
             if (h.Reader is Shumway.Core.PositionTrackingReader ptr)
                 return (ptr.Inner is System.IO.StreamReader sr && sr.BaseStream.CanSeek)
                     || (ptr.Inner is Shumway.Core.StrictTextReader ur && ur.BaseStream.CanSeek)
+                    || ptr.Inner is Shumway.Core.MemoryTextReader
                     ? ptr.CharsConsumed
                     : null;
             if (h.Writer is System.IO.StreamWriter sw)
@@ -298,6 +299,15 @@ public static partial class MetaBuiltins
         // Text read stream — reposition through the char-count tracker.
         if (h.Reader is Shumway.Core.PositionTrackingReader ptr)
         {
+            // A text in memory is read with no line end translated, so a
+            // position is an index into it: the stream goes there directly.
+            if (ptr.Inner is Shumway.Core.MemoryTextReader text)
+            {
+                int at = text.Seek(target);
+                ptr.MoveTo(at, text.LineAt(at));
+                h.PastEof = false;
+                return true;
+            }
             bool rewound = false;
             if (ptr.Inner is System.IO.StreamReader sr && sr.BaseStream.CanSeek)
             {
@@ -315,6 +325,8 @@ public static partial class MetaBuiltins
                 ptr.ResetCount();
                 for (long i = 0; i < target; i++)
                     if (ptr.Read() < 0) break;   // EOF before target — clamp
+                // The stream is where it was put, no longer past its end.
+                h.PastEof = false;
                 return true;
             }
         }
@@ -329,7 +341,79 @@ public static partial class MetaBuiltins
         // lands at the *current* position rather than the new one.
         if (h.Writer is System.IO.StreamWriter w) w.Flush();
         baseStream.Position = target;
+        h.PastEof = false;
         return true;
+    }
+
+    /// <summary><c>open_string(+Text, -Stream)</c>: an input stream over a copy
+    /// of Text. No bytes stand behind it: a position counts characters, a line
+    /// end reads as it was written, and the encoding reported is nominal.</summary>
+    public static bool OpenString(Activation engine)
+    {
+        string source = StreamText(engine, ResolveLocal(engine, engine.GetRegister(0)));
+        Cell streamOut = ResolveLocal(engine, engine.GetRegister(1));
+        if (streamOut.Tag is not (Tag.Ref or Tag.AttVar))
+            throw new Shumway.Core.PrologRuntimeException(
+                "uninstantiation_error", "", engine, streamOut);
+        var streams = engine.Streams
+            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var handle = streams.Add(new Shumway.Core.StreamHandle(streams.NextId(),
+            new Shumway.Core.PositionTrackingReader(
+                new Shumway.Core.MemoryTextReader(source), translateNewlines: false),
+            "read")
+        {
+            EncodingName = "utf8",
+        });
+        return engine.UnifyRegisterWithCell(1,
+            Shumway.Builtins.StreamBuiltins.MakeStreamTerm(engine, handle));
+    }
+
+    /// <summary>The text open_string/2 reads: an atom's name, or a proper list
+    /// of characters or of codes. The list's first element says which of the
+    /// two it is, and so which error another element raises.</summary>
+    private static string StreamText(Activation engine, Cell text)
+    {
+        if (text.Tag is Tag.Ref or Tag.AttVar)
+            throw new Shumway.Core.PrologRuntimeException("instantiation_error");
+        if (text.Tag == Tag.Atom)
+        {
+            string name = AtomTable.GetById(text.AsAtomId)?.Name ?? "";
+            return name == "[]" ? "" : name;
+        }
+        Cell cur = engine.NormalizeListCell(text);
+        if (!Activation.IsListLike(cur))
+            throw new Shumway.Core.PrologRuntimeException("type_error", "string", engine, text);
+        var sb = new System.Text.StringBuilder();
+        bool? chars = null;
+        while (engine.TryUnconsListLike(cur, out Cell rawHead, out Cell tail))
+        {
+            Cell head = ResolveLocal(engine, rawHead);
+            if (head.Tag is Tag.Ref or Tag.AttVar)
+                throw new Shumway.Core.PrologRuntimeException("instantiation_error");
+            string? ch = head.Tag == Tag.Atom ? AtomTable.GetById(head.AsAtomId)?.Name : null;
+            if (ch is not null && !Shumway.Core.Utf16Text.IsOneCodePoint(ch)) ch = null;
+            chars ??= ch is not null;
+            if (chars.Value)
+            {
+                if (ch is null)
+                    throw new Shumway.Core.PrologRuntimeException(
+                        "type_error", "character", engine, head);
+                sb.Append(ch);
+            }
+            else
+            {
+                if (head.Tag != Tag.Int || !Shumway.Core.Utf16Text.IsScalarValue(head.AsInt))
+                    throw new Shumway.Core.PrologRuntimeException(
+                        "type_error", "character_code", engine, head);
+                Shumway.Core.Utf16Text.AppendCodePoint(sb, (int)head.AsInt);
+            }
+            cur = engine.NormalizeListCell(ResolveLocal(engine, tail));
+        }
+        if (cur.Tag is Tag.Ref or Tag.AttVar)
+            throw new Shumway.Core.PrologRuntimeException("instantiation_error");
+        if (cur.Tag != Tag.Atom || AtomTable.GetById(cur.AsAtomId)?.Name != "[]")
+            throw new Shumway.Core.PrologRuntimeException("type_error", "string", engine, text);
+        return sb.ToString();
     }
 
     private static Cell MaterializeRegisterAsCell(Activation engine, int reg)
