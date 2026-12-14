@@ -132,6 +132,22 @@ X in 1..5, X #> 3.
 X in 4..5.
 ```
 
+`$X` also keeps the constraints on `X`. Variables from the same earlier
+answer stay linked, so here setting `S` to 2 also sets both elements of
+`L` to 1:
+
+```prolog
+L = [A, B], L ins 0..1, sum(L, #=, S).
+```
+```prolog
+T = $L, $S #= 2.
+```
+```
+T = [1, 1],
+L = [1, 1],
+S = 2.
+```
+
 **Input.** A goal that reads, such as `read(X)`, asks for a line in a box
 below the cell.
 

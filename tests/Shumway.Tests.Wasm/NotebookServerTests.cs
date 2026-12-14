@@ -250,6 +250,86 @@ public sealed class NotebookServerTests : IDisposable
         Assert.DoesNotContain("3", alone);
     }
 
+    private static string[] Residual(JsonNode entry)
+        => entry["residual_goals"]?.AsArray().Select(g => (string)g!).ToArray() ?? [];
+
+    [Fact]
+    public void AnEarlierValue_KeepsItsConstraints()
+    {
+        NotebookServer server = _notebooks.Open("a").Server;
+        First(server, "use_module(library(clpfd)).");
+        First(server, "use_module(library(coroutining)).");
+        First(server, "X in 3..9.");
+        JsonNode narrowed = First(server, "Y = $X, Y #> 5.");
+        JsonNode again = First(server, "Z = $X.");
+        First(server, "F = f(P), dif(P, a), freeze(P, write(woke)).");
+        JsonNode equal = First(server, "$F = f(a).");
+        JsonNode other = First(server, "$F = f(b).");
+
+        // A variable an answer leaves free but constrained has a value.
+        Assert.Equal("Y", (string)narrowed["bindings"]!["X"]!);
+        Assert.Equal(["Y in 6..9"], Residual(narrowed));
+        // What a query adds to it is part of its latest value.
+        Assert.Equal(["Z in 6..9"], Residual(again));
+        Assert.Equal(-4711, (int)equal["error"]!["code"]!);
+        Assert.Equal("woke", (string)other["output"]!);
+    }
+
+    [Fact]
+    public void TheValuesOfOneAnswer_AreReadTogether()
+    {
+        NotebookServer server = _notebooks.Open("a").Server;
+        First(server, "use_module(library(clpfd)).");
+        First(server, "L = [A, B], L ins 0..1, sum(L, #=, S).");
+        JsonNode both = First(server, "T = $L, $S #= 2.");
+
+        // The sum still constrains the list it was the sum of.
+        Assert.Equal("[1, 1]", (string)both["bindings"]!["T"]!);
+        Assert.Empty(Residual(both));
+    }
+
+    [Fact]
+    public void TheBindings_ShowTheConstraintsOfTheValues()
+    {
+        NotebookServer server = _notebooks.Open("a").Server;
+        Answer(server, Call(1, "use_module(library(clpfd))."));
+        Answer(server, Call(2, "X in 3..9, Y in 0..1, Z = f(X, Y)."));
+        Answer(server, Call(3, "W = g(_)."));
+
+        string bindings = Output(server, 4, "%bindings");
+
+        Assert.Equal("$X = _A\n$Y = _B\n$Z = f(_A,_B)\n$W = g(_C)\n_A in 3..9\n_B in 0..1", bindings);
+    }
+
+    [Fact]
+    public void AnAnswerNoVariableStandsFor_IsLetGo()
+    {
+        NotebookServer server = _notebooks.Open("a").Server;
+        Answer(server, Call(1, "X = 1, Y = 2."));
+        Answer(server, Call(2, "Y = 3, Z = 4."));
+        Answer(server, Call(3, "X = 5."));
+
+        // The session keeps its answers in globals of the engine
+        // (jupyter_session.pl).
+        JsonNode kept = First(server, "nb_getval('$jupyter_kept', K), nb_getval('$jupyter_answer 1', Gone).");
+
+        // Each answer once, however many variables stand for it.
+        Assert.Equal("[3, 2]", (string)kept["bindings"]!["K"]!);
+        Assert.Equal("[]", (string)kept["bindings"]!["Gone"]!);
+    }
+
+    [Fact]
+    public void TheBindings_NameFreeVariablesPastTheAlphabet()
+    {
+        NotebookServer server = _notebooks.Open("a").Server;
+        Answer(server, Call(1, "length(L, 28)."));
+
+        string bindings = Output(server, 2, "%bindings");
+
+        string letters = string.Join(",", Enumerable.Range(0, 26).Select(i => "_" + (char)('A' + i)));
+        Assert.Equal("$L = [" + letters + ",_A1,_B1]", bindings);
+    }
+
     /// <summary>A call as a kernel sends it from the notebook
     /// <paramref name="notebook"/>.</summary>
     private static string CallFrom(string notebook, string code)

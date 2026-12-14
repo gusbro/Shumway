@@ -180,16 +180,46 @@ rows(Rows) :-
 
 % ----- what the session remembers -----
 
+% Each value as $Var reads it. Its free variables are named _A, _B, ...,
+% and the goals that put back their constraints come after the values.
 print_variable_bindings :-
     '$jupyter_values'(Pairs),
-    print_values(Pairs).
+    pair_values(Pairs, Values),
+    copy_term(Values, Copies, Goals),
+    term_variables(Copies-Goals, Free),
+    free_names(Free, 0, Names),
+    print_values(Pairs, Copies, Names),
+    print_goals(Goals, Names).
 
-print_values([]).
-print_values([Name-Value|Pairs]) :-
+pair_values([], []).
+pair_values([_-Value|Pairs], [Value|Values]) :- pair_values(Pairs, Values).
+
+free_names([], _, []).
+free_names([Variable|Variables], I, [Name=Variable|Names]) :-
+    Code is 0'A + I mod 26,
+    char_code(Letter, Code),
+    atom_concat('_', Letter, Stem),
+    Round is I // 26,
+    (   Round =:= 0 -> Name = Stem
+    ;   number_codes(Round, Digits),
+        atom_codes(Suffix, Digits),
+        atom_concat(Stem, Suffix, Name)
+    ),
+    Next is I + 1,
+    free_names(Variables, Next, Names).
+
+print_values([], [], _).
+print_values([Name-_|Pairs], [Value|Values], Names) :-
     format("$~w = ", [Name]),
-    write_term(Value, [quoted(true)]),
+    write_term(Value, [quoted(true), variable_names(Names)]),
     nl,
-    print_values(Pairs).
+    print_values(Pairs, Values, Names).
+
+print_goals([], _).
+print_goals([Goal|Goals], Names) :-
+    write_term(Goal, [quoted(true), variable_names(Names)]),
+    nl,
+    print_goals(Goals, Names).
 
 print_queries :-
     '$jupyter_queries'(Queries),
