@@ -225,6 +225,11 @@ public sealed class StreamHandle
         : this(id, reader, mode, filename, alias)
     {
         Writer = writer;
+        if (writer is SharedPointerWriter shared)
+        {
+            shared.Handle = this;
+            Reader!.SharesPointer = true;
+        }
     }
 
     private const int NoPeekedByte = int.MinValue;
@@ -297,6 +302,27 @@ public sealed class PositionTrackingReader : TextReader
     /// of their read.</summary>
     internal bool HasBuffered => _buffered != Empty || (Inner is StrictTextReader { HasBuffered: true });
 
+    /// <summary>The file is written through the pointer it is read by
+    /// (<see cref="SharedPointerWriter"/>), so where the characters held ahead
+    /// start in it is kept.</summary>
+    internal bool SharesPointer { get; set; }
+
+    private long _aheadFrom;
+
+    // Where the characters about to be held ahead start in the file.
+    private long AheadStart() => _buffered != Empty ? _aheadFrom
+        : SharesPointer && Inner is StrictTextReader strict ? strict.BytePosition : 0;
+
+    /// <summary>Puts the file back where the program's reading stands, dropping
+    /// what was read ahead of it: a write through the same pointer goes there.</summary>
+    internal void GiveBackReadAhead()
+    {
+        if (Inner is not StrictTextReader strict) return;
+        strict.SeekTo(_buffered != Empty ? _aheadFrom : strict.BytePosition);
+        _buffered = Empty;
+        _buffered2 = Empty;
+    }
+
     /// <summary>Takes the characters a peek decoded ahead of their read: one past the BMP,
     /// or a line end already translated.</summary>
     internal string TakeDecodedAhead()
@@ -359,6 +385,7 @@ public sealed class PositionTrackingReader : TextReader
     /// matching C stdio (a classic-Mac file therefore reads unchanged).</summary>
     private int BufferAcrossCr()
     {
+        _aheadFrom = AheadStart();
         int c = Inner.Read();
         if (c < 0) return -1;
         if (c == '\r' && PeekAfterCr() == '\n') { Inner.Read(); c = '\n'; }
@@ -530,8 +557,10 @@ public sealed class PositionTrackingReader : TextReader
         int c = Peek();
         if (c < 0 || !char.IsHighSurrogate((char)c)) return c;
         long before = CharsConsumed;
+        long from = AheadStart();
         int h = Read();
         int l = PeekChecked();
+        _aheadFrom = from;
         if (l >= 0 && char.IsLowSurrogate((char)l))
         {
             Read();

@@ -11,13 +11,14 @@ namespace Shumway.Tests.Embedding;
 /// is <c>time_goal/1</c>; <c>statistics/2</c> has Arity's keys; <c>shell/1</c>
 /// succeeds whatever the command's exit code; 0, 1 and 2 are the standard
 /// streams; <c>current_predicate/1</c> takes a name alone; and a directory
-/// <c>rmdir/1</c> or <c>mkdir/1</c> cannot use is a file error.</summary>
+/// <c>rmdir/1</c> or <c>mkdir/1</c> cannot use is a file error; <c>open/3</c>
+/// takes Arity's order, <c>open(-Handle, +File, +Access)</c>.</summary>
 public sealed class ArityOwnMeaningsTests
 {
     // The calls are made from the program's clauses, so that compiled code
     // makes them.
     private const string Program = @"
-        :- public now/1, hour/1, timed/1, stat/2, sh/1, cp/1, out/1, err/1, inp/1, rd/1, md/1.
+        :- public now/1, hour/1, timed/1, stat/2, sh/1, cp/1, out/1, err/1, inp/1, rd/1, md/1, opn/3.
         :- public helper/1, helper/2, mklist/2, gengarbage/0.
         now(T) :- time(T).
         hour(H) :- time(time(H, _, _, _)).
@@ -30,6 +31,7 @@ public sealed class ArityOwnMeaningsTests
         inp(T) :- read(0, T).
         rd(P) :- rmdir(P).
         md(P) :- mkdir(P).
+        opn(H, F, A) :- open(H, F, A).
         helper(1).
         helper(1, 2).
         mklist(0, []) :- !.
@@ -39,7 +41,7 @@ public sealed class ArityOwnMeaningsTests
 
     private static readonly string[] Entries =
     {
-        "now/1", "hour/1", "timed/1", "stat/2", "sh/1", "cp/1", "out/1", "err/1", "inp/1", "rd/1", "md/1",
+        "now/1", "hour/1", "timed/1", "stat/2", "sh/1", "cp/1", "out/1", "err/1", "inp/1", "rd/1", "md/1", "opn/3",
         "helper/1", "helper/2", "mklist/2", "gengarbage/0",
     };
 
@@ -216,6 +218,53 @@ public sealed class ArityOwnMeaningsTests
         }
     }
 
+    // Arity's open(-Handle, +File, +Access) opens a file that exists: w writes
+    // over it from its start, a at its end, and rw and ra read and write it
+    // through one pointer, ra writing at the end.
+    [Theory]
+    [MemberData(nameof(Tiers))]
+    public void Open_TakesArityOrder(string tier)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "shumway-arity-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string file = Path.Combine(dir, "f.txt");
+        string f = file.Replace('\\', '/');
+        try
+        {
+            var e = Engine(tier);
+            void Holds(byte[] before, string goal, byte[] after)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    File.WriteAllBytes(file, before);
+                    Assert.True(e.Query(goal.Replace("FILE", $"'{f}'")).Success, goal);
+                    Assert.Equal(after, File.ReadAllBytes(file));
+                }
+            }
+            byte[] B(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+
+            Holds(B("hello.\n"), "opn(H, FILE, r), read(H, T), close(H), T == hello.", B("hello.\n"));
+            Holds(B("abcdef"), "opn(H, FILE, w), write(H, xy), close(H).", B("xycdef"));
+            Holds(B("abc"), "opn(H, FILE, a), write(H, de), close(H).", B("abcde"));
+            Holds(B("abcdef"), "opn(H, FILE, rw), get0(H, 97), write(H, 'XY'), get0(H, 100), close(H).",
+                B("aXYdef"));
+            Holds(B("abc"), "opn(H, FILE, ra), get0(H, 97), write(H, z), get0(H, -1), close(H).", B("abcz"));
+            // A write goes where the program's reading stands, past what a peek read ahead.
+            Holds(B("a\r\nbc"), "opn(H, FILE, rw), get0(H, 97), peek_code(H, _), write(H, x), close(H).",
+                B("ax\nbc"));
+            Holds(B("a\U0001F600b"), "opn(H, FILE, rw), get0(H, 97), peek_char(H, _), peek_char(H, _), write(H, x), close(H).",
+                new byte[] { (byte)'a', (byte)'x', 0x9F, 0x98, 0x80, (byte)'b' });
+            // A file that is not there; an access that is not Arity's is ISO's order.
+            HoldsEachTime(e, $@"\+ opn(_, '{f}.missing', r), errcode(E, 0), E == 1001.");
+            HoldsEachTime(e, $@"\+ opn(_, '{f}', x).");
+            HoldsEachTime(e, $@"open('{f}', read, S), close(S).");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // Without the mode the engine's meanings stand.
     [Fact]
     public void WithoutTheMode_TheEnginesMeaningsStand()
@@ -231,6 +280,8 @@ public sealed class ArityOwnMeaningsTests
             Assert.True(e.Query($"catch(rmdir('{d}/missing'), error(existence_error(directory, _), _), true).").Success);
             Assert.True(e.Query(@"\+ shell('exit 3').").Success);
             Assert.True(e.Query("time(X = 1), X == 1.").Success);
+            File.WriteAllText(Path.Combine(dir, "f.txt"), "abc");
+            Assert.True(e.Query($"catch(open(_, '{d}/f.txt', r), error(instantiation_error, _), true).").Success);
         }
         finally
         {

@@ -83,6 +83,19 @@ public sealed class StrictTextReader : TextReader
     /// <summary>Whether it holds input ahead of its reads.</summary>
     internal bool HasBuffered => _pendingLow >= 0 || _bufPos < _bufLen;
 
+    /// <summary>The position in the file of the first byte not yet delivered.</summary>
+    internal long BytePosition => _stream.Position - (_bufLen - _bufPos);
+
+    /// <summary>Goes on reading at <paramref name="position"/> of the file,
+    /// dropping what it read ahead.</summary>
+    internal void SeekTo(long position)
+    {
+        _stream.Position = position;
+        _bufPos = 0;
+        _bufLen = 0;
+        _pendingLow = -1;
+    }
+
     /// <summary>The underlying stream — the reposition machinery seeks it
     /// (see <c>set_stream_position/2</c>).</summary>
     public Stream BaseStream => _stream;

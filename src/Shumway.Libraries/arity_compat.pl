@@ -266,6 +266,10 @@ removeallh(Table) :- retractall(arity_hash(Table, _, _)).
 %! create(-Stream, +File) | Arity compatibility | Creates File, or empties it, and opens it for writing as Stream.
 create(Stream, File) :- open(File, write, Stream).
 
+% open/3 is ISO and the engine's (no module defines it): under the flag the
+% engine takes Arity's order too.
+%! open(-Stream, +File, +Access) | Arity compatibility | Opens File, which must exist. Access is r, w, a, rw or ra: w writes over the file from its start, rw and ra read and write it through one pointer, and a and ra write at its end.
+
 %! shell(+Command) | Arity compatibility | Runs Command in the platform shell and succeeds whatever its exit code.
 shell(Command) :- catch(shell(Command, _), error(_, _), fail).
 

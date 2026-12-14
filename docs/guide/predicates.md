@@ -635,6 +635,7 @@ Load with `:- use_module(library(arity_compat)).`
 | `int_text(?Number, ?Text)` | library | Relates a number to its text. From a number, its decimal form, without the `.0` of a float with no fraction. From an atom, the number it reads as; fails for one that does not read as a number, and for a hexadecimal one (`0x...`). |
 | `list_text(?Codes, ?Text)` | library | Relates a list of character codes to the atom of those characters. |
 | `nth_char(+N, +Text, ?Code)` | library | Code is the code of the character at position N of Text, counted from 0. |
+| `open(-Stream, +File, +Access)` | library | Opens File, which must exist. Access is r, w, a, rw or ra: w writes over the file from its start, rw and ra read and write it through one pointer, and a and ra write at its end. |
 | `read_line(+Stream, -Line)` | library | Reads the text up to the next line end of the input stream Stream and unifies Line with it as an atom, without the line end. An empty line gives ''. Fails at the end of the stream. A Stream of 0 is the standard input. |
 | `recorded(+Key, ?Term, -Ref)` | library | Enumerates on backtracking the terms recorded under Key, when it is ground, with their references, then the clauses of the dynamic predicate with Key's name and arity: a fact as itself, a rule as Head :- Body. A clause's reference goes to replace/2 and erase/1. The clauses are those of the predicate when the call began. |
 | `recorded_tro(+Key, ?Term, -Ref)` | library | As recorded/3. |

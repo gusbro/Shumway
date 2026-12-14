@@ -346,6 +346,11 @@ Under the flag:
   extension as that name, then with `.ari`, then with `.pl`.
 - The integers 0, 1 and 2 are the handles of `user_input`, `user_output`
   and `user_error` wherever a stream is taken.
+- `open/3` also takes Arity's order, `open(-Handle, +File, +Access)` with
+  the access `r`, `w`, `a`, `rw` or `ra`. The file must exist. `w` writes
+  over it from its start, `a` at its end, and `rw` and `ra` read and write
+  it through one pointer (`SharedPointerWriter`), `ra` writing at its end.
+  Any other call of `open/3` is ISO's.
 - `current_predicate/1` takes a name alone, true when a predicate of that
   name is defined, whatever its arity. The predicate is ISO and no module can
   define it, so the prelude answers for the mode.

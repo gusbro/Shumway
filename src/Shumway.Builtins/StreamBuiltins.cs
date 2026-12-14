@@ -334,6 +334,7 @@ public static class StreamBuiltins
 
     public static bool Open(Activation engine)
     {
+        if (ArityAccess(engine) is string access) return OpenInArityOrder(engine, access);
         Cell pathCell = Resolve(engine, engine.GetRegister(0));
         Cell modeCell = Resolve(engine, engine.GetRegister(1));
         if (pathCell.Tag == Tag.Ref || modeCell.Tag == Tag.Ref)
@@ -356,25 +357,41 @@ public static class StreamBuiltins
             ?? throw new InvalidOperationException("Activation has no stream registry.");
 
         int id = registry.NextId();
-        StreamHandle handle;
-        try
-        {
-            handle = IsWindowsNullDevice(path)
+        StreamHandle? handle = OpenOrFileError(engine, registry, pathCell, path, () =>
+            IsWindowsNullDevice(path)
                 ? NullDeviceHandle(id, mode, path, alias: null, registry.DefaultEncodingName)
                 : mode == "read"
                     ? OpenTextReader(id, path, alias: null, encodingName: null, bomOpt: null,
                         registry.DefaultEncodingName, engine.OsPath(path))
                     : OpenTextWriter(id, path, alias: null, mode, encodingName: null, bomOpt: null,
-                        registry.DefaultEncodingName, engine.OsPath(path));
+                        registry.DefaultEncodingName, engine.OsPath(path)));
+        if (handle is null) return false;
+
+        // open/3 = open/4 with an empty options list: the eof_action
+        // default (error; arity_compat eof_code) applies here too.
+        handle.EofAction = registry.DefaultEofAction;
+        registry.Add(handle);
+        return engine.UnifyRegisterWithCell(2, MakeStreamTerm(engine, handle));
+    }
+
+    /// <summary>Runs <paramref name="open"/>; a file it cannot open is an existence
+    /// or a permission error, or the failure of the call that
+    /// <see cref="StreamRegistry.FileErrorFails"/> makes of it (null).</summary>
+    private static StreamHandle? OpenOrFileError(Activation engine, StreamRegistry registry,
+        Cell pathCell, string path, Func<StreamHandle> open)
+    {
+        try
+        {
+            return open();
         }
         catch (FileNotFoundException)
         {
-            if (registry.FileErrorFails(StreamRegistry.FileNotFoundCode, "open/3", path)) return false;
+            if (registry.FileErrorFails(StreamRegistry.FileNotFoundCode, "open/3", path)) return null;
             throw new PrologRuntimeException("existence_error", "source_sink", engine, pathCell);
         }
         catch (DirectoryNotFoundException)
         {
-            if (registry.FileErrorFails(StreamRegistry.PathNotFoundCode, "open/3", path)) return false;
+            if (registry.FileErrorFails(StreamRegistry.PathNotFoundCode, "open/3", path)) return null;
             throw new PrologRuntimeException("existence_error", "source_sink", engine, pathCell);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
@@ -382,16 +399,59 @@ public static class StreamBuiltins
             // §8.11.5.3: a source/sink that exists and cannot be opened is a
             // permission error, whatever the host's reason (a directory, a
             // read-only file or file system, a file another handle holds).
-            if (registry.FileErrorFails(StreamRegistry.AccessDeniedCode, "open/3", path)) return false;
+            if (registry.FileErrorFails(StreamRegistry.AccessDeniedCode, "open/3", path)) return null;
             throw new PrologRuntimeException("permission_error", "open,source_sink",
                                              engine, pathCell);
         }
+    }
 
-        // open/3 = open/4 with an empty options list: the eof_action
-        // default (error; arity_compat eof_code) applies here too.
+    /// <summary>The access of Arity's <c>open(-Handle, +File, +Access)</c>, which
+    /// the arity_compat flag alone admits (ADR-040, Arity amendment): <c>r</c>,
+    /// <c>w</c>, <c>a</c>, <c>rw</c> or <c>ra</c>. Null for any other call, which
+    /// is ISO's.</summary>
+    private static string? ArityAccess(Activation engine)
+    {
+        if (engine.Streams?.ArityCompat?.Invoke() != true) return null;
+        Cell access = Resolve(engine, engine.GetRegister(2));
+        if (access.Tag != Tag.Atom) return null;
+        string? name = AtomTable.GetById(access.AsAtomId)?.Name;
+        return name is "r" or "w" or "a" or "rw" or "ra" ? name : null;
+    }
+
+    /// <summary>Arity's <c>open/3</c>: the file exists. <c>w</c> writes over it
+    /// from its start and <c>a</c> at its end; <c>rw</c> and <c>ra</c> read and
+    /// write it through one pointer, <c>ra</c> writing at its end.</summary>
+    private static bool OpenInArityOrder(Activation engine, string access)
+    {
+        Cell pathCell = Resolve(engine, engine.GetRegister(1));
+        string path = SourceSinkText(engine, pathCell);
+        StreamRegistry registry = engine.Streams!;
+        string encoding = registry.DefaultEncodingName;
+        int id = registry.NextId();
+        StreamHandle? handle = OpenOrFileError(engine, registry, pathCell, path, () =>
+        {
+            string osPath = engine.OsPath(path);
+            if (access == "r")
+                return OpenTextReader(id, path, alias: null, encodingName: null, bomOpt: null,
+                    encoding, osPath);
+            if (access is "w" or "a")
+            {
+                Stream file = SharedFileStream(osPath, FileMode.Open, FileAccess.Write);
+                if (access == "a") file.Seek(0, SeekOrigin.End);
+                return new StreamHandle(id, TextWriterOver(file, encoding),
+                    access == "a" ? "append" : "write", path)
+                { EncodingName = encoding, HadBom = false };
+            }
+            Stream both = SharedFileStream(osPath, FileMode.Open, FileAccess.ReadWrite);
+            var writer = new SharedPointerWriter(
+                TextWriterOver(both, encoding, leaveOpen: true), both, atEnd: access == "ra");
+            return new StreamHandle(id, new StrictTextReader(both, encoding), writer, "readwrite", path)
+            { EncodingName = encoding, HadBom = false };
+        });
+        if (handle is null) return false;
         handle.EofAction = registry.DefaultEofAction;
         registry.Add(handle);
-        return engine.UnifyRegisterWithCell(2, MakeStreamTerm(engine, handle));
+        return engine.UnifyRegisterWithCell(0, MakeStreamTerm(engine, handle));
     }
 
     /// <summary>The source-sink argument's text: an atom as always, or —
