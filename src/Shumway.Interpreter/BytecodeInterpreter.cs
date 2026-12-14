@@ -678,9 +678,19 @@ public sealed partial class BytecodeInterpreter
                         // definition, as the link does; the bare name of a
                         // predicate of user's is an alias for meta-calls.
                         var addrMap = _engine.CurrentFunctorAddresses;
-                        if (addrMap is not null
-                            && Shumway.Core.LayeredIntMap<int>.TryGetDefined(addrMap, functorId, out int addr)
-                            && !Shumway.Core.CallTarget.IsUnresolved(addr))
+                        int addr = -1;
+                        bool defined = addrMap is not null
+                            && Shumway.Core.LayeredIntMap<int>.TryGetDefined(addrMap, functorId, out addr)
+                            && !Shumway.Core.CallTarget.IsUnresolved(addr);
+                        // ADR-038 (amendment): a module's own name the compile
+                        // could not place, resolved in the module's context now,
+                        // as a call from bytecode resolves it.
+                        if (!defined)
+                        {
+                            addr = _engine.ResolveModuleFallback?.Invoke(functorId) ?? -1;
+                            defined = addr >= 0;
+                        }
+                        if (defined)
                         {
                             // A forward call is a dispatch and must count as
                             // one: entering the callee's bytecode directly
@@ -3330,7 +3340,12 @@ public sealed partial class BytecodeInterpreter
     private void HealIlSite(in Shumway.Core.ProgramView code, int pc, int functorId,
         bool isExecute)
     {
-        int addr = Tier1Dispatcher?.AddressOfFunctor(functorId) ?? -1;
+        int addr = Tier1Dispatcher?.EntryOfFunctor(functorId) ?? -1;
+        // A static predicate a load turned dynamic: its entry, which the
+        // address map still names, leads to the dynamic predicate.
+        if (addr < 0 && _engine.CurrentFunctorAddresses is { } linked
+            && linked.TryGetValue(functorId, out int entry) && !Shumway.Core.CallTarget.IsUnresolved(entry))
+            addr = entry;
         if (addr < 0)
             throw new InvalidOperationException(
                 $"{(isExecute ? "ExecuteIl" : "CallIl")}: no IL delegate and no "
@@ -3338,7 +3353,14 @@ public sealed partial class BytecodeInterpreter
         byte[] buf = code.Primary;
         buf[pc] = isExecute ? (byte)Opcode.Execute : (byte)Opcode.Call;
         BytecodeIO.WriteInt32(buf, pc + 1, addr);
+        IlSiteHealed?.Invoke(this, buf, pc, functorId, isExecute);
     }
+
+    /// <summary>Invoked after a CallIl/ExecuteIl site went back to a plain
+    /// Call/Execute: the buffer, the site, its callee's functor and whether
+    /// it is an Execute. The embedding layer records the site, to link it
+    /// again once the callee has compiled code.</summary>
+    public Action<BytecodeInterpreter, byte[], int, int, bool>? IlSiteHealed { get; set; }
 
     /// <summary>8-byte operand read; see <see cref="ReadI32"/>.</summary>
     [System.Runtime.CompilerServices.MethodImpl(

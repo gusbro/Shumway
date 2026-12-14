@@ -564,7 +564,10 @@ internal sealed class ConsultPipeline
         }
         if (!changed) return touched;
         E._skipCompileMergedCache = null;
-        E._staticLink = null;
+        // A deferred load keeps the static link: the goal links what changed
+        // into its buffer, and the adoption reads the link (ADR-015, clause
+        // selection amendment).
+        if (!E.DefersLoad(E._consultDepth)) E._staticLink = null;
         E.DropStaticClauseCaches();
         E._hookIndexValid = false;
         if (E._liveConsultEngine is null) E.InvalidatePersistent();
@@ -1895,22 +1898,32 @@ internal sealed class ConsultPipeline
                 manifest.DiscontiguousFunctors.Remove(key);
                 manifest.MultifileFunctors.Remove(key);
             }
-            if (E._dynStore.IsDynamic(key) || E._dynStore.HasClauses(key))
-            {
-                // Inside a query through abolish's path, as WithdrawMultifileClauses
-                // does: the query's view drops the old clauses now. Kept there, the
-                // file's own goals saw old and new, and the reconciliation at the
-                // end rebuilt the chain the load had just extended.
-                if (E._liveConsultEngine is { } live) E.AbolishDynamic(live, key);
-                else E.AbolishDynamic(key);
-            }
+            if (!E._dynStore.IsDynamic(key) && !E._dynStore.HasClauses(key)) continue;
+            // In a deferred load a predicate that stays dynamic loses its
+            // clauses in the goal's chain, and the layout stays. One that
+            // stops being dynamic marks the program stale.
+            if (E._dynStore.IsDynamic(key) && E.DefersLoad(E._consultDepth)
+                && E._liveConsultEngine is { } goal)
+                E.ClearDynamicClauses(goal, key, keepLayout: true);
+            // Any other load inside a query goes through abolish's path, as
+            // WithdrawMultifileClauses does: the query's view drops the old
+            // clauses now. Kept there, the file's own goals saw old and new,
+            // and the reconciliation at the end rebuilt the chain the load
+            // had just extended.
+            else if (E._liveConsultEngine is { } live)
+                E.AbolishDynamic(live, key);
+            else
+                E.AbolishDynamic(key);
         }
 
         // The trimmed manifest is caught by the per-module transform cache's
         // fingerprint at the next product build (the regenerating module
         // drops its old head fids, trimmed ones included) — only the merged
-        // view and the static link need to drop here.
+        // view and the static link need to drop here. A deferred load keeps
+        // both: the goal links what the load defines in their place (ADR-015,
+        // clause selection amendment).
         E._skipCompileMergedCache = null;
+        if (E.DefersLoad(E._consultDepth)) return;
         E._staticLink = null;
         E.InvalidatePersistent();
     }
@@ -2954,8 +2967,9 @@ internal sealed class ConsultPipeline
             // A consult adds clauses: a predicate this source declares dynamic
             // keeps the static clauses an earlier load gave it, as its first.
             // A load that replaces (reconsult, a module) has abolished them.
+            // A file loaded into a module adds to it as one of user does.
             if (declaredDynamic is not null && !reconsult && !moduleDirectiveSeen
-                && moduleName == PrologEngine.DefaultModuleName)
+                && (moduleName == PrologEngine.DefaultModuleName || intoModule))
                 MoveStaticClausesToDynamic(declaredDynamic, moduleName, MultifileCtx,
                     ref staticTurnedDynamic);
 
@@ -3182,6 +3196,7 @@ internal sealed class ConsultPipeline
                     clauses[i] = GuardHookClause(clauses[i], i);
                 }
         ModuleManifest committedManifest;
+        ModuleManifest? replacedManifest = null;
         int consultBaseOffset;
         // Whether the commit only adds clauses: to a module that had some, or
         // a module's first load.
@@ -3212,6 +3227,7 @@ internal sealed class ConsultPipeline
             }
             var manifest = new ModuleManifest(moduleName);
             committedManifest = manifest;
+            replacedManifest = previousManifest;
             consultBaseOffset = 0;
             addsOnly = previousManifest is null;
             // ADR-040 — dialect library definitions replaced by the engine's
@@ -3243,6 +3259,7 @@ internal sealed class ConsultPipeline
             if (pendingModes is not null)
                 foreach (var (fid, modes) in pendingModes) manifest.ModeDeclarations[fid] = modes;
             E._modules[moduleName] = manifest;
+            E.NoteModuleCommitted(manifest, replacedManifest);
             // ADR-055: what other sources defined for this module stays,
             // except a predicate this module's own source now defines.
             {
@@ -3398,6 +3415,14 @@ internal sealed class ConsultPipeline
         // adds their heads; any other drops the set.
         if (addsOnly && E.StaticClauseEdits == editsBefore && pendingAttachedLibraries is null)
             E.StaticClausesAppended(committedManifest, consultBaseOffset);
+        else if (pendingAttachedLibraries is null)
+        {
+            // The load edited this module, the one it took the name from,
+            // and whatever others StaticClausesEdited was told of.
+            E.StaticHeadsEdited(committedManifest);
+            if (replacedManifest is not null) E.StaticHeadsEdited(replacedManifest);
+            E._staticClausesByHead = null;
+        }
         else
             E.DropStaticClauseCaches();
         E._hookIndexValid = false;   // hook discriminator index reads the same clauses
@@ -3450,8 +3475,9 @@ internal sealed class ConsultPipeline
                         E.LinkConsultedStaticPredicatesLive(other, clauses, moduleName);
                     }
             }
-            // The auto-import into user ran before these predicates linked.
-            E.LinkUserImportsLive(liveEng);
+            // The auto-import into user ran before these predicates linked:
+            // the names user imports from this module take their addresses.
+            E.LinkUserImportsFromLive(liveEng, moduleName);
             E.RefreshImportMapLive(liveEng);
             if (E.OtherLiveEnginesByTable(liveEng) is { } importers)
                 foreach (var other in importers) E.RefreshImportMapLive(other);
@@ -3510,11 +3536,14 @@ internal sealed class ConsultPipeline
         FinishLiveRelink(changedHeads, runningCodeError);
         // Step 2 adopts a load that adds static clauses and links callers
         // again; the others lay the program out.
+        if (deferred && staticTurnedDynamic is not null)
+            E.NoteTurnedDynamic(E._consultDepth, moduleName, staticTurnedDynamic);
+        // And one a module's new load declares dynamic.
+        if (deferred && removedHeads is not null)
+            E.NoteTurnedDynamic(E._consultDepth, moduleName, removedHeads);
         if (deferred)
-            E.EndDeferredLoad(E._consultDepth, adopt: removedHeads is null && touched is null
-                && staticTurnedDynamic is null && pendingImports is null && importedIntoUser is null
-                && newImports is null && metaTemplatesChanged is null && foreignAddedFrom is null
-                && pendingAttachedLibraries is null && !earlyHooksActive && shadow.KeepsDynamicViews);
+            E.EndDeferredLoad(E._consultDepth, adopt: metaTemplatesChanged is null
+                && pendingAttachedLibraries is null && !earlyHooksActive);
 
         // The code the debugger's breakpoints were waiting for has just arrived. Bind them
         // before the initialization goals run — those goals are the program, and a breakpoint

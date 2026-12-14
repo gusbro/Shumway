@@ -19,6 +19,10 @@ namespace Shumway.Tests.Embedding;
 /// corruption".</para></summary>
 public sealed class StaticLayoutStabilityTests
 {
+    // A load from the host lays the program out: the layout is what these
+    // tests read.
+    private static PrologEngine Laid() => new() { HostLoadsRunAsGoals = false };
+
     private static Dictionary<int, (int Addr, string Name)> Layout(PrologEngine e)
     {
         var d = new Dictionary<int, (int, string)>();
@@ -51,7 +55,7 @@ public sealed class StaticLayoutStabilityTests
     [Fact]
     public void ConsultingNewCodeDoesNotMoveWhatWasAlreadyThere()
     {
-        var e = new PrologEngine();
+        var e = Laid();
         e.Query("true.");                       // materialise the static link
         var before = Layout(e);
         Assert.True(before.Count > 100, $"expected the prelude, saw {before.Count}");
@@ -74,7 +78,7 @@ public sealed class StaticLayoutStabilityTests
     {
         // The reported shape: use_module(library(clpfd)) brings hundreds of
         // predicates in one go.
-        var e = new PrologEngine();
+        var e = Laid();
         e.Query("true.");
         var before = Layout(e);
 
@@ -101,7 +105,7 @@ public sealed class StaticLayoutStabilityTests
     [Fact]
     public void AReconsultMovesNothingAndRecordsTheDeadRegion()
     {
-        var e = new PrologEngine();
+        var e = Laid();
         e.ConsultString("p(1).  q(X) :- p(X).  r(1).");
         e.Query("true.");
         var before = Layout(e);
@@ -136,7 +140,7 @@ public sealed class StaticLayoutStabilityTests
     [Fact]
     public void RepeatedReconsultsKeepAddressesAndAccumulateDeadRegions()
     {
-        var e = new PrologEngine();
+        var e = Laid();
         e.ConsultString("p(1).  q(X) :- p(X).");
         e.Query("true.");
         var first = Layout(e);

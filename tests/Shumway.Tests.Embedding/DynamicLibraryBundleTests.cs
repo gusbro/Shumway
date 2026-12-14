@@ -464,6 +464,8 @@ public sealed class DynamicLibraryBundleTests : IDisposable
     public void ALaterLayOutOfTheProgram_LinksTheAdoptedCodeWithTheRest()
     {
         var e = WithIndexedAttached();
+        // The load is here for the layout it leads to.
+        e.HostLoadsRunAsGoals = false;
         Assert.True(e.Query("sw1(c, 3), via2(s, 14).").Success);
         Assert.NotEmpty(e._adoptedStatics);
 

@@ -256,6 +256,9 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$pop_pending_cleanup", 2, PopPendingCleanup);
         // How a consult-time goal run by the prelude's '$consult_goal'/1 ended.
         BuiltinsRegistry.Register("$consult_goal_outcome", 1, ConsultGoalOutcome);
+        // The load a host asked for, run as a goal (ADR-015, clause selection amendment).
+        BuiltinsRegistry.Register(PrologEngine.HostLoadGoal, 0,
+            static engine => engine.Host is PrologEngine host && host.RunHostLoad(engine));
 
         // clause/2 and current_predicate/1 are now Prolog-level predicates
         // defined in the prelude. They call these helpers to

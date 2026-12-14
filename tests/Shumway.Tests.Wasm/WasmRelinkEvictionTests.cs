@@ -224,6 +224,8 @@ public class WasmRelinkEvictionTests
     public void ARedefinitionEvictsTheFunctorAndItsBakedCallers()
     {
         var (engine, wasm, world) = TieredEngineWithWorld();
+        // The load is here for the layout it leads to.
+        engine.HostLoadsRunAsGoals = false;
         engine.ConsultString("""
             :- public leaf/1.
             :- public caller/1.

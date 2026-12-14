@@ -26,6 +26,8 @@ public sealed class RelinkMovesPromotedCodeTests
         // the helpers its earlier variant took, so nothing goes.)
         var (e, members, _) = TieredEngine.BuildWithWorld(
             ":- module(rmpc_w, [d/1]).\nd(L) :- findall(Y, q(Y), L).\nq(1).\n", wasmThreshold: 1);
+        // The load is here for the layout it leads to.
+        e.HostLoadsRunAsGoals = false;
         e.ConsultString(":- use_module(library(clpfd)).\n");
         Assert.True(e.Query("X #> 3, X #< 7.").Success);
         Assert.NotEmpty(members);                       // clpfd was promoted

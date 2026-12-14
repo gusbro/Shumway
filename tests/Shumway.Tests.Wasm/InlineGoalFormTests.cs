@@ -58,6 +58,53 @@ public sealed class InlineGoalFormTests(ITestOutputHelper o)
         attr(X, M, V) :- mkattr(X, M, V, G), call(G).
         """;
 
+    private const string WiderCorpus = """
+        =(A, B, T)  :- ( A == B -> T = same ; T = different ).
+        ==(A, B, T) :- ( A == B -> T = identical ; T = distinct ).
+        atom(X, T)  :- T = seen(X).
+        get_attr(X, M, V, T) :- T = asked(X, M, V).
+
+        mk2(X, Y, (X = Y)).
+        mkeq(A, B, (A == B)).
+        mkne(A, B, (A \== B)).
+        mktest(T, X, G) :- G =.. [T, X].
+        mkattr(X, M, V, get_attr(X, M, V)).
+
+        unify3(A, B, T) :- mk2(A, B, G), call(G, T).
+        ident3(A, B, T) :- mkeq(A, B, G), call(G, T).
+        typ2(X, T)      :- mktest(atom, X, G), call(G, T).
+        attr4(X, T)     :- mkattr(X, m, v, G), call(G, T).
+        unify3then(A, B, T, Z) :- mk2(A, B, G), call(G, T), Z = done.
+        undefined3(E)   :- mkne(a, b, G), catch(call(G, _), error(E, _), true).
+        """;
+
+    /// <summary>call/N with arguments to add calls a predicate of another
+    /// arity, which is not the form the module open-codes: call(A = B, T)
+    /// is =/3.</summary>
+    [Theory]
+    [InlineData("unify3(a, a, T)", "T")]
+    [InlineData("unify3(a, b, T)", "T")]
+    [InlineData("unify3then(a, b, T, Z)", "T-Z")]
+    [InlineData("ident3(a, a, T)", "T")]
+    [InlineData("ident3(a, b, T)", "T")]
+    [InlineData("typ2(a, T)", "T")]
+    [InlineData("typ2(1, T)", "T")]
+    [InlineData("attr4(x, T)", "T")]
+    [InlineData("undefined3(E)", "E")]
+    public void AGoalWithArgumentsAddedIsThePredicateOfThatArity(string goal, string want)
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(WiderCorpus);
+        var (tiered, _) = TieredEngine.Build(WiderCorpus);
+
+        string q = $"findall({want}, {goal}, L), with_output_to(atom(A), writeq(L)).";
+        string expected = plain.Query(q).Bindings["A"].ToString()!;
+        string got = tiered.Query(q).Bindings["A"].ToString()!;
+        o.WriteLine($"{goal} -> {expected}");
+        Assert.Equal(expected, got);
+    }
+
     [Theory]
     [InlineData("varConst(X)", "X")]
     [InlineData("varVar(X, two)", "X")]

@@ -165,6 +165,7 @@ public sealed partial class PrologEngine
                     // the callee's functor, not an address: it takes the
                     // version's when the delegate goes (HealIlSite).
                     int site = _persistentPrefixLength + offset;
+                    if (StaticSiteGone(site)) continue;
                     if ((Opcode)prog[site] is Opcode.CallIl or Opcode.ExecuteIl) continue;
                     BytecodeIO.WriteInt32(prog, site + 1, at);
                 }

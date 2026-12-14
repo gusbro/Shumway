@@ -588,27 +588,95 @@ internal sealed class BundleLoader
         foreach (var (fid, cps) in E.IlPromotion.CpsEntries())
             interp.Activation.InstallCps(fid, cps.Entry, cps.Resumes, cps.AltEntry);
     }
-    // Per-program-state cache for InstallCallIlRewrites. The persistent
-    // buffer's call-site rewrites are in-place and idempotent — once walked,
-    // re-walking every predicate's sites per query is a pure no-op that
-    // dominated warm query setup (~2.7 ms per QueryAll on a clpz-sized
-    // program). Valid while the persistent buffer, the promotion set (installs
-    // via PromotedCount, evicts via EvictionStamp), the continuation methods
-    // (CpsCodeCount) and the program stamp are unchanged; a warm hit reuses the pending-site map, the fid-keyed
-    // predicate view and the IL dispatch-table template, and walks only the
-    // query overlay's few predicates.
+    // What a walk of the persistent buffer's call sites left, for the setups
+    // after it: the fid-keyed predicate view, the table of compiled code a
+    // query starts with, and the record of the sites still generic
+    // (_promotableCallSites). Kept as the walk would build it by whatever
+    // changes it: a load (LinkCallSitesOf, ForgetCallSitesOf), compiled code
+    // that comes or goes and a predicate refused for good (OnCalleeChanged), a
+    // linked site that went back to a plain call (OnIlSiteHealed). A setup
+    // then classifies only the query's own predicates. Walked again when the
+    // buffer is another, the program stamp moved, or the call sites of the
+    // whole program are to be linked again (IlPromotionStore.RelinkStamp).
     private sealed class CallSiteRewriteCache
     {
         public required byte[]? PersistentRef;
-        public required int EvictionStamp;
-        public required int PromotedCount;
-        public required int CpsCodeCount;
+        public required int RelinkStamp;
         public required int ProgramStamp;
-        public required Dictionary<int, List<(int AbsAddr, bool IsExecute)>>? PromotableCallSites;
         public required Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate> PredicateByFid;
-        public required Func<Shumway.Core.Activation, int, bool>?[]? IlTableTemplate;
+        // Never handed to an interpreter: each one runs on a copy, whose
+        // slots a mutation clears.
+        public Func<Shumway.Core.Activation, int, bool>?[]? IlTableTemplate;
     }
     private CallSiteRewriteCache? _callSiteCache;
+
+    /// <summary>The code of <paramref name="pred"/> at <paramref name="addr"/>
+    /// is no longer what a call of it runs (a load replaced it, withdrew it or
+    /// turned it dynamic): the call sites recorded in it by position go, since
+    /// its bytes hold a jump or other code from here on (ADR-015, clause
+    /// selection amendment).</summary>
+    internal void ForgetCallSitesOf(Shumway.Compiler.Wam.CompiledPredicate pred, int addr)
+    {
+        foreach (var site in pred.CallSites)
+        {
+            if (!_promotableCallSites.TryGetValue(site.CalleeFunctorId, out var list)) continue;
+            int at = addr + site.OpcodeOffset;
+            for (int i = list.Count - 1; i >= 0; i--)
+                if (list[i].AbsAddr == at)
+                {
+                    list.RemoveAt(i);
+                    break;
+                }
+        }
+    }
+
+    /// <summary>Code a load linked into the host's buffer: its call sites are
+    /// classified as a setup's walk classifies them, so the record is the one
+    /// a walk of the whole program builds and the next setup has none to do.</summary>
+    internal void LinkCallSitesOf(Shumway.Core.Activation engine,
+        IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate> linked)
+    {
+        if (_callSiteCache is not { } cache) return;
+        foreach (var (_, pred) in linked) cache.PredicateByFid[pred.FunctorId] = pred;
+        Func<Shumway.Core.Activation, int, bool>?[]? ilTable = null;
+        for (int i = E._liveInterps.Count - 1; i >= 0; i--)
+            if (E._liveInterps[i].TryGetTarget(out var live) && ReferenceEquals(live.Activation, engine))
+            {
+                ilTable = live.IlByFunctorId;
+                break;
+            }
+        RewriteCallSites(linked, ilTable, cache.PredicateByFid, 0, 0);
+    }
+
+    /// <summary>The recorded call sites, in order. For tests.</summary>
+    internal List<(int Callee, int At, bool IsExecute)> RecordedCallSites()
+    {
+        var all = new List<(int Callee, int At, bool IsExecute)>();
+        foreach (var (callee, sites) in _promotableCallSites)
+            foreach (var (at, isExecute) in sites) all.Add((callee, at, isExecute));
+        all.Sort();
+        return all;
+    }
+
+    /// <summary>The table of compiled code a query starts with, by functor:
+    /// the method each entry runs, and the delegate it runs it on when it is
+    /// the predicate's own. For tests.</summary>
+    internal List<(int Fid, System.Reflection.MethodInfo Runs, Delegate? Code)> CompiledCodeSlots()
+    {
+        var slots = new List<(int, System.Reflection.MethodInfo, Delegate?)>();
+        if (_callSiteCache?.IlTableTemplate is { } tpl)
+            for (int fid = 0; fid < tpl.Length; fid++)
+                if (tpl[fid] is { } entry) slots.Add((fid, entry.Method, entry.Target as Delegate));
+        return slots;
+    }
+
+    /// <summary>The host's buffer grew into a new array with the same code at
+    /// the same places: what was recorded by position holds for it.</summary>
+    internal void CallSitesMoved(byte[] from, byte[] to)
+    {
+        if (_callSiteCache is { } cache && ReferenceEquals(cache.PersistentRef, from))
+            cache.PersistentRef = to;
+    }
 
     internal void InstallCallIlRewrites(
         Shumway.Interpreter.BytecodeInterpreter interp,
@@ -626,38 +694,38 @@ internal sealed class BundleLoader
         for (int i = E._liveInterps.Count - 1; i >= 0; i--)
             if (!E._liveInterps[i].TryGetTarget(out _)) E._liveInterps.RemoveAt(i);
         E._liveInterps.Add(new WeakReference<Shumway.Interpreter.BytecodeInterpreter>(interp));
-        E.IlPromotion.OnPromotionInstalled = OnCalleePromoted;
+        E.IlPromotion.CalleeChanged = _onCalleeChanged ??= OnCalleeChanged;
+        interp.IlSiteHealed = _onIlSiteHealed ??= OnIlSiteHealed;
 
         var cache = _callSiteCache;
         bool warm = cache is not null
             && ReferenceEquals(cache.PersistentRef, E._persistentProgram)
-            && cache.EvictionStamp == E.IlPromotion.EvictionStamp
-            && cache.PromotedCount == E.IlPromotion.PromotedCount
-            && cache.CpsCodeCount == E.IlPromotion.CpsCodeCount
+            && cache.RelinkStamp == E.IlPromotion.RelinkStamp
             && cache.ProgramStamp == E._programStamp;
 
+        // Under a tracer the query starts with no compiled code to call: a
+        // linked site misses the table and goes back to a plain call.
+        bool interpreted = E.IlPromotion.CallsStayInterpreted;
         Func<Shumway.Core.Activation, int, bool>?[]? ilTable;
         Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate> predicateByFid;
         if (warm)
         {
-            // The template is cloned per interpreter: live tables get slots
-            // nulled by dynamic-mutation invalidation and grown by mid-query
-            // installs — neither may leak into the shared template.
             var tpl = cache!.IlTableTemplate;
-            ilTable = tpl is null ? null : (Func<Shumway.Core.Activation, int, bool>?[])tpl.Clone();
+            ilTable = tpl is null || interpreted
+                ? null : (Func<Shumway.Core.Activation, int, bool>?[])tpl.Clone();
             predicateByFid = cache.PredicateByFid;
-            _promotableCallSites = cache.PromotableCallSites;
             interp.IlByFunctorId = ilTable;
-            InstallCpsTables(interp);
+            if (!interpreted) InstallCpsTables(interp);
             DiagIlTable(ilTable);
-            // Only the query's predicates need their sites classified — the
-            // rest of the buffer's were rewritten in place on the cold walk.
+            // Only the query's predicates need their sites classified: the
+            // rest of the buffer's are as a walk would leave them.
             RewriteCallSites(queryPredicatesByAddress, ilTable, predicateByFid, queryStart, queryEnd);
             DiagIlRewriteTotal();
             return;
         }
 
-        _promotableCallSites?.Clear();
+        E.CallSiteWalks++;
+        _promotableCallSites.Clear();
         // Snapshot every currently-promoted IL delegate, indexed by
         // functor id. The PredicateDelegate -> Func<Activation,int,bool>
         // bridge allocates one wrapper per IL predicate, here at link
@@ -679,9 +747,6 @@ internal sealed class BundleLoader
             }
         }
         // The interp gets its own copy; the pristine array is the template.
-        // Under a tracer the query starts with no compiled code to call: a
-        // linked site misses the table and goes back to a plain call.
-        bool interpreted = E.IlPromotion.CallsStayInterpreted;
         interp.IlByFunctorId = ilTable is null || interpreted
             ? null : (Func<Shumway.Core.Activation, int, bool>?[])ilTable.Clone();
         if (!interpreted) InstallCpsTables(interp);
@@ -703,11 +768,8 @@ internal sealed class BundleLoader
         _callSiteCache = new CallSiteRewriteCache
         {
             PersistentRef = E._persistentProgram,
-            EvictionStamp = E.IlPromotion.EvictionStamp,
-            PromotedCount = E.IlPromotion.PromotedCount,
-            CpsCodeCount = E.IlPromotion.CpsCodeCount,
+            RelinkStamp = E.IlPromotion.RelinkStamp,
             ProgramStamp = E._programStamp,
-            PromotableCallSites = _promotableCallSites,
             PredicateByFid = predicateByFid,
             IlTableTemplate = ilTable,
         };
@@ -720,159 +782,163 @@ internal sealed class BundleLoader
         Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate> predicateByFid,
         int queryStart, int queryEnd)
     {
-        // Rewrite every Call whose callee state is decided at link time.
-        // Three opcodes today (B.3 will add ExecuteIl / ExecuteBytecode):
-        //   - CallIl: callee already has a bundle-IL delegate. Operand
-        //     is rewritten from target address to callee functor id.
-        //   - CallBytecode: callee will never have IL (Threshold==0,
-        //     layout-excluded, oversized, or already rejected). Operand
-        //     is the absolute target address, unchanged.
-        //   - Call: callee may still earn IL via JIT promotion later.
-        // Walks the whole buffer, the query's code in it. Execute is left
-        // alone for now.
+        // A reloaded predicate's entry is `execute <its version>`, listed under
+        // the version's predicate: the offsets of its call sites are the
+        // version's, and at the entry they name bytes of other code.
+        var stable = E.DynChains.StableEntries;
+        byte[] buf = E._persistentProgram!;
         foreach (var (predAddr, pred) in predicatesByAddress)
         {
+            if (stable is not null && stable.TryGetValue(pred.FunctorId, out int stub) && stub == predAddr)
+                continue;
             foreach (var site in pred.CallSites)
             {
                 int calleeFid = site.CalleeFunctorId;
-
                 int absAddr = predAddr + site.OpcodeOffset;
-                byte[] buf = E._persistentProgram!;
-                int bufOffset = absAddr;
-                // Idempotence + safety: only rewrite the original
-                // Call/Execute opcode. A previous query may have already
-                // rewritten this site in the persistent buffer.
-                int width = site.IsExecute ? 5 : 9;
-                if (bufOffset < 0 || bufOffset + width > buf.Length) continue;
-                byte expected = site.IsExecute
-                    ? (byte)Shumway.Core.Opcode.Execute
-                    : (byte)Shumway.Core.Opcode.Call;
-                if (buf[bufOffset] != expected) continue;
-
-                // Prefer the IL variant when IL is available.
-                // ADR-023/034 — but never for a dynamic callee: its delegate
-                // (the bundle-baked or runtime-promoted snapshot) is evicted
-                // on the first assert/retract, while a CallIl/ExecuteIl
-                // rewrite persists in the buffer across queries — the
-                // hardened site would run the stale snapshot (or crash on
-                // the cleared table slot). Dynamic callees stay on the
-                // generic Call/Execute path, whose OnDispatch resolves per
-                // call and sees the eviction. (The pre-fix symptom:
-                // `assertz(f(7)), f(7)` false through a baked-snapshot
-                // bundle — the ISO logical update view broken.)
-                bool hasIl = !E._dynStore.IsDynamic(calleeFid)
-                    && ilTable is not null
+                bool hasIl = ilTable is not null
                     && (uint)calleeFid < (uint)ilTable.Length
                     && ilTable[calleeFid] is not null;
-                if (hasIl)
-                {
-                    DiagCountCallIlRewrite();
-                    buf[bufOffset] = site.IsExecute
-                        ? (byte)Shumway.Core.Opcode.ExecuteIl
-                        : (byte)Shumway.Core.Opcode.CallIl;
-                    // Replace the address operand with the functor id;
-                    // for Call the trailing numLivePerms stays put.
-                    Shumway.Core.BytecodeIO.WriteInt32(buf, bufOffset + 1, calleeFid);
-                    continue;
-                }
-
-                // Otherwise classify as bytecode-only when we can prove
-                // IL will never come. Falls through (leaves Call /
-                // Execute as-is) when:
-                //   - the callee is unresolved (no CompiledPredicate at
-                //     link time — e.g., an assertz-auto-promoted
-                //     functor materialised after the linker ran)
-                //   - the callee may still be promotable
-                //   - the callee is a dynamic predicate. Dynamic
-                //     dispatch goes through the JitIndexProfile (chunk
-                //     75) counter inside OnDispatch — rewriting to
-                //     CallBytecode would bypass RecordCall, breaking
-                //     the dynamic-predicate re-index threshold. Static
-                //     bytecode-only predicates (oversized, threshold-
-                //     disabled, etc.) have no such tracking concern
-                //     and are safe to rewrite.
-                if (predicateByFid.TryGetValue(calleeFid, out var calleePred)
-                    && E.IlPromotion.IsPermanentlyBytecodeOnly(calleeFid, calleePred)
-                    && !IsDynamicPredicate(calleePred))
-                {
-                    buf[bufOffset] = site.IsExecute
-                        ? (byte)Shumway.Core.Opcode.ExecuteBytecode
-                        : (byte)Shumway.Core.Opcode.CallBytecode;
-                    // Operand stays as the absolute target address.
-                    continue;
-                }
-
-                // the site stays a generic Call/Execute
-                // because the callee may still earn IL mid-query. Record it (by
-                // callee fid) so the moment the callee's delegate installs, the
-                // site is patched to CallIl/ExecuteIl for the rest of the query.
                 // Not the query's own code: it goes with the query.
-                // Skip dynamic callees — their dispatch must keep feeding the
-                // JitIndexProfile counter inside OnDispatch.
-                if ((absAddr < queryStart || absAddr >= queryEnd)
-                    && (calleePred is null || !IsDynamicPredicate(calleePred)))
-                {
-                    (_promotableCallSites ??= new()).TryGetValue(calleeFid, out var list);
-                    if (list is null) _promotableCallSites[calleeFid] = list = new();
-                    list.Add((absAddr, site.IsExecute));
-                }
+                if (ClassifySite(buf, absAddr, site.IsExecute, calleeFid, hasIl, predicateByFid)
+                    && (absAddr < queryStart || absAddr >= queryEnd))
+                    RecordSite(calleeFid, absAddr, site.IsExecute);
             }
         }
     }
 
-    // generic Call/Execute sites whose callee may promote later,
-    // indexed by callee fid, in the persistent buffer. Rebuilt every query setup
-    // (see InstallCallIlRewrites); consumed by OnCalleePromoted.
-    private Dictionary<int, List<(int AbsAddr, bool IsExecute)>>? _promotableCallSites;
-    private Shumway.Interpreter.BytecodeInterpreter? _rewriteInterp;
-
-    /// <summary>Stage B.4: called (on the engine thread, from
-    /// <see cref="IlPromotionStore.OnPromotionInstalled"/>) when a delegate is
-    /// installed mid-query. Publishes the delegate in the interpreter's direct
-    /// <c>IlByFunctorId</c> table and patches the callee's recorded generic call
-    /// sites to <c>CallIl</c>/<c>ExecuteIl</c> — the rest of the running query
-    /// dispatches directly instead of paying the OnDispatch interface + dict +
-    /// wrapper per call (previously that tax lasted until the next query setup,
-    /// i.e. the whole run for a single-goal <c>--exe</c>).</summary>
-    private void OnCalleePromoted(int calleeFid, Shumway.Compiler.Il.PredicateDelegate del)
+    /// <summary>Decides one generic Call/Execute site of the persistent
+    /// buffer, which keeps its width and its operand's place:
+    /// <list type="bullet">
+    /// <item>CallIl/ExecuteIl when the callee has compiled code
+    /// (<paramref name="hasIl"/>): the operand becomes its functor id.</item>
+    /// <item>CallBytecode/ExecuteBytecode when it never will: the operand
+    /// stays the address.</item>
+    /// <item>Left generic when the callee may be compiled later, is not
+    /// linked yet, or is dynamic.</item>
+    /// </list>
+    /// True for a site left generic that is to be recorded, so that it is
+    /// decided again when its callee changes. A site that is no longer the
+    /// plain opcode was decided before, or its bytes are other code now.</summary>
+    private bool ClassifySite(byte[] buf, int absAddr, bool isExecute, int calleeFid, bool hasIl,
+        Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate> predicateByFid)
     {
-        var interp = _rewriteInterp;
-        // A tracer keeps calls on the interpreter: the table stays empty and
-        // the sites plain, and the next query's setup links them.
-        if (interp is null || E.IlPromotion.CallsStayInterpreted) return;
-        // 1. Direct dispatch table (grow if needed; engine thread — no races).
-        var table = interp.IlByFunctorId;
-        if (table is null || calleeFid >= table.Length)
+        int width = isExecute ? 5 : 9;
+        if (absAddr < 0 || absAddr + width > buf.Length) return false;
+        byte expected = isExecute
+            ? (byte)Shumway.Core.Opcode.Execute
+            : (byte)Shumway.Core.Opcode.Call;
+        if (buf[absAddr] != expected) return false;
+
+        // ADR-023/034: never for a dynamic callee. Its snapshot goes at the
+        // first assert or retract while the linked site stays in the buffer,
+        // and the generic path resolves per call and sees the eviction.
+        if (hasIl && !E._dynStore.IsDynamic(calleeFid))
         {
-            var grown = new Func<Shumway.Core.Activation, int, bool>?[calleeFid + 1];
-            table?.CopyTo(grown, 0);
-            interp.IlByFunctorId = table = grown;
+            DiagCountCallIlRewrite();
+            buf[absAddr] = isExecute
+                ? (byte)Shumway.Core.Opcode.ExecuteIl
+                : (byte)Shumway.Core.Opcode.CallIl;
+            Shumway.Core.BytecodeIO.WriteInt32(buf, absAddr + 1, calleeFid);
+            return false;
         }
-        table[calleeFid] = E.IlPromotion.TableEntry(calleeFid, del);
-        if (E.IlPromotion.TryGetCps(calleeFid) is { } cps)   // ADR-061
-            interp.Activation.InstallCps(calleeFid, cps.Entry, cps.Resumes, cps.AltEntry);
-        // 2. Patch the recorded persistent-buffer sites.
-        if (_promotableCallSites is null
-            || !_promotableCallSites.TryGetValue(calleeFid, out var sites)) return;
+
+        // A dynamic predicate keeps the generic path either way: its
+        // dispatch feeds the counter that drives re-indexing.
+        predicateByFid.TryGetValue(calleeFid, out var calleePred);
+        if (calleePred is not null && IsDynamicPredicate(calleePred)) return false;
+        if (calleePred is not null && E.IlPromotion.IsPermanentlyBytecodeOnly(calleeFid, calleePred))
+        {
+            buf[absAddr] = isExecute
+                ? (byte)Shumway.Core.Opcode.ExecuteBytecode
+                : (byte)Shumway.Core.Opcode.CallBytecode;
+            return false;
+        }
+        return true;
+    }
+
+    private void RecordSite(int calleeFid, int absAddr, bool isExecute)
+    {
+        if (!_promotableCallSites.TryGetValue(calleeFid, out var list))
+            _promotableCallSites[calleeFid] = list = new();
+        list.Add((absAddr, isExecute));
+    }
+
+    // Generic Call/Execute sites of the persistent buffer whose callee may be
+    // compiled later, by callee. Built by a walk of the program
+    // (InstallCallIlRewrites) and kept as that walk would build it
+    // (CallSiteRewriteCache).
+    private readonly Dictionary<int, List<(int AbsAddr, bool IsExecute)>> _promotableCallSites = new();
+    private Shumway.Interpreter.BytecodeInterpreter? _rewriteInterp;
+    private Action<int>? _onCalleeChanged;
+    private Action<Shumway.Interpreter.BytecodeInterpreter, byte[], int, int, bool>? _onIlSiteHealed;
+
+    /// <summary>What a call of <paramref name="calleeFid"/> runs changed
+    /// (<see cref="IlPromotionStore.CalleeChanged"/>, on the engine thread).
+    /// The running query's table takes compiled code that came, the table the
+    /// next queries start with takes it or lets go of it, and the callee's
+    /// recorded sites are decided again: linked to the compiled code, or made
+    /// bytecode-only once it is refused for good. The setup after it finds
+    /// what a walk of the program would leave (ADR-011, clause selection
+    /// amendment).</summary>
+    private void OnCalleeChanged(int calleeFid)
+    {
+        var del = E.IlPromotion.TryGet(calleeFid);
+        var entry = del is null ? null : E.IlPromotion.TableEntry(calleeFid, del);
+        // A tracer keeps calls on the interpreter: the running table stays
+        // empty and the sites plain.
+        bool runs = entry is not null && !E.IlPromotion.CallsStayInterpreted;
+        if (entry is not null && runs && _rewriteInterp is { } interp)
+        {
+            interp.IlByFunctorId = WithSlot(interp.IlByFunctorId, calleeFid, entry);
+            if (E.IlPromotion.TryGetCps(calleeFid) is { } cps)   // ADR-061
+                interp.Activation.InstallCps(calleeFid, cps.Entry, cps.Resumes, cps.AltEntry);
+        }
+        // Code that went left the live tables already (ClearLiveIlSlots).
         var buf = E._persistentProgram;
-        if (buf is not null)
+        if (_callSiteCache is not { } cache || buf is null || !ReferenceEquals(cache.PersistentRef, buf))
+            return;
+        if (entry is not null) cache.IlTableTemplate = WithSlot(cache.IlTableTemplate, calleeFid, entry);
+        else if (cache.IlTableTemplate is { } tpl && (uint)calleeFid < (uint)tpl.Length) tpl[calleeFid] = null;
+
+        if (!_promotableCallSites.TryGetValue(calleeFid, out var sites)) return;
+        int kept = 0;
+        for (int i = 0; i < sites.Count; i++)
         {
-            foreach (var (absAddr, isExecute) in sites)
-            {
-                int width = isExecute ? 5 : 9;
-                if (absAddr + width > buf.Length) continue;
-                byte expected = isExecute
-                    ? (byte)Shumway.Core.Opcode.Execute
-                    : (byte)Shumway.Core.Opcode.Call;
-                if (buf[absAddr] != expected) continue;   // already rewritten / stale
-                DiagCountCallIlRewrite();
-                buf[absAddr] = isExecute
-                    ? (byte)Shumway.Core.Opcode.ExecuteIl
-                    : (byte)Shumway.Core.Opcode.CallIl;
-                Shumway.Core.BytecodeIO.WriteInt32(buf, absAddr + 1, calleeFid);
-            }
+            var (absAddr, isExecute) = sites[i];
+            if (ClassifySite(buf, absAddr, isExecute, calleeFid, runs, cache.PredicateByFid))
+                sites[kept++] = sites[i];
         }
-        _promotableCallSites.Remove(calleeFid);
+        sites.RemoveRange(kept, sites.Count - kept);
+    }
+
+    private static Func<Shumway.Core.Activation, int, bool>?[] WithSlot(
+        Func<Shumway.Core.Activation, int, bool>?[]? table, int fid, Func<Shumway.Core.Activation, int, bool> entry)
+    {
+        if (table is null || fid >= table.Length)
+        {
+            // By half: a bundle bound in a goal installs thousands, one by one.
+            var grown = new Func<Shumway.Core.Activation, int, bool>?[
+                Math.Max(fid + 1, table is null ? 0 : table.Length + table.Length / 2)];
+            table?.CopyTo(grown, 0);
+            table = grown;
+        }
+        table[fid] = entry;
+        return table;
+    }
+
+    /// <summary>A linked site of <paramref name="buf"/> went back to a plain
+    /// call, its callee's compiled code gone or kept from this query
+    /// (<see cref="Shumway.Interpreter.BytecodeInterpreter.IlSiteHealed"/>): it
+    /// is recorded again, as a walk finds it. Never linked from here, which
+    /// would send the same call back to the site it just left.</summary>
+    private void OnIlSiteHealed(Shumway.Interpreter.BytecodeInterpreter interp, byte[] buf, int pc,
+        int calleeFid, bool isExecute)
+    {
+        if (_callSiteCache is not { } cache || !ReferenceEquals(cache.PersistentRef, buf)
+            || PrologEngine.InQueryCode(interp.Activation, pc))
+            return;
+        if (ClassifySite(buf, pc, isExecute, calleeFid, hasIl: false, cache.PredicateByFid))
+            RecordSite(calleeFid, pc, isExecute);
     }
 
     /// <summary>diag-build-only (<c>-p:ShumwayDiag=true</c> +

@@ -37,11 +37,17 @@ public interface ITier1Dispatcher
     /// began in compiled code finishes there.</summary>
     Func<Activation, int, bool>? ResolveCallByFunctorId(int functorId);
 
-    /// <summary>The linked address of the predicate with this functor id
-    /// in the running program, or -1. The interpreter needs it when a
-    /// <c>CallIl</c> site finds no delegate (evicted since the site was
-    /// rewritten): the site goes back to a plain <c>Call</c>.</summary>
+    /// <summary>Where the code of the predicate with this functor id starts
+    /// in the running program, or -1.</summary>
     int AddressOfFunctor(int functorId);
+
+    /// <summary>The address a call of the predicate with this functor id
+    /// goes to in the running program, or -1: its entry, which for a
+    /// predicate loaded again is a jump to its code. The interpreter needs
+    /// it when a <c>CallIl</c> site finds no delegate (evicted since the
+    /// site was rewritten): the site goes back to a plain <c>Call</c> of
+    /// the entry, which stays right when the predicate is loaded again.</summary>
+    int EntryOfFunctor(int functorId);
 
     /// <summary>Whether <paramref name="address"/> is the entry of a
     /// predicate in the running program (what <see cref="OnDispatch"/>

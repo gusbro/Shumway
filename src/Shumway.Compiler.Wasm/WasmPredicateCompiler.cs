@@ -6029,6 +6029,9 @@ public static class WasmPredicateCompiler
 
             void EmitInlineGoalForm()
             {
+                // call/N with arguments to add calls a predicate of another
+                // arity: call(A = B, T) is =/3, not the unification.
+                if (appended != 0) return;
                 // The goal's heap index and its functor cell, in locals of
                 // this path's own: the bodies spend LC0-LC2, LT0-LT2 and LDa,
                 // Deref spends LC1 on the way, and a body may spend anything

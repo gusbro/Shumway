@@ -505,7 +505,7 @@ public sealed partial class IlPromotionStore
         RecordCopies(functorId, callees);
         if (result.Cps is { } cps) _cpsCode[functorId] = cps;
         if (result.ProfileKey >= 0) _pgoProfileKeys[functorId] = result.ProfileKey;
-        OnPromotionInstalled?.Invoke(functorId, del);
+        CalleeChanged?.Invoke(functorId);
         // A dynamic snapshot goes at its next mutation, and its aliases with it.
         if (!isDynamic) InstallMemberAliases(functorId, del, callees);
         return true;
