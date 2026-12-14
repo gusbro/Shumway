@@ -1,12 +1,12 @@
 # jupyterlite-shumway-prolog-kernel
 
-A [JupyterLite](https://jupyterlite.readthedocs.io/) kernel for Prolog. The
+A Prolog kernel for [JupyterLite](https://jupyterlite.readthedocs.io/). The
 engine is [Shumway](https://github.com/gusbro/Shumway), compiled to
-WebAssembly. It runs in the page, so a notebook's queries are sent to no
-server and nothing is installed.
+WebAssembly. It runs inside the page, so there is nothing to install and
+your queries are not sent to any server.
 
 - Try it: [gusbro.github.io/Shumway/jupyter](https://gusbro.github.io/Shumway/jupyter/)
-- What a notebook can do: the
+- What you can do in a notebook: the
   [guide](https://github.com/gusbro/Shumway/blob/main/docs/guide/jupyter.md)
 
 ## Building a site
@@ -16,11 +16,11 @@ python -m pip install jupyterlite-core jupyter-server jupyterlite-shumway-prolog
 jupyter lite build
 ```
 
-`jupyter-server` lets `jupyter lite build` include the notebooks and files
-of the site's `files/` directory.
+`jupyter lite build` needs `jupyter-server` to include the notebooks and
+files of the site's `files/` directory.
 
-The site has a kernel named **Prolog (Shumway)**. Two settings make it the
-kernel a notebook starts with. In the site's `jupyter-lite.json`:
+The site gets a kernel named **Prolog (Shumway)**. To make it the default
+kernel for notebooks, add two settings. In the site's `jupyter-lite.json`:
 
 ```json
 {
@@ -31,8 +31,9 @@ kernel a notebook starts with. In the site's `jupyter-lite.json`:
 }
 ```
 
-And in its `overrides.json`, so that a notebook saved by another Prolog
-kernel opens with this one and nothing asks which:
+And in its `overrides.json`, so that a notebook saved with a different
+Prolog kernel opens with this one without asking the user to pick a
+kernel:
 
 ```json
 {
@@ -44,34 +45,35 @@ kernel opens with this one and nothing asks which:
 
 ## What the build adds to the site
 
-The engine runs on threads, and a browser gives a page threads only when
-the page is cross-origin isolated. A host does that by sending two headers,
-and some hosts cannot send them. So the build adds:
+The engine runs on threads, and browsers only allow threads on pages that
+are cross-origin isolated. A host normally enables isolation by sending
+two HTTP headers, but some hosts cannot send them. For those hosts, the
+build adds:
 
 | What | Where | Why |
 |---|---|---|
-| The runtime, about 47 MB | `shumway/` | the page loads it from the site's own origin |
-| A service worker | `sw.js`, at the site's root | it adds the headers to what the page receives, on a host that sends none |
-| A script at the top of each page | `lab/index.html` and the others | it registers that service worker. The first visit reloads once |
+| The runtime, about 47 MB | `shumway/` | The page loads it from the site's own origin |
+| A service worker | `sw.js`, at the site's root | It adds the isolation headers to the responses when the host does not send them |
+| A script at the top of each page | `lab/index.html` and the others | It registers the service worker. The page reloads once on the first visit |
 
-The build also disables JupyterLite's own service worker, because a page
-has one service worker in charge of it. Other kernels of the site keep
-working. The package is checked with `jupyterlite-pyodide-kernel` in the
-same site: the Python kernel runs cells, reads and writes the site's files
-and asks for input.
+The build also turns off JupyterLite's own service worker, because a page
+can only have one service worker in control of it. Other kernels in the
+same site keep working. The package is tested in a site that also has
+`jupyterlite-pyodide-kernel`: the Python kernel runs cells, reads and
+writes the site's files, and asks for input.
 
 ## A host that sends the headers
 
-When the host sends `Cross-Origin-Opener-Policy: same-origin` and
+If your host sends `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp` with every file, build with:
 
 ```bash
 jupyter lite build --shumway-isolation headers
 ```
 
-The site then has no service worker of this package and no script in its
-pages, and JupyterLite's own service worker stays on. The first visit does
-not reload.
+The build then adds neither the service worker nor the script,
+JupyterLite's own service worker stays on, and the first visit does not
+reload.
 
 ## Settings
 
@@ -91,21 +93,22 @@ The kernel's settings go in `jupyter-lite.json`, under `litePluginSettings`:
 
 | Setting | Meaning | Default |
 |---|---|---|
-| `sessionLimit` | how many kernels a page may hold | 10 |
-| `runtimePatience` | seconds a step waits for the runtime before asking it whether it still answers | 10 |
-| `runtimeTimeout` | seconds the runtime has to answer that question. After that the cells say to reload the page | 30 |
-| `runtimeStartTimeout` | seconds the runtime has to download and start | 180 |
-| `runtimeUrl` | where a runtime already published on the same origin is, from the site's root. The site then carries none | the site's own, `shumway/` |
+| `sessionLimit` | Maximum number of kernels running in a page | 10 |
+| `runtimePatience` | Seconds to wait for the runtime before checking whether it still answers | 10 |
+| `runtimeTimeout` | Seconds the runtime has to answer that check. After that, the cells tell the user to reload the page | 30 |
+| `runtimeStartTimeout` | Seconds the runtime has to download and start | 180 |
+| `runtimeUrl` | Path, from the site's root, of a runtime already published on the same origin. The site then does not include its own copy | The site's own copy, `shumway/` |
 
-`jupyter lite check` checks them.
+`jupyter lite check` validates these settings.
 
 ## Versions
 
-- The package has the version of the Shumway whose runtime it carries.
+- The package version is the version of the Shumway runtime it contains.
 - It is built for JupyterLite 0.8.
-- Each change is checked in Chromium, Firefox and WebKit.
+- Every change is tested in Chromium, Firefox and WebKit.
 
 ## License
 
-MIT. The wheel also carries components with their own terms, the .NET
-runtime among them. `THIRD-PARTY-NOTICES.md`, in the wheel, lists them.
+MIT. The wheel also includes components under their own licenses, the
+.NET runtime among them. They are listed in `THIRD-PARTY-NOTICES.md`,
+inside the wheel.
