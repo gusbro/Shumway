@@ -12,6 +12,7 @@ Records D4 (revised) and D15. Accepted in part:
 - 2026-11-19: phase 2 of D15, graphs, drawn with dagre (amendment below).
 - 2026-11-19: phase 3 of D15, plots, with the Vega-Lite specification built
   by the kernel (second amendment below).
+- 2026-12-14: the constraints of a value `$Var` reads, built (#328).
 
 Phase 4 of D15 (widgets) stays proposed until the plan reaches it.
 
@@ -104,6 +105,10 @@ scripts run. Those files are Apache-2.0 (ADR-067).
     as text, written with the query's variable names (protocol, §4).
   - The key is proposed to Hercutalk. Until it takes it, the Logtalk variant
     shows no constraints on Shumway.
+  - A value a later query reads with `$Var` keeps them (#328). The server
+    keeps the values of each answer together on the blackboard
+    (`bb_put/2`), which keeps their constraints, so a query that reads two
+    values of one answer gets them as that answer left them.
 
 **Principle.** Whatever can move from the kernel into the server (formatting
 tables, building SVG or specs, writing files) moves there. It then serves

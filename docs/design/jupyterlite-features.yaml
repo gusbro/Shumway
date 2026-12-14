@@ -43,6 +43,7 @@ groups:
       - { id: s-more-rerun, feature: "running a cell again ends the query it left alive [ext]", hercutalk_desktop: not_yet_supported, shumway_prolog_web: supported, note: "ADR-074", test: "answers.mjs", phase: 7 }
       - { id: s-more-key, feature: "`;` in command mode asks the next solution [ext]", hercutalk_desktop: not_yet_supported, shumway_prolog_web: supported, note: "ADR-074: the latest query alive, whichever cell is active", test: "answers.mjs", phase: 7 }
       - { id: s-dollar-var, feature: "$Var reuses a previous binding", hercutalk_desktop: supported, shumway_prolog_web: supported, test: "X = 3.  →  Y is $X + 1.", phase: 3 }
+      - { id: s-dollar-var-constraints, feature: "$Var keeps the constraints of the earlier value [ext]", hercutalk_desktop: not_yet_supported, shumway_prolog_web: supported, note: "the values of one answer are read together", test: "constraints.ipynb", phase: 3 }
       - { id: s-halt, feature: "halt / jupyter:halt", hercutalk_desktop: supported, shumway_prolog_web: supported, test: "halt.  →  X = after.", phase: 3 }
       - { id: s-errors, feature: "error reporting", hercutalk_desktop: supported, shumway_prolog_web: supported, test: "X is foo + 1.  →  X = .", phase: 3 }
       - { id: s-clause-cells, feature: "cell with only clauses (O1) [ext]", hercutalk_desktop: not_applicable, shumway_prolog_web: wont_support, note: "decided (O1): a clause in a query cell is an error that points to %%user", test: "p(X) :- q(X).", phase: 2 }

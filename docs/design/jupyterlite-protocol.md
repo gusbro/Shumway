@@ -272,6 +272,7 @@ Hercutalk comes to answer as the Prolog server does, so the list stays true.
 | Case | Hercutalk 0.47.1 | Prolog server |
 |---|---|---|
 | `X = 1, Y = $X.` | `X` is shown with its earlier value | `X` is the query's own variable; `$X` is the earlier value |
+| `$X` of a variable an earlier answer constrained | only a bound value is kept, and none of the constraints on the variables in it | the value with its constraints; the values of one answer are read together |
 | A file of a cell magic that does not parse | a failure, with the reader's message in the output | an exception, with the reader's message as its text; nothing of the file is loaded |
 | A helper inside a conjunction | fails: it has to be the whole query | works |
 | The file of `print_and_save_table` | written by the client | written by the server, in the session's directory |
