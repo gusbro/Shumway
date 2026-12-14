@@ -73,6 +73,11 @@ public static class StreamBuiltins
         // Still open, and every stream-term is an instance of it.
         if (IsPartialStreamTerm(engine, d))
             throw new PrologRuntimeException("instantiation_error");
+        // Arity's handles of the standard streams: 0 input, 1 output, 2 errors.
+        if (d.Tag == Tag.Int && d.AsInt is >= 0 and <= 2 && registry.ArityCompat?.Invoke() == true
+            && registry.GetByAlias(d.AsInt switch { 0 => "user_input", 1 => "user_output", _ => "user_error" })
+                is { Closed: false } standard)
+            return standard;
         // Neither a stream-term nor an alias, and no instance of it could be
         // one: ISO 8.11 domain_error (`stream_or_alias` names a domain, not a
         // type).

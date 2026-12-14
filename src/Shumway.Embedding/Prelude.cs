@@ -573,19 +573,23 @@ internal static class Prelude
             ),
             '$clause_enum'(H, H-B).
 
-        %! current_predicate(?PredicateIndicator) | Database | iso | Enumerates the defined predicates as Name/Arity indicators; Module:Name/Arity enumerates a module's own.
+        %! current_predicate(?PredicateIndicator) | Database | iso | Enumerates the defined predicates as Name/Arity indicators; Module:Name/Arity enumerates a module's own. Under the arity_compat flag a name alone is true when a predicate of that name is defined, whatever its arity.
         % '$current_predicate_enum' yields indicators lazily (a backtrackable
         % builtin), so the full O(n) indicator list is no longer built on the
         % heap before member/2 walks it. The qualified form M:PI answers for
         % the predicates DEFINED in module M (imports are not definitions);
         % an unbound M backtracks over the modules, SWI-style.
+        % The errors name current_predicate/1: under arity_compat that makes
+        % each a failure (ArityPredicates).
         current_predicate(Spec) :-
             (   nonvar(Spec), '$qualified_indicator'(Spec, M, I) ->
                 (   nonvar(M), \+ atom(M) ->
-                    throw(error(type_error(atom, M), _))
+                    throw(error(type_error(atom, M), current_predicate/1))
                 ;   true
                 ),
                 '$module_predicate_enum'(M, I)
+            ;   atom(Spec), current_prolog_flag(arity_compat, true) ->
+                (   '$current_predicate_enum'(Spec/_) -> true )
             ;   '$check_predicate_indicator'(Spec),
                 '$current_predicate_enum'(Spec)
             ).
@@ -602,7 +606,7 @@ internal static class Prelude
             '$strip_module'(Q, M, N),
             (   atom(N) -> true
             ;   var(N)  -> true
-            ;   throw(error(type_error(predicate_indicator, '/'(Q, A)), _))
+            ;   throw(error(type_error(predicate_indicator, '/'(Q, A)), current_predicate/1))
             ).
 
         % Peels module qualifications to the INNERMOST pair: M1:M2:X is
@@ -625,6 +629,8 @@ internal static class Prelude
         '$cp_ctx'(M, Spec) :-
             (   nonvar(Spec), '$qualified_indicator'(Spec, _, _) ->
                 current_predicate(Spec)
+            ;   atom(Spec), current_prolog_flag(arity_compat, true) ->
+                (   '$ctx_predicate_enum'(M, Spec/_) -> true )
             ;   '$check_predicate_indicator'(Spec),
                 '$ctx_predicate_enum'(M, Spec)
             ).
@@ -637,22 +643,22 @@ internal static class Prelude
         '$check_predicate_indicator'(I) :-
             I = (N/A), !,
             (   nonvar(N), \+ atom(N) ->
-                throw(error(type_error(predicate_indicator, I), _))
+                throw(error(type_error(predicate_indicator, I), current_predicate/1))
             ;   nonvar(A), \+ integer(A) ->
-                throw(error(type_error(predicate_indicator, I), _))
+                throw(error(type_error(predicate_indicator, I), current_predicate/1))
             ;   integer(A), A < 0 ->
-                throw(error(type_error(predicate_indicator, I), _))
+                throw(error(type_error(predicate_indicator, I), current_predicate/1))
             ;   true
             ).
         '$check_predicate_indicator'(I) :-
-            throw(error(type_error(predicate_indicator, I), _)).
+            throw(error(type_error(predicate_indicator, I), current_predicate/1)).
 
         % Inside a qualification the culprit of a malformed indicator is the
         % WHOLE qualified term (SWI: type_error(predicate_indicator, m:bad)).
         '$check_qualified_indicator'(I, _) :- var(I), !.
         '$check_qualified_indicator'(_/_, _) :- !.
         '$check_qualified_indicator'(_, Spec) :-
-            throw(error(type_error(predicate_indicator, Spec), _)).
+            throw(error(type_error(predicate_indicator, Spec), current_predicate/1)).
 
         %! length(?List, ?Length) | Lists | engine | Relates a list to its length; enumerates lists of growing length when both arguments are unbound. A cyclic list with the length unconstrained raises resource_error(finite_memory); against a concrete length it fails. A term that is not a partial list fails.
         % Proper lists take the native '$list_length' fast path, one spine
@@ -1841,7 +1847,7 @@ internal static class Prelude
             call(Goal),
             '$attv_new_since'(S, Vars).
 
-        %! time(:Goal) | Control | Calls Goal like call/1 and prints a per-answer resource report to the current output: elapsed seconds and heap cells allocated, and with Tier-1 off also inferences (the goals the interpreter dispatched) and Lips. Non-determinism is preserved: each further answer prints the cost since the previous one, and exhausting Goal prints a final report before failing.
+        %! time(:Goal) | Control | Calls Goal like call/1 and prints a per-answer resource report to the current output: elapsed seconds and heap cells allocated, and with Tier-1 off also inferences (the goals the interpreter dispatched) and Lips. Non-determinism is preserved: each further answer prints the cost since the previous one, and exhausting Goal prints a final report before failing. Under arity_compat time/1 is the time of day and this is time_goal/1.
         time(Goal) :-
             '$time_start'(Mark),
             (   call(Goal) *->

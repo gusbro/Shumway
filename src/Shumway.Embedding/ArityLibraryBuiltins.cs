@@ -26,6 +26,7 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$assert_at", 2, AssertAt);
         BuiltinsRegistry.Register("$arity_errors", 3, ArityErrors);
         BuiltinsRegistry.Register("$arity_errcode", 2, ArityErrcode);
+        BuiltinsRegistry.Register("$arity_statistics", 2, ArityStatistics);
         BuiltinsRegistry.Register("$arity_world_keep", 1, ArityWorldKeep);
         BuiltinsRegistry.Register("$arity_world_take", 1, ArityWorldTake);
         BuiltinsRegistry.Register("$arity_world_drop", 1, ArityWorldDrop);
@@ -86,6 +87,43 @@ public static partial class MetaBuiltins
         if (file) streams.FileErrorsOff = nextOff;
         else streams.SyntaxErrorsOff = nextOff;
         return true;
+    }
+
+    /// <summary><c>'$arity_statistics'(+Key, ?Value)</c>, for statistics/2: what
+    /// Arity gives for Key, from the running query's areas, in bytes. Any other
+    /// key is the engine's statistics/2.</summary>
+    public static bool ArityStatistics(Activation engine)
+    {
+        if (engine.Host is not PrologEngine host) return false;
+        Cell key = MaterializeRegisterAsCell(engine, 0);
+        if (key.Tag != Tag.Atom) return false;
+        static Term Int(long value) => new IntTerm(value);
+        static Term Struct(string name, params Term[] args) => new CompoundTerm(name, args);
+        // The engine keeps no peak: the most an area has used is taken as all it has.
+        static Term Size(long top, long capacity) => Struct("size", Int(top * 8), Int(capacity * 8));
+        Term? value = AtomTable.GetById(key.AsAtomId)?.Name switch
+        {
+            "stacks" => Struct("stacks", Int((long)engine.StackCapacity * 8),
+                Int((long)engine.HeapCapacity * 8), Int(0)),
+            "local" => Size(engine.StackTop, engine.StackCapacity),
+            "global" => Size(engine.HeapTop, engine.HeapCapacity),
+            "trail" => Size(engine.BindingTrailTop, engine.BindingTrailCapacity),
+            // The collector leaves the trail as it is.
+            "garbage" => Struct("invoked", Int(host.GcRunsTotal + engine.HeapGcRuns),
+                Int(engine.HeapGcRuns > 0 ? engine.HeapGcLastReclaimedCells : host.GcLastReclaimedCells),
+                Int(0)),
+            "version" => Struct("version", Int(PrologEngine.VersionMajor),
+                Int(PrologEngine.VersionMinor), Int(PrologEngine.VersionPatch)),
+            "atoms" => Struct("size", Int(AtomTable.TransientCount + AtomTable.PermanentCount)),
+            // No database pages, workspaces or cache: each count is 0.
+            "database" => Struct("database", Int(0), Int(0), Int(0), new AtomTerm("")),
+            "edb" => Struct("s", Int(0), new AtomTerm(""), Int(0), Int(0), Int(0)),
+            "cache" => Struct("s", Int(0), Int(0), Int(0), Int(0)),
+            _ => null,
+        };
+        return value is null
+            ? Statistics2(engine)
+            : engine.UnifyRegisterWithCell(1, Materializer.MaterializeAsCell(engine, value));
     }
 
     /// <summary><c>'$arity_errcode'(?Old, +New)</c>, for errcode/2: unifies Old

@@ -1076,6 +1076,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     internal long GcRunsTotal { get; private set; }
     internal long GcCompactingTotal { get; private set; }
     internal long GcReclaimedCellsTotal { get; private set; }
+    internal long GcLastReclaimedCells { get; private set; }
 
     /// <summary>Folds a finished activation's collector counts into the
     /// engine's totals. Called once, from the query teardown.</summary>
@@ -1084,6 +1085,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         GcRunsTotal += engine.HeapGcRuns;
         GcCompactingTotal += engine.HeapGcCount;
         GcReclaimedCellsTotal += engine.HeapGcReclaimedCells;
+        if (engine.HeapGcRuns > 0) GcLastReclaimedCells = engine.HeapGcLastReclaimedCells;
     }
 
     /// <summary>Reports a load-time warning through <see cref="Warnings"/>.</summary>

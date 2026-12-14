@@ -18,11 +18,14 @@ public static partial class MetaBuiltins
         try { System.IO.Directory.CreateDirectory(engine.OsPath(path)); }
         catch (UnauthorizedAccessException)
         {
+            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "mkdir/1", path) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.PermissionError("create", "directory", new AtomTerm(path)));
         }
         catch (IOException ex)
         {
+            // A file of that name: what the system answers is access denied.
+            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "mkdir/1", path) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.SystemError(ex.Message));
         }
@@ -33,8 +36,11 @@ public static partial class MetaBuiltins
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "rmdir/1");
         if (!System.IO.Directory.Exists(engine.OsPath(path)))
+        {
+            if (engine.Streams?.FileErrorFails(StreamRegistry.PathNotFoundCode, "rmdir/1", path) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("directory", new AtomTerm(path)));
+        }
         try { System.IO.Directory.Delete(engine.OsPath(path), recursive: false); }
         catch (IOException)
         {
@@ -43,6 +49,7 @@ public static partial class MetaBuiltins
         }
         catch (UnauthorizedAccessException)
         {
+            if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "rmdir/1", path) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.PermissionError("delete", "directory", new AtomTerm(path)));
         }

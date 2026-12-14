@@ -19,6 +19,9 @@ public sealed class ArityNeverRaisesWasmTests
         t(name) :- name(_, _).
         t(assert) :- assert(_).
         t(sort) :- sort(a, _).
+        t(cp_bad) :- current_predicate(3).
+        named :- current_predicate(mem).
+        handle :- write(1, ''), nl(2).
         after(X) :- mem(X, [1, 2, 3]), ( X < 3 -> functor(_, _, _) ; true ).
         guarded :- catch(arg(x, f(a), _), _, true).
         arithmetic :- _ is foo + 1.
@@ -45,6 +48,7 @@ public sealed class ArityNeverRaisesWasmTests
     [InlineData("name")]
     [InlineData("assert")]
     [InlineData("sort")]
+    [InlineData("cp_bad")]
     public void APredicateOfArity_FailsOnAnArgumentItCannotTake(string name)
     {
         HoldsTwice(Tier(arity: true), $@"\+ t({name}).");
@@ -59,5 +63,15 @@ public sealed class ArityNeverRaisesWasmTests
         HoldsTwice(e, "findall(X, after(X), L), L == [3].");
         HoldsTwice(e, @"\+ guarded.");
         HoldsTwice(e, "catch((arithmetic, fail), error(type_error(evaluable, _), _), true).");
+    }
+
+    // Arity's names: a predicate's name alone, and the handles of the
+    // standard streams.
+    [Fact]
+    public void ANameAlone_AndTheStandardHandles()
+    {
+        HoldsTwice(Tier(arity: true), "named, handle.");
+        HoldsTwice(Tier(arity: false), "catch((named, fail), error(type_error(_, _), _), true).");
+        HoldsTwice(Tier(arity: false), "catch((handle, fail), error(domain_error(_, _), _), true).");
     }
 }

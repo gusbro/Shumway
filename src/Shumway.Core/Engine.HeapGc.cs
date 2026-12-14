@@ -696,6 +696,10 @@ public sealed partial class Activation
     /// the companion of <see cref="HeapGcCount"/> for statistics/0.</summary>
     public long HeapGcReclaimedCells { get; private set; }
 
+    /// <summary>Cells the most recent collection of this activation reclaimed,
+    /// 0 for one that found the whole heap live.</summary>
+    public long HeapGcLastReclaimedCells { get; private set; }
+
     /// <summary>Runs a mark-compact collection of the heap. Returns the
     /// number of cells reclaimed (0 if the collector bailed). Safe to
     /// call only at a safe point — between WAM instructions — where the
@@ -721,6 +725,7 @@ public sealed partial class Activation
         int oldTop = _heapTop;
         if (oldTop == 0) return 0;
         HeapGcRuns++;
+        HeapGcLastReclaimedCells = 0;
 
         // ---- mark every cell reachable from the roots. ----
         ulong[] bits = GcMarkBits(oldTop);
@@ -787,6 +792,7 @@ public sealed partial class Activation
                                         // which is why HeapGcCount bumps only below)
         HeapGcCount++;
         HeapGcReclaimedCells += oldTop - live;
+        HeapGcLastReclaimedCells = oldTop - live;
 
         // ---- rewrite payloads and slide the live cells left, one pass over
         // the set bits. A cell's destination is the count of live cells

@@ -118,7 +118,10 @@ dialect (`assert/2`, which adds a clause at a position, and `recorded/3` and
 `recorded_tro/3`, which walk a dynamic predicate's clauses too and give
 references that `replace/2` and `erase/1` take), and its text, hash table
 and file builtins (`concat/3`, `int_text/2`, `substring/4`, `recordh/3`,
-`create/2` and the rest). See the
+`create/2` and the rest). Its `time/1` gives the time of day, as the
+dialect's does; the engine's `time/1`, which times a goal, is `time_goal/1`
+there. Its `statistics/2` takes the dialect's keys too, and its `shell/1`
+succeeds whatever the exit code of the command. See the
 [predicate reference](predicates.md#arity-compatibility).
 
 A program that defines one of those names public or dynamic runs its own

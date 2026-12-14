@@ -15,7 +15,8 @@
                          concat/2, concat/3, int_text/2, float_text/3, list_text/2,
                          atom_string/2,
                          substring/4, nth_char/3, string_upper/2, string_lower/2,
-                         inc/2, dec/2, date/1,
+                         inc/2, dec/2, date/1, time/1, time_goal/1,
+                         statistics/2, shell/1,
                          recordh/3, retrieveh/3, replaceh/4, removeallh/1,
                          create/2, fileerrors/2, syntaxerrors/2, errcode/2,
                          create_world/1, code_world/2, delete_world/1, what_worlds/1,
@@ -24,6 +25,7 @@
 :- meta_predicate(assert(:, *)).
 :- meta_predicate(recorded(:, *, *)).
 :- meta_predicate(recorded_tro(:, *, *)).
+:- meta_predicate(time_goal(0)).
 
 %! string(@Term) | Arity compatibility | True if Term is a string of the program. Under arity_compat a `$text$` is read as an atom, so it is true of an atom and of nothing else: a list of characters or codes is not one.
 string(Term) :- atom(Term).
@@ -191,6 +193,50 @@ date(date(Year, Month, Day)) :-
     get_time(Now),
     stamp_date_time(Now, date(Year, Month, Day, _, _, _, _, _, _), local).
 
+%! time(?Time) | Arity compatibility | Time is time(Hour, Minute, Second, Hundredth), the local time of day now. The clock is not set: a Time that is not now fails, and so does any other term. The engine's time/1, which times a goal, is time_goal/1 here.
+% The prelude's meta_predicate(time(0)) is the name's, for every time/1
+% (ADR-056): a caller qualifies the argument, so it comes as Module:Time.
+% One whole number of hundredths, so that a second and its hundredths come
+% from the same instant.
+time(Qualified) :-
+    arity_unqualified(Qualified, Time),
+    get_time(Now),
+    Hundredths is truncate(Now * 100),
+    Whole is Hundredths // 100,
+    stamp_date_time(Whole, date(_, _, _, Hour, Minute, Seconds, _, _, _), local),
+    Second is truncate(Seconds),
+    Hundredth is Hundredths mod 100,
+    Time = time(Hour, Minute, Second, Hundredth).
+
+arity_unqualified(Term, Plain) :-
+    (   nonvar(Term), Term = _:Inner -> arity_unqualified(Inner, Plain) ; Plain = Term ).
+
+%! time_goal(:Goal) | Arity compatibility | Calls Goal like call/1 and prints a resource report of each answer to the current output, as the engine's time/1 does for a program not under arity_compat.
+time_goal(Goal) :-
+    '$time_start'(Mark),
+    (   call(Goal) *->
+        '$time_report'(Mark)
+    ;   '$time_report'(Mark),
+        fail
+    ).
+
+%! statistics(?Key, ?Value) | Arity compatibility | Arity's statistics, in bytes. stacks gives stacks(Local, Global, 0), the size of the local and the global stack; local, global and trail give size(Used, Size), what the stack uses of the size it has (the engine keeps no peak); garbage gives invoked(Collections, Cells, 0), the heap collections so far and the cells the last one reclaimed; version gives version(Major, Minor, Patch) of the engine; atoms gives size(Atoms). database, edb and cache give Arity's terms with 0 for the pages and the cache the engine does not have. With Key unbound, enumerates these keys but cache and atoms. Any other key is the engine's statistics/2, and one neither has fails.
+statistics(Key, Value) :-
+    var(Key), !,
+    arity_statistics_key(Key),
+    '$arity_statistics'(Key, Value).
+statistics(Key, Value) :-
+    catch('$arity_statistics'(Key, Value), error(_, _), fail).
+
+arity_statistics_key(stacks).
+arity_statistics_key(local).
+arity_statistics_key(global).
+arity_statistics_key(trail).
+arity_statistics_key(garbage).
+arity_statistics_key(version).
+arity_statistics_key(database).
+arity_statistics_key(edb).
+
 % Hash tables: terms kept under a table and a key. Global to the engine, as
 % the dynamic database is.
 
@@ -220,10 +266,13 @@ removeallh(Table) :- retractall(arity_hash(Table, _, _)).
 %! create(-Stream, +File) | Arity compatibility | Creates File, or empties it, and opens it for writing as Stream.
 create(Stream, File) :- open(File, write, Stream).
 
+%! shell(+Command) | Arity compatibility | Runs Command through the platform shell, as shell/2 does, and succeeds whatever the exit code of the command. Fails when the command cannot be run.
+shell(Command) :- catch(shell(Command, _), error(_, _), fail).
+
 % The error settings and the error code are the engine's, as the counters
 % are: a query finds them as the last one left them.
 
-%! fileerrors(?Old, +New) | Arity compatibility | Turns file input/output error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a file that open/3, open/4, see/1, tell/1, delete/1 or rename/2 cannot find, open or change is reported on user_error and the call fails, and consult/1 or reconsult/1 of a file that is not there fails without a word. Off: each of them fails without a word. Either way errcode/2 gives the reason. Without the arity_compat flag, a call under on raises its error. `fileerrors(X, X)` checks the setting.
+%! fileerrors(?Old, +New) | Arity compatibility | Turns file input/output error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a file or directory that open/3, open/4, see/1, tell/1, delete/1, rename/2, mkdir/1 or rmdir/1 cannot find, open, create or change is reported on user_error and the call fails, and consult/1 or reconsult/1 of a file that is not there fails without a word. Off: each of them fails without a word. Either way errcode/2 gives the reason. Without the arity_compat flag, a call under on raises its error. `fileerrors(X, X)` checks the setting.
 fileerrors(Old, New) :- '$arity_errors'(file, Old, New).
 
 %! syntaxerrors(?Old, +New) | Arity compatibility | Turns syntax error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a consult reports a clause that does not parse and goes on with the next one, and read/1, read/2, read_term/2 and read_term/3 raise syntax_error. Off: the consult goes on without reporting it, the read fails, and errcode/2 gives the reason. `syntaxerrors(X, X)` checks the setting.

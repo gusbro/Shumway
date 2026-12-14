@@ -289,6 +289,12 @@ What it holds:
   name; a clause's reference goes to `replace/2` and `erase/1`.
   `hard_erase/1` is `erase/1`. `restore/0` with no `save/0` before it goes
   back to the database a bundle compiled under the flag loaded with.
+- The predicates the engine has with another meaning. `time/1` gives the
+  time of day and does not set the clock; the engine's `time/1`, which times
+  a goal, is `time_goal/1`. The prelude's `meta_predicate(time(0))` belongs
+  to the name (ADR-056), so the library's `time/1` takes its argument as
+  `Module:Time`. `statistics/2` takes Arity's keys and passes any other to
+  the engine's. `shell/1` succeeds whatever the exit code of the command.
 - The error settings. `fileerrors/2` and `syntaxerrors/2` turn file and
   syntax errors into failures, and `errcode/2` reads and sets Arity's code:
   1 for a syntax error, 1001 file not found, 1002 path not found, 1004
@@ -334,10 +340,15 @@ Under the flag:
   through `IQuotedAtomHost`.
 - A control character outside a quoted token is layout, and one after a dot
   ends the clause: DOS sources end in 0x1A.
-- A file error raises nothing: `open/3,4`, `see/1`, `tell/1`, `delete/1` and
-  `rename/2` write it on `user_error` and fail, and `consult/1` and
+- A file error raises nothing: `open/3,4`, `see/1`, `tell/1`, `delete/1`,
+  `rename/2`, `mkdir/1` and `rmdir/1` write it on `user_error` and fail, and `consult/1` and
   `reconsult/1` fail without a word. A load looks for a name without an
   extension as that name, then with `.ari`, then with `.pl`.
+- The integers 0, 1 and 2 are the handles of `user_input`, `user_output`
+  and `user_error` wherever a stream is taken.
+- `current_predicate/1` takes a name alone, true when a predicate of that
+  name is defined, whatever its arity. The predicate is ISO and no module can
+  define it, so the prelude answers for the mode.
 - `directory/6` takes a name or a pattern (`*`, `?`), gives the matching
   entries with `time/4` and `date/3` terms, and fails when nothing matches.
 
@@ -391,4 +402,5 @@ Tests: `ArityLibraryTests`, `ArityLibraryPredicatesTests`,
 `ArityRuntimeModeTests`, `ArityBundleSemanticsTests`,
 `ArityControlCharacterTests`, `FileSystemOpsTests`, `ArityNeverRaisesTests`,
 `ArityNeverRaisesWasmTests`, `ArityFailureInCompiledCodeTests`,
-`ArityFailureInTheModuleTests`, `ArityConsultedDatabaseTests`.
+`ArityFailureInTheModuleTests`, `ArityConsultedDatabaseTests`,
+`ArityOwnMeaningsTests`.

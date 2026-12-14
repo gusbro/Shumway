@@ -97,7 +97,7 @@ public sealed class MetaPredicatePropertyTests
     public void APredicateDocumentedWithAGoalArgumentDeclaresIt(string name, int arity, string template)
     {
         var e = new PrologEngine();
-        e.Query("use_module(library(coroutining)), use_module(library(reif)).");
+        e.Query("use_module(library(coroutining)), use_module(library(reif)), use_module(library(arity_compat)).");
         // The reference writes a name that needs quotes quoted: ','/3.
         string quoted = name.StartsWith("'") ? name
             : "'" + name.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
