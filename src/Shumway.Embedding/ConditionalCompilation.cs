@@ -13,7 +13,9 @@ namespace Shumway.Embedding;
 /// <paramref name="Multifile"/> for one declared so; and
 /// <paramref name="LibraryKnown"/> and <paramref name="FileExists"/> for an
 /// <c>exists_source/1</c>. <paramref name="Unsupported"/> reports a condition
-/// it cannot answer.</summary>
+/// it cannot answer, taken as false; with <paramref name="RunsUnknown"/> such a
+/// condition is left to the reader to run as a goal instead (a load does,
+/// file-at-a-time compilation cannot).</summary>
 internal sealed record ConditionContext(
     PrologFlags Flags,
     Func<string, int, bool> PredicateKnown,
@@ -22,21 +24,24 @@ internal sealed record ConditionContext(
     Func<string, int, bool> Multifile,
     Func<string, bool> LibraryKnown,
     Func<string, bool> FileExists,
-    Action<Term> Unsupported);
+    Action<Term> Unsupported,
+    bool RunsUnknown = false);
 
 /// <summary>Conditional compilation, <c>:- if(Cond)</c>, <c>:- elif(Cond)</c>,
 /// <c>:- else</c> and <c>:- endif</c>, for the consult and for file-at-a-time
 /// compilation alike, so both keep the same clauses of a source. A clause in
-/// an inactive branch is dropped. A condition is answered without running a
-/// query, which neither can do in the middle of reading a file: the forms
-/// programs use (<see cref="Holds"/>), from what is above the directive; any
-/// other is reported and taken as false.</summary>
+/// an inactive branch is dropped. The forms programs use (<see cref="Holds"/>)
+/// are answered without running the program, from what is above the directive,
+/// the same in both. Any other a load runs as a goal (<see cref="Pending"/>);
+/// file-at-a-time compilation reports it and takes it as false.</summary>
 internal sealed class ConditionalCompilation
 {
     // One frame per open if: whether its branch is active, and whether a
     // branch of it was taken. A frame is active only when its parent is.
     private readonly List<(bool Active, bool AnyTaken)> _frames = new();
     private readonly ConditionContext _context;
+    // An if or elif whose condition waits for the reader to run it.
+    private bool _pendingIsElif;
 
     internal ConditionalCompilation(ConditionContext context) => _context = context;
 
@@ -44,6 +49,11 @@ internal sealed class ConditionalCompilation
     internal bool Including => _frames.Count == 0 || _frames[^1].Active;
 
     private bool OuterActive => _frames.Count <= 1 || _frames[^2].Active;
+
+    /// <summary>The condition of the last <c>if</c> or <c>elif</c> consumed,
+    /// when it is one only a goal answers; null otherwise. The reader runs it
+    /// and gives the answer to <see cref="Resolve"/> before it reads on.</summary>
+    internal Term? Pending { get; private set; }
 
     /// <summary>Takes an <c>if</c>, <c>elif</c>, <c>else</c> or <c>endif</c>
     /// directive body and answers true; answers false for any other. A
@@ -54,7 +64,8 @@ internal sealed class ConditionalCompilation
         {
             case CompoundTerm { Functor: "if", Args: [var condition] }:
             {
-                bool on = Including && Holds(condition);
+                if (!Including) { _frames.Add((false, false)); return true; }
+                if (Answer(condition) is not bool on) { Defer(condition, elif: false); return true; }
                 _frames.Add((on, on));
                 return true;
             }
@@ -62,7 +73,8 @@ internal sealed class ConditionalCompilation
             {
                 if (_frames.Count == 0) return true;
                 var top = _frames[^1];
-                bool on = OuterActive && !top.AnyTaken && Holds(condition);
+                if (!OuterActive || top.AnyTaken) { _frames[^1] = (false, top.AnyTaken); return true; }
+                if (Answer(condition) is not bool on) { Defer(condition, elif: true); return true; }
                 _frames[^1] = (on, top.AnyTaken || on);
                 return true;
             }
@@ -81,10 +93,40 @@ internal sealed class ConditionalCompilation
         }
     }
 
+    /// <summary>Takes the answer the reader's goal gave for <see cref="Pending"/>.</summary>
+    internal void Resolve(bool holds)
+    {
+        Pending = null;
+        if (!_pendingIsElif) { _frames.Add((holds, holds)); return; }
+        var top = _frames[^1];
+        _frames[^1] = (holds, top.AnyTaken || holds);
+    }
+
+    private void Defer(Term condition, bool elif)
+    {
+        Pending = condition;
+        _pendingIsElif = elif;
+    }
+
+    // The answer without running the program, or null for a condition only a
+    // goal answers, when the reader runs those.
+    private bool? Answer(Term condition)
+    {
+        if (!_context.RunsUnknown) return Holds(condition);
+        _unknown = false;
+        bool holds = Holds(condition);
+        return _unknown ? null : holds;
+    }
+
+    // Set by a condition Holds cannot answer while the reader runs those.
+    private bool _unknown;
+
     private bool Holds(Term condition) => condition switch
     {
         AtomTerm { Name: "true" } => true,
         AtomTerm { Name: "fail" or "false" } => false,
+        // Left to right, as a goal runs: a side reached that only a goal
+        // answers makes the whole a goal's.
         CompoundTerm { Functor: ",", Args: [var a, var b] } => Holds(a) && Holds(b),
         CompoundTerm { Functor: ";", Args: [var a, var b] } => Holds(a) || Holds(b),
         CompoundTerm { Functor: "\\+" or "not", Args: [var a] } => !Holds(a),
@@ -167,6 +209,7 @@ internal sealed class ConditionalCompilation
 
     private bool Unsupported(Term condition)
     {
+        if (_context.RunsUnknown) { _unknown = true; return false; }
         _context.Unsupported(condition);
         return false;
     }

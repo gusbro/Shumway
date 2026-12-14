@@ -905,10 +905,13 @@ public static partial class MetaBuiltins
             + "exist, or type_error if it isn't a save_state snapshot.");
         BuiltinsRegistry.Register("reconsult", 1, Reconsult,
             Database, "reconsult(+File)",
-            "Like consult/1 but first abolishes every predicate whose indicator "
-            + "appears in File (in the target module), so an edit-reload cycle "
-            + "replaces the file's predicates rather than duplicating clauses. "
-            + "Predicates not mentioned in File are left untouched.");
+            "Like consult/1, but File replaces what it defines, in the target "
+            + "module: a predicate is abolished where the load reaches its first "
+            + "mention in File, its first clause or its dynamic declaration, so "
+            + "reloading a file does not duplicate its clauses. A goal directive "
+            + "above that point sees the previous definition. Predicates File does "
+            + "not mention are left untouched; a module file loaded again starts "
+            + "without its previous load.");
     }
 
 }

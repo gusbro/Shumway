@@ -316,8 +316,10 @@ c(none).
         Assert.Equal(expected, Answer(compiled, "findall(X, c(X), L)."));
     }
 
+    // A condition only a goal answers: the consult runs it; compiled one file
+    // at a time it is reported and taken as false.
     [Fact]
-    public void AConditionNeitherCanAnswer_IsReported_AndTakenAsFalse()
+    public void AConditionOnlyAGoalAnswers_RunsInTheConsult_AndIsFalseInTheCompile()
     {
         const string source = @":- if(atom_length(abc, 3)).
 c(ran).
@@ -328,13 +330,14 @@ c(false).
         var consultWarnings = new System.IO.StringWriter();
         var consulted = new PrologEngine { Warnings = consultWarnings };
         consulted.ConsultString(source);
-        Assert.Contains("unsupported :- if/elif condition", consultWarnings.ToString());
-        Assert.Equal("[false]", Answer(consulted, "findall(X, c(X), L)."));
+        Assert.DoesNotContain("unsupported", consultWarnings.ToString());
+        Assert.Equal("[ran]", Answer(consulted, "findall(X, c(X), L)."));
 
         var r = ShmoCompiler.TryCompileSource(source, "cond260u");
         Assert.True(r.Success);
         var w = Assert.Single(r.Warnings);
         Assert.Contains("unsupported :- if/elif condition", w.Message);
+        Assert.Contains("--consult", w.Message);
         Assert.Equal(1, w.Line);
         Assert.Equal("[false]", Answer(Load(Link(r.Object!)), "findall(X, c(X), L)."));
     }
