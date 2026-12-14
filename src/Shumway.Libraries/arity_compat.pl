@@ -193,7 +193,7 @@ date(date(Year, Month, Day)) :-
     get_time(Now),
     stamp_date_time(Now, date(Year, Month, Day, _, _, _, _, _, _), local).
 
-%! time(?Time) | Arity compatibility | Time is time(Hour, Minute, Second, Hundredth), the local time of day now. The clock is not set: a Time that is not now fails, and so does any other term. The engine's time/1, which times a goal, is time_goal/1 here.
+%! time(?Time) | Arity compatibility | Time is time(Hour, Minute, Second, Hundredth), the local time now. Does not set the clock.
 % The prelude's meta_predicate(time(0)) is the name's, for every time/1
 % (ADR-056): a caller qualifies the argument, so it comes as Module:Time.
 % One whole number of hundredths, so that a second and its hundredths come
@@ -211,7 +211,7 @@ time(Qualified) :-
 arity_unqualified(Term, Plain) :-
     (   nonvar(Term), Term = _:Inner -> arity_unqualified(Inner, Plain) ; Plain = Term ).
 
-%! time_goal(:Goal) | Arity compatibility | Calls Goal like call/1 and prints a resource report of each answer to the current output, as the engine's time/1 does for a program not under arity_compat.
+%! time_goal(:Goal) | Arity compatibility | Replaces the engine's time/1: calls Goal and prints the resources each answer used.
 time_goal(Goal) :-
     '$time_start'(Mark),
     (   call(Goal) *->
@@ -220,7 +220,7 @@ time_goal(Goal) :-
         fail
     ).
 
-%! statistics(?Key, ?Value) | Arity compatibility | Arity's statistics, in bytes. stacks gives stacks(Local, Global, 0), the size of the local and the global stack; local, global and trail give size(Used, Size), what the stack uses of the size it has (the engine keeps no peak); garbage gives invoked(Collections, Cells, 0), the heap collections so far and the cells the last one reclaimed; version gives version(Major, Minor, Patch) of the engine; atoms gives size(Atoms). database, edb and cache give Arity's terms with 0 for the pages and the cache the engine does not have. With Key unbound, enumerates these keys but cache and atoms. Any other key is the engine's statistics/2, and one neither has fails.
+%! statistics(?Key, ?Value) | Arity compatibility | Takes Arity's keys too, with sizes in bytes: stacks, local, global, trail, garbage, version, atoms, database, edb and cache.
 statistics(Key, Value) :-
     var(Key), !,
     arity_statistics_key(Key),
@@ -266,7 +266,7 @@ removeallh(Table) :- retractall(arity_hash(Table, _, _)).
 %! create(-Stream, +File) | Arity compatibility | Creates File, or empties it, and opens it for writing as Stream.
 create(Stream, File) :- open(File, write, Stream).
 
-%! shell(+Command) | Arity compatibility | Runs Command through the platform shell, as shell/2 does, and succeeds whatever the exit code of the command. Fails when the command cannot be run.
+%! shell(+Command) | Arity compatibility | Runs Command in the platform shell and succeeds whatever its exit code.
 shell(Command) :- catch(shell(Command, _), error(_, _), fail).
 
 % The error settings and the error code are the engine's, as the counters

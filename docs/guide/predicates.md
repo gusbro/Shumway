@@ -200,7 +200,7 @@ Sections: [Unification & comparison](#unification--comparison) · [Type checking
 | `compact_dynamic_buffer(+Name/Arity)` | engine | Per-predicate hint variant. Checks that Name/Arity names a dynamic predicate, then does the same work as the 0-arg form: the reclamation is whole-database either way, so naming one predicate narrows what is checked, not what is compacted. |
 | `consult(+File)` | engine | Loads File and adds its clauses to the database, appending to any existing predicates. File is an atom path; a .shum extension is loaded as a compiled bundle, everything else is read as Prolog source. A file of a module with an export list makes its exports callable from user; so does a bundle, for each such module that no other module of it imports. An extensionless File that does not exist is retried as File.pl. File may also be a list of specifications, each consulted in order, or the atom user: clauses are then read from current input until end of input or a line reading end_of_file. A file the load refuses whole, as one whose clauses for a predicate are not contiguous, raises system_error(Message). Under the arity_compat flag the clauses go into the database as Arity keeps them: a predicate of the text that nothing else defines is dynamic, so assert, retract and abolish work on it. |
 | `consult_text(+Text)` | engine | Consults Text (an atom or a chars/codes list) as Prolog source, the way consult/1 loads a file. A module loaded this way keeps its exports scoped (no auto-import into user). |
-| `current_predicate(?PredicateIndicator)` | iso | Enumerates the defined predicates as Name/Arity indicators; Module:Name/Arity enumerates a module's own. Under the arity_compat flag a name alone is true when a predicate of that name is defined, whatever its arity. |
+| `current_predicate(?PredicateIndicator)` | iso | Enumerates the defined predicates as Name/Arity indicators; Module:Name/Arity enumerates a module's own. |
 | `ensure_loaded(+File)` | engine | Loads File unless it is already loaded, in which case it does nothing (ISO 7.4.2.8). Lets several files each name their own dependencies without any of them being loaded twice. A File that CHANGED on disk since it was loaded is reloaded. Argument and errors are as consult/1. File may also be library(Name), loaded as use_module/1 loads it. |
 | `erase(+Ref)` | engine | Removes the recorded entry with reference Ref. Fails on an unknown / already-erased reference. |
 | `eraseall(+Key)` | engine | Removes every recorded entry stored under Key. |
@@ -411,7 +411,7 @@ Load with `:- use_module(library(reif)).` (embedding: `engine.UseReif()`).
 | `getenv(+Name, -Value)` | engine | Unifies Value with the environment variable Name's contents as an atom; fails (does not raise) when Name is unset, so `(getenv(X,V) ; V = Default)` works. |
 | `http_download(+URL, +File)` | engine | Downloads URL's raw bytes to File (HTTP/HTTPS); a network or HTTP failure raises existence_error(url, URL). |
 | `line_count(+Stream, -Line)` | engine | The line the next character read from a text input stream comes from, counting from 1. |
-| `mkdir(+Path)` | engine | Creates the directory Path (and any missing parents). Succeeds silently when the directory already exists. A directory it cannot create is a file error: fileerrors/2 and the arity_compat flag make it a failure. |
+| `mkdir(+Path)` | engine | Creates the directory Path (and any missing parents). Succeeds silently when the directory already exists. |
 | `nl` | iso | Writes a newline to the current output stream. |
 | `nl(+Stream)` | iso | Writes a newline to the given stream. |
 | `open(+File, +Mode, -Stream)` | iso | Opens a file as a stream handle. |
@@ -445,7 +445,7 @@ Load with `:- use_module(library(reif)).` (embedding: `engine.UseReif()`).
 | `read_term_from_chars(+Chars, -Term, +Options)` | engine | Reads a term from a character list, honouring read_term/2 options. |
 | `read_term_from_stream(+Stream, -Term)` | engine | Reads one term from a read-mode stream. |
 | `rename(+From, +To)` | engine | Renames / moves a file from From to To. Raises existence_error if From doesn't exist or permission_error if To already exists. |
-| `rmdir(+Path)` | engine | Removes the directory Path. Fails when the directory is non-empty; raises existence_error if it doesn't exist, a file error that fileerrors/2 and the arity_compat flag make a failure. |
+| `rmdir(+Path)` | engine | Removes the directory Path. Fails when the directory is non-empty; raises existence_error if it doesn't exist. |
 | `see(+File)` | engine | Opens File for reading and makes it the current input stream. An already-open see-stream is closed first. |
 | `seeing(?File)` | engine | Unifies File with the name of the current input stream's file (or `user` when current input is user_input). |
 | `seen` | engine | Closes the current input stream (if not user_input) and reverts current input to user_input. |
@@ -642,15 +642,15 @@ Load with `:- use_module(library(arity_compat)).`
 | `removeallh(+Table)` | library | Removes every term of the hash table Table. |
 | `replaceh(+Table, +Key, ?Old, +New)` | library | Replaces the first term of the hash table Table under Key that unifies with Old by New, where it stands. Fails when there is none. |
 | `retrieveh(+Table, ?Key, ?Term)` | library | Enumerates on backtracking the terms of the hash table Table with their keys, in the order they were recorded. |
-| `shell(+Command)` | library | Runs Command through the platform shell, as shell/2 does, and succeeds whatever the exit code of the command. Fails when the command cannot be run. |
-| `statistics(?Key, ?Value)` | library | Arity's statistics, in bytes. stacks gives stacks(Local, Global, 0), the size of the local and the global stack; local, global and trail give size(Used, Size), what the stack uses of the size it has (the engine keeps no peak); garbage gives invoked(Collections, Cells, 0), the heap collections so far and the cells the last one reclaimed; version gives version(Major, Minor, Patch) of the engine; atoms gives size(Atoms). database, edb and cache give Arity's terms with 0 for the pages and the cache the engine does not have. With Key unbound, enumerates these keys but cache and atoms. Any other key is the engine's statistics/2, and one neither has fails. |
+| `shell(+Command)` | library | Runs Command in the platform shell and succeeds whatever its exit code. |
+| `statistics(?Key, ?Value)` | library | Takes Arity's keys too, with sizes in bytes: stacks, local, global, trail, garbage, version, atoms, database, edb and cache. |
 | `string(@Term)` | library | True if Term is a string of the program. Under arity_compat a `$text$` is read as an atom, so it is true of an atom and of nothing else: a list of characters or codes is not one. |
 | `string_lower(+Text, ?Lower)` | library | Lower is Text with its letters in lower case. |
 | `string_upper(+Text, ?Upper)` | library | Upper is Text with its letters in upper case. |
 | `substring(+Text, +From, +Length, ?Sub)` | library | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there. |
 | `syntaxerrors(?Old, +New)` | library | Turns syntax error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a consult reports a clause that does not parse and goes on with the next one, and read/1, read/2, read_term/2 and read_term/3 raise syntax_error. Off: the consult goes on without reporting it, the read fails, and errcode/2 gives the reason. `syntaxerrors(X, X)` checks the setting. |
-| `time(?Time)` | library | Time is time(Hour, Minute, Second, Hundredth), the local time of day now. The clock is not set: a Time that is not now fails, and so does any other term. The engine's time/1, which times a goal, is time_goal/1 here. |
-| `time_goal(:Goal)` | library | Calls Goal like call/1 and prints a resource report of each answer to the current output, as the engine's time/1 does for a program not under arity_compat. |
+| `time(?Time)` | library | Time is time(Hour, Minute, Second, Hundredth), the local time now. Does not set the clock. |
+| `time_goal(:Goal)` | library | Replaces the engine's time/1: calls Goal and prints the resources each answer used. |
 | `what_worlds(?World)` | library | Enumerates the code worlds on backtracking, main first and then the others in the order they were created. |
 
 ## CLP(FD): domains

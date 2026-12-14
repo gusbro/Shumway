@@ -573,7 +573,7 @@ internal static class Prelude
             ),
             '$clause_enum'(H, H-B).
 
-        %! current_predicate(?PredicateIndicator) | Database | iso | Enumerates the defined predicates as Name/Arity indicators; Module:Name/Arity enumerates a module's own. Under the arity_compat flag a name alone is true when a predicate of that name is defined, whatever its arity.
+        %! current_predicate(?PredicateIndicator) | Database | iso | Enumerates the defined predicates as Name/Arity indicators; Module:Name/Arity enumerates a module's own.
         % '$current_predicate_enum' yields indicators lazily (a backtrackable
         % builtin), so the full O(n) indicator list is no longer built on the
         % heap before member/2 walks it. The qualified form M:PI answers for

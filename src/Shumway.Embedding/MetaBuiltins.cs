@@ -784,13 +784,11 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("mkdir", 1, Mkdir1,
             Io, "mkdir(+Path)",
             "Creates the directory Path (and any missing parents). "
-            + "Succeeds silently when the directory already exists. A directory it cannot "
-            + "create is a file error: fileerrors/2 and the arity_compat flag make it a failure.");
+            + "Succeeds silently when the directory already exists.");
         BuiltinsRegistry.Register("rmdir", 1, Rmdir1,
             Io, "rmdir(+Path)",
             "Removes the directory Path. Fails when the directory is "
-            + "non-empty; raises existence_error if it doesn't exist, a file error that "
-            + "fileerrors/2 and the arity_compat flag make a failure.");
+            + "non-empty; raises existence_error if it doesn't exist.");
         BuiltinsRegistry.Register("delete", 1, Delete1,
             Io, "delete(+File)",
             "Deletes the file File. Raises existence_error if absent, "
