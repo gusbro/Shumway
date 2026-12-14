@@ -548,10 +548,14 @@ public sealed class PositionTrackingReader : TextReader
     /// <summary>Resets the consumed-character and line counts after the
     /// caller has rewound the underlying stream (see
     /// <c>set_stream_position/2</c>).</summary>
-    public void ResetCount()
+    public void ResetCount() => MoveTo(0, 1);
+
+    /// <summary>Takes the counts of the place the caller has moved the
+    /// underlying reader to, dropping what was read ahead of it.</summary>
+    public void MoveTo(long charsConsumed, long line)
     {
-        CharsConsumed = 0;
-        Line = 1;
+        CharsConsumed = charsConsumed;
+        Line = line;
         _buffered = Empty;
         _buffered2 = Empty;
     }
