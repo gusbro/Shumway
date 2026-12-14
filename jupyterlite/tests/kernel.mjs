@@ -590,7 +590,7 @@ try {
   // The example notebooks run from top to bottom, and show what they say.
   for (const [file, expected] of [
     ['grammars.ipynb', ['Who = world', 'Who = prolog', 'V = 9', 'Text | Value', "'(1+2)*3' | 9 "]],
-    ['constraints.ipynb', ['X in 4..5', 'X = 8', 'X = 9', 'L = [_A, _B, _C]', 'L = []', 'L = [_A]',
+    ['constraints.ipynb', ['X in 4..5', /"X = 4\."/, 'Y = 8,\\nHalf = 4,\\nX = 4', 'X = 8', 'X = 9', 'L = [_A, _B, _C]', 'L = []', 'L = [_A]',
       'A = [_A, _B, _C, _D],\\nB = [ann, bob]',
       '[1,1] | 2 ', 'P = ([9, 5, 6, 7]+[1, 0, 8, 5]=[1, 0, 6, 5, 2])', 'Qs | ', '[2,4,6,1,3,5] | ', '[5,3,1,6,4,2] | ']],
     ['tables-and-pictures.ipynb', ['N | Square | Power', '6 | 36 | 64 ', 'two', '<svg', 'width=\\"256\\"']],
