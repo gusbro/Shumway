@@ -132,8 +132,9 @@ X in 1..5, X #> 3.
 X in 4..5.
 ```
 
-`$X` brings the constraints of `X` along, and the values one answer gave
-are read together, as that answer left them:
+`$X` also keeps the constraints on `X`. Variables from the same earlier
+answer stay linked, so here setting `S` to 2 also sets both elements of
+`L` to 1:
 
 ```prolog
 L = [A, B], L ins 0..1, sum(L, #=, S).
