@@ -996,32 +996,119 @@ program linked. Built so far:
   recorded predicate compiles its recorders again. A frame that runs a
   recorder at the load keeps the copy it runs.
 - **The next setup adopts the goal's loads** (`AdoptLoads`), all at once:
-  the code where the loads put it, one copy of the address maps, and the
-  switch tables past a gap that leaves a later in-place layout room. It
-  lays nothing out and compiles the query's own code. The locals the
+  the code where the loads put it, their entries in the address maps, and
+  the switch tables past a gap that leaves a later in-place layout room. It
+  lays nothing out and compiles the query's own code. Every query on the
+  buffer reads the host's address maps under its own entries. With no query
+  open on the buffer the maps in use take the loads' entries, at the cost
+  of what was loaded. A query still open reads those maps and has no slots
+  for the new tables: it keeps them, and the host takes a copy with the
+  entries. The same holds for a predicate a goal made with assert, which
+  joins the maps at that setup. The locals the
   query's rewrite reads follow the loads, from each module's index of
   heads. The caches only a layout reads stay as they were; the derivation
   of the program is marked stale, and the next build of the compiled
   program transforms the changed modules again and lays out both links.
-- **What is adopted**: loads that give static predicates clauses, new or
-  added to, and link again the callers of a name they make local.
-- **What is not**, and lays the program out at the next setup: a reload or
-  withdrawn clauses, imports, meta-predicate declarations, the views of
-  dynamic predicates, clauses for another module, expansion hooks, attached
-  libraries; a load after which a module's cached transform would resolve a
-  name differently (`ModuleTransformsStillResolve`: a public a module took
-  for its own); a setup during a load, and any other stale mark before the
-  next setup. Only the transform check has a test that fails without it.
-  The others mark what has been compared with a cold engine so far.
+- **What is adopted**:
+  - A load that gives static predicates clauses, new or added to, and links
+    again the callers of a name it makes local.
+  - A module loaded again, with predicates changed or withdrawn. The entry
+    of a withdrawn predicate leads to the undefined predicate, and the
+    adoption takes it out of the predicates by address, so no tier compiles
+    it for the code around it.
+  - A module whose exports user imports. The goal links the import into its
+    buffer, and the mark of the import waits with the load's.
+  - The imports a file declares, and the files it loads for them: a load
+    inside a deferred one waits with it, and the setup adopts them once the
+    outermost has ended.
+  - Clauses a file gives another module, or takes from it (ADR-055).
+  - A reconsult: the goal links the new version of a static predicate behind
+    its entry, as it does for a module loaded again, and a predicate that
+    stays dynamic loses its clauses in the goal's chain, in place.
+  - A predicate with static clauses that the load declares dynamic: of
+    user, of a module loaded again, or of a module a file is loaded into
+    (its static clauses become its first clauses there too). The goal's
+    trampoline joins the layout, and what a tier finds at the entry of the
+    static code is the dynamic predicate.
+  - A load that compiles the view of a dynamic predicate again.
+
+  A predicate that leaves the static program at an adopted load, withdrawn
+  or declared dynamic, leaves the static heads of the derivation the
+  adoption keeps: the snapshot of a dynamic predicate starts with the source
+  clauses a module has for it, and those were the earlier load's.
+
+  The static region's link lists the calls it left unresolved, by place, and
+  what defines a callee later writes its address at each: an adoption, a
+  goal's trampoline, a predicate laid out indexed in place. A predicate a
+  load replaced, withdrew or turned dynamic has no call at its places any
+  more: its entry is a jump, and the bytes of a replaced version are free
+  for other code. The host keeps the ranges that left until the region is
+  laid out again, and nothing is written at a listed place inside one.
+
+  The same holds for the calls a setup records, by place, to turn into
+  direct calls of compiled code once their callee is compiled. A load keeps
+  that record as a walk of the whole program builds it: the calls of the
+  code it replaced, withdrew or turned dynamic leave the record, and the
+  calls of the code it linked are classified and enter it. The goal that
+  loads runs with the record a later query would build, and the setup after
+  the load walks nothing. A buffer that grows keeps the record, since the
+  code is at the same places. A walk reads a predicate's calls at the
+  address of its code: the entry of a predicate loaded again is a jump to
+  its version and holds none of them, and a version a load replaced is no
+  longer among the program's predicates by address.
+- **A load costs what it loads, and a query what it asks.** What the engine
+  keeps about the whole program is brought up to date where a load changes
+  it, and is not read again from the program by the load or by the query
+  after it:
+  - The set of the heads the static clauses define records what each module
+    gave it. A load that edits a module takes that module's part back and
+    reads its clauses again.
+  - The map a goal built at run time resolves imports through is kept while
+    the import tables stand. A load that imports adds its entries to it; a
+    module that sees every import of `user` has it built again.
+  - The goal that loads a module is given the addresses of the names `user`
+    imports from that module.
+  - The code a goal still runs is found from the words of its control
+    state, each looked up by its address among the versions of the buffer,
+    which are kept in address order.
+  - Whether a name has static clauses, asked when a goal asserts its first
+    clause, is answered from the clauses by head.
+  - The publics of every module are checked for uniqueness at the first
+    setup after a change of the modules' declarations (ADR-008), and the
+    entries a query's address map takes for compiled predicates are written
+    again from the last walk while the compiled code and the program stand.
+- **What is not**, and lays the program out at the next setup: a library
+  that comes from a bundle, meta-predicate declarations, expansion hooks,
+  attached libraries; a reconsult that gives a dynamic predicate laid out
+  indexed a clause under a first-argument key it did not have (the append
+  lays the predicate out again); what a goal changes
+  outside a load, after one (an import into user); a withdrawn predicate
+  that a load of a goal had put at its entry;
+  a load after which a module's cached transform would resolve a name
+  differently (`ModuleTransformsStillResolve`: a public a module took for
+  its own); a load an exception left, a setup during a load, and any other
+  stale mark before the next setup. A refusal marks what has not been
+  compared with a cold engine.
+
+- **A load the host asks for runs as a goal.** `ConsultFile`,
+  `ConsultString` and their reconsult forms, called once the program is
+  linked, run the load in an activation on the host's buffer
+  (`'$host_load'`): the load links what it changes there, the goals of the
+  file run in that activation, and the next setup adopts it, as it adopts
+  the load of `consult/1`. The host gets what the load threw as the load
+  threw it, and a goal of the file that halts leaves its code. Before the
+  first query, after a change that lays the program out, with a load in
+  progress, with a query open, from inside a running goal and under a debug
+  session, the load marks the program stale and the next setup lays it out.
 
 The layout stays the reference: every test compares what a load leaves, in
-the goal and in the next query, with a cold engine.
+the goal and in the queries after it, with a cold engine, on Tier-0, Tier-1
+and the wasm tier. An adopted load leaves the product and the layout as
+they were at the first query after the goal.
 
 Not built:
 
-- Adopting the loads left out above, one case at a time.
-- A load from outside a goal (`ConsultString`, `ConsultFile`) linking on the
-  host's buffer as a goal's load does.
+- Adopting the loads left out above.
 - A compaction that moves the blocks still reached and patches the
   addresses that name them, where it now lays the program out again. It
   needs each tier's hold on an address settled: a Tier-1 delegate, the wasm
@@ -1037,8 +1124,12 @@ dropped code is twice what the last pass kept, and when an activation
 leaves the buffer at the end of its query.
 
 Tests: `StaticTurnedDynamicTests`, `DynamicChainSnapshotTests`,
-`LoadInAGoalTests`, `LoadInAGoalAdoptionTests`, `LoadInAGoalCostTests`,
-`DroppedCodeTests`, `EngineCodeAtomTests`.
+`LoadInAGoalTests`, `LoadInAGoalAdoptionTests`, `LoadInAGoalWasmTests`,
+`LoadInAGoalCostTests`, `LoadReplacedCallSiteTests`, `LoadCallSiteRecordTests`,
+`AdoptedLoadMapsTests`, `StaticHeadSetTests`, `RuntimeImportMapTests`,
+`RunningCodeLookupTests`, `VersionsByAddressTests`, `PublicUniquenessCheckTests`,
+`CompiledCodeMarkerTests`, `HostLoadTests`, `DroppedCodeTests`,
+`EngineCodeAtomTests`.
 
 ## Quick reference
 

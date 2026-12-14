@@ -1895,6 +1895,7 @@ public sealed partial class PrologEngine
             _adoptedEntries.Clear();
             _adoptedAddresses.Clear();
             _adoptedTables.Clear();
+            _staticCodeGone = null;
             int dynamicLoadOffset = prefix.Length + staticLink.Bytecode.Length;
             _dynamicLink = new Linker { Aliases = BareLibraryAliases() }.Link(
                 dynamicPreds,
@@ -2089,46 +2090,9 @@ public sealed partial class PrologEngine
         // (mirroring the WAM bare-alias loop above) pointing at the same marker
         // — a runtime meta-call (an if-then-else condition, call/N) names the
         // predicate by its plain name.
-        foreach (int ilFid in IlPromotion.PromotedFunctorIds())
-        {
-            int marker = Activation.EncodeResumeMarker(ilFid, 0);
-            if (!addressMap.ContainsKey(ilFid))
-                addressMap[ilFid] = marker;
-            var (atomId, arity) = FunctorTable.Lookup(ilFid);
-            string name = AtomTable.GetById(atomId)?.Name ?? "";
-            int dollar = ModuleSeparatorIndex(name);
-            if (dollar <= 0) continue;
-            if (!_modules.ContainsKey(name.Substring(0, dollar))) continue;
-            if (!KeepsBareAlias(name, dollar)) continue;
-            int bareFid = FunctorTable.Intern(
-                AtomTable.Intern(name.Substring(dollar + 1), permanent: true).Id, arity);
-            if (addressMap.ContainsKey(bareFid)) continue;
-            if (IsUserLocalName(name, dollar)) addressMap.SetAlias(bareFid, marker);
-            else addressMap[bareFid] = marker;
-        }
-
-        // region member-entry aliases, lowest priority: an absorbed-only
-        // member with no WAM address (stripped) and no standalone IL delegate (pruned)
-        // still resolves by fid — into its region method at the member's entry cursor.
-        // The ContainsKey guards keep every better resolution (a real WAM address, or
-        // a standalone delegate's (fid, 0) marker from the loop above) ahead of it.
-        // Same bare-name aliasing as above: meta-calls name predicates unmangled.
-        foreach (var (memberFid, marker) in _regionMemberAliases)
-        {
-            if (!addressMap.ContainsKey(memberFid))
-                addressMap[memberFid] = marker;
-            var (atomId, arity) = FunctorTable.Lookup(memberFid);
-            string name = AtomTable.GetById(atomId)?.Name ?? "";
-            int dollar = ModuleSeparatorIndex(name);
-            if (dollar <= 0) continue;
-            if (!_modules.ContainsKey(name.Substring(0, dollar))) continue;
-            if (!KeepsBareAlias(name, dollar)) continue;
-            int bareFid = FunctorTable.Intern(
-                AtomTable.Intern(name.Substring(dollar + 1), permanent: true).Id, arity);
-            if (addressMap.ContainsKey(bareFid)) continue;
-            if (IsUserLocalName(name, dollar)) addressMap.SetAlias(bareFid, marker);
-            else addressMap[bareFid] = marker;
-        }
+        // The same in every query while the compiled code and the program
+        // stand: what the walk wrote is kept and written again.
+        ApplyCompiledCodeMarkers(addressMap, product);
 
         if (LoadProfEnabled)
             ProfMergeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - profMg0;
@@ -2829,23 +2793,136 @@ public sealed partial class PrologEngine
     internal static long PackImportKey(int moduleAtomId, int bareFunctorId) =>
         ((long)moduleAtomId << 32) | (uint)bareFunctorId;
 
-    // Cached per derivation generation — imports only change with a consult,
-    // but this ran per query, string-interning module + "$" + name for every
-    // import of every module each time (a visible slice of warm setup on a
-    // many-module load like the Scryer clpz chain).
-    private IReadOnlyDictionary<long, int>? _runtimeImportMapCache;
-    private int _runtimeImportMapGen = -1;
+    // What the walks of the compiled predicates wrote into a query's address
+    // map, and the state they read: the compiled code, the region members,
+    // the program's maps and modules, and the product, whose extra
+    // predicates lie in every query's own layer.
+    private sealed class MarkerWrites
+    {
+        public int Delegates, Gen, Imports, Members, BareLibraries;
+        public object? Base, Alias, Product;
+        public readonly List<(int Fid, int Marker, bool Alias)> Writes = new();
+    }
+
+    private MarkerWrites? _markerWrites;
+
+    /// <summary>Setups that walked every compiled predicate for the markers
+    /// a query's address map needs. For tests.</summary>
+    internal long CompiledCodeMarkerWalks;
+
+    /// <summary>Gives <paramref name="addressMap"/> an entry for each compiled
+    /// predicate a goal built at run time cannot reach by an address: one
+    /// with no bytecode, and a module's local under its bare name. Read from
+    /// every compiled predicate's name only when what the answer depends on
+    /// changed; a query after that writes again what the walk wrote.</summary>
+    private void ApplyCompiledCodeMarkers(Shumway.Core.LayeredIntMap<int> addressMap, object product)
+    {
+        if (_markerWrites is { } kept
+            && kept.Delegates == IlPromotion.DelegatesStamp && kept.Gen == _derivationGen
+            && kept.Imports == _importsStamp && kept.Members == _regionMemberAliases.Count
+            && kept.BareLibraries == _bareLibraryModules.Count
+            && ReferenceEquals(kept.Base, _persistentAddressBaseCache)
+            && ReferenceEquals(kept.Alias, _persistentAliasBaseCache)
+            && ReferenceEquals(kept.Product, product))
+        {
+            foreach (var (fid, marker, alias) in kept.Writes)
+            {
+                if (addressMap.ContainsKey(fid)) continue;
+                if (alias) addressMap.SetAlias(fid, marker);
+                else addressMap[fid] = marker;
+            }
+            return;
+        }
+        CompiledCodeMarkerWalks++;
+        var writes = new MarkerWrites
+        {
+            Delegates = IlPromotion.DelegatesStamp, Gen = _derivationGen, Imports = _importsStamp,
+            Members = _regionMemberAliases.Count, BareLibraries = _bareLibraryModules.Count,
+            Base = _persistentAddressBaseCache, Alias = _persistentAliasBaseCache, Product = product,
+        };
+        void Put(int fid, int marker, bool alias)
+        {
+            if (alias) addressMap.SetAlias(fid, marker);
+            else addressMap[fid] = marker;
+            writes.Writes.Add((fid, marker, alias));
+        }
+
+        foreach (int ilFid in IlPromotion.PromotedFunctorIds())
+        {
+            int marker = Activation.EncodeResumeMarker(ilFid, 0);
+            if (!addressMap.ContainsKey(ilFid))
+                Put(ilFid, marker, false);
+            var (atomId, arity) = FunctorTable.Lookup(ilFid);
+            string name = AtomTable.GetById(atomId)?.Name ?? "";
+            int dollar = ModuleSeparatorIndex(name);
+            if (dollar <= 0) continue;
+            if (!_modules.ContainsKey(name.Substring(0, dollar))) continue;
+            if (!KeepsBareAlias(name, dollar)) continue;
+            int bareFid = FunctorTable.Intern(
+                AtomTable.Intern(name.Substring(dollar + 1), permanent: true).Id, arity);
+            if (addressMap.ContainsKey(bareFid)) continue;
+            Put(bareFid, marker, IsUserLocalName(name, dollar));
+        }
+
+        // region member-entry aliases, lowest priority: an absorbed-only
+        // member with no WAM address (stripped) and no standalone IL delegate (pruned)
+        // still resolves by fid, into its region method at the member's entry cursor.
+        // The ContainsKey guards keep every better resolution (a real WAM address, or
+        // a standalone delegate's (fid, 0) marker from the loop above) ahead of it.
+        // Same bare-name aliasing as above: meta-calls name predicates unmangled.
+        foreach (var (memberFid, marker) in _regionMemberAliases)
+        {
+            if (!addressMap.ContainsKey(memberFid))
+                Put(memberFid, marker, false);
+            var (atomId, arity) = FunctorTable.Lookup(memberFid);
+            string name = AtomTable.GetById(atomId)?.Name ?? "";
+            int dollar = ModuleSeparatorIndex(name);
+            if (dollar <= 0) continue;
+            if (!_modules.ContainsKey(name.Substring(0, dollar))) continue;
+            if (!KeepsBareAlias(name, dollar)) continue;
+            int bareFid = FunctorTable.Intern(
+                AtomTable.Intern(name.Substring(dollar + 1), permanent: true).Id, arity);
+            if (addressMap.ContainsKey(bareFid)) continue;
+            Put(bareFid, marker, IsUserLocalName(name, dollar));
+        }
+        _markerWrites = writes;
+    }
+
+    // Kept while the import tables are as they were: the map is a function
+    // of each module's imports, of the set of modules, and of which of them
+    // see user's imports, and whatever changes one of those says so
+    // (NoteImportsChanged). Built per query, or per load, it interned
+    // module + "$" + name for every import of every module each time.
+    private Dictionary<long, int>? _runtimeImportMapCache;
+    private int _runtimeImportMapStamp = -1;
+    // The modules that see user's imports, with their atoms: each import
+    // user takes is theirs too.
+    private List<(int Atom, ModuleManifest Manifest)>? _importMapSeesUser;
+    private int _importsStamp;
+
+    /// <summary>A module's import table changed, a module came, went or was
+    /// replaced under its name: the runtime import map is built again the
+    /// next time it is asked for.</summary>
+    internal void NoteImportsChanged() => _importsStamp++;
+
+    /// <summary>Times the runtime import map was built from every module's
+    /// imports. For tests.</summary>
+    internal long RuntimeImportMapBuilds;
 
     private IReadOnlyDictionary<long, int>? BuildRuntimeImportMap()
     {
-        if (_runtimeImportMapGen == _derivationGen) return _runtimeImportMapCache;
+        if (_runtimeImportMapStamp == _importsStamp) return _runtimeImportMapCache;
+        RuntimeImportMapBuilds++;
         Dictionary<long, int>? map = null;
+        var seeing = new List<(int, ModuleManifest)>();
         var userImports = UserImportTable();
         foreach (var (name, manifest) in _modules)
         {
             // ADR-038 (fifth amendment): text without module/2 given a module
             // calls what user imports after its own imports.
-            bool seesUser = userImports.Count > 0 && SeesUserImports(name);
+            bool sees = SeesUserImports(name);
+            if (sees) seeing.Add((AtomTable.Intern(name, permanent: true).Id, manifest));
+            bool seesUser = userImports.Count > 0 && sees;
             if (manifest.Imports.Count == 0 && !seesUser) continue;
             int moduleAtomId = AtomTable.Intern(name, permanent: true).Id;
             foreach (var (bareFid, srcModule) in manifest.Imports)
@@ -2856,16 +2933,60 @@ public sealed partial class PrologEngine
                         (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = ImportedFid(srcModule, bareFid);
         }
         _runtimeImportMapCache = map;
-        _runtimeImportMapGen = _derivationGen;
+        _importMapSeesUser = seeing;
+        _runtimeImportMapStamp = _importsStamp;
         return map;
     }
 
-    /// <summary>ADR-015: a load in a goal changed what the program imports.
-    /// The running query's import map, which resolves a goal built at run
-    /// time, is built again, and the meta-call routes it cached go.</summary>
+    /// <summary>A module took an import, or another provider for one. The
+    /// map built for the tables as they were takes the entry, user's for
+    /// each module that sees user's imports too: a load that imports costs
+    /// what it imports. With no such map, or for a module other than user,
+    /// the map is built again when asked for.</summary>
+    internal void NoteImportSet(ModuleManifest module, int fid, string provider)
+    {
+        if (_runtimeImportMapStamp != _importsStamp || _importMapSeesUser is not { } seeing
+            || module.Name != DefaultModuleName)
+        {
+            NoteImportsChanged();
+            return;
+        }
+        var map = _runtimeImportMapCache ??= new Dictionary<long, int>();
+        int target = ImportedFid(provider, fid);
+        map[PackImportKey(AtomTable.Intern(DefaultModuleName, permanent: true).Id, fid)] = target;
+        foreach (var (atom, manifest) in seeing)
+            if (!manifest.Imports.ContainsKey(fid)) map[PackImportKey(atom, fid)] = target;
+    }
+
+    /// <summary>A load made <paramref name="manifest"/> the module of its
+    /// name, in place of <paramref name="replaced"/> when there was one. The
+    /// map built for the tables as they were drops the imports of the one
+    /// and takes those of the other. A module that sees user's imports, or
+    /// took the place of one that did, has the map built again: it holds an
+    /// entry for each of user's.</summary>
+    internal void NoteModuleCommitted(ModuleManifest manifest, ModuleManifest? replaced)
+    {
+        if (_runtimeImportMapStamp != _importsStamp || _importMapSeesUser is null
+            || !manifest.IsExportQualified || replaced is { IsExportQualified: false })
+        {
+            NoteImportsChanged();
+            return;
+        }
+        if (replaced is null && manifest.Imports.Count == 0) return;
+        int atom = AtomTable.Intern(manifest.Name, permanent: true).Id;
+        var map = _runtimeImportMapCache ??= new Dictionary<long, int>();
+        if (replaced is not null)
+            foreach (int fid in replaced.Imports.Keys) map.Remove(PackImportKey(atom, fid));
+        foreach (var (fid, provider) in manifest.Imports)
+            map[PackImportKey(atom, fid)] = ImportedFid(provider, fid);
+    }
+
+    /// <summary>ADR-015: a load in a goal may have changed what the program
+    /// imports. The running query's import map, which resolves a goal built
+    /// at run time, is the current one, built again only when an import
+    /// table changed, and the meta-call routes the query cached go.</summary>
     internal void RefreshImportMapLive(Activation engine)
     {
-        _runtimeImportMapGen = -1;
         engine.CurrentImportMap = BuildRuntimeImportMap();
         engine.MetaRouteCache = null;
     }
@@ -2957,6 +3078,12 @@ public sealed partial class PrologEngine
     /// public — the public namespace is flat across all loaded modules.</summary>
     private void ValidatePublicUniqueness()
     {
+        // The answer is a function of the modules' declarations, and every
+        // change of one advances the derivation generation before the next
+        // setup (InvalidatePersistent, AdoptLoads): a query that follows no
+        // such change has nothing to check.
+        if (_publicsUniqueAtGen == _derivationGen) return;
+        PublicUniquenessChecks++;
         var owner = new Dictionary<int, string>();
         foreach (var (name, manifest) in _modules)
         {
@@ -2986,7 +3113,13 @@ public sealed partial class PrologEngine
                 owner[fid] = name;
             }
         }
+        _publicsUniqueAtGen = _derivationGen;
     }
+
+    private int _publicsUniqueAtGen = -1;
+
+    /// <summary>Setups that checked the publics of every module. For tests.</summary>
+    internal long PublicUniquenessChecks;
 
     // A modern module records the declaration under its own predicate.
     private static bool DeclaresMultifile(ModuleManifest m, string module, int fid)

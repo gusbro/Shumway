@@ -246,6 +246,7 @@ public sealed partial class PrologEngine
             }
             Array.Copy(program, grown, start);
             MoveBreakpointRecord(program, grown, start);
+            CallSitesMoved(program, grown);
             _persistentProgram = grown;
         }
         Array.Copy(code, 0, _persistentProgram!, start, code.Length);
@@ -308,11 +309,14 @@ public sealed partial class PrologEngine
         // transform derivation funnels through here (consult, bundle
         // load, abolish, restore_state, dynamic-functor-set changes);
         // advance the derivation generation so the static / dynamic
-        // rewrite caches recompute at the next query setup. The
+        // rewrite caches recompute at the next query setup, and the
+        // runtime import map with them (a load that waits for the next
+        // setup says itself when it changes an import table). The
         // persistent link-metadata caches need no explicit nulling:
         // they are rebuilt whenever the persistent buffer is
         // (builtPersistentNow), which this method forces.
         _derivationGen++;
+        NoteImportsChanged();
         // chain state + free-list describe offsets in the
         // now-invalidated buffer; start a fresh table for the rebuild.
         // Live engines still running on the old buffer keep their own
@@ -375,9 +379,44 @@ public sealed partial class PrologEngine
         public required Activation Engine { get; init; }
         // The consult depth of the load in progress, or 0 between loads.
         public int Depth;
+        // The depths of the loads that one is inside of, outermost first.
+        public List<int>? Outer;
         public bool Cancelled;
         public readonly List<LivePublish> Publishes = new();
+        // The predicates the loads turned from static to dynamic: the entry
+        // of the static code leads to the trampoline in the goal's buffer.
+        // The name the store has it under, with its other name (the bare
+        // one, or the module's own).
+        public Dictionary<int, int>? TurnedDynamic;
+        // The static predicates the loads withdrew, with their entries.
+        public List<(int Entry, int Fid)>? Withdrawn;
     }
+
+    /// <summary>A load of <paramref name="engine"/> withdrew the static
+    /// predicate <paramref name="fid"/>, whose code is at <paramref name="entry"/>.</summary>
+    internal void NoteWithdrawnByLoad(Activation engine, int entry, int fid)
+    {
+        if (_deferredLoads is { Cancelled: false } loads && loads.Depth != 0 && ReferenceEquals(loads.Engine, engine))
+            (loads.Withdrawn ??= new()).Add((entry, fid));
+    }
+
+    /// <summary>The load at <paramref name="depth"/> left predicates of
+    /// <paramref name="module"/> that had static clauses without them: those
+    /// that are dynamic now.</summary>
+    internal void NoteTurnedDynamic(int depth, string module, HashSet<int> bareFids)
+    {
+        if (_deferredLoads is not { Cancelled: false } loads || loads.Depth != depth) return;
+        foreach (int bare in bareFids)
+        {
+            int own = MangleFunctor(module, bare);
+            if (_dynStore.IsDynamic(own)) (loads.TurnedDynamic ??= new())[own] = bare;
+            else if (_dynStore.IsDynamic(bare)) (loads.TurnedDynamic ??= new())[bare] = own;
+        }
+    }
+
+    // What AdoptLoads kept of them, for the adoption of the goal's trampolines
+    // at the same setup.
+    private Dictionary<int, int>? _turnedDynamicAdopted;
 
     internal DeferredLoads? _deferredLoads;
 
@@ -386,15 +425,17 @@ public sealed partial class PrologEngine
 
     /// <summary>At the start of a load at <paramref name="depth"/>: whether
     /// its marks of a stale program can wait for the next setup. The goal owns
-    /// the host's buffer, the program is linked, no other load is in progress,
-    /// and no debug session keeps a record of the buffer.</summary>
+    /// the host's buffer, the program is linked, the loads in progress defer
+    /// theirs, and no debug session keeps a record of the buffer.</summary>
     internal bool TryDeferLoad(int depth)
     {
         if (_liveConsultEngine is not { } goal) return false;
         if (_deferredLoads is { } loads)
         {
-            if (loads.Cancelled || loads.Depth != 0 || !ReferenceEquals(loads.Engine, goal))
-                return false;
+            if (loads.Cancelled || !ReferenceEquals(loads.Engine, goal)) return false;
+            // A load inside a deferred one waits with it. One an exception
+            // left stays in the list, and its depth is never 0 again.
+            if (loads.Depth != 0) (loads.Outer ??= new()).Add(loads.Depth);
             loads.Depth = depth;
             return true;
         }
@@ -403,8 +444,11 @@ public sealed partial class PrologEngine
         return true;
     }
 
-    /// <summary>Whether the load at <paramref name="depth"/> defers its marks.</summary>
-    internal bool DefersLoad(int depth) => _deferredLoads is { Cancelled: false } loads && loads.Depth == depth;
+    /// <summary>Whether the load at <paramref name="depth"/> defers its marks.
+    /// Not between loads: what a goal changes outside a load marks the
+    /// program stale.</summary>
+    internal bool DefersLoad(int depth)
+        => depth != 0 && _deferredLoads is { Cancelled: false } loads && loads.Depth == depth;
 
     /// <summary>The load at <paramref name="depth"/> ends. With
     /// <paramref name="adopt"/> its link waits for the next setup; otherwise
@@ -413,6 +457,11 @@ public sealed partial class PrologEngine
     {
         if (_deferredLoads is not { } loads || loads.Depth != depth) return;
         loads.Depth = 0;
+        if (loads.Outer is { Count: > 0 } outer)
+        {
+            loads.Depth = outer[outer.Count - 1];
+            outer.RemoveAt(outer.Count - 1);
+        }
         if (!adopt) CancelDeferredLoads();
     }
 
@@ -452,6 +501,35 @@ public sealed partial class PrologEngine
         if (!ModuleTransformsStillResolve()) return false;
         if (loads.Publishes.Count > 0 && !AdoptLiveLinks(loads.Engine, loads.Publishes, retargets: true))
             return false;
+        // A predicate of the static region a load withdrew is no longer at
+        // its entry for a tier that asks. One a goal's load put at the entry,
+        // before or after it went, has not been compared with a cold engine.
+        if (loads.Withdrawn is { } withdrawn)
+        {
+            foreach (var (entry, _) in withdrawn)
+                if (_adoptedStatics.ContainsKey(entry) || _adoptedEntries.ContainsKey(entry)) return false;
+            var byAddress = MapsInUse
+                ? new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!)
+                : _persistentPredsByAddressCache!;
+            foreach (var (entry, _) in withdrawn) byAddress.Remove(entry);
+            _persistentPredsByAddressCache = byAddress;
+        }
+        // The derivation kept has the source clauses of a predicate that is
+        // no longer static, and a snapshot of the dynamic predicate of that
+        // name starts with a module's source clauses for it.
+        if (_staticRewriteHeadFids is { } heads)
+        {
+            HashSet<int>? left = null;
+            void Leaves(int fid)
+            {
+                if (heads.Contains(fid)) (left ??= new HashSet<int>(heads)).Remove(fid);
+            }
+            if (loads.Withdrawn is not null)
+                foreach (var (_, fid) in loads.Withdrawn) Leaves(fid);
+            if (loads.TurnedDynamic is not null)
+                foreach (int name in loads.TurnedDynamic.Keys) Leaves(name);
+            if (left is not null) _staticRewriteHeadFids = left;
+        }
         // New sets: a set's identity keys the rewrite of dynamic clauses.
         Dictionary<string, HashSet<int>>? updated = null;
         var done = new HashSet<string>();
@@ -466,6 +544,7 @@ public sealed partial class PrologEngine
         if (updated is not null) _staticRewriteModuleLocals = updated;
         _derivationGen++;
         _programProduct!.DerivationGen = _derivationGen;
+        _turnedDynamicAdopted = loads.TurnedDynamic;
         LoadsAdopted++;
         return true;
     }
@@ -499,6 +578,29 @@ public sealed partial class PrologEngine
     // _adoptedStatics: a tier compiles a predicate against the address of its
     // code, and the entry holds only the jump.
     internal readonly Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate> _adoptedEntries = new();
+
+    // Ranges of the static region that no longer hold the code its link laid:
+    // a version a load replaced, whose bytes are recycled, and an entry that
+    // became a jump. A site the link lists inside one is not a call site any
+    // more: a write there lands in other code (ADR-015, clause selection
+    // amendment).
+    private List<(int Start, int End)>? _staticCodeGone;
+
+    internal void NoteStaticCodeGone(int start, int end)
+    {
+        if (_staticLink is null || start < _persistentPrefixLength
+            || start >= _persistentPrefixLength + _staticLink.Bytecode.Length)
+            return;
+        (_staticCodeGone ??= new()).Add((start, end));
+    }
+
+    private bool StaticSiteGone(int site)
+    {
+        if (_staticCodeGone is not { } gone) return false;
+        foreach (var (start, end) in gone)
+            if (site >= start && site < end) return true;
+        return false;
+    }
 
     /// <summary>Advances when the static predicates of the linked program
     /// change: a link of the static region, and code adopted into the buffer.
@@ -556,7 +658,7 @@ public sealed partial class PrologEngine
     internal bool AdoptLiveLink(Activation engine, LivePublish published)
         => AdoptLiveLinks(engine, new[] { published });
 
-    /// <summary>The same for several links at once, with one copy of the maps.
+    /// <summary>The same for several links at once, with at most one copy of the maps.
     /// With <paramref name="retargets"/>, a link may have put a new version
     /// behind the entry of a predicate the program had: the entry names it.</summary>
     internal bool AdoptLiveLinks(Activation engine, IReadOnlyList<LivePublish> publishes, bool retargets = false)
@@ -566,15 +668,19 @@ public sealed partial class PrologEngine
             if (!ReferenceEquals(published.Engine, engine) || (published.Retargeted is not null && !retargets))
                 return false;
 
-        // New maps, not the ones in use: an activation suspended on this
-        // buffer reads them, and it has neither these tables in its list nor
-        // a reason to see a predicate appear under it.
-        var addresses = new Dictionary<int, int>(_persistentAddressesCache!);
-        var baseMap = new Dictionary<int, int>(_persistentAddressBaseCache!);
-        var aliasBase = _persistentAliasBaseCache is null
-            ? new Dictionary<int, int>() : new Dictionary<int, int>(_persistentAliasBaseCache);
-        var byAddress = new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!);
-        AdoptionMapCopies++;
+        // An activation on this buffer reads the maps in use, and has neither
+        // these tables in its list nor a reason to see a predicate appear
+        // under it: it keeps them and the host takes new ones. With none on
+        // the buffer the maps in use take the entries.
+        bool inUse = MapsInUse;
+        var addresses = inUse ? new Dictionary<int, int>(_persistentAddressesCache!) : _persistentAddressesCache!;
+        var baseMap = inUse ? new Dictionary<int, int>(_persistentAddressBaseCache!) : _persistentAddressBaseCache!;
+        var aliasBase = _persistentAliasBaseCache is null ? new Dictionary<int, int>()
+            : inUse ? new Dictionary<int, int>(_persistentAliasBaseCache) : _persistentAliasBaseCache;
+        var byAddress = inUse
+            ? new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!)
+            : _persistentPredsByAddressCache!;
+        if (inUse) AdoptionMapCopies++;
         var entries = publishes.Count == 1 ? publishes[0].Entries : new Dictionary<int, int>();
         foreach (var published in publishes)
         {
@@ -586,6 +692,14 @@ public sealed partial class PrologEngine
                 if (publishes.Count > 1) entries[fid] = at;
             }
             AddBareLocalAliases(baseMap, aliasBase, published.Entries);
+            // Before this link's own predicates: one of them may lie where a
+            // version an earlier link replaced was.
+            if (published.Replaced is { } gone)
+                foreach (int at in gone)
+                {
+                    byAddress.Remove(at);
+                    _adoptedStatics.Remove(at);
+                }
             foreach (var (at, pred) in published.Link.PredicatesByAddress)
             {
                 byAddress[at] = pred;
@@ -619,6 +733,7 @@ public sealed partial class PrologEngine
                 && !(aliases is not null && aliases.TryGetValue(callee, out int named)
                      && entries.TryGetValue(named, out target)))
                 continue;
+            if (StaticSiteGone(_persistentPrefixLength + offset)) continue;
             Shumway.Core.BytecodeIO.WriteInt32(program, _persistentPrefixLength + offset + 1, target);
         }
         StaticProgramVersion++;
@@ -630,11 +745,15 @@ public sealed partial class PrologEngine
     /// <summary>Copies of the address maps made to adopt links. For tests.</summary>
     internal long AdoptionMapCopies;
 
+    /// <summary>Whether an activation runs on the host's buffer: each one
+    /// reads the host's address maps under its own, by reference.</summary>
+    private bool MapsInUse => DynChains.Attached > 0;
+
     /// <summary>What a live link published, for <see cref="AdoptLiveLink"/>:
     /// the link, where its switch tables went, and each predicate's entry.</summary>
     internal sealed record LivePublish(Activation Engine, Shumway.Compiler.Wam.Linker.LinkResult Link,
         int TableBase, Dictionary<int, int> Entries,
-        Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? Retargeted, string? Module);
+        Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? Retargeted, List<int>? Replaced, string? Module);
 
     internal LivePublish? _lastLivePublish;
     internal bool _captureLivePublish;

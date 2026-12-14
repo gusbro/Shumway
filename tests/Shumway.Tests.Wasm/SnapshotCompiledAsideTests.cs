@@ -123,6 +123,8 @@ public sealed class SnapshotCompiledAsideTests
     public void AfterTheCodeSpaceIsBuiltAgain_TheModuleIsInstalledWithNoSecondCompile()
     {
         var rig = Build();
+        // The load is here for the layout it leads to.
+        rig.Both(e => e.HostLoadsRunAsGoals = false);
         int d = Fid("d", 1);
         rig.Agree("run(5).");
         rig.RunHanded();

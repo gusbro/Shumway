@@ -33,6 +33,8 @@ public sealed class DynamicCompileCacheTests
     public void AConsult_KeepsTheCompileOfAPredicateOfFacts_AndNotOfOneWithARule()
     {
         var e = Engine();
+        // The load is here for the layout it leads to.
+        e.HostLoadsRunAsGoals = false;
         e.ConsultString(Tables);
         Assert.True(e.Query("fact_table(_, _), with_a_rule(_).").Success);
         var facts = e.DynamicPredicateCache[Fid("fact_table", 2)];
@@ -51,6 +53,8 @@ public sealed class DynamicCompileCacheTests
     public void AMutation_StillDropsTheCompile()
     {
         var e = Engine();
+        // The load is here for the layout it leads to.
+        e.HostLoadsRunAsGoals = false;
         e.ConsultString(Tables);
         Assert.True(e.Query("fact_table(_, _).").Success);
         var facts = e.DynamicPredicateCache[Fid("fact_table", 2)];

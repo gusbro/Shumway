@@ -844,12 +844,14 @@ public sealed partial class PrologEngine
     /// Mid-query correct — patches the live chains' <c>died</c> slots (this
     /// engine + suspended siblings) and runs the full invalidation funnel
     /// (caches, IL eviction, the ADR-034 mutated-fids set).</summary>
-    internal void ClearDynamicClauses(Activation engine, int functorId)
+    internal void ClearDynamicClauses(Activation engine, int functorId, bool keepLayout = false)
     {
         DropPendingClauses(functorId);
         _dynStore.ClearClauses(functorId);
         InvalidateDynamicCache(functorId);
-        InvalidatePersistent();
+        // A load whose marks wait keeps the layout: the goal's chain loses
+        // the clauses in place (ADR-015, clause selection amendment).
+        if (!keepLayout) InvalidatePersistent();
         AbolishDynamicInChain(engine, functorId);
         if (OtherLiveEnginesByTable(engine) is { } others)
             foreach (var other in others)
@@ -1104,11 +1106,129 @@ public sealed partial class PrologEngine
     }
 
     /// <summary>Drops every cache built from the module manifests' clause
-    /// lists. Called wherever those lists change.</summary>
+    /// lists. Called wherever those lists change and the change is not known
+    /// to be one module's (<see cref="StaticClausesEdited"/>,
+    /// <see cref="StaticClausesAppended"/>).</summary>
     internal void DropStaticClauseCaches()
     {
         _staticHeadFunctorsCache = null;
         _staticClausesByHead = null;
+        _headParts = null;
+        _headsEdited = null;
+    }
+
+    // What each module gave the sets of static heads, and how many modules
+    // give each head: a module whose clauses were edited takes its part back
+    // and gives the new one, at the cost of its own clauses. The whole
+    // program is read only when the sets are built.
+    private sealed class HeadPart
+    {
+        public readonly HashSet<int> Heads = new();
+        public readonly HashSet<int> NonTerminals = new();
+        public bool Global;
+    }
+
+    private Dictionary<ModuleManifest, HeadPart>? _headParts;
+    private Dictionary<int, int>? _headGivers, _globalHeadGivers, _nonTerminalGivers;
+    private HashSet<ModuleManifest>? _headsEdited;
+
+    /// <summary>Times the sets of static heads were taken from every clause
+    /// of every module. For tests.</summary>
+    internal long StaticHeadSetBuilds;
+
+    private static void Give(Dictionary<int, int> givers, HashSet<int> set, int fid)
+    {
+        givers.TryGetValue(fid, out int n);
+        givers[fid] = n + 1;
+        if (n == 0) set.Add(fid);
+    }
+
+    private static void TakeBack(Dictionary<int, int> givers, HashSet<int> set, int fid)
+    {
+        if (!givers.TryGetValue(fid, out int n)) return;
+        if (n > 1) givers[fid] = n - 1;
+        else
+        {
+            givers.Remove(fid);
+            set.Remove(fid);
+        }
+    }
+
+    private void GiveHead(HeadPart part, int fid)
+    {
+        if (!part.Heads.Add(fid)) return;
+        Give(_headGivers!, _staticHeadFunctorsCache!, fid);
+        if (part.Global) Give(_globalHeadGivers!, _globalStaticHeadFunctorsCache!, fid);
+    }
+
+    private void GiveNonTerminal(HeadPart part, int fid)
+    {
+        if (part.NonTerminals.Add(fid)) Give(_nonTerminalGivers!, _nonTerminalFunctorsCache!, fid);
+    }
+
+    private void TakeBack(HeadPart part)
+    {
+        foreach (int fid in part.Heads)
+        {
+            TakeBack(_headGivers!, _staticHeadFunctorsCache!, fid);
+            if (part.Global) TakeBack(_globalHeadGivers!, _globalStaticHeadFunctorsCache!, fid);
+        }
+        foreach (int fid in part.NonTerminals) TakeBack(_nonTerminalGivers!, _nonTerminalFunctorsCache!, fid);
+    }
+
+    // The heads of manifest's clauses from `from` on, into its part.
+    private void GiveClauses(HeadPart part, ModuleManifest manifest, int from)
+    {
+        int previous = -1;
+        for (int i = from; i < manifest.Clauses.Count; i++)
+        {
+            Clause c = manifest.Clauses[i];
+            if (!TryDefinedHeadFid(c, out int hf)) continue;
+            // A predicate's clauses mostly come together: its functor goes
+            // in once for the run.
+            if (hf != previous)
+            {
+                GiveHead(part, hf);
+                previous = hf;
+            }
+            if (c.Kind == ClauseKind.DcgRule) GiveNonTerminal(part, hf);
+        }
+    }
+
+    private HeadPart GivePartOf(ModuleManifest manifest)
+    {
+        var part = new HeadPart { Global = !manifest.IsExportQualified };
+        _headParts![manifest] = part;
+        GiveClauses(part, manifest, 0);
+        // A `:- discontiguous` / `:- multifile` declaration makes the
+        // predicate exist even with no clauses of its own.
+        foreach (int fid in manifest.DiscontiguousFunctors) GiveHead(part, fid);
+        foreach (int fid in manifest.MultifileFunctors) GiveHead(part, fid);
+        return part;
+    }
+
+    // The modules edited since the sets were last read give their part again.
+    // One that is no longer the module of its name only takes its part back.
+    private void RefreshEditedHeads()
+    {
+        var edited = _headsEdited!;
+        _headsEdited = null;
+        foreach (var manifest in edited)
+        {
+            if (_headParts!.Remove(manifest, out var old)) TakeBack(old);
+            if (_modules.TryGetValue(manifest.Name, out var current) && ReferenceEquals(current, manifest))
+                GivePartOf(manifest);
+        }
+    }
+
+    /// <summary>The clauses or the declarations of <paramref name="manifest"/>
+    /// changed otherwise than by an append, or it stopped being the module of
+    /// its name: the sets of static heads take its part again the next time
+    /// they are read.</summary>
+    internal void StaticHeadsEdited(ModuleManifest manifest)
+    {
+        if (_staticHeadFunctorsCache is null) return;
+        (_headsEdited ??= new HashSet<ModuleManifest>()).Add(manifest);
     }
 
     /// <summary>A load added the clauses of <paramref name="manifest"/> from
@@ -1120,16 +1240,9 @@ public sealed partial class PrologEngine
     {
         if (_staticClausesByHead is { } index && !index.Extend(manifest, from))
             _staticClausesByHead = null;
-        if (_staticHeadFunctorsCache is not { } set) return;
-        bool isGlobal = !manifest.IsExportQualified;
-        for (int i = from; i < manifest.Clauses.Count; i++)
-        {
-            Clause c = manifest.Clauses[i];
-            if (!TryDefinedHeadFid(c, out int hf)) continue;
-            set.Add(hf);
-            if (isGlobal) _globalStaticHeadFunctorsCache!.Add(hf);
-            if (c.Kind == ClauseKind.DcgRule) _nonTerminalFunctorsCache!.Add(hf);
-        }
+        if (_staticHeadFunctorsCache is null) return;
+        if (_headParts!.TryGetValue(manifest, out var part)) GiveClauses(part, manifest, from);
+        else StaticHeadsEdited(manifest);
     }
 
     /// <summary>A declaration made <paramref name="fid"/> a predicate of
@@ -1137,9 +1250,9 @@ public sealed partial class PrologEngine
     /// (<c>discontiguous</c>, <c>multifile</c>).</summary>
     internal void StaticDeclared(ModuleManifest manifest, int fid)
     {
-        if (_staticHeadFunctorsCache is not { } set) return;
-        set.Add(fid);
-        if (!manifest.IsExportQualified) _globalStaticHeadFunctorsCache!.Add(fid);
+        if (_staticHeadFunctorsCache is null) return;
+        if (_headParts!.TryGetValue(manifest, out var part)) GiveHead(part, fid);
+        else StaticHeadsEdited(manifest);
     }
 
     /// <summary>A grammar rule in the form it defines. Falls back to the rule
@@ -1375,64 +1488,40 @@ public sealed partial class PrologEngine
     }
 
     /// <summary>The set of every static head functor across all modules,
-    /// built lazily and cached. Invalidated (<c>_staticHeadFunctorsCache =
-    /// null</c>) at every static-clause mutation. Membership is O(1); building
-    /// it is one clause scan, amortised across the many
-    /// <see cref="HasPredicate"/> / <c>predicate_property/2</c> calls between
-    /// consults.</summary>
+    /// built lazily and kept: a module whose clauses change gives its part
+    /// again (<see cref="StaticHeadsEdited"/>), and the set is built from
+    /// every module only after a change that is not known to be one
+    /// module's (<see cref="DropStaticClauseCaches"/>). Membership is O(1),
+    /// for the many <see cref="HasPredicate"/> / <c>predicate_property/2</c>
+    /// calls between loads.</summary>
     private HashSet<int> StaticHeadFunctors()
     {
-        if (_staticHeadFunctorsCache is not null) return _staticHeadFunctorsCache;
-        var set = new HashSet<int>();
-        var global = new HashSet<int>();
-        var nonTerminals = new HashSet<int>();
-        foreach (var manifest in _modules.Values)
+        if (_staticHeadFunctorsCache is { } kept)
         {
-            bool isGlobal = !manifest.IsExportQualified;
-            int previous = -1;
-            foreach (var c in manifest.Clauses)
-            {
-                if (!TryDefinedHeadFid(c, out int hf)) continue;
-                // A predicate's clauses mostly come together: its functor
-                // goes in once for the run.
-                if (hf != previous)
-                {
-                    set.Add(hf);
-                    if (isGlobal) global.Add(hf);
-                    previous = hf;
-                }
-                // Which of them a grammar rule defines, for
-                // predicate_property(H, non_terminal): the same scan
-                // already has the clause in hand.
-                if (c.Kind == ClauseKind.DcgRule) nonTerminals.Add(hf);
-            }
-            // A `:- discontiguous` / `:- multifile` declaration makes the
-            // predicate exist even with no clauses of its own.
-            set.UnionWith(manifest.DiscontiguousFunctors);
-            set.UnionWith(manifest.MultifileFunctors);
-            if (isGlobal)
-            {
-                global.UnionWith(manifest.DiscontiguousFunctors);
-                global.UnionWith(manifest.MultifileFunctors);
-            }
+            if (_headsEdited is not null) RefreshEditedHeads();
+            return kept;
         }
+        StaticHeadSetBuilds++;
+        _staticHeadFunctorsCache = new HashSet<int>();
+        _globalStaticHeadFunctorsCache = new HashSet<int>();
+        _nonTerminalFunctorsCache = new HashSet<int>();
+        _headGivers = new Dictionary<int, int>();
+        _globalHeadGivers = new Dictionary<int, int>();
+        _nonTerminalGivers = new Dictionary<int, int>();
+        _headParts = new Dictionary<ModuleManifest, HeadPart>();
+        _headsEdited = null;
+        foreach (var manifest in _modules.Values) GivePartOf(manifest);
+        // Not a module's part: these stay whatever a module's clauses do.
         // Source-less bundle entries have no AST to scan — their predicates
         // live in the precompiled set. Without them a FromBundle engine
         // answered predicate_property / ground current_predicate with plain
         // failure for every loaded predicate (its own program included).
-        set.UnionWith(_precompiledStaticPredicates.Keys);
-        global.UnionWith(_precompiledStaticPredicates.Keys);
+        var fixedPart = new HeadPart { Global = true };
+        foreach (int fid in _precompiledStaticPredicates.Keys) GiveHead(fixedPart, fid);
         // ADR-075, decision 11: a module of an attached library defines its
         // predicates before its code is in.
-        foreach (int fid in PendingAttachedFunctors())
-        {
-            set.Add(fid);
-            global.Add(fid);
-        }
-        _nonTerminalFunctorsCache = nonTerminals;
-        _globalStaticHeadFunctorsCache = global;
-        _staticHeadFunctorsCache = set;
-        return set;
+        foreach (int fid in PendingAttachedFunctors()) GiveHead(fixedPart, fid);
+        return _staticHeadFunctorsCache;
     }
 
     /// <summary>True when a grammar rule defines this predicate — the
@@ -1864,6 +1953,8 @@ public sealed partial class PrologEngine
             return;
         prog[entry] = (byte)Opcode.Execute;
         Shumway.Core.BytecodeIO.WriteInt32(prog, entry + 1, trampoline);
+        if (EngineOwnsHostBuffer(engine)) NoteStaticCodeGone(entry, entry + 5);
+        ForgetCallSitesOf(engine, old.FunctorId);
         // Compiled code of the static predicate, and code that copied its
         // clauses in, leaves new calls.
         InvalidateIlForFunctor(fid);
@@ -1891,6 +1982,8 @@ public sealed partial class PrologEngine
     {
         var made = _goalTrampolines;
         _goalTrampolines = null;
+        var turned = _turnedDynamicAdopted;
+        _turnedDynamicAdopted = null;
         var promoted = _autoPromotedSinceSetup.Count > 0 ? new HashSet<int>(_autoPromotedSinceSetup) : null;
         _autoPromotedSinceSetup.Clear();
         bool keep = made is not null && _persistentProgram is not null && _programProduct is not null
@@ -1906,14 +1999,32 @@ public sealed partial class PrologEngine
                 // One the layout has keeps its entry, unless a rebuild of its
                 // chain left an execute there: the goal's newest trampoline
                 // is the entry then.
-                if (layout != PersistentInvalidations || !_dynStore.IsDynamic(fid) || IsSourceLocal(fid))
+                // A source local an adopted load turned dynamic is kept too:
+                // the callers compiled against its static code reach the
+                // trampoline through that code's entry.
+                int otherName = -1;
+                bool wasStatic = turned is not null && turned.TryGetValue(fid, out otherName);
+                if (layout != PersistentInvalidations || !_dynStore.IsDynamic(fid)
+                    || (IsSourceLocal(fid) && !wasStatic))
                     continue;
                 if (_persistentAddressesCache!.TryGetValue(fid, out int entry)
                     && (Opcode)_persistentProgram![entry] == Opcode.EnterDynamic)
                     continue;
-                addresses ??= new Dictionary<int, int>(_persistentAddressesCache);
-                baseMap ??= new Dictionary<int, int>(_persistentAddressBaseCache!);
-                byAddress ??= new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!);
+                // New maps only for an activation that reads the ones in use (AdoptLiveLinks).
+                bool inUse = MapsInUse;
+                addresses ??= inUse ? new Dictionary<int, int>(_persistentAddressesCache) : _persistentAddressesCache;
+                baseMap ??= inUse ? new Dictionary<int, int>(_persistentAddressBaseCache!) : _persistentAddressBaseCache!;
+                byAddress ??= inUse
+                    ? new Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>(_persistentPredsByAddressCache!)
+                    : _persistentPredsByAddressCache!;
+                // The static code's entry leads here: a tier that asks what
+                // is at the entry finds the dynamic predicate, not the clauses
+                // it had. Read before the maps take the trampoline's address.
+                if (wasStatic)
+                    foreach (int name in new[] { fid, otherName })
+                        if (_persistentAddressesCache!.TryGetValue(name, out int staticEntry) && staticEntry != at
+                            && byAddress.ContainsKey(staticEntry))
+                            byAddress[staticEntry] = pred;
                 addresses[fid] = at;
                 baseMap[fid] = at;
                 byAddress[at] = pred;
@@ -1933,7 +2044,8 @@ public sealed partial class PrologEngine
                 // would (TryFlipHotnessInPlace does the same).
                 if (_staticLink is { } link)
                     foreach (var (offset, callee) in link.UnresolvedSites)
-                        if (_liveDeclaredDynamics.Contains(callee) && addresses.TryGetValue(callee, out int target))
+                        if (_liveDeclaredDynamics.Contains(callee) && addresses.TryGetValue(callee, out int target)
+                            && !StaticSiteGone(_persistentPrefixLength + offset))
                             BytecodeIO.WriteInt32(_persistentProgram!, _persistentPrefixLength + offset + 1, target);
             }
         }
@@ -2206,6 +2318,9 @@ public sealed partial class PrologEngine
         (table.StableEntries ??= new Dictionary<int, int>())[fid] = entry;
         (table.UnlinkedEntries ??= new HashSet<int>()).Add(entry);
         (table.UnlinkedFids ??= new HashSet<int>()).Add(fid);
+        if (EngineOwnsHostBuffer(engine)) NoteStaticCodeGone(entry, entry + 5);
+        ForgetCallSitesOf(engine, fid);
+        NoteWithdrawnByLoad(engine, entry, fid);
         engine.LiveConsultVisibleFids?.Remove(fid);
         InvalidateIlForFunctor(fid, load: true);
         engine.BumpProgramGeneration();
@@ -2296,19 +2411,28 @@ public sealed partial class PrologEngine
             addrMap[fid] = a;
             visible.Add(fid);
             any = true;
+            ImportsLinkedLive++;
         }
         if (any) engine.BumpProgramGeneration();
     }
 
-    /// <summary><see cref="LinkImportsLive"/> for every import of
-    /// <c>user</c> whose definition is linked by now.</summary>
-    internal void LinkUserImportsLive(Activation engine)
+    /// <summary>Imports a running goal was given the address of. For tests.</summary>
+    internal long ImportsLinkedLive;
+
+    /// <summary><see cref="LinkImportsLive"/> for the names <c>user</c>
+    /// imports from <paramref name="provider"/>, whose definitions a load
+    /// just linked: read from the provider's exports, not from every import
+    /// of <c>user</c>.</summary>
+    internal void LinkUserImportsFromLive(Activation engine, string provider)
     {
-        if (!_modules.TryGetValue(DefaultModuleName, out var user) || user.Imports.Count == 0)
+        if (!_modules.TryGetValue(DefaultModuleName, out var user) || user.Imports.Count == 0
+            || !_modules.TryGetValue(provider, out var source) || source.ExportFunctors.Count == 0)
             return;
-        var imports = new List<(int, string)>(user.Imports.Count);
-        foreach (var (fid, provider) in user.Imports) imports.Add((fid, provider));
-        LinkImportsLive(engine, imports);
+        List<(int, string)>? imports = null;
+        foreach (int fid in source.ExportFunctors)
+            if (user.Imports.TryGetValue(fid, out string? from) && from == provider)
+                (imports ??= new List<(int, string)>()).Add((fid, provider));
+        if (imports is not null) LinkImportsLive(engine, imports);
     }
 
     /// <summary>Appends a link made against a live query's address map to
@@ -2428,11 +2552,15 @@ public sealed partial class PrologEngine
         var stable = table.StableEntries ??= new Dictionary<int, int>();
         var entries = new Dictionary<int, int>(link.Addresses.Count);
         Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? retargeted = null;
+        List<int>? replaced = null;
         foreach (var (fid, a) in link.Addresses)
         {
             int entry = a;
             if (stable.TryGetValue(fid, out int stub))
             {
+                // The version the entry led to is no predicate's code from
+                // here on: the program's map by address drops it.
+                (replaced ??= new()).Add(Shumway.Core.BytecodeIO.ReadInt32(prog, stub + 1));
                 Shumway.Core.BytecodeIO.WriteInt32(prog, stub + 1, a);
                 entry = stub;
                 table.UnlinkedEntries?.Remove(stub);
@@ -2518,9 +2646,10 @@ public sealed partial class PrologEngine
         // the program generation so the dispatch loop refreshes its
         // cached view over the grown buffer.
         SyncOrInvalidateAfterMutation(engine, ownsHost);
+        if (ownsHost) _bundleLoader?.LinkCallSitesOf(engine, link.PredicatesByAddress);
         RefreshLiteralPoolsIfChanged(engine);
         engine.BumpProgramGeneration();
-        var published = new LivePublish(engine, link, tableBase, entries, retargeted, source?.Module);
+        var published = new LivePublish(engine, link, tableBase, entries, retargeted, replaced, source?.Module);
         if (_captureLivePublish) _lastLivePublish = published;
         return published;
     }
@@ -2719,6 +2848,10 @@ public sealed partial class PrologEngine
     /// the case the clause scan cannot see (a linked bundle carries no
     /// clauses, which is how a bundle-booted engine let assertz shadow
     /// length/2).</summary>
+    /// <summary>Times the clauses of the modules were read to answer whether
+    /// a name has static clauses. For tests.</summary>
+    internal long StaticClauseScans;
+
     private bool HasStaticDefinition(int fid)
         => Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)
         || _precompiledStaticPredicates.ContainsKey(fid)
@@ -2728,7 +2861,13 @@ public sealed partial class PrologEngine
     {
         // A modern module's predicate is keyed by its mangled name; the
         // module's static clauses carry the bare head (ADR-038, amendment).
-        if (TryDemangleModule(fid, out string module, out int bare) && _modules[module].OwnsDynamics)
+        bool owned = TryDemangleModule(fid, out string module, out int bare) && _modules[module].OwnsDynamics;
+        // No module has a clause under the head: the index of clauses by
+        // head says so, and the modules' clauses are not read. A name the
+        // program gives its first clause with assert is the common case.
+        if (StaticClausesFor(owned ? bare : fid).Count == 0) return false;
+        StaticClauseScans++;
+        if (owned)
         {
             foreach (var c in _modules[module].InspectableClauses)
                 if (TryDefinedHeadFid(c, out int cfid) && cfid == bare)

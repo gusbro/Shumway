@@ -160,7 +160,15 @@ public sealed partial class PrologEngine
             _persistentPredsByAddressCache[at] = pred;
             foreach (var (offset, callee) in _staticLink.UnresolvedSites)
                 if (callee == fid)
-                    BytecodeIO.WriteInt32(prog, _persistentPrefixLength + offset + 1, at);
+                {
+                    // A site a promotion made a CallIl or an ExecuteIl holds
+                    // the callee's functor, not an address: it takes the
+                    // version's when the delegate goes (HealIlSite).
+                    int site = _persistentPrefixLength + offset;
+                    if (StaticSiteGone(site)) continue;
+                    if ((Opcode)prog[site] is Opcode.CallIl or Opcode.ExecuteIl) continue;
+                    BytecodeIO.WriteInt32(prog, site + 1, at);
+                }
             // The product holds what the buffer runs, so does the cache the next
             // build compiles from.
             if (index >= 0) product.DynamicPreds[index] = pred;

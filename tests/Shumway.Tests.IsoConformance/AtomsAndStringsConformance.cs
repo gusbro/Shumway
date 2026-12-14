@@ -88,6 +88,25 @@ public class AtomsAndStringsConformance
     }
 
     [Fact]
+    public void TheCharacterOfCodeZero_IsACharacter()
+    {
+        // Code 0 names a character, as any other code point does (ADR-048):
+        // char_code/2 gives it and takes it back, and 0'\0\ reads as 0.
+        var engine = new PrologEngine();
+        Assert.True(engine.Query("char_code(C, 0), char_code(C, N), N == 0.").Success);
+        Assert.Equal(Int(0), engine.Query(@"number_chars(N, ['0', '''', '\\', '0', '\\']).")["N"]);
+        Assert.Equal(Int(3), engine.Query("atom_codes(A, [0'a, 0, 0'b]), atom_length(A, N).")["N"]);
+    }
+
+    [Fact]
+    public void NumberChars_OfAFloat_GivesCharsItReadsBack()
+    {
+        var engine = new PrologEngine();
+        Assert.True(engine.Query(
+            "number_chars(N, ['1', '.', '0', e, '-', '8']), number_chars(N, L), number_chars(N, L).").Success);
+    }
+
+    [Fact]
     public void NumberChars_BoundNonCharElement_IsTypeError()
     {
         // A bound element that is not a character wins over an earlier unbound

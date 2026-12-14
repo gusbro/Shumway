@@ -66,6 +66,10 @@ public sealed partial class PrologEngine
             ? SourceOfPredicate(new VersionSource(module, clauses), source.Fid)
             : Array.Empty<Clause>();
 
+    /// <summary>Versions of predicates a load read to find the code its goal
+    /// runs. For tests.</summary>
+    internal long RunningCodeVersionsRead;
+
     /// <summary>ADR-015 (amendment of 2026-12-03): after a load in a goal changed
     /// what names mean in modules (<paramref name="changed"/>, the names by
     /// module), the code a frame of the goal can still run calls what the same
@@ -493,32 +497,46 @@ public sealed partial class PrologEngine
             Snapshots(table, sources);
         }
 
+        // Read from the words of the goal's control state, each looked up by
+        // its address: the versions of the buffer are not read, which made a
+        // load cost the size of the program.
         private void Versions(DynChainTable table, HashSet<CompiledPredicate>? sources)
         {
-            var all = new List<LinkedVersion>();
-            var starts = new HashSet<int>();
-            if (table.Versions is { } versions)
-                foreach (var v in versions.Values)
-                    if (starts.Add(v.Start)) all.Add(v);
+            var current = table.VersionsByStart;
+            List<LinkedVersion>? replaced = null;
             if (table.Dropped is { } dropped)
                 foreach (var d in dropped)
-                    if (d.Version is { } v && starts.Add(v.Start)) all.Add(v);
-            if (all.Count == 0) return;
-            all.Sort(static (a, b) => a.Start.CompareTo(b.Start));
-            var from = new int[all.Count];
-            var to = new int[all.Count];
-            var reached = new bool[all.Count];
-            for (int i = 0; i < all.Count; i++)
+                    if (d.Version is { } v) (replaced ??= new List<LinkedVersion>()).Add(v);
+            if (current is not { Count: > 0 } && replaced is null) return;
+            replaced?.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+            E.RunningCodeVersionsRead += replaced?.Count ?? 0;
+
+            var reached = new List<LinkedVersion>();
+            var starts = new HashSet<int>();
+            var words = new List<int>();
+            _engine.CollectCodeWords(words);
+            foreach (int word in words)
             {
-                from[i] = all[i].Start;
-                to[i] = all[i].End;
+                if (current is not null && DynChainTable.Holding(current, word) is { } running
+                    && starts.Add(running.Start))
+                    reached.Add(running);
+                if (replaced is not null && DynChainTable.Holding(replaced, word) is { } old
+                    && starts.Add(old.Start))
+                    reached.Add(old);
             }
-            _engine.MarkReachedCode(from, to, reached);
             if (sources is not null)
-                for (int i = 0; i < all.Count; i++)
-                    if (sources.Contains(all[i].Pred)) reached[i] = true;
-            for (int i = 0; i < all.Count && Error is null; i++)
-                if (reached[i]) Version(all[i]);
+            {
+                foreach (var pred in sources)
+                    if (table.Versions is { } versions && versions.TryGetValue(pred.FunctorId, out var v)
+                        && ReferenceEquals(v.Pred, pred) && starts.Add(v.Start))
+                        reached.Add(v);
+                if (replaced is not null)
+                    foreach (var v in replaced)
+                        if (sources.Contains(v.Pred) && starts.Add(v.Start)) reached.Add(v);
+            }
+            E.RunningCodeVersionsRead += reached.Count;
+            reached.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+            for (int i = 0; i < reached.Count && Error is null; i++) Version(reached[i]);
         }
 
         // ADR-049 (point 17): a dynamic predicate's snapshot a frame or a choice

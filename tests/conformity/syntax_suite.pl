@@ -1,12 +1,12 @@
-% syntax_suite.pl — the Neumerkel Syntax (Part I) conformity suite: 365
-% tests. Pipeline: the fetched conformity page -> artifacts/syntax_tests.tsv
+% syntax_suite.pl — the Neumerkel Syntax (Part I) conformity suite.
+% Pipeline: the fetched conformity page -> artifacts/syntax_tests.tsv
 % (extract) -> artifacts/syntax_facts.pl (generate, with the expected-text
 % classification) -> run. STRICT ISO Prolog + format/2,3; shared helpers in
 % html_scan.pl.
 %
 %% entry: syntax_extract/0    page HTML -> artifacts/syntax_tests.tsv
 %% entry: syntax_generate/0   tsv -> artifacts/syntax_facts.pl
-%% entry: syntax_run/0        run the 365, report via cf_report
+%% entry: syntax_run/0        run the suite, report via cf_report
 %% entry: syntax_audit/0      run + per-test acceptance-route report
 %
 % Protocol (reconstructed from the page): each test runs ISOLATED against a

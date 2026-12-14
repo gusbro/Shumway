@@ -13,7 +13,7 @@ public sealed partial class PrologEngine
     /// <summary>Consults a file by path — <c>.shum</c> loads a bundle,
     /// anything else consults source.</summary>
     public void ConsultFile(string path)
-        => HostChange(() => Consults.ConsultFile(_directory.Resolve(path)));
+        => HostChange(() => LoadFromHost(() => Consults.ConsultFile(_directory.Resolve(path))));
 
     /// <summary>A loaded bundle's <c>:- initialization/1</c> goal, run in its
     /// module as a consult runs one.</summary>
@@ -26,18 +26,93 @@ public sealed partial class PrologEngine
     /// <summary>Classical reconsult: abolishes the predicates the file
     /// defines, then consults it.</summary>
     public void ReconsultFile(string path)
-        => HostChange(() => Consults.ReconsultFile(_directory.Resolve(path)));
+        => HostChange(() => LoadFromHost(() => Consults.ReconsultFile(_directory.Resolve(path))));
 
     internal void ReconsultFileLive(string path, Shumway.Core.Activation liveEngine, string? intoModule = null)
         => Consults.ReconsultFileLive(_directory.Resolve(path), liveEngine, intoModule);
 
     /// <summary>Consults Prolog source text into this engine.</summary>
-    public void ConsultString(string source) => HostChange(() => Consults.ConsultString(source));
+    public void ConsultString(string source)
+        => HostChange(() => LoadFromHost(() => Consults.ConsultString(source)));
 
     /// <summary>Classical reconsult of source text: abolishes the predicates it
     /// defines, then consults it — so loading the same text twice defines it
     /// once. What an editor's "load this buffer" means.</summary>
-    public void ReconsultString(string source) => HostChange(() => Consults.ReconsultString(source));
+    public void ReconsultString(string source)
+        => HostChange(() => LoadFromHost(() => Consults.ReconsultString(source)));
+
+    // ADR-015, clause selection amendment: a load the host asks for once the
+    // program is linked runs as a goal on the host's buffer. It links what it
+    // changes there, as consult/1 does, and the next setup adopts it.
+    private Action? _hostLoad;
+    private System.Runtime.ExceptionServices.ExceptionDispatchInfo? _hostLoadError;
+
+    /// <summary>Loads the host asked for that ran as a goal. For tests.</summary>
+    internal long HostLoadsAsGoals;
+
+    /// <summary>Off, a load the host asks for marks the program stale and the
+    /// next setup lays it out, as it does before the program is linked. For
+    /// the tests of that layout.</summary>
+    internal bool HostLoadsRunAsGoals = true;
+
+    internal const string HostLoadGoal = "$host_load";
+
+    // The engine never sees what the load threw: it would name the builtin in
+    // the error's context, and the host gets the exception as the load made it.
+    private sealed class HostLoadFailed : Exception { }
+
+    private void LoadFromHost(Action load)
+    {
+        if (!HostLoadRunsAsGoal())
+        {
+            load();
+            return;
+        }
+        _hostLoad = load;
+        _hostLoadError = null;
+        HostLoadsAsGoals++;
+        try
+        {
+            foreach (var _ in QueryAll(new AtomTerm(HostLoadGoal))) break;
+        }
+        catch (HostLoadFailed) { }
+        finally { _hostLoad = null; }
+        if (_hostLoadError is not { } error) return;
+        _hostLoadError = null;
+        // A goal of the file that halts leaves its code, as a query does.
+        if (error.SourceException is Shumway.Core.PrologHaltException halt) LastHaltExitCode = halt.ExitCode;
+        error.Throw();
+    }
+
+    // No load in progress, no activation on the buffer, no debug session, and
+    // a program linked and not stale: before the first query, and after a
+    // change that lays the program out, the load only marks it. A load inside
+    // a load is the outer one's: it has not been compared with a cold engine
+    // as a goal of its own.
+    private bool HostLoadRunsAsGoal()
+        => HostLoadsRunAsGoals && _liveConsultEngine is null && _consultDepth == 0
+           && _persistentProgram is not null && _staticLink is not null && _dynamicLink is not null
+           && _programProduct is not null && _persistentAddressesCache is not null
+           && _persistentAddressBaseCache is not null && _persistentPredsByAddressCache is not null
+           && !DynamicSnapshotsBlocked && DynChains.Attached == 0;
+
+    /// <summary><c>'$host_load'</c>: runs the load the host is waiting for, in
+    /// <paramref name="engine"/>. Fails when there is none.</summary>
+    internal bool RunHostLoad(Shumway.Core.Activation engine)
+    {
+        if (_hostLoad is not { } load) return false;
+        _hostLoad = null;
+        var prev = _liveConsultEngine;
+        _liveConsultEngine = engine;
+        try { load(); }
+        catch (Exception ex)
+        {
+            _hostLoadError = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+            throw new HostLoadFailed();
+        }
+        finally { _liveConsultEngine = prev; }
+        return true;
+    }
 
     internal void ConsultStringInner(string source, bool recordInHistory,
         string? moduleNameFallback = null, bool librarySource = false)

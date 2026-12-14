@@ -376,6 +376,7 @@ public sealed partial class IlPromotionStore
         _boundCps[functorId] = new BoundCps { Delegate = del, Bind = bind, Cost = cost };
         _dispatchWrappers.Remove(functorId);
         _resumeWrappers.Remove(functorId);
+        CalleeChanged?.Invoke(functorId);
     }
 
     /// <summary>Counts a dispatch of a predicate with an offer. Once it has
@@ -477,6 +478,7 @@ public sealed partial class IlPromotionStore
             offer.IsDynamic ? GuardDynamicSnapshot(offer.FunctorId, prepared.Delegate) : prepared.Delegate,
             ArtifactFor(offer.FunctorId, prepared.Delegate, null, null, prepared.Cps, permanent: true));
         if (prepared.Cps is { } cps) _cpsCode[offer.FunctorId] = cps;
+        CalleeChanged?.Invoke(offer.FunctorId);
         return true;
     }
 
@@ -486,8 +488,7 @@ public sealed partial class IlPromotionStore
     public void PromoteOffers()
     {
         foreach (var offer in _offers.Values.ToList())
-            if (InstallNow(offer))
-                OnPromotionInstalled?.Invoke(offer.FunctorId, _delegates[offer.FunctorId]);
+            InstallNow(offer);
         foreach (var (functorId, waiting) in _boundCps.ToList())
         {
             _boundCps.Remove(functorId);
@@ -498,7 +499,7 @@ public sealed partial class IlPromotionStore
             NoteCpsInstalled(functorId, cps);
             _dispatchWrappers.Remove(functorId);
             _resumeWrappers.Remove(functorId);
-            OnPromotionInstalled?.Invoke(functorId, current);
+            CalleeChanged?.Invoke(functorId);
         }
     }
 
@@ -533,6 +534,7 @@ public sealed partial class IlPromotionStore
         _artifacts[functorId] = artifact;
         if (artifact.Atoms.Length > 0) RetainAtoms?.Invoke(artifact.Atoms);
         _delegates[functorId] = del;
+        DelegatesStamp++;
         NoteCode(functorId, CodeInstalled);
         _dispatchWrappers.Remove(functorId);
         _resumeWrappers.Remove(functorId);
@@ -602,9 +604,18 @@ public sealed partial class IlPromotionStore
 
     private void MarkUnpromotable(int functorId, string reason)
     {
-        _unpromotable.Add(functorId);
         _unpromotableReason[functorId] = reason;
+        Refuse(functorId);
     }
+
+    // Refused for good: the calls recorded for its code become bytecode-only.
+    private void Refuse(int functorId)
+    {
+        if (_unpromotable.Add(functorId)) CalleeChanged?.Invoke(functorId);
+    }
+
+    /// <summary>The wasm tier refused <paramref name="functorId"/> for good.</summary>
+    internal void NoteWasmRefused(int functorId) => CalleeChanged?.Invoke(functorId);
 
     private const string CallUnresolved = "cannot-compile:call->unresolved";
 
@@ -933,6 +944,7 @@ public sealed partial class IlPromotionStore
         if (CallsStayInterpreted == on) return;
         CallsStayInterpreted = on;
         EvictionStamp++;
+        RelinkStamp++;
     }
 
 
@@ -989,8 +1001,10 @@ public sealed partial class IlPromotionStore
             return;
         }
         EvictionStamp++;
+        DelegatesStamp++;
         ForgetCode(functorId, CodeInstalled);
         OnDelegateEvicted?.Invoke(functorId);
+        CalleeChanged?.Invoke(functorId);
         _dispatchWrappers.Remove(functorId);
         _resumeWrappers.Remove(functorId);
         _counters.Remove(functorId);
@@ -1066,10 +1080,17 @@ public sealed partial class IlPromotionStore
     /// <see cref="WaitForPendingPromotions"/> give tests deterministic settling.</summary>
     public bool BackgroundCompilation { get; set; } = true;
 
-    /// <summary>Invoked on the engine thread when a fresh delegate installs (sync or
-    /// drained). The engine patches remaining generic Call/Execute sites to
-    /// CallIl/ExecuteIl so the rest of the running query dispatches directly.</summary>
-    public Action<int, PredicateDelegate>? OnPromotionInstalled { get; set; }
+    /// <summary>Invoked on the engine thread when what a call of a functor
+    /// runs changed, or what it may come to run: its code was installed,
+    /// replaced or evicted, its continuation methods landed, or it was refused
+    /// for good. The engine brings its tables and the functor's recorded call
+    /// sites up to date there, so that no query setup has to (ADR-011, clause
+    /// selection amendment).</summary>
+    internal Action<int>? CalleeChanged { get; set; }
+
+    /// <summary>Rises when the call sites of the whole program are to be
+    /// linked again: a tracer came or went, a tier turned on or off.</summary>
+    internal int RelinkStamp { get; private set; }
 
     /// <summary>Invoked on the engine thread when a functor's delegate goes, so
     /// a running query's direct-dispatch tables let go of it too.</summary>
@@ -1223,7 +1244,7 @@ public sealed partial class IlPromotionStore
             _aliasRoot[member] = root;
             if (!_aliasesOf.TryGetValue(root, out var aliased)) _aliasesOf[root] = aliased = new List<int>();
             aliased.Add(member);
-            OnPromotionInstalled?.Invoke(member, alias);
+            CalleeChanged?.Invoke(member);
         }
     }
 
@@ -1247,7 +1268,7 @@ public sealed partial class IlPromotionStore
                     NoteCpsInstalled(c.Fid, lateCps);
                     _dispatchWrappers.Remove(c.Fid);
                     _resumeWrappers.Remove(c.Fid);
-                    OnPromotionInstalled?.Invoke(c.Fid, current);
+                    CalleeChanged?.Invoke(c.Fid);
                 }
                 continue;
             }
@@ -1352,6 +1373,7 @@ public sealed partial class IlPromotionStore
     private void BytecodeOnlyChanged()
     {
         EvictionStamp++;
+        RelinkStamp++;
         PromotabilityChanged?.Invoke();
     }
 
@@ -1775,6 +1797,7 @@ public sealed partial class IlPromotionStore
             _cpsCode[functorId] = syncCps;
             NoteCpsInstalled(functorId, syncCps);
             RecordCopies(functorId, syncCpsCallees);
+            CalleeChanged?.Invoke(functorId);
         }
         return installedDel;
     }
@@ -1839,6 +1862,7 @@ public sealed partial class IlPromotionStore
             InstallDelegate(ready.Fid, ready.Delegate,
                 ArtifactFor(ready.Fid, ready.Delegate, ready.Predicate, ready.Callees, null));
             _pgoOptimized.Add(ready.Fid);
+            CalleeChanged?.Invoke(ready.Fid);
         }
         if (_pgoProfileKeys.Count == 0) return;
         // Snapshot the keys — the loop mutates _pgoProfileKeys.
@@ -1919,6 +1943,7 @@ public sealed partial class IlPromotionStore
             InstallDelegate(functorId, optimized, ArtifactFor(functorId, optimized, predicate, syncPgoCallees, null));
             _pgoProfileKeys.Remove(functorId);
             _pgoOptimized.Add(functorId);
+            CalleeChanged?.Invoke(functorId);
         }
     }
 
@@ -1987,13 +2012,13 @@ public sealed partial class IlPromotionStore
             || IsExcludedByLayout(predicate)
             || IsExcludedBySize(predicate))
         {
-            _unpromotable.Add(functorId);
+            Refuse(functorId);
             return null;
         }
         bool warmCanCompile = WithFloatPool(functorId, () => Compiler.CanCompile(predicate, calleeMap));
         if (!warmCanCompile)
         {
-            _unpromotable.Add(functorId);
+            Refuse(functorId);
             return null;
         }
         var warmRoots = RootsFor(functorId);
@@ -2025,6 +2050,7 @@ public sealed partial class IlPromotionStore
             _cpsCode[functorId] = warmCps;
             NoteCpsInstalled(functorId, warmCps);
             RecordCopies(functorId, warmCpsCallees);
+            CalleeChanged?.Invoke(functorId);
         }
         return del;
     }
@@ -2034,6 +2060,10 @@ public sealed partial class IlPromotionStore
             : _counters.TryGetValue(functorId, out int c) ? c : 0;
 
     public int PromotedCount => _delegates.Count;
+
+    /// <summary>Advances when a predicate takes compiled code, a new form of
+    /// it, or loses it.</summary>
+    internal int DelegatesStamp { get; private set; }
     public int UnpromotableCount => _unpromotable.Count;
     public int TrackedCount => _counters.Count;
 
@@ -2068,6 +2098,7 @@ public sealed partial class IlPromotionStore
             BytecodeOnlyChanged();
         InstallDelegate(functorId, del,
             ArtifactFor(functorId, del, compiledFrom, null, null, permanent: compiledFrom is null));
+        CalleeChanged?.Invoke(functorId);
     }
 
     /// <summary>True when the functor was examined and rejected — no further compile

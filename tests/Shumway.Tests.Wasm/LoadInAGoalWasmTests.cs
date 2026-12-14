@@ -57,6 +57,133 @@ public sealed class LoadInAGoalWasmTests : IDisposable
             $"\nexpected {expected}\ngoal     {goal}\nnext     {next}");
     }
 
+    public static IEnumerable<object[]> AllAdoption()
+    {
+        foreach (string name in LoadInAGoalAdoptionCases.Cases.Keys)
+            yield return new object[] { name };
+    }
+
+    private const string Probe = @"
+warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ; true), _, true))).
+";
+
+    /// <summary>ADR-015 (clause selection amendment): the query after a goal
+    /// that loads, and the queries after that, answer on the wasm tier as an
+    /// engine on Tier-0 that consulted the same files before any query
+    /// (<c>LoadInAGoalAdoptionTests</c>, whose cases these are).</summary>
+    [Theory]
+    [MemberData(nameof(AllAdoption))]
+    public void TheQueriesAfterTheGoalAnswerAsAColdEngine(string name)
+    {
+        var c = LoadInAGoalAdoptionCases.Cases[name];
+        Directory.CreateDirectory(_dir);
+        WriteFiles(c.Files);
+        string[] before = c.Before ?? System.Array.Empty<string>();
+
+        var cold = new PrologEngine();
+        cold.IlPromotion.Threshold = 0;
+        cold.ConsultString(Probe);
+        foreach (string f in c.Start) cold.ConsultFile(Path.Combine(_dir, f));
+        if (c.Load is not null) cold.ConsultString($":- {Expand(c.Load)}.");
+        else foreach (string f in c.Loaded) cold.ConsultFile(Path.Combine(_dir, f));
+        foreach (string q in before) Assert.True(cold.Query($"warm([{q}]).").Success);
+        List<string> expected = AfterTheGoal(cold, c);
+
+        var (e, _, _) = TieredEngine.BuildWithWorld("");
+        e.ConsultString(Probe);
+        foreach (string f in c.Start) e.ConsultFile(Path.Combine(_dir, f));
+        Assert.True(e.Query("true.").Success);
+        foreach (string q in before) Assert.True(e.Query($"warm([{q}]).").Success);
+        var load = new System.Text.StringBuilder();
+        if (c.Load is not null) load.Append(Expand(c.Load) + ", ");
+        else foreach (string f in c.Loaded) load.Append($"consult('{Dir}/{f}'), ");
+        string goal = Answer(e, load + c.Probe);
+        long adopted = e.LoadsAdopted;
+        List<string> after = AfterTheGoal(e, c);
+        // Anti-vacuity: the tier answers over the program the host adopted.
+        if (c.Adopted) Assert.True(e.LoadsAdopted > adopted, "the load was not adopted");
+        Assert.True(goal == expected[0], $"\nexpected {expected[0]}\ngoal     {goal}");
+        for (int i = 0; i < expected.Count; i++)
+            Assert.True(after[i] == expected[i], $"\nquery {i} after the goal\nexpected {expected[i]}\nanswered {after[i]}");
+    }
+
+    // The cases a host can load: the files in order with ConsultFile, or one
+    // file with ReconsultFile.
+    private static bool HostLoads(LoadInAGoalAdoptionCases.Adoption c, out string? reconsulted)
+    {
+        reconsulted = null;
+        if (c.Load is null) return true;
+        const string head = "reconsult('$/", tail = "')";
+        if (!c.Load.StartsWith(head, System.StringComparison.Ordinal)
+            || !c.Load.EndsWith(tail, System.StringComparison.Ordinal))
+            return false;
+        reconsulted = c.Load.Substring(head.Length, c.Load.Length - head.Length - tail.Length);
+        return !reconsulted.Contains("'");
+    }
+
+    public static IEnumerable<object[]> FromTheHost()
+    {
+        foreach (var (name, c) in LoadInAGoalAdoptionCases.Cases)
+            if (HostLoads(c, out _)) yield return new object[] { name };
+    }
+
+    /// <summary>The host loads the files itself, with the program linked: the
+    /// queries after the load answer on the wasm tier as an engine on Tier-0
+    /// that consulted the same files before any query
+    /// (<c>LoadInAGoalAdoptionTests</c>, whose cases these are).</summary>
+    [Theory]
+    [MemberData(nameof(FromTheHost))]
+    public void TheQueriesAfterAHostLoadAnswerAsAColdEngine(string name)
+    {
+        var c = LoadInAGoalAdoptionCases.Cases[name];
+        Assert.True(HostLoads(c, out string? reconsulted));
+        Directory.CreateDirectory(_dir);
+        WriteFiles(c.Files);
+        string[] before = c.Before ?? System.Array.Empty<string>();
+
+        var cold = new PrologEngine();
+        cold.IlPromotion.Threshold = 0;
+        cold.ConsultString(Probe);
+        foreach (string f in c.Start) cold.ConsultFile(Path.Combine(_dir, f));
+        if (c.Load is not null) cold.ConsultString($":- {Expand(c.Load)}.");
+        else foreach (string f in c.Loaded) cold.ConsultFile(Path.Combine(_dir, f));
+        foreach (string q in before) Assert.True(cold.Query($"warm([{q}]).").Success);
+        List<string> expected = AfterTheGoal(cold, c);
+
+        var (e, _, _) = TieredEngine.BuildWithWorld("");
+        e.ConsultString(Probe);
+        foreach (string f in c.Start) e.ConsultFile(Path.Combine(_dir, f));
+        Assert.True(e.Query("true.").Success);
+        foreach (string q in before) Assert.True(e.Query($"warm([{q}]).").Success);
+        long asGoals = e.HostLoadsAsGoals, adopted = e.LoadsAdopted;
+        int loads = 1;
+        if (reconsulted is not null) e.ReconsultFile(Path.Combine(_dir, reconsulted));
+        else
+        {
+            loads = c.Loaded.Length;
+            foreach (string f in c.Loaded) e.ConsultFile(Path.Combine(_dir, f));
+        }
+        List<string> after = AfterTheGoal(e, c);
+        // Anti-vacuity: the loads ran as goals, and the host adopted them.
+        if (c.Adopted)
+        {
+            Assert.Equal(asGoals + loads, e.HostLoadsAsGoals);
+            Assert.True(e.LoadsAdopted > adopted, "the load was not adopted");
+        }
+        for (int i = 0; i < expected.Count; i++)
+            Assert.True(after[i] == expected[i],
+                $"query {i} after the load: expected {expected[i]}, answered {after[i]}");
+    }
+
+    private static List<string> AfterTheGoal(PrologEngine e, LoadInAGoalAdoptionCases.Adoption c)
+    {
+        var answers = new List<string> { Answer(e, c.Probe) };
+        foreach (string q in c.Then) answers.Add(Answer(e, q));
+        Assert.True(e.Query($"warm([{c.Warm}]).").Success);
+        answers.Add(Answer(e, c.Probe));
+        return answers;
+    }
+
     private string Dir => _dir.Replace(Path.DirectorySeparatorChar, '/');
 
     private string Expand(string text) => text.Replace("$/", Dir + "/");
