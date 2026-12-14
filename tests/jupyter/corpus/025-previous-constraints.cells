@@ -1,0 +1,10 @@
+### call
+use_module(library(clpfd)).
+### call
+X in 3..9.
+### call
+Y = $X, Y #> 5.
+### call
+L = [A, B], L ins 0..1, sum(L, #=, S).
+### call
+T = $L, $S #= 2.
