@@ -289,6 +289,19 @@ public sealed class NotebookServerTests : IDisposable
     }
 
     [Fact]
+    public void TheBindings_ShowTheConstraintsOfTheValues()
+    {
+        NotebookServer server = _notebooks.Open("a").Server;
+        Answer(server, Call(1, "use_module(library(clpfd))."));
+        Answer(server, Call(2, "X in 3..9, Y in 0..1, Z = f(X, Y)."));
+        Answer(server, Call(3, "W = g(_)."));
+
+        string bindings = Output(server, 4, "%bindings");
+
+        Assert.Equal("$X = _A\n$Y = _B\n$Z = f(_A,_B)\n$W = g(_C)\n_A in 3..9\n_B in 0..1", bindings);
+    }
+
+    [Fact]
     public void AnAnswerNoVariableStandsFor_IsLetGo()
     {
         NotebookServer server = _notebooks.Open("a").Server;
@@ -303,6 +316,18 @@ public sealed class NotebookServerTests : IDisposable
         // Each answer once, however many variables stand for it.
         Assert.Equal("[3, 2]", (string)kept["bindings"]!["K"]!);
         Assert.Equal("[]", (string)kept["bindings"]!["Gone"]!);
+    }
+
+    [Fact]
+    public void TheBindings_NameFreeVariablesPastTheAlphabet()
+    {
+        NotebookServer server = _notebooks.Open("a").Server;
+        Answer(server, Call(1, "length(L, 28)."));
+
+        string bindings = Output(server, 2, "%bindings");
+
+        string letters = string.Join(",", Enumerable.Range(0, 26).Select(i => "_" + (char)('A' + i)));
+        Assert.Equal("$L = [" + letters + ",_A1,_B1]", bindings);
     }
 
     /// <summary>A call as a kernel sends it from the notebook
