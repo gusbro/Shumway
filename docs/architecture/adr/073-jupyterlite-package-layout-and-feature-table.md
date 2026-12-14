@@ -116,8 +116,8 @@ else. Node and Python are needed only to build the notebook site, as
 
 - **Source of truth:**
   [`jupyterlite-features.yaml`](../../design/jupyterlite-features.yaml). A
-  markdown table is generated from it, never edited by hand. Moura can reuse
-  the schema.
+  markdown table is generated from it, never edited by hand. Logtalk's
+  author can reuse the schema.
 - **Columns:**
   - `hercutalk_desktop`, the reference, with its version;
   - `shumway_prolog_web`;

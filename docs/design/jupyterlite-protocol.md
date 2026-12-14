@@ -164,7 +164,7 @@ and proposed to Hercutalk so that both variants show constraints alike.
   in 0.47.0 the entry point `handle_term/5` sends every term to
   `handle_query_term/6`. **Program code is entered with cell magics**
   (`%%user`, `%%file`, …), which write a file and load it. Treat the code as
-  the authority, and confirm with Paulo Moura that the comment is outdated.
+  the authority, and confirm with Logtalk's author that the comment is outdated.
 - **The Prolog variant keeps this rule** (plan, O1, decided 2026-11-16). A
   fact in an ordinary cell cannot be told from a query, so a cell is never
   loaded as a program by guessing. A term that can only be a clause (a rule,

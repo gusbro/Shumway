@@ -255,7 +255,7 @@ browser check.
 | O2 | `residual_goals` final shape | **Decided (2026-11-16):** a list of goals as text, as the top level shows them (protocol, §4). Proposed to Hercutalk; if it does not take it, the Logtalk variant shows no constraints |
 | O3 | Where imported libraries live in the notebook site (`/drive/lib` or the bundle) | **Decided (2026-11-19):** neither. In the demo's OPFS, shared with it: the page restores them, brings in those another tab stored before each cell, and `jupyter:import_library/1` imports one from a cell (ADR-070, amendment) |
 
-## Coordination with Paulo Moura (Hercutalk, Logtalk)
+## Coordination with Logtalk's author (Hercutalk, Logtalk)
 
 The plan for Hercutalk web, with where each piece lives, who does what and
 how each side publishes, is `jupyterlite-hercutalk-web.md`. It comes after

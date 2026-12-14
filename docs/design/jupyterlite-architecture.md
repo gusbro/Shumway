@@ -15,7 +15,7 @@ Two variants share one engine:
 | Variant | Language | Kernelspec | Owner | When |
 |---|---|---|---|---|
 | **Shumway Prolog** | Prolog | `shumway_prolog` | Shumway | first, built independently |
-| **Hercutalk web** | Logtalk | `logtalk_kernel` | Paulo Moura (Logtalk) | later, the "cousin" |
+| **Hercutalk web** | Logtalk | `logtalk_kernel` | Logtalk's author | later, the "cousin" |
 
 They are two languages on one engine, not a light and a full edition of the
 same thing. Logtalk compiles to Prolog, but it is a different language, and a
@@ -96,7 +96,7 @@ build the notebook site.
 | 4 | The runtime's JavaScript | plain modules in the demo's `wwwroot` | isolation check, service worker, runtime loader, MEMFS mirror with pluggable target |
 | 5 | The kernel extension | JupyterLab extension, `jupyterlite/` | a server-agnostic core (`BaseKernel`, JSON-RPC client, renderers, completion, inspection, input, interrupt) and the Prolog variant (kernelspec, server bundle, logos, CodeMirror mode) |
 | 6 | The site | `jupyter lite build`, `jupyterlite/` | 5, the configuration, example notebooks |
-| | Hercutalk web (future) | Moura's | the core of 5, split into a package of its own then, with the Hercutalk and embedded Logtalk bundle |
+| | Hercutalk web (future) | kept by Logtalk's author | the core of 5, split into a package of its own then, with the Hercutalk and embedded Logtalk bundle |
 
 The demo and the notebook site share 3 and 4: one runtime download, one copy
 of the runtime's JavaScript.

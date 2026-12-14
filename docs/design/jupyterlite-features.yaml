@@ -19,7 +19,7 @@
 #     phase:     plan phase that delivers it (jupyterlite-plan.md)
 #
 # The hercutalk_desktop column lists what exists in Hercutalk 0.47.0's code. It was not
-# re-tested; confirm with Paulo Moura.
+# re-tested; confirm with Logtalk's author.
 
 reference: { hercutalk: "0.47.0", commit: "865d6fd" }
 

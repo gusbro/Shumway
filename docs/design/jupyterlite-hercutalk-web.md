@@ -1,6 +1,6 @@
 # Hercutalk web: Logtalk notebooks in the browser, from two repositories
 
-A plan to agree with Paulo Moura. It says what Hercutalk web is, where each
+A plan to agree with Logtalk's author. It says what Hercutalk web is, where each
 piece lives, who does what, how each side builds and publishes, and what has
 to be measured or decided first. Nothing in it is built.
 

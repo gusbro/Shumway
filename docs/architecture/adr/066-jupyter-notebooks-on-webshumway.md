@@ -61,7 +61,7 @@ the reverse.
 | Logtalk adapter, `shumwaylgt`, embedded Logtalk core for Shumway | `logtalk3` |
 | Hercutalk web (JupyterLite variant) | Hercutalk, or a separate integration repo |
 
-How Hercutalk web is distributed is to be agreed with Paulo Moura. Logtalk
+How Hercutalk web is distributed is to be agreed with Logtalk's author. Logtalk
 is Apache-2.0, so bundling the embedded core in a site is allowed. It is
 nevertheless a separate artifact and stays out of Shumway's repository.
 
