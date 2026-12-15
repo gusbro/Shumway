@@ -646,6 +646,7 @@ Load with `:- use_module(library(arity_compat)).`
 | `shell(+Command)` | library | Runs Command in the platform shell and succeeds whatever its exit code. |
 | `statistics(?Key, ?Value)` | library | Takes Arity's keys too, with sizes in bytes: stacks, local, global, trail, garbage, version, atoms, database, edb and cache. |
 | `string(@Term)` | library | True if Term is a string of the program. Under arity_compat a `$text$` is read as an atom, so it is true of an atom and of nothing else: a list of characters or codes is not one. |
+| `string_length(+Text, ?Length)` | library | Length is the number of characters of Text. The empty list `[]` is an atom like any other, so its length is 2. |
 | `string_lower(+Text, ?Lower)` | library | Lower is Text with its letters in lower case. |
 | `string_upper(+Text, ?Upper)` | library | Upper is Text with its letters in upper case. |
 | `substring(+Text, +From, +Length, ?Sub)` | library | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there. |

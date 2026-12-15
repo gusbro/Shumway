@@ -13,7 +13,7 @@
                          chmod/2, read_line/2, assert/2, recorded/3,
                          recorded_tro/3, hard_erase/1,
                          concat/2, concat/3, int_text/2, float_text/3, list_text/2,
-                         atom_string/2,
+                         atom_string/2, string_length/2,
                          substring/4, nth_char/3, string_upper/2, string_lower/2,
                          inc/2, dec/2, date/1, time/1, time_goal/1,
                          statistics/2, shell/1,
@@ -162,6 +162,16 @@ list_text(Codes, Text) :- atom_codes(Text, Codes).
 
 %! atom_string(?Atom, ?String) | Arity compatibility | Relates an atom to the string of its characters. Under arity_compat a `$text$` is read as an atom, so the two are the same atom; fails when neither is one.
 atom_string(Atom, String) :- Atom = String, atom(Atom).
+
+%! string_length(+Text, ?Length) | Arity compatibility | Length is the number of characters of Text. The empty list `[]` is an atom like any other, so its length is 2.
+string_length(Text, Length) :-
+    atom(Text), !,
+    atom_length(Text, N),
+    Length = N.
+string_length(Text, Length) :-
+    catch(string_codes(Text, Codes), error(_, _), fail),
+    length(Codes, N),
+    Length = N.
 
 %! substring(+Text, +From, +Length, ?Sub) | Arity compatibility | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there.
 substring(Text, From, Length, Sub) :-

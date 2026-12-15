@@ -274,7 +274,8 @@ program is likely to have a file called `arity` of its own.
 What it holds:
 
 - Text. A `$text$` is read as an atom, so `string/1` is true of an atom
-  alone and `atom_string/2` relates an atom to itself. Also `concat/2,3`,
+  alone and `atom_string/2` relates an atom to itself. `[]` is an atom like
+  any other, so `string_length/2` gives it two characters. Also `concat/2,3`,
   `int_text/2`, `float_text/3`, `list_text/2`, `substring/4`, `nth_char/3`,
   `string_upper/2`, `string_lower/2`.
 - The counters (`ctr_set/2`, `ctr_inc/2`, `ctr_dec/2`, `ctr_is/2`), which

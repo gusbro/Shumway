@@ -165,4 +165,18 @@ public class ArityBundleSemanticsTests
             ", arityCompat: true, startFromIt);
         Assert.True(engine.Query("dq(T), T == t('E11', abc, '41').").Success);
     }
+
+    // `[]` is an atom like any other to a program compiled for the mode: its
+    // text has two characters.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnArityProgram_MeasuresTheEmptyListAsTwoCharacters(bool startFromIt)
+    {
+        var engine = LoadProgram(@"
+            :- public dq/1.
+            dq(t(Nil, Empty)) :- string_length([], Nil), string_length($$, Empty).
+            ", arityCompat: true, startFromIt);
+        Assert.True(engine.Query("dq(T), T == t(2, 0).").Success);
+    }
 }
