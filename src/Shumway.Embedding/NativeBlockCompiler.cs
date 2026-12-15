@@ -81,6 +81,8 @@ public static class NativeBlockCompiler
     // or a text, as the interpreter of blocks holds it.
     private static readonly MethodInfo PointerInputM =
         typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.PointerInput))!;
+    private static readonly MethodInfo TextInputM =
+        typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.TextInput))!;
     private static readonly MethodInfo PointerOutputM =
         typeof(NativeBlockTyping).GetMethod(nameof(NativeBlockTyping.PointerOutput))!;
     private static readonly MethodInfo PointerTextM =
@@ -661,6 +663,8 @@ public static class NativeBlockCompiler
             var term = Expression.Call(ReadReg, _engine, Expression.Constant(reg));
             if (v.Kind == NativeKind.Pointer)
                 return Expression.Call(PointerInputM, _host, term);
+            if (v.Kind == NativeKind.String)
+                return Expression.Call(TextInputM, _host, term);
             return Expression.Call(_host,
                 FromTermGeneric.MakeGenericMethod(NativeBlockTyping.ModelType(v.Kind)), term);
         }

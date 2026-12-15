@@ -741,7 +741,7 @@ internal sealed class NativeRuntime
             HostType = typeof(PrologEngine),
             FromTermLong = fromTerm.MakeGenericMethod(typeof(long)),
             FromTermDouble = fromTerm.MakeGenericMethod(typeof(double)),
-            FromTermString = fromTerm.MakeGenericMethod(typeof(string)),
+            FromTermString = typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.TextInput))!,
             ToTermLong = toTerm.MakeGenericMethod(typeof(long)),
             ToTermDouble = toTerm.MakeGenericMethod(typeof(double)),
             AtomTermCtor = typeof(Shumway.Compiler.Ast.AtomTerm)

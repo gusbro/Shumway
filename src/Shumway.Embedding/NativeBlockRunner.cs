@@ -172,7 +172,7 @@ public static class NativeBlockRunner
         {
             NativeKind.Int or NativeKind.Long => host.FromTerm<long>(term),
             NativeKind.Float or NativeKind.Double => host.FromTerm<double>(term),
-            NativeKind.String => host.FromTerm<string>(term),
+            NativeKind.String => TextInput(host, term),
             NativeKind.Pointer => PointerInput(host, term),
             _ => throw new System.NotSupportedException($"native input kind {kind}"),
         };
@@ -183,7 +183,15 @@ public static class NativeBlockRunner
     /// <c>char*</c> it goes to gets a copy. Public for the IL a predicate's
     /// block compiles to.</summary>
     public static object? PointerInput(PrologEngine host, Shumway.Compiler.Ast.Term term)
-        => term is Shumway.Compiler.Ast.IntTerm address ? address.Value : host.FromTerm<string>(term);
+        => term is Shumway.Compiler.Ast.IntTerm address ? address.Value : TextInput(host, term);
+
+    /// <summary>The text of a string variable on entry to a block. A block is
+    /// code compiled under arity_compat, where <c>[]</c> is an atom like any
+    /// other: its text is its two characters, not the empty text the host
+    /// interop reads (ADR-047). Public for the IL a predicate's block
+    /// compiles to.</summary>
+    public static string? TextInput(PrologEngine host, Shumway.Compiler.Ast.Term term)
+        => term is Shumway.Compiler.Ast.AtomTerm { Name: "[]" } ? "[]" : host.FromTerm<string>(term);
 
     /// <summary>The text a pointer variable stands for: the C string at its
     /// address, none for 0, or the text it holds. Public for the IL a

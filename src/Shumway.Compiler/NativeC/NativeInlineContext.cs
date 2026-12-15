@@ -51,7 +51,7 @@ public sealed class NativeInlineContext
     public required Type HostType { get; init; }                    // typeof(PrologEngine)
     public required MethodInfo FromTermLong { get; init; }          // host.FromTerm<long>(Term)
     public required MethodInfo FromTermDouble { get; init; }
-    public required MethodInfo FromTermString { get; init; }
+    public required MethodInfo FromTermString { get; init; }        // static (host, Term) -> string; [] is "[]"
     public required MethodInfo ToTermLong { get; init; }            // host.ToTerm<long>(long)
     public required MethodInfo ToTermDouble { get; init; }
     public required ConstructorInfo AtomTermCtor { get; init; }     // new AtomTerm(string)
