@@ -54,7 +54,8 @@ breaking one, stop and write/amend an ADR before proceeding. The headline rules:
   backtracking re-runs side effects and is a correctness bug.
 - Dynamic predicates execute on Tier 0 (the snapshot model of ADR-023/034, and its wasm form ADR-054, is the one sanctioned
   exception); compiled IL is engine-agnostic; promotion swaps are atomic.
-- Logical update view: a call sees the database as of when its goal began (ViewGen + born/died).
+- Logical update view: a call sees the database as of when its goal began (ViewGen + born/died);
+  under `arity_compat`, each clause as it is when the call reaches it (ADR-015, the one exception).
 - Zero build warnings, enforced mechanically.
 
 ---

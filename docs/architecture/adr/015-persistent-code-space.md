@@ -950,7 +950,9 @@ Both are the goal's to get right (amendment of 2026-12-03):
 Tests: the `term_expansion` and `goal_expansion` cases of `LoadInAGoalTests`,
 with the hook in an earlier file and in the loaded file itself.
 
-## Amendment (2026-12-07): a clause between two others
+## Amendment (2026-12-07): clauses changed while a call walks them
+
+### A clause between two others
 
 `replace/2` with a clause reference, and the positional assert of
 `library(arity_compat)` (`'$assert_at'/2`, ADR-040), put a clause between two
@@ -961,7 +963,7 @@ logical update view:
   the last link that leads there, retired entries included. Linked from the
   live predecessor, the pending sweep would bypass it.
 - Its born generation is the current one: a goal already in the predicate
-  does not see it.
+  does not see it. Under `arity_compat` it may (below).
 - A replacement retires the old clause as `retract` does. The reference names
   the new clause from then on.
 - A clause at either end goes through `asserta` or `assertz`. Code that is
@@ -974,6 +976,93 @@ logical update view:
 
 Tests: `ReplaceClauseTests`, `ArityDatabaseTests`,
 `InsertedClauseSelectionTests`.
+
+### Under `arity_compat`, each clause as the call reaches it
+
+Arity/Prolog32 has no logical update view. A call to a dynamic predicate sees
+each clause as it is when the call reaches it:
+
+- A clause added at the end after the call began is visited.
+- A clause added at the front is not: the call is past it.
+- A clause removed before the call reaches it is not visited.
+- The next clause is fixed when the call enters one: the next clause that can
+  match the call's first argument. A clause added after the call entered the
+  last such clause is not visited, nor is one put right after the clause the
+  call is in.
+
+What Arity/Prolog32 prints for each case:
+
+| Program | Prints |
+|---|---|
+| `p(1).` and `p(X), write(X), X < 3, Y is X+1, assertz(p(Y)), fail` | `1` |
+| `q(a,1). q(b,1).` and `q(a,X), write(X), X < 3, Y is X+1, assertz(q(a,Y)), fail` | `1` |
+| `r(1). r(2). r(3).` and `retract(r(X)), write(X), X == 1, assertz(r(4)), fail` | `1 2 3 4` |
+| `c(1). c(2).` and `clause(c(X), true), write(X), X < 3, Y is X+1, assertz(c(Y)), fail` | `1 2 2 3 3` |
+
+Under the `arity_compat` flag the engine does the same, for every dynamic
+predicate of the activation, the engine libraries' included. Without the flag
+nothing changes.
+
+- **The view.** An activation under the flag holds `CurrentViewGen` at the
+  largest 60-bit value, from its setup and at every `enter_dynamic`;
+  `set_prolog_flag` sets it when the flag changes. A live clause dies at
+  `long.MaxValue` and a retracted one at the generation of its retract, so
+  `check_visible` passes every live clause, whenever it was added, and no
+  retracted one. `check_visible` itself does not change, and choice points
+  carry the value as they carry any view.
+- **The chain.** The chain, the selection by the first argument (ADR-041) and
+  the indexed layout already fix the next entry when a call enters one, and
+  the patches of `assertz`, `retract` and a clause put between two others
+  reach the code the call walks. With the view above they follow the rule. A
+  clause put between two others, by `replace/2` or the positional assert, is
+  seen by a call that has not reached the clause before it.
+- **A clause removed when the call tries it next.** Its entry stays linked
+  and leads to the clauses after it, one added later included.
+- **Code that does not follow the chain.** The snapshot index of ADR-041, the
+  IL snapshot of ADR-023 and the wasm module of ADR-054 keep, for a call
+  already in them, the clauses the call began with. Under the flag a change
+  to a predicate moves the choice points of the calls in that code onto the
+  live chain, each at the entry of the clause it would try next, or the first
+  entry still linked after it. The move is the retargeting of ADR-049 (points
+  14 and 16): the cursor or address of a choice point names a clause of the
+  code it was compiled from, and the clause names its entry in the chain, in
+  the plain layout and in the indexed one. The next clause is the next one
+  that can match the first argument as the call had it, not as it is bound
+  now. An index retired while a call is in it is moved as the current one. A
+  new call already leaves that code once the predicate changes (the
+  snapshot's guard, ADR-023; `Outside`, ADR-041).
+- **Code built again.** The store builds the indexed layout of a predicate
+  again, as a plain chain, when it cannot take a change in place: a first
+  argument of a kind it has no switch for, or a clause put between two
+  others. The old code stays in the buffer with the clauses it had. Under the
+  flag the rebuild moves the choice points of the calls in the old code onto
+  the new chain, over the whole stack. Every entry of the old code jumps to
+  the body of its clause, and the body names the clause. A choice point about
+  to try a removed clause goes on past the last clause before it that is
+  still there.
+- **The floor.** A change does not walk the whole stack. For each predicate
+  the engine keeps the lowest stack position where a call into the snapshot
+  index or the IL snapshot may have left a choice point: an entry into that
+  code lowers it to the top of the stack, and a walk raises it to the lowest
+  choice point that stays there. With no call in that code a change walks
+  nothing. A wasm module calls another without passing through C#, so for a
+  predicate with a module the walk goes over the whole stack.
+- **Builtins.** `retract/1` reads the end of its window from the live list at
+  each step and does not copy the list when a clause in it is removed.
+  `clause/2` and `clause/3` walk the live list from where they are. The clause
+  part of `recorded/3` and `recorded_tro/3` (ADR-040) goes through `clause/3`.
+- **Unlinking** keeps its rule: a choice point on the chain keeps the entries
+  of its predicate linked (addendum on unlinking dead entries).
+
+Cost: an OR at each `enter_dynamic`, a test of the mode at each entry into
+the snapshot index or the IL snapshot, and on each change of a predicate with
+a call in that code a walk of the choice points above the floor. Without the
+flag a change costs a test of the flag. A goal such as
+`p(X), assertz(p(Y)), fail` does not end under the flag when every answer
+adds a clause ahead of the call, as in Arity/Prolog32.
+
+Tests: `ArityImmediateViewTests`, `ArityImmediateViewIndexTests`,
+`ArityImmediateViewWasmTests`.
 
 ## Amendment (2026-12): clause selection, what a load in a goal leaves
 

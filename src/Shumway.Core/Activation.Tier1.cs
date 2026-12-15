@@ -470,6 +470,19 @@ public sealed partial class Activation
     }
     [EditorBrowsable(EditorBrowsableState.Never)] public long _currentViewGen;
 
+    /// <summary>ADR-015, amendment of 2026-12-07: under <c>arity_compat</c> a
+    /// call sees each clause as it is when the call reaches it. The view a
+    /// call samples is then the largest 60-bit value, which every live clause
+    /// is visible at and no retracted one.</summary>
+    public bool ImmediateView
+    {
+        get => _immediateViewMask != 0;
+        set => _immediateViewMask = value ? Cell.PayloadMask : 0;
+    }
+
+    // Or'ed into the generation enter_dynamic samples: no branch on the mode.
+    [EditorBrowsable(EditorBrowsableState.Never)] public long _immediateViewMask;
+
     /// <summary>The registry id of the builtin the engine called last, -1
     /// before any: every tier stores it as it calls one, and an error a
     /// builtin raises names it as its context, <c>Name/Arity</c>, looked up
@@ -1057,17 +1070,24 @@ public sealed partial class Activation
     /// <summary>ADR-049 (point 14): each choice point whose alternative
     /// <paramref name="alternative"/> maps to an address of the bytecode
     /// continues there, as a choice point of Tier-0 does; a compiled one leaves
-    /// the side stack. The map takes the BP and, for a compiled choice point,
-    /// its delegate and cursor, and gives the address, -1 to keep the choice
-    /// point, and the continuation the alternative returns to, -1 to keep the
-    /// saved one. Answers how many it changed.</summary>
+    /// the side stack. The map takes the choice point's base, its BP and, for
+    /// a compiled choice point, its delegate and cursor, and gives the address,
+    /// -1 to keep the choice point, and the continuation the alternative
+    /// returns to, -1 to keep the saved one. Answers how many it changed.
+    ///
+    /// <para>ADR-015, amendment of 2026-12-07: with <paramref name="tierZero"/>
+    /// the map is offered the choice points of Tier-0 too, by their address
+    /// and no delegate; a <paramref name="viewGen"/> of 0 or more is the view
+    /// every choice point it changes resumes with; the walk stops below
+    /// <paramref name="floor"/>.</para></summary>
     public int RetargetChoicePoints(
-        Func<int, Func<Activation, int, bool>?, int, (int Bp, int Cp)> alternative)
+        Func<int, int, Func<Activation, int, bool>?, int, (int Bp, int Cp)> alternative,
+        bool tierZero = false, long viewGen = -1, int floor = 0)
     {
         int changed = 0;
         bool removed = false;
         int j = _ilCpTop - 1;
-        for (int b = _b; b >= 0; )
+        for (int b = _b; b >= floor && b >= 0; )
         {
             int arity = (int)_stack[b + CpArityOffset].Data;
             int bpAt = b + CpBpOffset(arity);
@@ -1079,7 +1099,7 @@ public sealed partial class Activation
                 if (j >= 0 && _ilCpStack[j].Key == b
                     && _ilCpStack[j].OnPrune is null && _ilCpStack[j].CpsAlt is null)
                 {
-                    (addr, cp) = alternative(bp, _ilCpStack[j].Del, _ilCpStack[j].Cursor);
+                    (addr, cp) = alternative(b, bp, _ilCpStack[j].Del, _ilCpStack[j].Cursor);
                     if (addr >= 0)
                     {
                         System.Array.Copy(_ilCpStack, j + 1, _ilCpStack, j, _ilCpTop - j - 1);
@@ -1088,18 +1108,48 @@ public sealed partial class Activation
                     }
                 }
             }
-            else if (IsResumeMarker(bp))
-                (addr, cp) = alternative(bp, null, 0);
+            else if (IsResumeMarker(bp) || tierZero)
+                (addr, cp) = alternative(b, bp, null, 0);
             if (addr >= 0)
             {
                 _stack[bpAt] = Cell.RawInt(addr);
                 if (cp >= 0) _stack[b + CpCpOffset(arity)] = Cell.RawInt(cp);
+                if (viewGen >= 0) _stack[b + CpViewGenOffset(arity)] = Cell.RawInt(viewGen);
                 changed++;
             }
             b = (int)_stack[b + CpBOffset(arity)].Data;
         }
         if (removed) ResetCutQuickFloor();
         return changed;
+    }
+
+    /// <summary>The argument register <paramref name="k"/> as the choice point
+    /// at <paramref name="b"/> saved it, dereferenced through the bindings
+    /// made before the choice point only: a reference to a variable bound
+    /// since stays a reference.</summary>
+    public Cell ChoicePointArgument(int b, int k)
+    {
+        int arity = (int)_stack[b + CpArityOffset].Data;
+        int heapMark = (int)_stack[b + CpHeapTopOffset(arity)].Data;
+        int trailMark = (int)_stack[b + CpBindingTrailOffset(arity)].Data;
+        Cell c = _stack[b + CpArg1Offset + k];
+        while (c.Tag == Tag.Ref)
+        {
+            int at = c.AsHeapIndex;
+            Cell v = GetHeap(at);
+            if (v.Tag == Tag.Ref && v.AsHeapIndex == at) break;
+            // A variable older than the choice point is trailed when bound.
+            if (at < heapMark && BoundSince(at, trailMark)) break;
+            c = v;
+        }
+        return c;
+    }
+
+    private bool BoundSince(int heapIdx, int trailMark)
+    {
+        for (int i = trailMark; i < _bindingTrailTop; i++)
+            if (_bindingTrail[i] == heapIdx) return true;
+        return false;
     }
 
     /// <summary>ADR-049 (point 14): the continuation the choice point at B

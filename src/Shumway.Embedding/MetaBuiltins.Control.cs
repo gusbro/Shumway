@@ -925,30 +925,6 @@ public static partial class MetaBuiltins
     }
 
 
-    /// <summary><c>'$clause_refs_of'(+Head, -Refs)</c> — the list of
-    /// <c>'$clause_ref'(Id)</c> terms for Head's predicate's current
-    /// clauses (call-time snapshot; clause/3's enumeration walks it).</summary>
-    public static bool ClauseRefsOf(Activation engine)
-    {
-        if (engine.Host is not PrologEngine host)
-            throw new InvalidOperationException("clause/3: PrologEngine host required.");
-        int headHeap = engine.MaterializeRegisterForTrace(0);
-        int fid = ReadPatternHeadFunctorId(engine, host, ref headHeap);
-        IReadOnlyList<Clause> clauses = host.DynamicClausesFor(fid);
-        Term list = new AtomTerm("[]");
-        for (int i = clauses.Count - 1; i >= 0; i--)
-        {
-            long id = host.ClauseRefFor(fid, clauses[i]);
-            list = new CompoundTerm(".", new[]
-            {
-                (Term)new CompoundTerm("$clause_ref", new Term[] { new IntTerm(id) }),
-                list,
-            });
-        }
-        Cell c = Materializer.MaterializeAsCell(engine, list);
-        return engine.UnifyRegisterWithCell(1, c);
-    }
-
     /// <summary><c>'$dynlib_install'(+Owner, +Name/Arity)</c>: installs the
     /// clauses attached libraries hold for a dynamic predicate (ADR-075,
     /// decision 9). Called by the stub clause its first call runs.</summary>
@@ -1601,7 +1577,7 @@ public static partial class MetaBuiltins
             // and it cannot reach here (a match was found in it).
             var cursor = new RetractCursor(host, patternFid,
                 (List<Clause>)candidates, matchIndex + 1, candidates.Count,
-                returnPc);
+                returnPc, engine.ImmediateView);
             RetractTrace.PrePush(engine);
             engine.PushBuiltinChoicePoint(cursor.Resume, arity: 1, cursor.OnPrune);
             RetractTrace.PostPush(engine);
@@ -1664,6 +1640,12 @@ public static partial class MetaBuiltins
         private Clause[]? _snap;
         private int _snapCount;
 
+        // ADR-015, amendment of 2026-12-07: under arity_compat the window ends
+        // at the end of the live list, a removal inside it is a tombstone the
+        // scan skips, and a change the window cannot follow ends it.
+        private readonly bool _immediate;
+        private bool _ended;
+
         /// <summary>ADR-003: the atoms of the images of the clauses copied out,
         /// which the store may no longer hold for this view.</summary>
         public void MarkAtoms(AtomMarkSet set)
@@ -1676,7 +1658,7 @@ public static partial class MetaBuiltins
         public readonly Action OnPrune;
 
         public RetractCursor(PrologEngine host, int patternFid,
-            List<Clause> live, int start, int end, int returnPc)
+            List<Clause> live, int start, int end, int returnPc, bool immediate)
         {
             _host = host;
             _patternFid = patternFid;
@@ -1684,6 +1666,7 @@ public static partial class MetaBuiltins
             _start = start;
             _end = end;
             _returnPc = returnPc;
+            _immediate = immediate;
             Resume = (e, _) => Step(e);
             OnPrune = Close;
             _host.OpenClauseWindow(patternFid, this);
@@ -1698,13 +1681,17 @@ public static partial class MetaBuiltins
             // below or above the window changes nothing it can see. One
             // inside it is a clause this view still owes -- copy out while
             // the clause is still in the slot.
-            if (_start <= index && index < _end) Materialize();
+            if (!_immediate && _start <= index && index < _end) Materialize();
         }
 
         public void BeforeInsertAt(int index)
         {
             if (index <= _start) { _start++; _end++; }
-            else if (index < _end) Materialize();
+            else if (index < _end)
+            {
+                if (_immediate) _end++;
+                else Materialize();
+            }
         }
 
         public void BeforeCompact(DynamicClauseStore store, int fid)
@@ -1722,6 +1709,14 @@ public static partial class MetaBuiltins
         public void Materialize()
         {
             if (_snap is not null) return;
+            if (_immediate)
+            {
+                // The list is cleared, replaced or reloaded: its clauses are
+                // not the ones the walk was in.
+                _ended = true;
+                CloseWindowOnly();
+                return;
+            }
             int count = _end - _start;
             Clause[] buf = _host.RentRetractSnapshot(count);
             for (int i = 0; i < count; i++) buf[i] = _live[_start + i];
@@ -1764,10 +1759,15 @@ public static partial class MetaBuiltins
             PeelPatternQualifiers(engine, ref patternHeap, out _);
             RetractTrace.StepEntry(engine, isResume: true, _start);
 
+            if (_ended)
+            {
+                Close();
+                return false;
+            }
             // Re-read each time: a mutation between resumes can have copied
             // the window out, which switches both the list and the bound.
             IReadOnlyList<Clause> src = _snap is not null ? _snap : _live;
-            int endExclusive = _snap is not null ? _snapCount : _end;
+            int endExclusive = _snap is not null ? _snapCount : _immediate ? _live.Count : _end;
             // The index is over the live list, so it serves a window but not a
             // copied-out snapshot, whose positions no longer mean anything.
             DynamicClauseIndex? index = null;

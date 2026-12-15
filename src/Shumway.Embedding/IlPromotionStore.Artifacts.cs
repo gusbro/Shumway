@@ -172,6 +172,27 @@ public sealed partial class IlPromotionStore
         return owner;
     }
 
+    /// <summary>ADR-015, amendment of 2026-12-07: the compiled code of
+    /// <paramref name="functorId"/>'s dynamic snapshot, installed or retired,
+    /// that a call may still be in; null for none.</summary>
+    internal List<Tier1Artifact>? SnapshotCodeOf(int functorId)
+    {
+        List<Tier1Artifact>? code = null;
+        if (_artifacts.TryGetValue(functorId, out var installed) && IsSnapshotOf(installed))
+            (code ??= new()).Add(installed);
+        foreach (var a in _retired)
+            if (a.FunctorId == functorId && IsSnapshotOf(a)) (code ??= new()).Add(a);
+        return code;
+    }
+
+    private static bool IsSnapshotOf(Tier1Artifact a)
+        => a.Sources is { } sources && sources.TryGetValue(a.FunctorId, out var source)
+            && source.IsDynamicSnapshot;
+
+    /// <summary>Whether <paramref name="del"/>, or the delegate it wraps, is
+    /// code of <paramref name="artifact"/>.</summary>
+    internal static bool OwnsDelegate(Tier1Artifact artifact, System.Delegate del) => Owns(artifact, del);
+
     private static bool Owns(Tier1Artifact a, System.Delegate del)
     {
         foreach (var code in a.Codes)

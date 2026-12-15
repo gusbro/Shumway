@@ -135,6 +135,10 @@ name the engine or the program already defines keeps what it is. The program
 the host loads (`ConsultFile`, `ConsultString`, a bundle) is the compiled
 program, and stays static.
 
+A call to a dynamic predicate sees each clause as it is when the call reaches
+it, as in Arity's interpreter. The user guide has the rule and examples:
+[A dynamic predicate that changes while a call runs](user-guide.md#a-dynamic-predicate-that-changes-while-a-call-runs).
+
 ## Introspection after a redefinition
 
 | query | result |

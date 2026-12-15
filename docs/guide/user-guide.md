@@ -1561,6 +1561,46 @@ it always fails, never raises, when the check trips. Conversely, terms that
 are already cyclic remain legal values under `true`; the flag guards new
 bindings, it does not retroactively reject existing terms.
 
+### A dynamic predicate that changes while a call runs
+
+A call to a dynamic predicate sees the clauses the predicate had when the
+call began, as the standard says. A clause you add or remove while the call
+runs does not change what the call sees.
+
+Under the `arity_compat` flag, a call sees each clause as it is when the call
+reaches it, as Arity's interpreter does:
+
+- The call sees a clause you add at the end.
+- It does not see a clause you add at the front. It is already past it.
+- It does not see a clause you remove before it gets there.
+- When the call enters a clause, it picks the next clause to try: the next
+  one that can match its first argument. It does not see a clause you put
+  between the two. In the last clause that can match, it sees no clause you
+  add later.
+
+```prolog
+p(1).
+p(2).
+
+?- p(X), write(X), nl, X < 4, Y is X + 2, assertz(p(Y)), fail.
+```
+
+Under the flag this writes the numbers 1 to 5. Without it, it writes 1 and
+2. If `p(1)` is the only clause, the goal `p(X), write(X), nl, X < 3, Y is
+X + 1, assertz(p(Y)), fail` writes only 1: the call is in its last clause
+when it adds the new one.
+
+`retract/1`, `clause/2`, `clause/3` and `recorded/3` see the clauses the
+same way. A clause that `assert/2` puts at a position follows the same rule.
+A clause that `replace/2` puts in place of another is seen by a call that
+has not entered the old one yet.
+
+The flag in force when a call begins decides which rule the call follows.
+
+A loop that adds clauses to the predicate it walks can run for ever under
+the flag, as it does in Arity's interpreter. With `p(1)` and `p(2)`, the
+goal `p(X), assertz(p(X)), fail` never ends.
+
 ### Integer limits
 
 Integers are unbounded: arithmetic promotes past 64 bits transparently

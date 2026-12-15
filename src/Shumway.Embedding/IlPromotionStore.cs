@@ -1084,6 +1084,10 @@ public sealed partial class IlPromotionStore
     /// clauses it was taken from.</summary>
     internal Func<Activation, int, CompiledPredicate, DynamicShadow>? ShadowOfSnapshotProvider { get; set; }
 
+    /// <summary>ADR-015, amendment of 2026-12-07: the floor of a dynamic
+    /// predicate's held calls, which an entry to its snapshot lowers.</summary>
+    internal Func<int, HeldFloor>? HeldFloorProvider { get; set; }
+
     /// <summary>The digest of a dynamic predicate's clauses
     /// (<see cref="PrologEngine.DynamicClauseDigest"/>), for a baked snapshot
     /// the wasm tier holds.</summary>
@@ -1844,10 +1848,14 @@ public sealed partial class IlPromotionStore
     private PredicateDelegate GuardDynamicSnapshot(int fid, PredicateDelegate inner)
     {
         _mutationStamp.TryGetValue(fid, out int stampAtInstall);
+        var floor = HeldFloorProvider?.Invoke(fid);
         return (engine, clauseCursor) =>
         {
             if (clauseCursor == 0)
             {
+                // ADR-015, amendment of 2026-12-07: the call's choice points
+                // lie above the stack's top now.
+                if (engine.ImmediateView) floor?.Lower(engine.StackTop);
                 _mutationStamp.TryGetValue(fid, out int now);
                 if (now != stampAtInstall
                     && engine.CurrentFunctorAddresses is { } map

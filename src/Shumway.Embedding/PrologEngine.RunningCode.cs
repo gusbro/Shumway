@@ -61,6 +61,11 @@ public sealed partial class PrologEngine
         _snapshotSources.Add(snap, new SnapshotSource(fid, module, clauses, store));
     }
 
+    /// <summary>The clauses <paramref name="snap"/> was compiled from, while
+    /// something holds it.</summary>
+    internal SnapshotSource? SnapshotSourceOf(CompiledPredicate snap)
+        => _snapshotSources.TryGetValue(snap, out var source) ? source : null;
+
     private IReadOnlyList<Clause> StaticOf(SnapshotSource source)
         => source.Static ??= source is { StaticModule: { } module, ModuleClauses: { } clauses }
             ? SourceOfPredicate(new VersionSource(module, clauses), source.Fid)
@@ -155,7 +160,7 @@ public sealed partial class PrologEngine
     internal string? RetargetRetiredChoicePoints(Activation engine)
     {
         string? error = null;
-        engine.RetargetChoicePoints((bp, del, cursor) =>
+        engine.RetargetChoicePoints((_, bp, del, cursor) =>
         {
             Tier1Artifact? artifact;
             if (del is null)

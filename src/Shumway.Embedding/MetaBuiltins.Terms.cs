@@ -251,6 +251,8 @@ public static partial class MetaBuiltins
                 host.Flags.ArityCompat = false;
                 host.UseArityStreamDefaults(false);
             }
+            // ADR-015, amendment of 2026-12-07: from the next call on.
+            if (live is not null) live.ImmediateView = valueName == "true";
             return true;
         }
         if (flagName == "occurs_check")

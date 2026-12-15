@@ -415,7 +415,7 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("assertz", 2, AssertzRef,
             "Database", "assertz(+Clause, -Ref)",
             "Adds Clause at the end of its predicate and unifies Ref with its clause reference.");
-        BuiltinsRegistry.Register("$clause_refs_of", 2, ClauseRefsOf);
+        BuiltinsRegistry.Register("$clause_ref_enum", 2, ClauseRefEnum);
         BuiltinsRegistry.Register("$clause_ref_fetch", 3, ClauseRefFetch);
         BuiltinsRegistry.Register(PrologEngine.InstallClausesBuiltin, 2, DynlibInstall);
         BuiltinsRegistry.Register("$dynlib_bring_in", 3, DynlibBringIn);

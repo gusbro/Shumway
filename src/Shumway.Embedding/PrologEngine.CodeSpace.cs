@@ -849,6 +849,9 @@ public sealed partial class PrologEngine
         // silent failure). Under a load, a resume into the snapshot continues
         // on Tier-0 (ADR-049, point 17).
         InvalidateIlForFunctor(functorId, load);
+        // ADR-015, amendment of 2026-12-07: under arity_compat the calls in
+        // code that holds the clauses they began with go on in the chain.
+        if (_flags.ArityCompat) MoveCallsToChain(functorId);
         // ADR-034 — and any caller whose IL embeds this predicate's inlined
         // snapshot must stop using it: the emitted clause-entry staleness test
         // reads this host-lifetime set (shared into every per-query engine),
@@ -860,6 +863,40 @@ public sealed partial class PrologEngine
         // the functor's clause list changed, so its cached
         // transformed/rewritten clauses are stale too.
         _dynamicRewriteCache.Remove(functorId);
+    }
+
+    // ADR-015, amendment of 2026-12-07: for each open activation under
+    // arity_compat, from the floor of the predicate's held calls up. A wasm
+    // module enters another with no entry the floor sees: the calls of a
+    // snapshot's module are looked for over the whole stack.
+    private void MoveCallsToChain(int functorId)
+    {
+        _heldFloors.TryGetValue(functorId, out var floor);
+        bool wasm = IlPromotion.Wasm?.HoldsShadow(functorId) == true;
+        if (!wasm && (floor is null || floor.Value == int.MaxValue)) return;
+        List<Tier1Artifact>? code = null;
+        bool looked = false;
+        int lowest = int.MaxValue;
+        foreach (var engine in ChainPatcher.LiveActivations())
+        {
+            if (!engine.ImmediateView) continue;
+            if (!looked)
+            {
+                code = IlPromotion.SnapshotCodeOf(functorId);
+                looked = true;
+            }
+            ChainPatcher.MoveCallsToChain(engine, functorId, code, wasm ? 0 : floor!.Value, ref lowest);
+        }
+        if (looked && floor is not null) floor.Value = lowest;
+    }
+
+    private readonly Dictionary<int, HeldFloor> _heldFloors = new();
+
+    internal HeldFloor HeldFloorOf(int functorId)
+    {
+        if (!_heldFloors.TryGetValue(functorId, out var floor))
+            _heldFloors[functorId] = floor = new HeldFloor();
+        return floor;
     }
 
     /// <summary>Drops a functor's promoted Tier-1 IL delegate and clears every

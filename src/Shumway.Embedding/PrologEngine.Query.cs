@@ -2177,6 +2177,8 @@ public sealed partial class PrologEngine
             // through the shared GenerationBox (a field read) instead of
             // a Func<long> invoke per dynamic call.
             DbGenerationBox = _dbGeneration,
+            // ADR-015, amendment of 2026-12-07.
+            ImmediateView = _flags.ArityCompat,
             // ADR-015 chunk C step 4: where the fail-stub lives in the
             // prefix. Used by the upcoming incremental-assertz path and
             // by dynamic predicates' last-clause chain instructions.

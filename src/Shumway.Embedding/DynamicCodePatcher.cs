@@ -2127,7 +2127,7 @@ internal sealed partial class DynamicCodePatcher
             if (wider == 0)
             {
                 if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
-                return snapshot.Entry;
+                return Entered(engine, state, fid, snapshot.Entry);
             }
             // The call binds an argument the snapshot does not index. It is
             // built again with that one too: once per argument at most, since
@@ -2137,7 +2137,7 @@ internal sealed partial class DynamicCodePatcher
             if (TryBuildSnapshot(engine, table, state, fid, prog) is { } rebuilt && rebuilt.UsableBy(engine))
             {
                 if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
-                return rebuilt.Entry;
+                return Entered(engine, state, fid, rebuilt.Entry);
             }
         }
         else if (SnapshotsOn && state.LiveCount >= SnapshotMinClauses && (snapshot is null || usable))
@@ -2157,7 +2157,7 @@ internal sealed partial class DynamicCodePatcher
                 if (TryBuildSnapshot(engine, table, state, fid, prog) is { } built && built.UsableBy(engine))
                 {
                     if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapCalls++;
-                    return built.Entry;
+                    return Entered(engine, state, fid, built.Entry);
                 }
             }
         }
@@ -2578,10 +2578,23 @@ internal sealed class DynChainState
         if (Snapshot is not null) Outside++;
     }
 
+    /// <summary>ADR-015, amendment of 2026-12-07: snapshots retired whose code
+    /// is not released yet, which a call may still be in; and the floor of the
+    /// calls of the predicate in code that holds its clauses.</summary>
+    public List<DynChainSnapshot>? Retired;
+    public HeldFloor? Floor;
+
+    /// <summary>ADR-015, amendment of 2026-12-07: in the indexed layout, while
+    /// a retract under arity_compat moves the calls, the clause it removes and
+    /// the died slot of its entry in the chain of every clause, which it has
+    /// already taken out of <see cref="IndexedVarEntries"/>.</summary>
+    public (Clause? Clause, int Died) Removing;
+
     public void RetireSnapshot()
     {
         if (Snapshot is not { } snapshot) return;
         Snapshot = null;
+        (Retired ??= new()).Add(snapshot);
         snapshot.Retire();
         if (DynamicCodePatcher.DynSelDiag
             && (DynamicCodePatcher.SelDiagFid == 0 || DiagFid == DynamicCodePatcher.SelDiagFid))

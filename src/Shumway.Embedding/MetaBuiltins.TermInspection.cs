@@ -1020,6 +1020,10 @@ public static partial class MetaBuiltins
         // The index says only what cannot match, the prefilter and the
         // unification decide; a tombstone is a slot a retract emptied.
         host.InstallPendingClauses(engine, fid);
+        // ADR-015, amendment of 2026-12-07.
+        if (engine.ImmediateView && statics.Count == 0 && host.IsDynamic(fid))
+            return LiveClauseWalk.Start(engine, host, fid, headPattern, headRegister: 0, peel: false,
+                arity: 2, (e, c) => ClauseEnumUnify(e, c, pairRegister: 1));
         List<Clause> physical = host.PhysicalClausesFor(fid);
         if (physical.Count > 0)
         {
@@ -1280,6 +1284,10 @@ public static partial class MetaBuiltins
         if (host.IsDynamic(key))
         {
             host.InstallPendingClauses(engine, key);
+            // ADR-015, amendment of 2026-12-07.
+            if (engine.ImmediateView)
+                return LiveClauseWalk.Start(engine, host, key, headPattern, headRegister: 1, peel: false,
+                    arity: 3, (e, c) => ClauseEnumUnify(e, c, pairRegister: 2));
             source = host.DynamicClausesFor(key);
         }
         else if (host.ModuleDefinesFunctor(mod.Name, fid))

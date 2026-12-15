@@ -154,6 +154,11 @@ honest (`../design/cell-layout-detail.md` §Validation rules):
   generations checked per clause (`check_visible`). Mid-query
   `assertz`/`retract` is visible to LATER goals of the same query, never to
   the in-flight call. (ADR-015.)
+- **The one exception is `arity_compat`.** Under that flag a call sees each
+  clause as it is when the call reaches it, and the next clause is fixed when
+  the call enters one, as in Arity/Prolog32. A call in a snapshot, or in code
+  the store built again, moves to the live chain when its predicate changes.
+  (ADR-015, amendment of 2026-12-07.)
 - **A dead chain entry is unlinked only while no goal is walking its
   predicate**: no choice point of any open activation on the buffer resumes
   at one of the predicate's entries. A goal that began before a retract sees

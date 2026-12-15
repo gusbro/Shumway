@@ -99,7 +99,8 @@ public sealed partial class PrologEngine
 
     // A goal already in the predicate keeps the code it is in, which has the
     // clauses it began with; the redirected entry point leads every later call
-    // to the rebuilt code.
+    // to the rebuilt code. Under arity_compat the rebuild moves the goal too
+    // (ADR-015, amendment of 2026-12-07).
     private void RebuildDynamicView(Activation engine, int fid)
     {
         ClausesInsertedByRebuild++;

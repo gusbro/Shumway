@@ -413,8 +413,7 @@ internal static class Prelude
         clause(Head, Body, Ref) :-
             '$clause_plain_head'(Head, Plain),
             (   nonvar(Ref) -> '$clause_ref_fetch'(Ref, Plain, Body)
-            ;   '$clause_refs_of'(Head, Refs),
-                member(Ref, Refs),
+            ;   '$clause_ref_enum'(Head, Ref),
                 '$clause_ref_fetch'(Ref, Plain, Body)
             ).
 

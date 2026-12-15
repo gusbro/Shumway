@@ -98,13 +98,16 @@ internal sealed partial class DynamicCodePatcher
         int[] atoms = CodeAtoms.Of(index).Ids;
         E.RetainCode(atoms);
         var host = E;
+        DynChainSnapshot? released = null;
         void Forget()
         {
+            if (released is not null) state.Retired?.Remove(released);
             if (placed.Count == 0) return;
             host._adoptedTables.RemoveAll(t => placed.Contains(t.Table));
         }
         var snapshot = new DynChainSnapshot(host, table, start, start + link.Bytecode.Length,
             tableBase, placed.Count > 0 ? placed[0] : null, atoms, Forget, unindexed);
+        released = snapshot;
         state.SnapshotBuilt(snapshot);
         if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapBuilt++;
         return snapshot;

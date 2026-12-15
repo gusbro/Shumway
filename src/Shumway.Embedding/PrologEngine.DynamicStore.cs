@@ -518,7 +518,14 @@ public sealed partial class PrologEngine
             }
         }
         _dynStore.RemoveClauseAt(functorId, idx);
+        // ADR-015, amendment of 2026-12-07: a call whose next clause is this
+        // one goes on from its entry, linked until the patch below.
+        DynChainState? removing = null;
+        if (_flags.ArityCompat && retiredVarEntryDied > 0 && GetChainTable(engine) is { } owner
+            && owner.Chains.TryGetValue(functorId, out removing))
+            removing.Removing = (clause, retiredVarEntryDied);
         InvalidateDynamicCache(functorId);
+        if (removing is not null) removing.Removing = default;
         // a retract from a non-owner engine (a nested query
         // rebuilt the host buffer since this engine's setup) patches only
         // this engine's buffer; the host's newer buffer would keep the
@@ -3788,11 +3795,17 @@ public sealed partial class PrologEngine
         {
             // Drop the stale chain record so MaterializeDynamicTrampoline
             // builds fresh state, then re-link the current store.
-            GetOrCreateChainTable(target).Drop(functorId);
+            var table = GetOrCreateChainTable(target);
+            table.Chains.TryGetValue(functorId, out var old);
+            table.Drop(functorId);
             MaterializeDynamicTrampoline(target, functorId);
             if (_dynStore.TryGetClauses(functorId, out var cs))
                 foreach (var c in cs)
                     AppendDynamicClauseIncrementalCore(target, functorId, c);
+            // ADR-015, amendment of 2026-12-07: under arity_compat a call in
+            // the old code goes on in the new.
+            if (_flags.ArityCompat && old is not null)
+                ChainPatcher.MoveCallsOutOfOldCode(target, functorId, old, oldAddr);
             if (!addrMap.TryGetValue(functorId, out int newAddr) || newAddr == oldAddr)
                 return;
             // Redirect the old entry point. Any dynamic layout starts with

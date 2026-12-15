@@ -711,6 +711,11 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
     /// </summary>
     public bool HasShadow(int functorId) => _shadows.ContainsKey(functorId);
 
+    /// <summary>Whether a call may be in a module of a snapshot of the
+    /// predicate: one promoted, or retired with its resume rows live.</summary>
+    internal bool HoldsShadow(int functorId)
+        => _shadows.ContainsKey(functorId) || _retiredShadows.Contains(functorId);
+
     private PredicateDelegate? PromoteShadow(int functorId, Activation engine, out bool settled)
     {
         var shadow = ilStore.ShadowSnapshotProvider!(engine, functorId);

@@ -1580,15 +1580,18 @@ public sealed partial class BytecodeInterpreter
                     // field read) instead of invoking the Func<long> provider
                     // per dynamic-predicate call. The provider remains as the
                     // fallback for bare-Activation tests that wire it directly.
+                    // ADR-015, amendment of 2026-12-07: under arity_compat
+                    // the mask makes the view the largest one.
                     var box = _engine.DbGenerationBox;
                     if (box is not null)
                     {
-                        _engine.CurrentViewGen = box.Value;
+                        _engine.CurrentViewGen = box.Value | _engine._immediateViewMask;
                     }
                     else
                     {
                         var provider = _engine.DbGenerationProvider;
-                        _engine.CurrentViewGen = provider is null ? 0L : provider();
+                        _engine.CurrentViewGen = (provider is null ? 0L : provider())
+                            | _engine._immediateViewMask;
                     }
                     // ADR-041 — dispatch-time clause selection by the call's
                     // first argument. Determinism must not depend on whether
