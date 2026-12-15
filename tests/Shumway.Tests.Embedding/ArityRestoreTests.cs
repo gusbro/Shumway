@@ -21,6 +21,15 @@ public sealed class ArityRestoreTests
         add(X) :- assertz(p(X)).
         keep :- save.
         :- initialization(add(9)).
+
+        :- visible a/0, b/0.
+        :- public a/0, b/0, grow/0, bs/1.
+        a :- restore, fail.
+        a.
+        b :- restore, fail.
+        b.
+        grow :- assertz(b).
+        bs(N) :- findall(x, clause(b, _), L), length(L, N).
         ";
 
     private static PrologEngine Linked()
@@ -31,7 +40,9 @@ public sealed class ArityRestoreTests
         {
             Objects = new[] { compiled.Object! },
             EntryPoints = new[] { new PredicateRef("t", 0), new PredicateRef("ps", 1),
-                new PredicateRef("add", 1), new PredicateRef("keep", 0) },
+                new PredicateRef("add", 1), new PredicateRef("keep", 0),
+                new PredicateRef("a", 0), new PredicateRef("b", 0),
+                new PredicateRef("grow", 0), new PredicateRef("bs", 1) },
         });
         Assert.True(linked.Success, string.Join("; ", linked.Diagnostics.Select(d => d.Message)));
         var engine = new PrologEngine();
@@ -55,6 +66,23 @@ public sealed class ArityRestoreTests
     {
         var e = Linked();
         Holds(e, "add(3), keep, add(4), t, ps(L), L == [1,2,9,3].");
+    }
+
+    // A goal running in a predicate goes on to its next clause: restore
+    // leaves the clauses the predicate shares with what it goes back to.
+    // Several times over, so that the calls run compiled too.
+    [Fact]
+    public void ACallInAPredicateRestoreLeavesAsItIs_GoesOnToItsNextClause()
+    {
+        var e = Linked();
+        for (int i = 0; i < 4; i++) Holds(e, "a.");
+    }
+
+    [Fact]
+    public void ACallInAPredicateRestoreTakesAClauseFrom_GoesOnToItsNextClause()
+    {
+        var e = Linked();
+        for (int i = 0; i < 4; i++) Holds(e, "grow, bs(3), b, bs(2).");
     }
 
     [Fact]

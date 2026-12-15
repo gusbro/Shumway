@@ -921,10 +921,11 @@ public sealed partial class PrologEngine
 
     internal void NoteInitialDb() => _dbInitial = SnapshotDb();
 
-    /// <summary><c>restore/0</c> — destructive replace: wipes every user
-    /// dynamic predicate's clauses (declarations survive) and re-installs the
-    /// last <c>save/0</c> snapshot. No snapshot = the empty snapshot: the
-    /// wipe alone. Statics are never touched.</summary>
+    /// <summary><c>restore/0</c> — destructive replace: every user dynamic
+    /// predicate keeps the clauses it starts with in common with the last
+    /// <c>save/0</c> snapshot, loses the others (declarations survive) and
+    /// gets the snapshot's rest. No snapshot = the empty snapshot: the wipe
+    /// alone. Statics are never touched.</summary>
     internal void RestoreDb(Activation engine) => RestoreDbFrom(engine, _dbSnapshot ?? _dbInitial);
 
     private void RestoreDbFrom(Activation engine, Dictionary<int, List<Clause>>? snapshot,
@@ -932,13 +933,31 @@ public sealed partial class PrologEngine
     {
         held ??= IsUserDynamicFid;
         InstallAllPendingClauses(engine);
-        // Wipe first — every user dynamic that currently has clauses.
+        // A predicate keeps the clauses it shares with the snapshot from its
+        // first on, and loses the rest: wiped and added again, they would
+        // leave a goal running in them under arity_compat with no clause to
+        // go on to (ADR-015, amendment of 2026-12-07).
         var toClear = new List<int>();
+        Dictionary<int, int>? shared = null;
         foreach (var (fid, list) in _dynStore.Slots)
-            if (list.Count > 0 && held(fid))
-                toClear.Add(fid);
+        {
+            if (list.Count == 0 || !held(fid)) continue;
+            List<Clause>? saved = null;
+            snapshot?.TryGetValue(fid, out saved);
+            int n = SharedPrefix(list, saved);
+            if (n == 0) toClear.Add(fid);
+            else (shared ??= new Dictionary<int, int>())[fid] = n;
+        }
         foreach (int fid in toClear)
             ClearDynamicClauses(engine, fid);
+        if (shared is not null)
+            foreach (var (fid, n) in shared)
+            {
+                var list = _dynStore.PhysicalClauses(fid);
+                var rest = list.GetRange(n, list.Count - n);
+                for (int i = rest.Count - 1; i >= 0; i--)
+                    RemoveDynamicByReference(engine, fid, rest[i], n + i);
+            }
 
         if (snapshot is null) return;
         // Re-install through the canonical mutation path: the store gets the
@@ -950,13 +969,24 @@ public sealed partial class PrologEngine
         foreach (var (fid, clauses) in snapshot)
         {
             EnsureDynamic(fid);
-            foreach (var c in clauses)
+            int from = 0;
+            shared?.TryGetValue(fid, out from);
+            for (int i = from; i < clauses.Count; i++)
             {
+                var c = clauses[i];
                 _dynStore.AppendClause(fid, c);
                 InvalidateDynamicCache(fid);
                 AppendDynamicClauseIncremental(engine, fid, c);
             }
         }
+    }
+
+    private static int SharedPrefix(List<Clause> list, List<Clause>? saved)
+    {
+        if (saved is null) return 0;
+        int n = 0, max = Math.Min(list.Count, saved.Count);
+        while (n < max && ReferenceEquals(list[n], saved[n])) n++;
+        return n;
     }
 
     private const uint DbSnapshotMagic = 0x53484442;   // "SHDB"

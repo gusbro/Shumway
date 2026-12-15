@@ -1593,7 +1593,9 @@ when it adds the new one.
 `retract/1`, `clause/2`, `clause/3` and `recorded/3` see the clauses the
 same way. A clause that `assert/2` puts at a position follows the same rule.
 A clause that `replace/2` puts in place of another is seen by a call that
-has not entered the old one yet.
+has not entered the old one yet. `restore/0` keeps the clauses a predicate
+starts with in common with the state it goes back to, so a call running in
+them goes on to its next clause.
 
 The flag in force when a call begins decides which rule the call follows.
 
