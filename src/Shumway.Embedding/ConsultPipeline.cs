@@ -1805,7 +1805,11 @@ internal sealed class ConsultPipeline
     // One pass over the module's clauses for all of them: a reconsult of a
     // file into a large module abolishes thousands of predicates, and a pass
     // per predicate walked the module once for each.
-    private void AbolishPredicatesInModule(string moduleName, HashSet<int> fids)
+    /// <summary>Abolishes what <paramref name="fids"/> name in the module.
+    /// With <paramref name="staysDynamic"/>, a dynamic predicate the load
+    /// keeps dynamic is the one named there; otherwise each dynamic one.</summary>
+    private void AbolishPredicatesInModule(string moduleName, HashSet<int> fids,
+        HashSet<int>? staysDynamic = null)
     {
         if (fids.Count == 0) return;
         if (E._modules.TryGetValue(moduleName, out var manifest))
@@ -1844,8 +1848,8 @@ internal sealed class ConsultPipeline
             // In a deferred load a predicate that stays dynamic loses its
             // clauses in the goal's chain, and the layout stays. One that
             // stops being dynamic marks the program stale.
-            if (E._dynStore.IsDynamic(key) && E.DefersLoad(E._consultDepth)
-                && E._liveConsultEngine is { } goal)
+            if (E._dynStore.IsDynamic(key) && staysDynamic?.Contains(key) != false
+                && E.DefersLoad(E._consultDepth) && E._liveConsultEngine is { } goal)
                 E.ClearDynamicClauses(goal, key, keepLayout: true);
             else
                 E.AbolishDynamic(key);
@@ -1917,6 +1921,8 @@ internal sealed class ConsultPipeline
             // commits (nested use_module loads get their own frame).
             E.PushOpCollection();
             string? prevMultifileSource = _multifileSource;
+            ContiguityState? prevContiguity = _contiguity;
+            _contiguity = new ContiguityState();
             try
             {
                 ConsultStringLocked(source, recordInHistory, moduleNameFallback, reconsult, intoModule);
@@ -1924,6 +1930,7 @@ internal sealed class ConsultPipeline
             finally
             {
                 _multifileSource = prevMultifileSource;
+                _contiguity = prevContiguity;
                 E.PopOpCollection();
                 E._currentLoadModule = prevLoadModule;
                 E._currentLoadSerial = prevLoadSerial;
@@ -1941,6 +1948,17 @@ internal sealed class ConsultPipeline
     // (_multifileClauses); null for the prelude and the library shims, which
     // no reload withdraws.
     private string? _multifileSource;
+
+    // Where the contiguity check of the source in progress stands: a goal
+    // directive splits the source into segments, and a predicate is one
+    // across them.
+    private ContiguityState? _contiguity;
+
+    private sealed class ContiguityState
+    {
+        public int? Current;
+        public readonly HashSet<int> Closed = new();
+    }
 
     private void ConsultStringLocked(string source, bool recordInHistory,
         string? moduleNameFallback, bool reconsult, bool intoModule = false)
@@ -2068,10 +2086,30 @@ internal sealed class ConsultPipeline
         HashSet<int>? tabledFunctors = null;
         Dictionary<int, List<Shumway.Compiler.Modes.ModeDeclaration>>? pendingModes = null;
         List<Term>? initializationGoals = null;
-        // ISO §7.4.2 general goal directives (`:- G` where G is not a
-        // recognised declaration), in source order — run right after the
-        // batch commit, before any initialization/1 goal.
-        List<Term>? directiveGoals = null;
+        // ADR-015, amendment on the order of a file's directives: a goal
+        // directive, and a condition only a goal answers, stop the reading.
+        // The text read up to the stop commits as a segment, the goal runs,
+        // and the reading goes on from the stop. The state declared above the
+        // label `nextSegment` lives for the whole file, except what is reset
+        // there.
+        int commits = 0;
+        // Whether a segment committed under the file's module: the first one
+        // replaces the module's previous load, the later ones add to it. Not
+        // the first commit when `:- module/2` stands below other text.
+        bool moduleCommitted = false;
+        // What earlier segments mentioned (a clause, a dynamic declaration):
+        // a reconsult replaces a predicate at its first mention only, and a
+        // condition knows them.
+        var headsAbove = new HashSet<int>();
+        // Earlier segments' clauses: the module-local names of a later one.
+        var clausesAbove = new List<Clause>();
+        int segmentItems = 0;
+        Term? segmentGoal = null;
+        Term? segmentCondition = null;
+        // The deferral a stop opened after its goal, while nothing is
+        // committed in it: ended with nothing more, it is dropped, so the
+        // next setup adopts no load that changed nothing.
+        bool deferralOnlyReopened = false;
         // ADR-022 — accumulated raw text of this consult's `:- c` regions (the
         // captured `$native_decls` directives), parsed into the C symbol table
         // for the embedded native-block transform below.
@@ -2181,6 +2219,7 @@ internal sealed class ConsultPipeline
                 int fid = ConditionFunctor(name, arity);
                 if (DeclaredDynamic(fid) || E._dynStore.HasClauses(fid)) return true;
                 if (E._precompiledStaticPredicates.ContainsKey(fid)) return true;
+                if (headsAbove.Contains(fid)) return true;
                 foreach (var cl in clauses) if (HeadFunctorIdOf(cl) == fid) return true;
                 return false;
             },
@@ -2193,81 +2232,127 @@ internal sealed class ConsultPipeline
             },
             LibraryKnown: name => E.TryResolveLibrary(name, out _),
             FileExists: name => System.IO.File.Exists(E._directory.Resolve(name)),
-            Unsupported: cond => E.Warn($"warning: unsupported :- if/elif condition ({cond}) — treated as false")));
+            Unsupported: cond => E.Warn($"warning: unsupported :- if/elif condition ({cond}) — treated as false"),
+            // Arity's text runs no goal while it loads.
+            RunsUnknown: !E._flags.ArityCompat));
 
         // The reader applies some directives as it reads them: not one in a
         // branch this loop skips.
         if (liveReader is not null) liveReader.Including = () => conditional.Including;
-        foreach (var rawClause0 in rawClauses)
+        IEnumerator<Clause> rawEnum = rawClauses.GetEnumerator();
+        // The clauses an expansion gave for one term, not all taken yet: a
+        // stop among them leaves the rest to the next segment.
+        List<Clause>? expanded = null;
+        int expandedAt = 0;
+
+    nextSegment:
+        clauses = new List<Clause>();
+        foreignStatic = null;
+        foreignDynamic = null;
+        declaredDynamic = null;
+        staticTurnedDynamic = null;
+        pendingImports = null;
+        pendingImportedModules = null;
+        pendingAttachedLibraries = null;
+        pendingMultifileKeys = null;
+        metaTemplatesChanged = null;
+        pendingModes = null;
+        nonDebuggable = null;
+        sawInFileHook = false;
+        earlyHooksActive = false;
+        earlyHookModuleName = null;
+        earlyHookPredName = null;
+        segmentItems = 0;
+        segmentGoal = null;
+        segmentCondition = null;
+        while (true)
         {
-            // Conditional-compilation directives update the include state and are
-            // consumed; a clause in an inactive branch is dropped before expansion.
-            if (rawClause0.Kind == ClauseKind.Directive
-                && rawClause0.Term is CompoundTerm { Args.Length: 1 } condWrap
-                && conditional.TryConsume(condWrap.Args[0]))
-                continue;
-            if (!conditional.Including) continue;
-            // ISO 7.4.2.7: the directive stands for the text of its file,
-            // read next by the same reader.
-            if (Shumway.Compiler.Parsing.SourceInclusion.IsIncludeDirective(rawClause0, out Term includeSpec))
+            Clause clause;
+            if (expanded is not null && expandedAt < expanded.Count)
+                clause = expanded[expandedAt++];
+            else
             {
-                Include(liveReader ?? throw new InvalidOperationException(
-                    "the prelude includes no file"), includeSpec);
-                continue;
-            }
-            // Recorded so predicate_property/2 reports a library's predicates as
-            // built_in (library surface, not the user's program); a directive
-            // has no head.
-            if (librarySource && rawClause0.Kind != ClauseKind.Directive)
-            {
-                int headFid = HeadFunctorIdOf(rawClause0);
-                E._preludeFunctors.Add(headFid);
-                E._libraryFunctors.Add(headFid);
-            }
-            // In-file term_expansion hooks + a same-file directive that needs
-            // them (lazy_lists' `:- lazy_list_iterator(...)` macro directives).
-            // Hooks normally compile only when this consult commits, so
-            // expansion could never intercept a directive of the same file. On
-            // the first directive after a hook clause, activate them early:
-            // commit the clause prefix seen so far as a hidden module. The
-            // term_expansion/2 clauses are renamed to a per-activation
-            // predicate — only the directive probe above consults them, so a
-            // partial hook never joins the global aggregate — and its
-            // goal_expansion clauses are dropped entirely. Removed again right
-            // after the real commit.
-            if (rawClause0.Kind == ClauseKind.Directive && sawInFileHook && !earlyHooksActive)
-            {
-                earlyHooksActive = true;
-                int seq = E._earlyHookSeq++;
-                earlyHookModuleName = "$early_hooks$" + seq;
-                earlyHookPredName = GeneratedNames.Prefix + "early_te$" + seq;
-                var earlyManifest = new ModuleManifest(earlyHookModuleName);
-                foreach (var pc in clauses)
+                expanded = null;
+                if (!rawEnum.MoveNext()) break;
+                var rawClause0 = rawEnum.Current;
+                // Conditional-compilation directives update the include state and are
+                // consumed; a clause in an inactive branch is dropped before expansion.
+                if (rawClause0.Kind == ClauseKind.Directive
+                    && rawClause0.Term is CompoundTerm { Args.Length: 1 } condWrap
+                    && conditional.TryConsume(condWrap.Args[0]))
                 {
-                    if (TryRenameEarlyHookClause(pc, earlyHookPredName, out Clause renamed,
-                            out bool dropClause))
+                    // A condition only a goal answers is a stop.
+                    if (conditional.Pending is { } pendingCondition)
                     {
-                        if (!dropClause) earlyManifest.Clauses.Add(renamed);
-                        continue;
+                        segmentCondition = pendingCondition;
+                        break;
                     }
-                    earlyManifest.Clauses.Add(pc);
+                    continue;
                 }
-                earlyManifest.PublicFunctors.Add(FunctorTable.Intern(
-                    AtomTable.Intern(earlyHookPredName, permanent: true).Id, 2));
-                // The prefix's helper bodies call predicates this consult
-                // imported (lazy_lists' error/apply imports) — mirror the
-                // import table accumulated so far, as the real commit will.
-                if (pendingImports is not null)
-                    foreach (var (ifid, isrc) in pendingImports)
-                        earlyManifest.Imports[ifid] = isrc;
-                E._modules[earlyHookModuleName] = earlyManifest;
-                E.DropStaticClauseCaches();
-                E._hookIndexValid = false;
-                E.InvalidatePersistent();
+                if (!conditional.Including) continue;
+                // ISO 7.4.2.7: the directive stands for the text of its file,
+                // read next by the same reader.
+                if (Shumway.Compiler.Parsing.SourceInclusion.IsIncludeDirective(rawClause0, out Term includeSpec))
+                {
+                    Include(liveReader ?? throw new InvalidOperationException(
+                        "the prelude includes no file"), includeSpec);
+                    continue;
+                }
+                // Recorded so predicate_property/2 reports a library's predicates as
+                // built_in (library surface, not the user's program); a directive
+                // has no head.
+                if (librarySource && rawClause0.Kind != ClauseKind.Directive)
+                {
+                    int headFid = HeadFunctorIdOf(rawClause0);
+                    E._preludeFunctors.Add(headFid);
+                    E._libraryFunctors.Add(headFid);
+                }
+                // In-file term_expansion hooks + a same-file directive that needs
+                // them (lazy_lists' `:- lazy_list_iterator(...)` macro directives).
+                // Hooks normally compile only when this consult commits, so
+                // expansion could never intercept a directive of the same file. On
+                // the first directive after a hook clause, activate them early:
+                // commit the clause prefix seen so far as a hidden module. The
+                // term_expansion/2 clauses are renamed to a per-activation
+                // predicate — only the directive probe above consults them, so a
+                // partial hook never joins the global aggregate — and its
+                // goal_expansion clauses are dropped entirely. Removed again right
+                // after the real commit.
+                if (rawClause0.Kind == ClauseKind.Directive && sawInFileHook && !earlyHooksActive)
+                {
+                    earlyHooksActive = true;
+                    int seq = E._earlyHookSeq++;
+                    earlyHookModuleName = "$early_hooks$" + seq;
+                    earlyHookPredName = GeneratedNames.Prefix + "early_te$" + seq;
+                    var earlyManifest = new ModuleManifest(earlyHookModuleName);
+                    foreach (var pc in clauses)
+                    {
+                        if (TryRenameEarlyHookClause(pc, earlyHookPredName, out Clause renamed,
+                                out bool dropClause))
+                        {
+                            if (!dropClause) earlyManifest.Clauses.Add(renamed);
+                            continue;
+                        }
+                        earlyManifest.Clauses.Add(pc);
+                    }
+                    earlyManifest.PublicFunctors.Add(FunctorTable.Intern(
+                        AtomTable.Intern(earlyHookPredName, permanent: true).Id, 2));
+                    // The prefix's helper bodies call predicates this consult
+                    // imported (lazy_lists' error/apply imports) — mirror the
+                    // import table accumulated so far, as the real commit will.
+                    if (pendingImports is not null)
+                        foreach (var (ifid, isrc) in pendingImports)
+                            earlyManifest.Imports[ifid] = isrc;
+                    E._modules[earlyHookModuleName] = earlyManifest;
+                    E.DropStaticClauseCaches();
+                    E._hookIndexValid = false;
+                    E.InvalidatePersistent();
+                }
+                expanded = ExpandRawClause(rawClause0);
+                expandedAt = 0;
+                continue;
             }
-        foreach (var rawClause in ExpandRawClause(rawClause0))
-        {
-            var clause = rawClause;
+            segmentItems++;
             if (clause.Kind != ClauseKind.Directive)
             {
                 // `user:term_expansion/2` / `user:goal_expansion/2` head → the
@@ -2613,25 +2698,38 @@ internal sealed class ConsultPipeline
                 }
                 else if (!recognisedDeclaration)
                 {
-                    // ISO §7.4.2 — a directive `:- G` that is not one of the
-                    // recognised declaration directives is a goal to execute
-                    // during loading. Shumway commits a file's clauses as a
-                    // batch after this scan, and a query cannot run safely
-                    // mid-scan (the live-consult dispatch state is not
-                    // re-entrant), so the goal is collected here and run in
-                    // source order the moment the batch commits — before any
-                    // initialization/1 goal (§7.4.2.7), which ISO defers to
-                    // after the whole text is loaded. Running post-commit also
-                    // lets the goal see this file's own predicates (a strict
-                    // clause-by-clause loader would only show those defined
-                    // before the directive). A goal that fails or raises prints
-                    // a warning and loading continues; halt/0-1 ends the load.
-                    (directiveGoals ??= new List<Term>()).Add(body);
+                    // ISO §7.4.2: a directive that is no declaration is a goal
+                    // run while the file loads, where it stands: a stop. The
+                    // text above it commits first, and the reading goes on
+                    // once it ran. A query does not run mid-scan, which leaves
+                    // the scan's state as it is. A goal that fails or raises
+                    // is reported and the load goes on; halt/0-1 ends it.
+                    segmentItems--;
+                    segmentGoal = body;
+                    break;
                 }
                 // A recognised declaration reaching here (op/3, char_conversion,
                 // …) is already handled at its own site — nothing to do.
             }
         }
+
+        // A stop with nothing read since the last one commits nothing: its
+        // goal runs on the program as it stands. A file's first segment
+        // commits at its end, empty or not, as a load always did.
+        if (segmentItems == 0 && (segmentGoal is not null || segmentCondition is not null || commits > 0))
+        {
+            if (deferralOnlyReopened) E.DropDeferredLoad(E._consultDepth);
+            else if (E.DefersLoad(E._consultDepth)) E.EndDeferredLoad(E._consultDepth, adopt: true);
+            deferralOnlyReopened = false;
+            goto runStop;
+        }
+        deferralOnlyReopened = false;
+        // A later segment changes the program again: what the setup of the
+        // goal before it cached is stale.
+        if (commits > 0 && !E.DefersLoad(E._consultDepth))
+        {
+            E._staticLink = null;
+            E.InvalidatePersistent();
         }
 
         // Discontiguous enforcement: clauses for a given
@@ -2718,6 +2816,15 @@ internal sealed class ConsultPipeline
                 E.IsNativeFunctionName);
         }
 
+        // What this segment mentions: its clauses' heads and its dynamic
+        // declarations (Arity's text knows only clauses).
+        var segmentMentions = new HashSet<int>();
+        foreach (var c0 in clauses)
+            if (c0.Kind != ClauseKind.Directive) segmentMentions.Add(HeadFunctorIdOf(c0));
+        if (declaredDynamic is not null && !E._flags.ArityCompat)
+            foreach (var (_, dfid, qualifier) in declaredDynamic)
+                if (qualifier is null) segmentMentions.Add(dfid);
+
         // Source-declared clauses for dynamic predicates: route
         // them to the runtime _dynamicClauses store so retract / assertz
         // see them just like runtime-asserted clauses do. Without this
@@ -2740,7 +2847,7 @@ internal sealed class ConsultPipeline
             ModuleRewrite.Context MultifileCtx()
                 => multifileCtx ??= E.NewRewriteContext(
                     moduleName,
-                    ComputeConsultLocalFunctors(clauses, publics),
+                    ComputeConsultLocalFunctors(WithClausesAbove(clauses), publics),
                     ConsultImports(), ownsDynamics, scopesOperators: isExportQualified);
 
             // Reconsult: the predicates this source defines are replaced, not
@@ -2753,7 +2860,7 @@ internal sealed class ConsultPipeline
             // this is what makes a module-less buffer behave the same way.)
             // A multifile predicate loses only the clauses this source gave it,
             // on a module file's reload as on a reconsult.
-            if (reconsult || moduleDirectiveSeen || moduleName != PrologEngine.DefaultModuleName)
+            if (commits == 0 && (reconsult || moduleDirectiveSeen || moduleName != PrologEngine.DefaultModuleName))
                 WithdrawMultifileClauses(_multifileSource);
             if (reconsult)
             {
@@ -2761,25 +2868,28 @@ internal sealed class ConsultPipeline
                 // is the translated one (g//0 defines g/2), and TryExtractHead
                 // read the whole rule as '-->'/2 — which abolished nothing, so
                 // reloading a grammar buffer duplicated its rules.
-                var redefined = new HashSet<int>();
-                foreach (var c0 in clauses)
-                    if (c0.Kind != ClauseKind.Directive)
-                        redefined.Add(HeadFunctorIdOf(c0));
+                // A predicate is replaced at its first mention in the file;
+                // one an earlier segment mentioned is extended.
+                var redefined = new HashSet<int>(segmentMentions);
                 if (pendingMultifile is not null) redefined.ExceptWith(pendingMultifile);
+                redefined.ExceptWith(headsAbove);
                 // A `:- dynamic` in this source has already run; abolishing
                 // would undo the declaration the file just made and route
                 // its own clauses as static. Only the clauses go — including
                 // whatever was asserted since the last load, which is what
-                // reloading a file means.
+                // reloading a file means. A predicate only an assert made
+                // dynamic is the file's to define (Arity's reconsult keeps
+                // every dynamic predicate dynamic).
                 var wereDynamic = new List<int>();
                 foreach (int fid in redefined)
                 {
                     int key = ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
                     if (!E._dynStore.IsDynamic(key)) continue;
+                    if (!E._flags.ArityCompat && !E._dynamicDeclaringModule.ContainsKey(key)) continue;
                     wereDynamic.Add(key);
                     if (E.MayHaveStaticClauses(fid)) (staticTurnedDynamic ??= new()).Add(fid);
                 }
-                AbolishPredicatesInModule(moduleName, redefined);
+                AbolishPredicatesInModule(moduleName, redefined, new HashSet<int>(wereDynamic));
                 foreach (int key in wereDynamic) E._dynStore.MarkDynamic(key);
             }
 
@@ -2893,9 +3003,29 @@ internal sealed class ConsultPipeline
         }
 
         // A named module's import table is the one this consult builds: its
-        // manifest is replaced at the commit, not extended.
+        // manifest is replaced at the commit, not extended. A later segment
+        // adds to the table the first one committed.
         IReadOnlyDictionary<int, string> ConsultImports()
-            => pendingImports ?? (IReadOnlyDictionary<int, string>)new Dictionary<int, string>();
+        {
+            if (!moduleCommitted
+                || !(moduleDirectiveSeen || (moduleName != PrologEngine.DefaultModuleName && !intoModule))
+                || !E._modules.TryGetValue(moduleName, out var built))
+                return pendingImports ?? (IReadOnlyDictionary<int, string>)new Dictionary<int, string>();
+            if (pendingImports is null) return built.Imports;
+            var all = new Dictionary<int, string>(built.Imports);
+            foreach (var (fid, src) in pendingImports) all[fid] = src;
+            return all;
+        }
+
+        // The clauses of this segment and of the file's earlier ones.
+        List<Clause> WithClausesAbove(List<Clause> segment)
+        {
+            if (clausesAbove.Count == 0) return segment;
+            var all = new List<Clause>(clausesAbove.Count + segment.Count);
+            all.AddRange(clausesAbove);
+            all.AddRange(segment);
+            return all;
+        }
 
         // ADR-038 §4: a library the engine served from a dialect shim that
         // defines predicates without a module (library('$project_atts'))
@@ -2959,7 +3089,7 @@ internal sealed class ConsultPipeline
         // through '$table_call' is synthesised. Done after the dynamic
         // routing so it only sees the static clauses.
         if (tabledFunctors is not null && tabledFunctors.Count > 0)
-            clauses = TransformTabledPredicates(clauses, tabledFunctors, publics);
+            clauses = TransformTabledPredicates(clauses, tabledFunctors, publics, headsAbove);
 
         // implicit_dynamic pre-scan. When the flag is on
         // (the default), walk every clause body for a literal
@@ -3031,8 +3161,10 @@ internal sealed class ConsultPipeline
         HashSet<int>? reimports = null;
         List<int>? importedIntoUser = null;
 
-        if (moduleDirectiveSeen || (moduleName != PrologEngine.DefaultModuleName && !intoModule))
+        bool moduleSource = moduleDirectiveSeen || (moduleName != PrologEngine.DefaultModuleName && !intoModule);
+        if (!moduleCommitted && moduleSource)
         {
+            moduleCommitted = true;
             // Explicit module (or a per-file fallback module
             // from a source-carrying bundle entry): replace any previous
             // load of this module.
@@ -3119,7 +3251,8 @@ internal sealed class ConsultPipeline
             // Default user module: append. Multiple unrelated consults share
             // a single rolling 'user' module — matches the historic behaviour
             // from before the module system landed. A file loaded into a
-            // module by M:consult(File) appends to that module the same way.
+            // module by M:consult(File) appends to that module the same way,
+            // and so does a later segment of a module's own file.
             var existing = E._modules[moduleName];
             // ADR-055: a predicate a module gave user through user:Head is
             // redefined by this source defining it.
@@ -3128,18 +3261,33 @@ internal sealed class ConsultPipeline
                 var own = new HashSet<int>();
                 foreach (var c in clauses)
                     if (c.Kind != ClauseKind.Directive) own.Add(HeadFunctorIdOf(c));
-                DropForeignDefinitions(existing, own, ForeignSourceKey(moduleName, isModuleSource: false));
+                DropForeignDefinitions(existing, own, ForeignSourceKey(moduleName, isModuleSource: moduleSource));
             }
             committedManifest = existing;
             consultBaseOffset = existing.Clauses.Count;
             addsOnly = true;
             existing.Clauses.AddRange(clauses);
             existing.PublicFunctors.UnionWith(publics);
+            if (moduleSource)
+            {
+                if (pendingImports is not null)
+                    foreach (var (fid, src) in pendingImports)
+                        if (!existing.Imports.TryGetValue(fid, out var was) || was != src)
+                        {
+                            existing.Imports[fid] = src;
+                            (newImports ??= new List<int>()).Add(fid);
+                            if (was is not null) (reimports ??= new HashSet<int>()).Add(fid);
+                        }
+                // An export this segment defines comes into user as the first
+                // segment's did: only a defined export is imported.
+                if (isExportQualified && E._useModuleLoadDepth == 0)
+                    importedIntoUser = E.ImportAllExportsIntoUser(moduleName, relink: false);
+            }
             // ADR-038 — a bare `user` program that use_module's an export-qualified
             // library still needs an import table so its calls resolve Source$p.
             // Recorded through the warning-emitting helper: a top-level import
             // hides same-named bare-global publics (clpfd + clpz coexistence).
-            if (pendingImports is not null)
+            else if (pendingImports is not null)
             {
                 Dictionary<int, string?>? importedBefore = null;
                 if (E._liveConsultEngine is not null)
@@ -3178,9 +3326,9 @@ internal sealed class ConsultPipeline
         Dictionary<string, HashSet<int>>? touched;
         Dictionary<string, int>? foreignAddedFrom;
         {
-            bool moduleSource = moduleDirectiveSeen || moduleName != PrologEngine.DefaultModuleName;
-            touched = CommitForeignClauses(ForeignSourceKey(moduleName, moduleSource),
-                withdraw: moduleSource || reconsult, foreignStatic,
+            bool fromModule = moduleDirectiveSeen || moduleName != PrologEngine.DefaultModuleName;
+            touched = CommitForeignClauses(ForeignSourceKey(moduleName, fromModule),
+                withdraw: commits == 0 && (fromModule || reconsult), foreignStatic,
                 globalModuleProtected: !preludeSource && !librarySource, out foreignAddedFrom);
         }
 
@@ -3385,7 +3533,7 @@ internal sealed class ConsultPipeline
                 pendingDiscontiguous, firstHookIndex, inFileGoalHooks,
                 moduleName, pendingMultifile,
                 () => E.NewRewriteContext(moduleName,
-                    ComputeConsultLocalFunctors(clauses, publics),
+                    ComputeConsultLocalFunctors(WithClausesAbove(clauses), publics),
                     ConsultImports(), ownsDynamics, scopesOperators: isExportQualified))
                 is { } rewrittenHeads)
         {
@@ -3416,18 +3564,43 @@ internal sealed class ConsultPipeline
             FinishLiveRelink(rewriteEvicted, rewriteError);
         }
 
-        // ISO §7.4.2 general goal directives run now, after the batch commit
-        // and in source order — before initialization/1 (§7.4.2.7), which ISO
-        // defers to after the whole text is loaded.
-        if (directiveGoals is not null)
-            foreach (var g in directiveGoals)
+        // A tabled predicate this segment extends: what a goal above tabled
+        // from its earlier clauses is stale.
+        bool tableExtended = false;
+        if (tabledFunctors is not null)
+            foreach (int fid in tabledFunctors)
+                if (headsAbove.Contains(fid) && segmentMentions.Contains(fid)) { tableExtended = true; break; }
+        commits++;
+        headsAbove.UnionWith(segmentMentions);
+        clausesAbove.AddRange(clauses);
+        if (tableExtended)
+            RunConsultGoal(new AtomTerm("abolish_all_tables"), "directive", "abolish_all_tables");
+
+    runStop:
+        // The stop's goal, or its condition, runs on what is committed; the
+        // reading goes on as the load's start left it.
+        if (segmentGoal is not null || segmentCondition is not null)
+        {
+            if (segmentGoal is not null)
             {
-                Term goal = QualifyGoalForModule(g, moduleName);
+                Term goal = QualifyGoalForModule(segmentGoal, moduleName);
                 RunConsultGoal(goal, "directive", DescribeDirective(goal));
             }
+            else
+            {
+                Term condition = QualifyGoalForModule(segmentCondition!, moduleName);
+                conditional.Resolve(RunConditionGoal(condition));
+            }
+            E.IlPromotion.PromotionsSuspended = true;
+            editsBefore = E.StaticClauseEdits;
+            E._skipCompileMergedCache = null;
+            bool none = E._deferredLoads is null;
+            deferralOnlyReopened = E.TryDeferLoad(E._consultDepth) && none;
+            goto nextSegment;
+        }
 
-        // `:- initialization(Goal)` goals run now, after the consult has
-        // committed, in source order (SWI load-time semantics).
+        // `:- initialization(Goal)` goals run once the file is loaded, in
+        // source order (ISO 7.4.2.7).
         if (initializationGoals is not null)
             foreach (var g in initializationGoals)
                 RunInitializationGoal(g, moduleName);
@@ -3666,14 +3839,39 @@ internal sealed class ConsultPipeline
 
     private void RunConsultGoal(Term goal, string what, string described)
     {
+        if (TryRunLoadGoal(goal, out Term? ball, out string? message, out string? trace)) return;
+        if (ball is null && message is null)
+            E.Warn($"Warning: {what} failed: {described}");
+        else
+            E.Warn($"Warning: {what} raised: {described}: "
+                + (ball is null ? message : AstTermRenderer.Render(ball, 999, E.Operators, quoted: true)));
+        if (trace is not null) E.Warn(trace);
+    }
+
+    /// <summary>Runs the condition of an <c>:- if</c> or <c>:- elif</c> that
+    /// only a goal answers: whether it succeeds. One that raises is reported
+    /// and taken as false.</summary>
+    private bool RunConditionGoal(Term condition)
+    {
+        if (TryRunLoadGoal(condition, out Term? ball, out string? message, out string? trace)) return true;
+        if (ball is not null || message is not null)
+            E.Warn($"Warning: :- if/elif condition raised: {DescribeDirective(condition)}: "
+                + (ball is null ? message : AstTermRenderer.Render(ball, 999, E.Operators, quoted: true)));
+        if (trace is not null) E.Warn(trace);
+        return false;
+    }
+
+    // Runs a goal of the load once: whether it succeeded, and what it raised.
+    private bool TryRunLoadGoal(Term goal, out Term? ball, out string? message, out string? trace)
+    {
         // The file's clauses are in place: its goal is the program running,
         // and promotes as any other (ADR-011, clause selection amendment). The
         // load puts the suspension back as it found it when it ends.
         E.IlPromotion.PromotionsSuspended = false;
         bool ok;
-        Term? ball = null;
-        string? message = null;
-        string? trace = null;
+        ball = null;
+        message = null;
+        trace = null;
         if (E._liveConsultEngine is { } live && live.ReentrantSolve is { } solve)
         {
             E.ConsultGoalOutcome = null;
@@ -3715,13 +3913,7 @@ internal sealed class ConsultPipeline
                     trace = ex.StackTrace ?? "";
             }
         }
-        if (ok) return;
-        if (ball is null && message is null)
-            E.Warn($"Warning: {what} failed: {described}");
-        else
-            E.Warn($"Warning: {what} raised: {described}: "
-                + (ball is null ? message : AstTermRenderer.Render(ball, 999, E.Operators, quoted: true)));
-        if (trace is not null) E.Warn(trace);
+        return ok;
     }
 
     /// <summary>The prelude predicate a live consult runs its goals through.</summary>
@@ -3758,8 +3950,9 @@ internal sealed class ConsultPipeline
         int colonAtomId = AtomTable.Intern(":", permanent: true).Id;
         int colonFid2 = FunctorTable.Intern(colonAtomId, 2);
         int colonFid4 = FunctorTable.Intern(colonAtomId, 4);
-        int? currentFid = null;
-        var closed = new HashSet<int>();
+        var state = _contiguity ?? new ContiguityState();
+        var closed = state.Closed;
+        int? currentFid = state.Current;
         foreach (var clause in clauses)
         {
             int fid = HeadFunctorIdOf(clause);
@@ -3799,6 +3992,7 @@ internal sealed class ConsultPipeline
                 throw new InvalidOperationException(message);
             }
         }
+        state.Current = currentFid;
     }
 
     /// <summary>The module-local (non-public) head functors of this consult's
@@ -3923,8 +4117,11 @@ internal sealed class ConsultPipeline
     /// <c>'$shum_trec$p'/N</c> are made public so module mangling — which does
     /// not reach the driver's data-position references — cannot desync
     /// them.</summary>
+    /// <param name="driven">The tabled predicates an earlier segment of the
+    /// source gave clauses, and so its driver and stubs.</param>
     internal static List<Clause> TransformTabledPredicates(
-        List<Clause> clauses, HashSet<int> tabled, HashSet<int> publics)
+        List<Clause> clauses, HashSet<int> tabled, HashSet<int> publics,
+        HashSet<int>? driven = null)
     {
         var result = new List<Clause>();
         var baseClauses = new Dictionary<int, List<Clause>>();
@@ -3959,10 +4156,11 @@ internal sealed class ConsultPipeline
             string name = AtomTable.GetById(atomId)!.Name;
             var bs = baseClauses[fid];
             var rs = recClauses[fid];
-            if (bs.Count == 0) bs.Add(MakeFailStub(GeneratedNames.TableBase + name, arity));
-            if (rs.Count == 0) rs.Add(MakeFailStub(GeneratedNames.TableRec + name, arity));
             result.AddRange(bs);
             result.AddRange(rs);
+            if (driven?.Contains(fid) == true) continue;
+            if (bs.Count == 0) result.Add(MakeFailStub(GeneratedNames.TableBase + name, arity));
+            if (rs.Count == 0) result.Add(MakeFailStub(GeneratedNames.TableRec + name, arity));
             result.Add(MakeTableDriverClause(name, arity));
             publics.Add(fid);
             publics.Add(FunctorTable.Intern(

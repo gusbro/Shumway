@@ -90,8 +90,8 @@ reads(T) :- atom_codes(A, [97, 40, 39, 92, 117, 48, 51, 65, 67, 39, 41]), term_t
     // Under the consult, a flag a goal sets is recorded as well: an
     // initialization goal's, and one a directive sets through a predicate.
     private const string SetByGoals = @":- initialization(set_prolog_flag(lenient_escapes, true)).
-:- set_depth.
 set_depth :- set_prolog_flag(answer_max_depth, 7).
+:- set_depth.
 reads(T) :- atom_codes(A, [97, 40, 39, 92, 117, 48, 51, 65, 67, 39, 41]), term_to_atom(T, A).
 ";
 
@@ -209,14 +209,17 @@ reads(T) :- atom_codes(A, [97, 40, 39, 92, 117, 48, 51, 65, 67, 39, 41]), term_t
 k259.
 ");
         string[] balls = Balls(w);
-        // The directives as the consult reads them; the goals once the file is in.
+        // Each directive where it stands in the text.
         string[] errors =
         {
             "error(domain_error(prolog_flag, no_such_flag), set_prolog_flag/2)",
+            "error(domain_error(prolog_flag, no_such_flag), set_prolog_flag/2)",
+            "error(domain_error(flag_value, unknown+bogus), set_prolog_flag/2)",
             "error(domain_error(flag_value, unknown+bogus), set_prolog_flag/2)",
             "error(type_error(integer, deep), set_prolog_flag/2)",
+            "error(type_error(integer, deep), set_prolog_flag/2)",
         };
-        Assert.Equal(System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Concat(errors, errors)), balls);
+        Assert.Equal(errors, balls);
         Assert.True(e.Query("k259.").Success);
         Assert.True(e.Query("current_prolog_flag(unknown, error).").Success);
     }

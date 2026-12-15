@@ -465,6 +465,19 @@ public sealed partial class PrologEngine
         if (!adopt) CancelDeferredLoads();
     }
 
+    /// <summary>The load at <paramref name="depth"/> ends having deferred
+    /// nothing since <see cref="TryDeferLoad"/> opened its deferral: the
+    /// deferral goes, and the next setup has nothing to adopt.</summary>
+    internal void DropDeferredLoad(int depth)
+    {
+        if (_deferredLoads is { Cancelled: false } loads && loads.Depth == depth
+            && loads.Outer is not { Count: > 0 } && loads.Publishes.Count == 0
+            && loads.Withdrawn is null && loads.TurnedDynamic is null)
+            _deferredLoads = null;
+        else
+            EndDeferredLoad(depth, adopt: true);
+    }
+
     // The deferred marks of a stale program, made.
     private void CancelDeferredLoads()
     {

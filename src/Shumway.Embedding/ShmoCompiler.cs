@@ -368,7 +368,8 @@ public static class ShmoCompiler
                 || (includeBaseDir is not null && LibrarySearchPath.Has(new[] { includeBaseDir }, name)),
             FileExists: name => File.Exists(Path.GetFullPath(name)),
             Unsupported: cond => warnings.Add(ShmoCompileError.At(
-                $"unsupported :- if/elif condition ({cond}) treated as false", conditionAt))));
+                $"unsupported :- if/elif condition ({cond}) treated as false: "
+                + "a consult runs it as a goal, and so does compiling with --consult", conditionAt))));
 
         // The reader applies some directives as it reads them: not one in a
         // branch this pass skips.
