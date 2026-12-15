@@ -1147,12 +1147,12 @@ Two things to know going in:
   while compiling; the object then carries the state they leave in its
   dynamic predicates, and its `initialization` goals do not run again when
   the bundle loads.
-- **Conditional compilation.** The conditions of `:- if` and `:- elif` in
-  these forms are answered without running the program, the same way by a
-  consult and by a file-at-a-time compile, from what is above them in the
-  file: a predicate defined further down is not there yet. A condition is
-  `true`, `fail`, `false`, or one of these, alone or joined with `,`, `;`,
-  `\+` and `not/1`:
+- **Conditional compilation.** Some conditions of `:- if` and `:- elif` are
+  answered without running the program, and a consult and a file-at-a-time
+  compile answer them the same way. The answer comes from the text above the
+  directive, so a predicate defined further down does not exist yet. These
+  conditions are `true`, `fail`, `false`, and the ones below, alone or joined
+  with `,`, `;`, `\+` and `not/1`:
   - `current_predicate(Name/Arity)`.
   - `predicate_property(Head, Property)`, where `Property` is `built_in`,
     `defined`, `dynamic`, `static`, `multifile` or a variable. `Head` can
@@ -1163,10 +1163,11 @@ Two things to know going in:
   - `exists_source(Spec)`, for a file or a library: one Shumway ships, or one
     in the `-L` folders, in `SHUMWAY_LIBRARY_PATH` or next to the file.
 
-  A consult runs any other condition as a goal, on the text loaded above it,
-  and takes a condition that raises as false, with a warning. A file-at-a-time
-  compile cannot run it: it reports it and takes it as false. Compile with
-  `--consult` to have it run as a consult runs it.
+  A consult runs any other condition as a goal, and the goal sees the text
+  above it. If the goal raises an error, the condition counts as false and
+  you get a warning. A file-at-a-time compile cannot run such a condition: it
+  warns and treats it as false. Compile with `--consult` to have it run the
+  way a consult runs it.
 
 ### Step 2: `shumway-link` (linker)
 
@@ -1493,41 +1494,45 @@ instead of being misread as clauses.
 
 ### The order of a file's directives
 
-A file loads in the order of its text. A goal directive, one that is not a
-declaration (`:- assertz(...)`, `:- G`), runs where it stands:
+A file loads from top to bottom. A goal directive is any directive that is
+not a declaration, such as `:- assertz(...)`. It runs at the point where it
+appears in the file:
 
-- It sees the clauses above it and none below. A call to a predicate the file
-  defines further down raises an existence error.
-- An operator, a flag, a library directory or an expansion hook it sets
-  applies to the text below it.
-- Clauses on both sides of it are one predicate. A clause it asserts lands
-  where the directive stands: `d(1). :- assertz(d(x)). d(2).` leaves `d(1)`,
-  `d(x)` and `d(2)`, in that order. A file it loads gives its clauses there
-  too.
+- It sees the clauses above it, not the ones below. If it calls a predicate
+  that the file defines further down, you get an existence error.
+- If it sets an operator, a flag, a library directory or an expansion hook,
+  the change applies to the text below it.
+- Clauses above and below it still belong to the same predicate. A clause it
+  asserts goes in at that point: `d(1). :- assertz(d(x)). d(2).` gives
+  `d(1)`, `d(x)` and `d(2)`, in that order. If it loads another file, that
+  file's clauses also go in at that point.
 
-`:- initialization(G)` goals run once the whole file is loaded, in the order
-of the text.
+`:- initialization(G)` goals run after the whole file is loaded, in the order
+they appear.
 
-Loading a file again, with `reconsult/1` or by loading a module file again:
+When you load a file again, with `reconsult/1` or by loading a module file a
+second time:
 
-- In a file without `:- module/2`, a predicate is replaced where the load
-  reaches its first mention in the text: its first clause, or its `dynamic`
-  declaration. A goal above that point sees the previous definition. A
-  predicate the new text does not mention stays.
-- A module file loaded again starts without its previous load.
+- In a file without `:- module/2`, each predicate is replaced when the load
+  reaches the first place the file mentions it: its first clause or its
+  `dynamic` declaration. A goal above that place still sees the old
+  definition. A predicate that the new text does not mention stays as it was.
+- In a module file, the previous load is removed before the new one starts.
 
-What a goal asserts before the file first mentions the predicate is like an
-assert made before the load: `consult/1` keeps it and adds the file's clauses
-after it, `reconsult/1` drops it. A predicate that only an assert made
-dynamic, and no file declares dynamic, is static after a `reconsult/1` of a
-file that defines it.
+A goal can assert clauses for a predicate before the file mentions it.
+`consult/1` treats them like clauses asserted before the load: it keeps them
+and adds the file's clauses after them. `reconsult/1` drops them. If a
+predicate is dynamic only because something asserted to it, and the file
+defines it without declaring it dynamic, `reconsult/1` of the file makes it
+static.
 
-The clauses of a predicate apart, with no `:- discontiguous` declaration, are
-refused with an error. The text above the last goal directive before the
-refused clause stays loaded, and its goals have run.
+If the clauses of a predicate are not together and the file has no
+`:- discontiguous` declaration for it, the load stops with an error.
+Everything above the last goal directive before that clause stays loaded,
+and the goals up there have already run.
 
-Under `arity_compat` a goal directive does not run: it is reported and
-skipped.
+Under `arity_compat` goal directives do not run. The load warns about each
+one and goes on.
 
 ### Standard order of terms
 
