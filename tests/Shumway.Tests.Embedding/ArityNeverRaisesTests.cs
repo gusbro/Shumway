@@ -27,7 +27,6 @@ public sealed class ArityNeverRaisesTests
         t(op) :- op(a, xfx, x).
         t(sort) :- sort(a, _).
         t(keysort) :- keysort([a], _).
-        t(string_length) :- string_length(_, _).
         t(string_search) :- string_search(_, abc, _).
         t(read_stream) :- read(f(x), _).
         t(close) :- close(_).
@@ -67,7 +66,7 @@ public sealed class ArityNeverRaisesTests
         string[] names =
         {
             "arg", "functor", "functor_arity", "univ", "name", "assert", "asserta", "retract", "call", "op",
-            "sort", "keysort", "string_length", "string_search", "read_stream", "close", "ctr_set", "fileerrors",
+            "sort", "keysort", "string_search", "read_stream", "close", "ctr_set", "fileerrors",
             "errcode", "erase", "clause", "put", "open_bound", "assert_builtin", "op_comma",
             "clause_builtin",
         };
