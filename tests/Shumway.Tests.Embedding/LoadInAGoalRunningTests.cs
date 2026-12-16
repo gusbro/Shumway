@@ -70,24 +70,29 @@ public sealed class LoadInAGoalRunningTests : LoadInAGoalBase
     /// name the clause calls next: the frame is found by that cursor and goes
     /// on at the clause's bytecode. Called with no clause chosen, the call
     /// also leaves a choice point in the part, which goes on at the next
-    /// clause's instruction.</summary>
+    /// clause's instruction. A choice point of a part names the part and a
+    /// cursor of its own: past the first part, that cursor is another
+    /// clause's in the predicate as one method.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void APredicateCompiledInParts_WaitingInTheLoad_GoesOnWithTheProgramAsItIs(bool choicePoint)
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(false, 850)]
+    [InlineData(true, 850)]
+    public void APredicateCompiledInParts_WaitingInTheLoad_GoesOnWithTheProgramAsItIs(bool choicePoint, int loadAt)
     {
         const int clauses = 900;
         var src = new StringBuilder(":- public big/3.\n")
-            .Append("far(X, I) :- integer(X), ( X =:= I -> true ; X > 100000 -> fail ; X =:= I ).\n")
-            .Append("big(k0, Load, R) :- load(Load), last([a, b], R).\n");
-        for (int i = 1; i < clauses; i++)
-            src.Append("big(k").Append(i).Append(", X, Y) :- far(X, ").Append(i)
-                .Append("), Y = r(").Append(i).Append(").\n");
+            .Append("far(X, I) :- integer(X), ( X =:= I -> true ; X > 100000 -> fail ; X =:= I ).\n");
+        for (int i = 0; i < clauses; i++)
+            if (i == loadAt) src.Append("big(k").Append(i).Append(", Load, R) :- load(Load), last([a, b], R).\n");
+            else
+                src.Append("big(k").Append(i).Append(", X, Y) :- far(X, ").Append(i)
+                    .Append("), Y = r(").Append(i).Append(").\n");
         src.Append("big(_, _, tail).\n")
             .Append("load(yes) :- ").Append(LoadInAGoalRunningCases.LoadExtra).Append(".\nload(no).\n")
             .Append(choicePoint
                 ? "run(R, Load) :- findall(A, big(_, Load, A), R).\n"
-                : "run(R, Load) :- big(k0, Load, R), !.\n");
+                : "run(R, Load) :- big(k" + loadAt + ", Load, R), !.\n");
         var c = new LoadInAGoalRunningCases.Running(
             new[] { "base.pl", src.ToString(), "extra.pl", "last(_, mine)." },
             new[] { "base.pl" }, LoadInAGoalRunningCases.LoadExtra, "run(R, yes)", "run(R, no)",

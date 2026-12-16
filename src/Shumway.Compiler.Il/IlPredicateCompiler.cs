@@ -665,11 +665,11 @@ public sealed partial class IlPredicateCompiler
     {
         if (predicate.IlIndexedShapeMemo is not IlShapeMemo memo)
         {
-            var callFids = new List<int>();
+            var deps = new IlShapeDeps();
             IlIndexedDispatch.TryDescribe(predicate,
-                (op, pc) => IsClauseBodyOpcodeStructural(op, predicate, pc, callFids),
+                (op, pc) => IsClauseBodyOpcodeStructural(op, predicate, pc, deps),
                 out var raw);
-            memo = new IlShapeMemo(raw, callFids);
+            memo = new IlShapeMemo(raw, deps);
             predicate.IlIndexedShapeMemo = memo;
         }
         return memo.Resolve(calleeMap, out info);
@@ -678,24 +678,47 @@ public sealed partial class IlPredicateCompiler
     /// <summary>structural variant of
     /// <see cref="IsClauseBodyOpcode"/> for the memoized describers: a
     /// <c>Call</c> site is always accepted and its callee fid recorded into
-    /// <paramref name="callFids"/> (−1 when the site has no metadata), making
-    /// the describe result a pure function of the immutable predicate. The
-    /// calleeMap-dependent rejection the original applied at each Call is
-    /// re-applied by <see cref="IlShapeMemo.Resolve{T}"/> — equivalent,
-    /// because the describers use the predicate only as a conjunctive
-    /// accept/reject filter.</summary>
+    /// <paramref name="deps"/> (−1 when the site has no metadata), and so is
+    /// an opcode that reads a literal pool, with the pool; making the
+    /// describe result a pure function of the immutable predicate. The
+    /// rejection the original applied there is re-applied by
+    /// <see cref="IlShapeMemo.Resolve{T}"/> — equivalent, because the
+    /// describers use the predicate only as a conjunctive accept/reject
+    /// filter.</summary>
     private static bool IsClauseBodyOpcodeStructural(
-        Opcode op, CompiledPredicate predicate, int pc, List<int> callFids)
+        Opcode op, CompiledPredicate predicate, int pc, IlShapeDeps deps)
     {
         if (op == Opcode.Call)
         {
-            callFids.Add(FindCallSiteFunctorId(predicate.CallSites, pc));
+            deps.CallFids.Add(FindCallSiteFunctorId(predicate.CallSites, pc));
             return true;
         }
-        // Every non-Call opcode ignores the calleeMap, so delegating with
-        // null is exact.
+        if (PoolOf(op) is var pool and not IlPools.None)
+        {
+            deps.Pools |= pool;
+            return true;
+        }
+        // Every other opcode ignores the calleeMap and the pools, so
+        // delegating with null is exact.
         return IsClauseBodyOpcode(op, predicate, pc, calleeMap: null);
     }
+
+    /// <summary>The literal pool an opcode needs the emit to have;
+    /// <see cref="IlPools.None"/> for one that reads none.</summary>
+    private static IlPools PoolOf(Opcode op) => op switch
+    {
+        Opcode.GetFloat or Opcode.PutFloat => IlPools.Floats,
+        Opcode.GetPstr or Opcode.PutPstr => IlPools.Strings,
+        Opcode.PutBlit or Opcode.GetBlit or Opcode.UnifyBlit => IlPools.Images,
+        _ => IlPools.None,
+    };
+
+    /// <summary>True iff the emit on this thread has
+    /// <paramref name="pools"/>.</summary>
+    internal static bool HasPools(IlPools pools)
+        => ((pools & IlPools.Floats) == 0 || _ilFloatPool is not null)
+        && ((pools & IlPools.Strings) == 0 || _ilStringPool is not null)
+        && ((pools & IlPools.Images) == 0 || _ilImagePool is not null);
 
     /// <summary>True iff this predicate compiles to the full
     /// indexed-dispatch IL, whose delegate rebuilds its switch model lazily by
@@ -879,7 +902,7 @@ public sealed partial class IlPredicateCompiler
         Opcode.GetInteger => true,
         // get_float: supported only when the driver supplied the float pool to
         // resolve the literal value from (else the predicate stays Tier-0).
-        Opcode.GetFloat => _ilFloatPool is not null,
+        Opcode.GetFloat => HasPools(IlPools.Floats),
         Opcode.GetNil => true,
         Opcode.GetValueX => true,
         Opcode.GetVariableX => true,
@@ -896,8 +919,7 @@ public sealed partial class IlPredicateCompiler
         // ADR-063, heads: the prefixes and the skips are head matching too.
         // The emit puts the image in the method's table or in the patch,
         // so it needs the pool either way.
-        Opcode.GetBlit => _ilImagePool is not null,
-        Opcode.UnifyBlit => _ilImagePool is not null,
+        Opcode.GetBlit or Opcode.UnifyBlit => HasPools(IlPools.Images),
         Opcode.SkipIfCopied => true,
         _ => false,
     };
@@ -918,8 +940,7 @@ public sealed partial class IlPredicateCompiler
         // Float literals — only when the driver supplied the float pool (the
         // value is baked as an ldc.r8 constant, so persisted bundles need no
         // patch). Without a pool the predicate stays Tier-0.
-        Opcode.GetFloat => _ilFloatPool is not null,
-        Opcode.PutFloat => _ilFloatPool is not null,
+        Opcode.GetFloat or Opcode.PutFloat => HasPools(IlPools.Floats),
         // Body argument setup.
         Opcode.PutAtom => true,
         Opcode.PutInteger => true,
@@ -973,14 +994,11 @@ public sealed partial class IlPredicateCompiler
         Opcode.TrustMe => true,
         Opcode.Jump => true,
         Opcode.GetLevelB => true,
-        // PSTR + Call. Run-time IL holds the string itself, so the emit
-        // needs the pool; persisted IL bakes the bundle's id.
-        Opcode.GetPstr => _persistPatches is not null || _ilStringPool is not null,
-        Opcode.PutPstr => _persistPatches is not null || _ilStringPool is not null,
+        // PSTR + Call. The emit reads the text from the pool: run-time IL
+        // holds the literal, persisted IL the text itself.
+        Opcode.GetPstr or Opcode.PutPstr => HasPools(IlPools.Strings),
         // ADR-063: the image goes in the method's table or in the patch.
-        Opcode.PutBlit => _ilImagePool is not null,
-        Opcode.GetBlit => _ilImagePool is not null,
-        Opcode.UnifyBlit => _ilImagePool is not null,
+        Opcode.PutBlit or Opcode.GetBlit or Opcode.UnifyBlit => HasPools(IlPools.Images),
         Opcode.SkipIfCopied => true,
         Opcode.Call => true,
         // ADR-018 arithmetic instruction set. a_eval_bin / a_eval_un /

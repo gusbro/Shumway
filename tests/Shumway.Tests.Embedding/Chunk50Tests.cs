@@ -197,8 +197,8 @@ public class Chunk50Tests
     public void IlPstr_MultipleStringLiterals()
     {
         // Two clauses with different string literals — each goes through
-        // the string literal pool with a distinct id. The IL emission
-        // resolves them via engine.CurrentStringLiterals.
+        // the string literal pool with a distinct id, and the IL emission
+        // holds each one.
         var engine = new PrologEngine();
         engine.IlPromotion.Threshold = 1;
         engine.ConsultString("""

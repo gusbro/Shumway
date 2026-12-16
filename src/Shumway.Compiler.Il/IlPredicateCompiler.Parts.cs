@@ -43,6 +43,26 @@ public sealed partial class IlPredicateCompiler
 
     private static int HeadCursor(int part, int cursor) => ((part + 1) << PartCursorShift) | cursor;
 
+    /// <summary>The part of the predicate whose delegate is
+    /// <paramref name="head"/> that <paramref name="del"/>, or the delegate it
+    /// wraps, is; -1 for a predicate in one method or a delegate of none of
+    /// its parts.</summary>
+    public static int PartOf(Delegate head, Delegate del)
+    {
+        if (head.Target is not PartsHead { Parts: var parts }) return -1;
+        for (int j = 0; j < parts.Length; j++)
+            if (ReferenceEquals(parts[j], del) || ReferenceEquals(parts[j], del.Target)) return j;
+        return -1;
+    }
+
+    /// <summary>The cursor a choice point that names <paramref name="del"/>
+    /// at <paramref name="cursor"/> stands for in the code of
+    /// <paramref name="head"/>: in a part, the head's form, which its points
+    /// are noted in. A part pushes its own delegate and cursor, and retries
+    /// there without the head.</summary>
+    public static int HeadFormOf(Delegate head, Delegate del, int cursor)
+        => PartOf(head, del) is int part and >= 0 ? HeadCursor(part, cursor) : cursor;
+
     // While a part is emitted: its HeadCursor base. 0 otherwise. A thread's
     // own, as the owner it is read with: compiles run on several threads.
     [ThreadStatic] private static int _emitPartCursorBase;
@@ -83,11 +103,11 @@ public sealed partial class IlPredicateCompiler
         if (!PartsApply) return false;
         if (predicate.IlIndexedPartsShapeMemo is not IlShapeMemo memo)
         {
-            var callFids = new List<int>();
+            var deps = new IlShapeDeps();
             IlIndexedDispatch.TryDescribePastCursorBudget(predicate,
-                (op, pc) => IsClauseBodyOpcodeStructural(op, predicate, pc, callFids),
+                (op, pc) => IsClauseBodyOpcodeStructural(op, predicate, pc, deps),
                 out var raw);
-            memo = new IlShapeMemo(raw, callFids);
+            memo = new IlShapeMemo(raw, deps);
             predicate.IlIndexedPartsShapeMemo = memo;
         }
         return memo.Resolve(calleeMap, out info);
@@ -257,7 +277,9 @@ public sealed partial class IlPredicateCompiler
             int clause = info.Nodes[g].ClauseIndex;
             int p = partOfNode[g] = partOfClause[clause];
             indexInPart[g] = nodesOf[p].Count;
-            nodesOf[p].Add(new ChainNode(clauseInPart[clause], NextCursor: -1));
+            // The node keeps the instruction a choice point of Tier-0 names
+            // for it (ADR-049, point 14), and so does a bridge to it.
+            nodesOf[p].Add(new ChainNode(clauseInPart[clause], NextCursor: -1, Pc: info.Nodes[g].Pc));
         }
         var bridges = new Dictionary<(int Part, int Node), int>();
         for (int g = 0; g < nodeCount; g++)
@@ -270,7 +292,7 @@ public sealed partial class IlPredicateCompiler
             else if (!bridges.TryGetValue((p, next), out nextInPart))
             {
                 nextInPart = nodesOf[p].Count;
-                nodesOf[p].Add(new ChainNode(ClauseIndex: -1, NextCursor: -1,
+                nodesOf[p].Add(new ChainNode(ClauseIndex: -1, NextCursor: -1, Pc: info.Nodes[next].Pc,
                     Bridge: HeadCursor(partOfNode[next], indexInPart[next] + 1)));
                 bridges.Add((p, next), nextInPart);
             }
@@ -601,6 +623,8 @@ public sealed partial class IlPredicateCompiler
     private sealed class PartsHead(
         PredicateDelegate[] parts, IndexGraph? graph, int[]? partOfNode, int[]? cursorOfNode)
     {
+        public PredicateDelegate[] Parts => parts;
+
         public bool Run(Activation engine, int cursor)
         {
             if (cursor != 0)

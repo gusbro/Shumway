@@ -67,6 +67,12 @@ internal sealed class Tier1Artifact
         return false;
     }
 
+    /// <summary>The point a compiled choice point that names
+    /// <paramref name="del"/> at <paramref name="cursor"/> stands for: a
+    /// part's choice point names the part and a cursor of its own.</summary>
+    public bool TryGetPointOf(System.Delegate del, int cursor, out IlResumePoint point)
+        => TryGetPoint(IlPredicateCompiler.HeadFormOf(Delegate, del, cursor), out point);
+
     /// <summary>Whether an activation that stored one of <paramref name="running"/>
     /// as running, or holds one of <paramref name="held"/> in a compiled choice
     /// point, runs this code.</summary>

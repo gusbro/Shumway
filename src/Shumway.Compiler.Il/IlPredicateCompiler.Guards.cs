@@ -921,8 +921,9 @@ public sealed partial class IlPredicateCompiler
         // Structural chain describe (not the memoized calleeMap-resolving one:
         // an intra-file map misses cross-file callees, which must land in the
         // recogniser's "unresolved" bucket rather than skip the predicate).
-        TryDescribeTryMeElseChainStructural(pred, new List<int>(), out var chain);
-        if (chain is null) return;
+        var deps = new IlShapeDeps();
+        TryDescribeTryMeElseChainStructural(pred, deps, out var chain);
+        if (chain is null || !HasPools(deps.Pools)) return;
         var cls = chain.Clauses;
         for (int i = 0; i < cls.Count - 1; i++)
             TryGetCpFreeGuard(pred.BytecodeUnfused, cls[i].Start, cls[i].End,
@@ -1065,12 +1066,13 @@ public sealed partial class IlPredicateCompiler
         // misclassify chains-with-calls as "ranges" — this walk validates every
         // Call itself (the G3 rules).
         IReadOnlyList<(int Start, int End)> ranges;
+        var chainDeps = new IlShapeDeps();
         if (callee.ClauseCount == 1)
         {
             ranges = new[] { (0, code.Length) };
         }
-        else if (TryDescribeTryMeElseChainStructural(callee, new List<int>(), out var chain)
-                 && chain is not null)
+        else if (TryDescribeTryMeElseChainStructural(callee, chainDeps, out var chain)
+                 && chain is not null && HasPools(chainDeps.Pools))
         {
             ranges = chain.Clauses.Select(c => (c.Start, c.End)).ToArray();
         }
