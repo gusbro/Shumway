@@ -452,10 +452,11 @@ public sealed partial class Activation
     // trail log and the wakeup queue (those of the table are added as the trace
     // reaches their variables); the keys of the external trail, which are atom
     // ids (IExternalTrailTarget); the findall, bagof and setof solutions in
-    // progress; and the objects of builtin choice points and of the foreign
-    // table that hold any.
+    // progress; the copies of the cleanups not run yet; and the objects of
+    // builtin choice points and of the foreign table that hold any.
     private void MarkAtomsOutsideCells(AtomMarkSet set)
     {
+        MarkCleanupCopyAtoms(set);
         foreach (var (home, module, _) in _attrTrailLog)
             if (home != int.MinValue) set.Add(module);
         for (int i = 0; i < _pendingWakeups.Count; i++)

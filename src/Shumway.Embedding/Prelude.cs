@@ -760,8 +760,8 @@ internal static class Prelude
         % its success/failure ignored, but an exception it raises propagates (that
         % is exactly ignore/1), unless a ball is already in flight, which wins
         % (SWI's rule; SICStus lets the cleanup's replace it). It fires exactly
-        % once, guarded by the retract of
-        % the '$cleanup_pending'/2 fact that stably stores the goal:
+        % once: every fire claims the handler first ('$scc_claim'), and only the
+        % first claim succeeds:
         %   - deterministic success: fired synchronously, then the cut keeps the
         %     call deterministic (determinism sampled via '$choice_level', as
         %     call_det/2 does);
@@ -771,13 +771,15 @@ internal static class Prelude
         %     points, an exception unwinding from BELOW, or the query being torn
         %     down: the engine enqueues the handler (Activation cleanup registry)
         %     and the interpreter runs '$drain_cleanups'/0 at its next safe point.
-        % The synchronous paths '$scc_forget' the handler first, so only a
-        % genuinely-abandoned scope ever fires asynchronously. Uses
+        % A claim drops the handler, so only a genuinely-abandoned scope ever
+        % fires asynchronously. The handler keeps a copy of Cleanup, made at
+        % registration, for the fires whose heap is gone; not in the dynamic
+        % database, whose assert and retract per call made a nest of it
+        % quadratic. Uses
         % '$catch_begin'/'$catch_end' directly (an inline catch(...) in a prelude
         % clause lowers to a '$shum_catchrec_N' helper whose per-Apply counter collides
         % with the query's own — no compiled address); the recovery is the
         % stable-address public '$scc_recover'/2.
-        :- dynamic('$cleanup_pending'/2).
         :- public setup_call_cleanup/3.
         setup_call_cleanup(Setup, Goal, Cleanup) :-
             once(Setup),
@@ -792,7 +794,6 @@ internal static class Prelude
             ;   throw(error(type_error(callable, Body), setup_call_cleanup/3))
             ),
             '$scc_register'(Ref, Cleanup),
-            assertz('$cleanup_pending'(Ref, Cleanup)),
             '$catch_begin'(Error, '$scc_recover'(Ref, Error)),
             '$scc'(Goal, Ref, Cleanup),
             '$catch_end'.
@@ -820,25 +821,20 @@ internal static class Prelude
             catch(F, _, true),
             throw(Error).
 
-        % Exactly-once: the retract is the atomic guard. Forget the handler first
-        % so a concurrent engine teardown can't also enqueue it, then run Cleanup
-        % with once/1 semantics (ignore/1: CPs destroyed, success/failure ignored,
-        % exception propagated).
+        % The error path: runs the copy with once/1 semantics (ignore/1: CPs
+        % destroyed, success/failure ignored, exception propagated).
         '$scc_fire'(Ref) :-
-            '$scc_forget'(Ref),
-            ( retract('$cleanup_pending'(Ref, Cleanup)) -> ignore(Cleanup) ; true ).
+            ( '$scc_claim'(Ref, Cleanup) -> ignore(Cleanup) ; true ).
 
-        % Sync-path variant: runs the LIVE Cleanup term, NOT the retracted copy —
-        % assertz renamed its variables, and SWI's determinism-detection idiom
+        % Sync-path variant: runs the LIVE Cleanup term, NOT the copy, whose
+        % variables are fresh: the determinism-detection idiom
         % setup_call_cleanup(true, G, Det=true) needs Cleanup's bindings to reach
-        % the caller. The retract stays as the exactly-once guard (if the engine
-        % already fired the handler asynchronously, it fails and Cleanup is
-        % skipped); the copy itself is discarded. Async paths (external cut,
-        % teardown, error unwind) still run the copy — their bindings are undone
+        % the caller. If the engine already fired the handler asynchronously,
+        % the claim fails and Cleanup is skipped. Async paths (external cut,
+        % teardown, error unwind) run the copy — their bindings are undone
         % by the unwind anyway.
         '$scc_fire_live'(Ref, Cleanup) :-
-            '$scc_forget'(Ref),
-            ( retract('$cleanup_pending'(Ref, _)) -> ignore(Cleanup) ; true ).
+            ( '$scc_claim'(Ref) -> ignore(Cleanup) ; true ).
 
         % Run by the interpreter at a safe point when the engine enqueued cleanups
         % from a teardown path.
@@ -849,7 +845,7 @@ internal static class Prelude
         % leaves Y=3) or the '$scc_use_copy' sentinel for an
         % EXCEPTION/teardown fire (heap truncated below the catcher, the live
         % cell may point at reclaimed memory: run the stable copy). The
-        % retract stays the exactly-once guard.
+        % claim stays the exactly-once guard.
         % A ball a cut fire throws propagates from the drain, after every
         % pending cleanup has run, the first one winning. On an exception
         % fire the ball in flight wins and the cleanup's is dropped (a late
@@ -863,14 +859,15 @@ internal static class Prelude
             ( Ball = ball(E) -> throw(E) ; true ).
         '$drain_cleanups'(Ball0, Ball) :-
             ( '$pop_pending_cleanup'(Ref, Live)
-            -> '$scc_forget'(Ref),
-               ( retract('$cleanup_pending'(Ref, Copy))
-               -> ( Live == '$scc_use_copy'
-                  -> F = ignore(Copy), catch(F, _, true), Ball1 = Ball0
-                  ;  F = ignore(Live), catch(F, E, true),
-                     ( Ball0 == none, nonvar(E) -> Ball1 = ball(E) ; Ball1 = Ball0 )
-                  )
-               ; Ball1 = Ball0 ),
+            -> ( Live == '$scc_use_copy'
+               -> ( '$scc_claim'(Ref, Copy)
+                  -> F = ignore(Copy), catch(F, _, true)
+                  ;  true ),
+                  Ball1 = Ball0
+               ;  '$scc_claim'(Ref)
+               -> F = ignore(Live), catch(F, E, true),
+                  ( Ball0 == none, nonvar(E) -> Ball1 = ball(E) ; Ball1 = Ball0 )
+               ;  Ball1 = Ball0 ),
                '$drain_cleanups'(Ball1, Ball)
             ; Ball = Ball0 ).
 

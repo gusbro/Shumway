@@ -65,12 +65,24 @@ public sealed class CleanupHandlerFireTests
             + "assertz(fired(oncut))) -> true ; true ), fired(oncut).").Success);
     }
 
-    /// <summary>Not here: a shape test on a nest of setup_call_cleanup. The
-    /// scan this fixes was one of two quadratics in that workload, and the
-    /// other one is still standing -- the implementation asserts a
-    /// '$cleanup_pending' clause per level and retracts it on the way out, and
-    /// a call to a dynamic predicate costs O(clauses) whatever its first
-    /// argument is. So the nest is still quadratic end to end and a shape test
-    /// would fail for a reason that is not this change. It belongs with that
-    /// fix, where it can actually hold.</summary>
+    /// <summary>The nest end to end. Each level kept its cleanup as a clause of
+    /// a dynamic predicate, asserted on the way in and retracted on the way
+    /// out, and every few retracts walked the whole stack. The handler holds
+    /// the copy now, so a nest walks nothing, at any depth.</summary>
+    [Fact]
+    public void ANestOfCleanupsWalksNoStackForTheDatabase()
+    {
+        foreach (int n in new[] { 1_000, 4_000 })
+        {
+            var e = Engine();
+            long words = e.ReleasePassWords, walked = e.ReclaimChoicePointsWalked;
+            Assert.True(e.Query($"ord({n}).").Success);
+            Assert.Equal(words, e.ReleasePassWords);
+            Assert.Equal(walked, e.ReclaimChoicePointsWalked);
+            // Anti-vacuity: every level's cleanup ran, once.
+            var sols = e.QueryAll("findall(N, fired(N), L), length(L, K), sort(L, S), length(S, K).").ToList();
+            Assert.Single(sols);
+            Assert.Equal(n, (int)((Shumway.Compiler.Ast.IntTerm)sols[0]["K"]!).Value);
+        }
+    }
 }

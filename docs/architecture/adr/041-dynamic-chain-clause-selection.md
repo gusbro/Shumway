@@ -101,8 +101,9 @@ up.
 That is invisible while the JIT's indexed recompile is doing the real work,
 because that recompile happens at query SETUP. It is not invisible for a
 predicate built and used inside ONE query, which never reaches it — which is
-what `setup_call_cleanup/3` does, asserting a `'$cleanup_pending'` clause per
-level. A nest of it was quadratic for this reason.
+what `setup_call_cleanup/3` did, asserting a `'$cleanup_pending'` clause per
+level. A nest of it was quadratic for this reason. It no longer uses the
+dynamic database: the cleanup handler keeps the copy of the goal.
 
 Point 1 is now true: the key is decided once in the entry's constructor, and
 `DynChainState` keeps buckets beside its list — one per key, plus the entries
