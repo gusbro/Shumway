@@ -271,6 +271,17 @@ public sealed partial class IlPredicateCompiler
         emit.LoadConstant(sentinel);
     }
 
+    // Packed text: the literal in the method's table at run time; persisted,
+    // the text and its kind themselves, as a float is baked. Not the id: that
+    // names the build engine's pool, and the loading engine's numbers its
+    // literals in the order it met them.
+    private static void EmitPstrLiteral(IlEmit emit, TextLiteral literal)
+    {
+        if (_persistPatches is null) { emit.LoadLiteral(literal); return; }
+        emit.LoadConstant(literal.Text);
+        emit.LoadConstant((int)literal.Kind);
+    }
+
     // ADR-063, persisted only: the image goes in the patch, and the loader
     // bakes the id the process's image table gives it.
     private static void EmitImageId(IlEmit emit, int imageId)
@@ -1697,18 +1708,9 @@ public sealed partial class IlPredicateCompiler
                 int literalId = BytecodeIO.ReadInt32(code, pc + 1);
                 int arg = BytecodeIO.ReadInt32(code, pc + 5);
                 emit.LoadArgument(0);
-                if (_persistPatches is null)
-                {
-                    emit.LoadLiteral(_ilStringPool![literalId]);
-                    emit.LoadConstant(arg);
-                    EmitHelperCall(emit, IlGetPstrLiteralHelperMethod);
-                }
-                else
-                {
-                    emit.LoadConstant(literalId);
-                    emit.LoadConstant(arg);
-                    EmitHelperCall(emit, IlGetPstrHelperMethod);
-                }
+                EmitPstrLiteral(emit, _ilStringPool![literalId]);
+                emit.LoadConstant(arg);
+                EmitHelperCall(emit, _persistPatches is null ? IlGetPstrLiteralHelperMethod : IlGetPstrHelperMethod);
                 emit.BranchIfFalse(failLabel);
                 pc += OpcodeTable.Get(op).Size;
                 continue;
@@ -1718,18 +1720,9 @@ public sealed partial class IlPredicateCompiler
                 int literalId = BytecodeIO.ReadInt32(code, pc + 1);
                 int arg = BytecodeIO.ReadInt32(code, pc + 5);
                 emit.LoadArgument(0);
-                if (_persistPatches is null)
-                {
-                    emit.LoadLiteral(_ilStringPool![literalId]);
-                    emit.LoadConstant(arg);
-                    EmitHelperCall(emit, IlPutPstrLiteralHelperMethod);
-                }
-                else
-                {
-                    emit.LoadConstant(literalId);
-                    emit.LoadConstant(arg);
-                    EmitHelperCall(emit, IlPutPstrHelperMethod);
-                }
+                EmitPstrLiteral(emit, _ilStringPool![literalId]);
+                emit.LoadConstant(arg);
+                EmitHelperCall(emit, _persistPatches is null ? IlPutPstrLiteralHelperMethod : IlPutPstrHelperMethod);
                 pc += OpcodeTable.Get(op).Size;
                 continue;
             }
@@ -2572,16 +2565,16 @@ public sealed partial class IlPredicateCompiler
         // re-applied per call.
         if (predicate.IlTryMeElseShapeMemo is not IlShapeMemo memo)
         {
-            var callFids = new List<int>();
-            TryDescribeTryMeElseChainStructural(predicate, callFids, out var raw);
-            memo = new IlShapeMemo(raw, callFids);
+            var deps = new IlShapeDeps();
+            TryDescribeTryMeElseChainStructural(predicate, deps, out var raw);
+            memo = new IlShapeMemo(raw, deps);
             predicate.IlTryMeElseShapeMemo = memo;
         }
         return memo.Resolve(calleeMap, out info);
     }
 
     private static bool TryDescribeTryMeElseChainStructural(
-        CompiledPredicate predicate, List<int> callFids,
+        CompiledPredicate predicate, IlShapeDeps deps,
         out TryMeElseChainInfo? info)
     {
         info = null;
@@ -2634,7 +2627,7 @@ public sealed partial class IlPredicateCompiler
             {
                 var op = (Opcode)code[pc];
                 if (op == Opcode.Meta) { pc += 6; continue; }
-                if (!IsClauseBodyOpcodeStructural(op, predicate, pc, callFids)) return false;
+                if (!IsClauseBodyOpcodeStructural(op, predicate, pc, deps)) return false;
                 int size = OpcodeTable.Get(op).Size;
                 if (size <= 0) return false;
                 pc += size;
@@ -2746,19 +2739,19 @@ public sealed partial class IlPredicateCompiler
         // re-applied per call.
         if (predicate.IlSwitchedChainShapeMemo is not IlShapeMemo memo)
         {
-            var callFids = new List<int>();
-            TryDescribeSwitchedChainStructural(predicate, callFids, out var raw);
+            var deps = new IlShapeDeps();
+            TryDescribeSwitchedChainStructural(predicate, deps, out var raw);
             // Not for a predicate the indexed shape refuses for its size: the
             // chain tries every clause, and the interpreter has the index.
             if (raw is not null && IlIndexedDispatch.IsPastCursorBudget(predicate)) raw = null;
-            memo = new IlShapeMemo(raw, callFids);
+            memo = new IlShapeMemo(raw, deps);
             predicate.IlSwitchedChainShapeMemo = memo;
         }
         return memo.Resolve(calleeMap, out info);
     }
 
     private static bool TryDescribeSwitchedChainStructural(
-        CompiledPredicate predicate, List<int> callFids,
+        CompiledPredicate predicate, IlShapeDeps deps,
         out TryMeElseChainInfo? info)
     {
         info = null;
@@ -2838,7 +2831,7 @@ public sealed partial class IlPredicateCompiler
                 var op = (Opcode)code[q];
                 var opInfo = OpcodeTable.Get((byte)op);
                 if (!opInfo.IsDefined || opInfo.Size == 0) return false;
-                if (!IsClauseBodyOpcodeStructural(op, predicate, q, callFids)) return false;
+                if (!IsClauseBodyOpcodeStructural(op, predicate, q, deps)) return false;
                 q += opInfo.Size;
             }
         }

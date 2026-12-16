@@ -578,21 +578,21 @@ internal static class CompileCli
                     skipped++;
                 }
             }
-            // Each module's predicates index that module's own float pool;
-            // set it so get_float/put_float can bake their values (§ floats).
-            var prevPool = IlPredicateCompiler.BeginFloatPool(module.FloatLiterals);
+            // Each module's predicates index that module's own pools: the
+            // IL shown is the IL compiled with them.
+            var prevPools = IlPredicateCompiler.BeginPools(PoolsOf(module));
             foreach (var p in preds)
                 DumpIl(p);
-            IlPredicateCompiler.EndFloatPool(prevPool);
+            IlPredicateCompiler.EndPools(prevPools);
             if (snapPreds.Count > 0)
             {
                 File.AppendAllText(ilPath,
                     $";;; --- dynamic/visible snapshot: {snapPreds.Count} predicate(s) "
                     + "(evicted to Tier-0 on the first assert/retract) ---\n");
-                var prevSnapPool = IlPredicateCompiler.BeginFloatPool(snapModule!.FloatLiterals);
+                var prevSnapPools = IlPredicateCompiler.BeginPools(PoolsOf(snapModule!));
                 foreach (var p in snapPreds)
                     DumpIl(p);
-                IlPredicateCompiler.EndFloatPool(prevSnapPool);
+                IlPredicateCompiler.EndPools(prevSnapPools);
             }
             IlPredicateCompiler.IlDumpPath = null;               // don't leak into later files
             Console.Error.WriteLine(
@@ -621,8 +621,9 @@ internal static class CompileCli
         var roots = preds.Keys.Where(f => !calledByOthers.Contains(f)).ToList();
 
         var ic = new IlPredicateCompiler();
+        var pools = PoolsOf(module);
         var prunable = RegionReachability.Prunable(
-            preds, roots, fid => ic.RegionMemberFids(preds[fid], preds));
+            preds, roots, fid => ic.RegionMemberFids(preds[fid], preds, extraExcluded: null, _ => pools));
 
         Console.Error.WriteLine(
             $"  prune-report ({input}): {preds.Count} predicates, {roots.Count} roots, "
@@ -630,6 +631,9 @@ internal static class CompileCli
         foreach (int fid in prunable.OrderBy(x => x))
             Console.Error.WriteLine($"    - {PredName(fid)}");
     }
+
+    private static IlPredicateCompiler.LiteralPoolSet PoolsOf(Shumway.Compiler.Wam.CompiledModule module)
+        => new(module.FloatLiterals, module.ImageLiterals, module.StringLiterals);
 
     private static string PredName(int fid)
     {

@@ -282,16 +282,16 @@ public sealed partial class IlPredicateCompiler
         // re-applied per call.
         if (predicate.IlIndexedAtomShapeMemo is not IlShapeMemo memo)
         {
-            var callFids = new List<int>();
-            TryDescribeIndexedAtomPredicateStructural(predicate, callFids, out var raw);
-            memo = new IlShapeMemo(raw, callFids);
+            var deps = new IlShapeDeps();
+            TryDescribeIndexedAtomPredicateStructural(predicate, deps, out var raw);
+            memo = new IlShapeMemo(raw, deps);
             predicate.IlIndexedAtomShapeMemo = memo;
         }
         return memo.Resolve(calleeMap, out info);
     }
 
     private static bool TryDescribeIndexedAtomPredicateStructural(
-        CompiledPredicate predicate, List<int> callFids,
+        CompiledPredicate predicate, IlShapeDeps deps,
         out IndexedAtomInfo? info)
     {
         info = null;
@@ -386,7 +386,7 @@ public sealed partial class IlPredicateCompiler
                     var op = (Opcode)code[q];
                     var opInfo = OpcodeTable.Get((byte)op);
                     if (!opInfo.IsDefined || opInfo.Size == 0) return false;
-                    if (!IsClauseBodyOpcodeStructural(op, predicate, q, callFids)) return false;
+                    if (!IsClauseBodyOpcodeStructural(op, predicate, q, deps)) return false;
                     q += opInfo.Size;
                 }
                 allTrivial = false;

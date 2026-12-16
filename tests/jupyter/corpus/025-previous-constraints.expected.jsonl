@@ -1,0 +1,5 @@
+{"jsonrpc":"2.0","id":1,"result":{"1":{"status":"success","type":"query","bindings":{},"output":""}}}
+{"jsonrpc":"2.0","id":2,"result":{"1":{"status":"success","type":"query","bindings":{},"output":""}}}
+{"jsonrpc":"2.0","id":3,"result":{"1":{"status":"error","error":{"code":-4712,"message":"Exception","data":{"logtalk_message":"!     $X was not bound by a previous query\n"}}}}}
+{"jsonrpc":"2.0","id":4,"result":{"1":{"status":"success","type":"query","bindings":{"L":"[A,B]"},"output":""}}}
+{"jsonrpc":"2.0","id":5,"result":{"1":{"status":"error","error":{"code":-4712,"message":"Exception","data":{"logtalk_message":"!     $S was not bound by a previous query\n"}}}}}

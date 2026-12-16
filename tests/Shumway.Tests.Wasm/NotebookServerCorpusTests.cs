@@ -40,6 +40,12 @@ public sealed partial class NotebookServerCorpusTests : IDisposable
         [("018-predicate-docs", 2)] = (
             "No log file is kept, and the answer is a boolean. The reference answers the text true.",
             """{"jsonrpc":"2.0","id":0,"result":false}"""),
+        [("025-previous-constraints", 3)] = (
+            "A variable an answer left free but constrained has a value, with its constraints. The reference keeps only a bound value, and none of the constraints on the variables in it.",
+            """{"jsonrpc":"2.0","id":3,"result":{"1":{"status":"success","type":"query","bindings":{"X":"Y"},"output":""}}}"""),
+        [("025-previous-constraints", 5)] = (
+            "The values of one answer are read together, as that answer left them: the sum still constrains the list. The reference has no value for S, which the answer left free.",
+            """{"jsonrpc":"2.0","id":5,"result":{"1":{"status":"success","type":"query","bindings":{"T":"[1, 1]","L":"[1, 1]","S":"2"},"output":""}}}"""),
     };
 
     /// <summary>Requests whose answer carries text about the system it runs

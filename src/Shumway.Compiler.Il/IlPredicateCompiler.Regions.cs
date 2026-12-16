@@ -484,6 +484,8 @@ public sealed partial class IlPredicateCompiler
         // instance (fid → predicate is unique within one map; a new map —
         // e.g. the next query's promotion view — resets the cache).
         // A CalleeRecorder is new per compile; the map under it is the view.
+        // Not keyed by the literal pools: every plan over one map has them at
+        // hand. A plan made without them would fill this with refusals.
         var cacheMap = CalleeRecorder.Underlying(calleeMap);
         var cache = Volatile.Read(ref _regionMemberPureCache);
         if (cache is null || !ReferenceEquals(cache.Map, cacheMap))
@@ -521,16 +523,27 @@ public sealed partial class IlPredicateCompiler
     /// absorption (treated as forced roots) for this computation, on top of
     /// <see cref="RegionForcedRootFids"/> — lets the root selector probe regions for a
     /// candidate promotion set without mutating the global static.</param>
+    /// <param name="pools">The literal pools the emission of a root reads, by
+    /// its functor: the region is planned with them, as it is emitted. Null
+    /// for the pools already set on this thread.</param>
     public IReadOnlyCollection<int> RegionMemberFids(
         CompiledPredicate root, IReadOnlyDictionary<int, CompiledPredicate>? calleeMap,
-        ISet<int>? extraExcluded)
+        ISet<int>? extraExcluded, Func<int, LiteralPoolSet>? pools = null)
     {
         if (calleeMap is null) return new[] { root.FunctorId };
-        var region = PlanRegion(root, calleeMap, extraExcluded);
-        if (!IsRegionEmittable(region, calleeMap)) return new[] { root.FunctorId };
-        var s = new HashSet<int>(region.Members.Count);
-        foreach (var m in region.Members) s.Add(m.FunctorId);
-        return s;
+        LiteralPoolSet? prevPools = pools is null ? null : BeginPools(pools(root.FunctorId));
+        try
+        {
+            var region = PlanRegion(root, calleeMap, extraExcluded);
+            if (!IsRegionEmittable(region, calleeMap)) return new[] { root.FunctorId };
+            var s = new HashSet<int>(region.Members.Count);
+            foreach (var m in region.Members) s.Add(m.FunctorId);
+            return s;
+        }
+        finally
+        {
+            if (prevPools is { } prev) EndPools(prev);
+        }
     }
 
     /// <summary>Emit a whole region as one IL method (Stage 3). Layout: a `cur`
@@ -636,26 +649,30 @@ public sealed partial class IlPredicateCompiler
             foreach (var root in predicates.Values)
             {
                 using var code = new CodeScope(root);
-                IlRegion region;
-                try { region = PlanRegion(root, predicates); }
-                catch (Exception ex) when (ex is NotSupportedException or IlEmitException) { continue; }
-                if (!IsRegionEmittable(region, predicates)) continue;
-                bool measured = true;
-                foreach (var m in region.Members)
-                    if (!IlRegionCost.IsMeasured(m)) { measured = false; break; }
-                if (measured) continue;
-                var emit = IlEmit.NewDynamicMethod(
-                    $"ShumwayIlRegionScratch_{root.FunctorId}_{root.Arity}", record: false);
+                // The region is planned with the pools its emission reads.
                 var prevPools = BeginPools(pools?.Invoke(root.FunctorId) ?? default);
                 try
                 {
-                    EmitRegionInto(emit, SelfFromHolder(0), region, PlanCursors(region, predicates),
-                        predicates, typeof(Func<Activation, int, bool>));
-                    EmitRegionTail(emit);
+                    IlRegion region;
+                    try { region = PlanRegion(root, predicates); }
+                    catch (Exception ex) when (ex is NotSupportedException or IlEmitException) { continue; }
+                    if (!IsRegionEmittable(region, predicates)) continue;
+                    bool measured = true;
+                    foreach (var m in region.Members)
+                        if (!IlRegionCost.IsMeasured(m)) { measured = false; break; }
+                    if (measured) continue;
+                    var emit = IlEmit.NewDynamicMethod(
+                        $"ShumwayIlRegionScratch_{root.FunctorId}_{root.Arity}", record: false);
+                    try
+                    {
+                        EmitRegionInto(emit, SelfFromHolder(0), region, PlanCursors(region, predicates),
+                            predicates, typeof(Func<Activation, int, bool>));
+                        EmitRegionTail(emit);
+                    }
+                    catch (Exception ex) when (ex is NotSupportedException or IlEmitException) { }
+                    _regionTrace = null;
                 }
-                catch (Exception ex) when (ex is NotSupportedException or IlEmitException) { }
                 finally { EndPools(prevPools); }
-                _regionTrace = null;
             }
         }
         finally

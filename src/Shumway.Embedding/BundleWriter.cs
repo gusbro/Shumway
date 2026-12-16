@@ -595,6 +595,10 @@ public static class BundleWriter
         var savedOneMember = Shumway.Compiler.Il.IlPredicateCompiler.OneMemberRegionsOverride;
         Shumway.Compiler.Il.IlPredicateCompiler.OneMemberRegionsOverride =
             Shumway.Compiler.Il.IlPredicateCompiler.OneMemberRegionsPersisted;
+        // The literals each predicate's ids index, for the prune analysis and
+        // the emit alike: a region is planned with the pools its emission reads.
+        Shumway.Compiler.Il.IlPredicateCompiler.LiteralPoolSet PoolsOf(int fid) => new(
+            engine.FloatPoolForFid(fid), engine.ImagePoolForFid(fid), engine.StringPoolForFid(fid));
         if (regionPruneSeeds is not null && predicates.Count > 0)
         {
             var byName = new Dictionary<(string, int), int>();
@@ -623,10 +627,9 @@ public static class BundleWriter
             System.Collections.Generic.IReadOnlyCollection<int> MembersForAnalysis(
                 int f, System.Collections.Generic.ISet<int>? ex) =>
                 emitOnly.Contains(f)
-                    ? ic.RegionMemberFids(predicates[f], predicates, ex)
+                    ? ic.RegionMemberFids(predicates[f], predicates, ex, PoolsOf)
                     : new[] { f };
-            ic.WarmRegionCosts(predicates, fid => new(
-                engine.FloatPoolForFid(fid), engine.ImagePoolForFid(fid), engine.StringPoolForFid(fid)));
+            ic.WarmRegionCosts(predicates, PoolsOf);
             var forcedRoots = Shumway.Compiler.Il.RegionRootSelector.ComputeForcedRoots(
                 predicates.Keys,
                 (f, ex) => MembersForAnalysis(f, ex),
@@ -698,11 +701,7 @@ public static class BundleWriter
             (dllBytes, persistedEntries, patches) = Shumway.Compiler.Il.PersistedIlBuilder.Build(
                 "ShumwayCompiledIl_" + SanitiseModuleName(entry.ModuleName),
                 predicates, prunableFids,
-                // Float-literal value-baking: each predicate resolves its float
-                // literals against its own module's pool (precompiled static) or
-                // the build engine's live pool (dynamic snapshots).
-                engine.FloatPoolForFid,
-                engine.ImagePoolForFid,
+                PoolsOf,
                 emitOnly: emitOnly,
                 bytecodeShipped: bytecodeShipped,
                 // Without --strip-wam every predicate keeps its bytecode, and

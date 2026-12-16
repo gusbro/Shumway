@@ -133,8 +133,7 @@ public static class PersistedIlBuilder
         string assemblyName,
         IReadOnlyDictionary<int, CompiledPredicate> predicates,
         ISet<int>? prunableFids = null,
-        Func<int, IReadOnlyList<double>?>? floatPoolProvider = null,
-        Func<int, IReadOnlyList<TermImage>?>? imagePoolProvider = null,
+        Func<int, IlPredicateCompiler.LiteralPoolSet>? pools = null,
         ISet<int>? emitOnly = null,
         ISet<int>? bytecodeShipped = null,
         bool compiledByWorker = false,
@@ -175,13 +174,12 @@ public static class PersistedIlBuilder
             // body lives in the region methods that absorb it (it stays in the callee
             // map so they still find it). It keeps its WAM as a Tier-0 fallback.
             if (prunableFids?.Contains(functorId) == true) continue;
-            // Float-literal support: set the predicate's own float pool so
-            // get_float/put_float are accepted (and later value-baked).
-            var prevPool = IlPredicateCompiler.BeginFloatPool(floatPoolProvider?.Invoke(functorId));
-            var prevImages = IlPredicateCompiler.BeginImagePool(imagePoolProvider?.Invoke(functorId));
+            // The predicate's own literal pools: an opcode that reads one is
+            // accepted only with it, as in the emit below.
+            var prevPools = IlPredicateCompiler.BeginPools(pools?.Invoke(functorId) ?? default);
             bool persistable;
             try { persistable = CanPersist(pred, probeCalleeMap); }
-            finally { IlPredicateCompiler.EndFloatPool(prevPool); IlPredicateCompiler.EndImagePool(prevImages); }
+            finally { IlPredicateCompiler.EndPools(prevPools); }
             if (persistable) eligible.Add((functorId, pred));
         }
 
@@ -237,11 +235,9 @@ public static class PersistedIlBuilder
             // mid-emit failure (otherwise the post-Save scan would look
             // for sentinels that never landed in any method body).
             int patchesBeforeThisPred = patches.Count;
-            // Float-literal support: this predicate's get_float/put_float bake
-            // values from its own float pool. Set on this (emit) thread for the
-            // whole per-predicate emit; restored in the finally below.
-            var emitPrevPool = IlPredicateCompiler.BeginFloatPool(floatPoolProvider?.Invoke(functorId));
-            var emitPrevImages = IlPredicateCompiler.BeginImagePool(imagePoolProvider?.Invoke(functorId));
+            // The emit bakes the predicate's floats and packed text from its
+            // own pools, and puts its images in the patch.
+            var emitPrevPools = IlPredicateCompiler.BeginPools(pools?.Invoke(functorId) ?? default);
             IlPredicateCompiler.TakeBytecodeEntered();
             IlPredicateCompiler.TakePersistedIlBytes();
             IlPredicateCompiler.CpsLayout? cps = null;
@@ -274,8 +270,7 @@ public static class PersistedIlBuilder
             catch (Exception ex)
                 when (ex is NotSupportedException or IlEmitException)
             {
-                IlPredicateCompiler.EndFloatPool(emitPrevPool);
-            IlPredicateCompiler.EndImagePool(emitPrevImages);
+                IlPredicateCompiler.EndPools(emitPrevPools);
                 // CanPersist accepted this predicate but the emit failed (an
                 // emitter check, or a construct the IL compiler does not
                 // handle). The runtime promotion store skips such a predicate;
@@ -323,8 +318,7 @@ public static class PersistedIlBuilder
                 SnapshotClauses = pred.IsDynamicSnapshot ? pred.ClauseCount : 0,
                 BytecodeEntered = IlPredicateCompiler.TakeBytecodeEntered(),
             });
-            IlPredicateCompiler.EndFloatPool(emitPrevPool);
-            IlPredicateCompiler.EndImagePool(emitPrevImages);
+            IlPredicateCompiler.EndPools(emitPrevPools);
         }
 
         typeBuilder.CreateType();

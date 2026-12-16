@@ -215,7 +215,7 @@ Sections: [Unification & comparison](#unification--comparison) · [Type checking
 | `listing(+Spec)` | engine | Lists the clauses of the user-defined predicate named by Spec (Name, Name/Arity, or Module:Spec) to the current output. |
 | `nref(+Ref, -Next)` | engine | Unifies Next with the reference of the entry immediately after Ref in its key's chain. Fails if Ref is the last entry. |
 | `pref(+Ref, -Prev)` | engine | Unifies Prev with the reference of the entry immediately before Ref in its key's chain. Fails if Ref is the first entry. |
-| `reconsult(+File)` | engine | Like consult/1 but first abolishes every predicate whose indicator appears in File (in the target module), so an edit-reload cycle replaces the file's predicates rather than duplicating clauses. Predicates not mentioned in File are left untouched. |
+| `reconsult(+File)` | engine | Like consult/1, but File replaces what it defines, in the target module: a predicate is abolished where the load reaches its first mention in File, its first clause or its dynamic declaration, so reloading a file does not duplicate its clauses. A goal directive above that point sees the previous definition. Predicates File does not mention are left untouched; a module file loaded again starts without its previous load. |
 | `record_after(+Ref, ?Term, -NewRef)` | engine | Inserts Term immediately after the entry with reference Ref in the same key's chain. |
 | `record_before(+Ref, ?Term, -NewRef)` | engine | Inserts Term immediately before the entry with reference Ref in the same key's chain. |
 | `recorda(+Key, +Term)` | engine | 2-arg form of recorda/3 (reference discarded). |
@@ -416,6 +416,7 @@ Load with `:- use_module(library(reif)).` (embedding: `engine.UseReif()`).
 | `nl(+Stream)` | iso | Writes a newline to the given stream. |
 | `open(+File, +Mode, -Stream)` | iso | Opens a file as a stream handle. |
 | `open(+File, +Mode, -Stream, +Options)` | iso | Opens a file with options (alias, type, encoding, bom, eof_action). |
+| `open_string(+Text, -Stream)` | engine | Opens an input stream that reads Text: an atom, or a list of characters or of codes. |
 | `partial_string(+Text, ?Ls, ?Ls0)` | engine | Ls is the packed list of Text's characters with Ls0 as its tail. |
 | `peek_byte(-Byte)` | iso | Peeks one byte from the current input binary stream. |
 | `peek_byte(+Stream, -Byte)` | iso | Peeks one byte from a binary stream. |

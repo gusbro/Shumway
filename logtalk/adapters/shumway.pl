@@ -25,9 +25,9 @@
 %  neutral act of honesty; it disables the library collection.
 %
 %  Shumway is not (yet) one of the backends Logtalk ships support for — that
-%  is Paulo Moura's call, not ours, and it is not something a user of Shumway
-%  should have to patch into a Logtalk installation. So we announce the
-%  supported dialect closest to our actual capabilities.
+%  is the call of Logtalk's author, not ours, and it is not something a user
+%  of Shumway should have to patch into a Logtalk installation. So we
+%  announce the supported dialect closest to our actual capabilities.
 %
 %  That is `swi`, settled by measurement across four candidates. Testers gate
 %  on the dialect, and the choice decides both which of them RUN and what

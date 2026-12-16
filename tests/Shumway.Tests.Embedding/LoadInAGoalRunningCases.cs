@@ -666,6 +666,22 @@ load(no).",
             new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
             @"run(_, no)", "user:run/2"),
 
+        // Two choice points pushed before the load, one in a callee of the
+        // other's clause: each resumes a clause that calls the name the load
+        // defines.
+        ["two_clause_alternatives_after_the_load"] = new(
+            new[] { "base.pl", @"
+run(R, Load) :- findall(X, p(Load, X), R).
+p(Load, R) :- q(Load, R).
+p(_, R) :- last([e, f], R).
+q(Load, _) :- load(Load), fail.
+q(_, R) :- last([a, b], R).
+load(yes) :- " + LoadExtra + @".
+load(no).",
+                "extra.pl", @"last(_, mine)." },
+            new[] { "base.pl" }, LoadExtra, @"run(R, yes)", @"run(R, no)",
+            @"run(_, no)", "user:p/2"),
+
         // The else branch of an if-then-else whose condition loads.
         ["an_else_branch_after_the_load"] = new(
             new[] { "base.pl", @"

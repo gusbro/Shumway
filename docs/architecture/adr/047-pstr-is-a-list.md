@@ -246,11 +246,11 @@ through every producer and every consumer.
 
 Literal pools are `LiteralPool<T>`, append-only with stable ids. **Keying the
 string pool by `(Text, Kind)`** gives `"abc"`-as-chars and `"abc"`-as-codes
-distinct ids without touching `get_pstr`/`put_pstr`, without a new opcode,
-without changing operand widths, and leaving
-`IlRuntimeHelpers.GetPstr/PutPstr(Activation, int, int)` with the signature it
-has — so bundles with persisted IL keep linking. Only the `.shmo`/`.shum` string
-table gains a kind byte.
+distinct ids without touching `get_pstr`/`put_pstr`, without a new opcode and
+without changing operand widths. Only the `.shmo`/`.shum` string table gains a
+kind byte. Persisted IL holds the text and its kind, not the id: an id names a
+literal in one engine's pool, and an engine that loads a bundle numbers its
+literals in the order it meets them.
 
 This is the load-bearing choice of the whole encoding: it is what keeps a change
 to the fundamental representation of text out of the instruction set.

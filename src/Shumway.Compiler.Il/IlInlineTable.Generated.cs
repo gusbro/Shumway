@@ -53,12 +53,12 @@ internal static partial class IlInlineTable
         ["Shumway.Compiler.Il.IlRegisterCheck::Mismatch(System.String)"] = 0,   // unprofitable inline
         ["Shumway.Compiler.Il.IlRuntimeHelpers::GetBlitGlobal(Shumway.Core.Activation,System.Int32,System.Int32)"] = 1,   // inlined
         ["Shumway.Compiler.Il.IlRuntimeHelpers::GetBlitLiteral(Shumway.Core.Activation,System.Object,System.Int32)"] = 1,   // inlined
-        ["Shumway.Compiler.Il.IlRuntimeHelpers::GetPstr(Shumway.Core.Activation,System.Int32,System.Int32)"] = 0,   // unprofitable inline
+        ["Shumway.Compiler.Il.IlRuntimeHelpers::GetPstr(Shumway.Core.Activation,System.String,Shumway.Core.TextKind,System.Int32)"] = 4,   // inlined
         ["Shumway.Compiler.Il.IlRuntimeHelpers::GetPstrLiteral(Shumway.Core.Activation,System.Object,System.Int32)"] = 0,   // unprofitable inline
         ["Shumway.Compiler.Il.IlRuntimeHelpers::IsCopied(Shumway.Core.Activation,System.Int32)"] = 3,   // inlined
         ["Shumway.Compiler.Il.IlRuntimeHelpers::PutBlitGlobal(Shumway.Core.Activation,System.Int32,System.Int32)"] = 2,   // inlined
         ["Shumway.Compiler.Il.IlRuntimeHelpers::PutBlitLiteral(Shumway.Core.Activation,System.Object,System.Int32)"] = 0,   // unprofitable inline
-        ["Shumway.Compiler.Il.IlRuntimeHelpers::PutPstr(Shumway.Core.Activation,System.Int32,System.Int32)"] = 0,   // unprofitable inline
+        ["Shumway.Compiler.Il.IlRuntimeHelpers::PutPstr(Shumway.Core.Activation,System.String,Shumway.Core.TextKind,System.Int32)"] = 4,   // inlined
         ["Shumway.Compiler.Il.IlRuntimeHelpers::PutPstrLiteral(Shumway.Core.Activation,System.Object,System.Int32)"] = 0,   // unprofitable inline
         ["Shumway.Compiler.Il.IlRuntimeHelpers::ReadNestedGlobal(Shumway.Core.Activation,System.Int64,System.Int32,System.Int32,System.Int32)"] = 1,   // inlined
         ["Shumway.Compiler.Il.IlRuntimeHelpers::ReadNestedListGlobal(Shumway.Core.Activation,System.Int64,System.Int32,System.Int32)"] = 1,   // inlined

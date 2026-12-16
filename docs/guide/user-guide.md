@@ -1158,11 +1158,12 @@ Two things to know going in:
   while compiling; the object then carries the state they leave in its
   dynamic predicates, and its `initialization` goals do not run again when
   the bundle loads.
-- **Conditional compilation gives the same result either way.** The
-  conditions of `:- if` and `:- elif` are answered without running the
-  program, from what is above them in the file: a predicate defined further
-  down is not there yet. A condition is `true`, `fail`, `false`, or one of
-  these, alone or joined with `,`, `;`, `\+` and `not/1`:
+- **Conditional compilation.** Some conditions of `:- if` and `:- elif` are
+  answered without running the program, and a consult and a file-at-a-time
+  compile answer them the same way. The answer comes from the text above the
+  directive, so a predicate defined further down does not exist yet. These
+  conditions are `true`, `fail`, `false`, and the ones below, alone or joined
+  with `,`, `;`, `\+` and `not/1`:
   - `current_predicate(Name/Arity)`.
   - `predicate_property(Head, Property)`, where `Property` is `built_in`,
     `defined`, `dynamic`, `static`, `multifile` or a variable. `Head` can
@@ -1173,7 +1174,11 @@ Two things to know going in:
   - `exists_source(Spec)`, for a file or a library: one Shumway ships, or one
     in the `-L` folders, in `SHUMWAY_LIBRARY_PATH` or next to the file.
 
-  Any other condition is reported and taken as false.
+  A consult runs any other condition as a goal, and the goal sees the text
+  above it. If the goal raises an error, the condition counts as false and
+  you get a warning. A file-at-a-time compile cannot run such a condition: it
+  warns and treats it as false. Compile with `--consult` to have it run the
+  way a consult runs it.
 
 ### Step 2: `shumway-link` (linker)
 
@@ -1511,6 +1516,48 @@ equivalent to `:- Goal.` so the goal runs at consult time. This makes a
 pasted top-level transcript loadable as a file: the `?-` lines execute
 instead of being misread as clauses.
 
+### The order of a file's directives
+
+A file loads from top to bottom. A goal directive is any directive that is
+not a declaration, such as `:- assertz(...)`. It runs at the point where it
+appears in the file:
+
+- It sees the clauses above it, not the ones below. If it calls a predicate
+  that the file defines further down, you get an existence error.
+- If it sets an operator, a flag, a library directory or an expansion hook,
+  the change applies to the text below it.
+- Clauses above and below it still belong to the same predicate. A clause it
+  asserts goes in at that point: `d(1). :- assertz(d(x)). d(2).` gives
+  `d(1)`, `d(x)` and `d(2)`, in that order. If it loads another file, that
+  file's clauses also go in at that point.
+
+`:- initialization(G)` goals run after the whole file is loaded, in the order
+they appear.
+
+When you load a file again, with `reconsult/1` or by loading a module file a
+second time:
+
+- In a file without `:- module/2`, each predicate is replaced when the load
+  reaches the first place the file mentions it: its first clause or its
+  `dynamic` declaration. A goal above that place still sees the old
+  definition. A predicate that the new text does not mention stays as it was.
+- In a module file, the previous load is removed before the new one starts.
+
+A goal can assert clauses for a predicate before the file mentions it.
+`consult/1` treats them like clauses asserted before the load: it keeps them
+and adds the file's clauses after them. `reconsult/1` drops them. If a
+predicate is dynamic only because something asserted to it, and the file
+defines it without declaring it dynamic, `reconsult/1` of the file makes it
+static.
+
+If the clauses of a predicate are not together and the file has no
+`:- discontiguous` declaration for it, the load stops with an error.
+Everything above the last goal directive before that clause stays loaded,
+and the goals up there have already run.
+
+Under `arity_compat` goal directives do not run. The load warns about each
+one and goes on.
+
 ### Standard order of terms
 
 Shumway follows ISO 13211-1 §7.2.1 exactly, which differs from SWI on one
@@ -1815,6 +1862,29 @@ it. At a console it does not wait for a line to be typed, and the input is
 not at its end until the end has been read. The reader an embedding host
 gives to `PrologEngine.In` is treated as a console unless it implements
 `IEndOfInputReader`.
+
+### A stream over a text
+
+`open_string(Text, Stream)` opens an input stream that reads `Text`, an
+atom or a list of characters or of codes. The text is copied when the
+stream opens.
+
+```prolog
+open_string("foo(X). bar.", S),
+read(S, T1),        % T1 = foo(_)
+read(S, T2),        % T2 = bar
+read(S, T3),        % T3 = end_of_file
+close(S)
+```
+
+The stream reads the text as it is: a line end is not translated, and
+a CR-LF pair reads as two characters. Its `eof_action` is `eof_code`, so a
+read past the end gives the end again. It reports `encoding('UTF-8')`.
+
+It can be repositioned. `stream_property(S, position(P))` gives a count of
+characters, and `set_stream_position(S, P)` goes back there directly, at the
+same cost however far the place is. `line_count/2` gives the line of the
+new place.
 
 ### Reading one key
 

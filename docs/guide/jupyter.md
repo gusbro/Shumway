@@ -1,42 +1,45 @@
 # Jupyter notebooks
 
-Shumway runs Prolog in Jupyter notebooks, in the browser. The notebooks are
-a [JupyterLite](https://jupyterlite.readthedocs.io/) site on the runtime of
-[WebShumway](webshumway.md): the engine runs in the page, in WebAssembly,
-and nothing is installed or sent to a server. The kernel is
-**Prolog (Shumway)**.
+Shumway runs Prolog in Jupyter notebooks, in the browser. The notebook site
+is built with [JupyterLite](https://jupyterlite.readthedocs.io/) on top of
+the [WebShumway](webshumway.md) runtime. The engine runs inside the page as
+WebAssembly, so there is nothing to install and your code is not sent to
+any server. The kernel is called **Prolog (Shumway)**.
 
-The site is published at
-[gusbro.github.io/Shumway/jupyter/](https://gusbro.github.io/Shumway/jupyter/),
-and the demo links to it (**Jupyter notebooks**, in its header).
+The site is at
+[gusbro.github.io/Shumway/jupyter/](https://gusbro.github.io/Shumway/jupyter/).
+The demo also links to it from its header (**Jupyter notebooks**).
 
 ## Opening a notebook
 
-The site opens on its file browser, with notebooks to start from:
+The site opens on the file browser, which comes with a few example
+notebooks:
 
 | Notebook | What it shows |
 |---|---|
 | `first-steps.ipynb` | Queries, answers and `%%user` |
 | `grammars.ipynb` | DCGs, and a table of what a grammar parses |
 | `constraints.ipynb` | `library(clpfd)`: domains, labeling, puzzles |
-| `tables-and-pictures.ipynb` | Tables, and pictures a program draws |
+| `tables-and-pictures.ipynb` | Tables, and pictures drawn by a program |
 | `graphs.ipynb` | Terms as trees, transition graphs |
 | `plots.ipynb` | One plot of each kind |
 
-**File → New → Notebook** makes another, with the kernel Prolog (Shumway).
-A notebook saved by another Prolog kernel opens with this one, and nothing
-asks which.
+**File → New → Notebook** creates a new notebook that uses the Prolog
+(Shumway) kernel. A notebook that was saved with a different Prolog kernel
+also opens with this one, without asking you to pick a kernel.
 
-The page runs the engine on threads, which needs the page to be
-cross-origin isolated. On a host that cannot send the headers for it, such
-as GitHub Pages, the site isolates itself with a service worker, and the
-first visit may reload once to do it. It works in Chromium-based browsers,
-Firefox and Safari; see [If the runtime stops answering](#if-the-runtime-stops-answering).
+The engine runs on threads, and browsers only allow threads on pages that
+are cross-origin isolated. Some hosts, GitHub Pages among them, cannot send
+the HTTP headers that isolation needs, so the site sets it up itself with a
+service worker. That is why the page may reload once on your first visit.
+The site works in Chromium-based browsers, Firefox and Safari. For a known
+issue in Safari, see
+[If the runtime stops answering](#if-the-runtime-stops-answering).
 
 ## Queries and answers
 
-A cell holds a query, or several, each ended by a period. Each answer is
-written as the top level writes it:
+A cell contains one or more queries, each ending with a period. Answers are
+printed the way the Prolog top level prints them:
 
 ```prolog
 X = 1, Y = f(X).
@@ -46,9 +49,10 @@ X = 1,
 Y = f(1).
 ```
 
-A query that fails says `false.`, and one that raises says the error; the
-cell is then marked as an error. What a query writes comes before its
-answer, and a cell with two queries answers each in turn:
+If a query fails, the answer is `false.` If it raises an error, the error
+is printed and the cell is marked as an error. Anything a query prints
+appears before its answer. When a cell has several queries, they are
+answered in order:
 
 ```prolog
 write(hello), nl, X = 1.
@@ -60,8 +64,18 @@ X = 1.
 Y = 2.
 ```
 
-**More solutions.** An answer that ends with ` ;` is of a query that can
-give another solution, and one that ends with a full stop is its last:
+Variables whose names start with an underscore are not shown in the
+answer:
+
+```prolog
+_Half = 5, X is _Half * 2.
+```
+```
+X = 10.
+```
+
+**More solutions.** When an answer ends with ` ;`, the query may have more
+solutions. When it ends with a period, that was the last one:
 
 ```prolog
 member(X, [a, b, c]).
@@ -70,34 +84,35 @@ member(X, [a, b, c]).
 X = a ;
 ```
 
-Under such an answer are the choices of a top level:
+Below an answer that ends with ` ;` there are four buttons:
 
 | Button | What it does |
 |---|---|
-| **Next** | shows the next solution, under the same cell. In command mode the key `;` does the same |
-| **5** | goes on to the next multiple of five solutions: four after one, five after five |
-| **All** | shows every remaining solution |
-| **Stop** | ends the query: it gives no more solutions, and its answer ends with a full stop |
+| **Next** | Shows the next solution under the same cell. Pressing `;` in command mode does the same |
+| **5** | Shows solutions up to the next multiple of five: four more after the first one, five more after the fifth |
+| **All** | Shows all the remaining solutions |
+| **Stop** | Ends the query. No more solutions are computed, and the answer ends with a period |
 
-A button leaves the notebook where running the cell does, on the cell
-below, so the next run goes on from there. The key `;` asks the latest query
-that can give another solution, whichever cell is the active one: run a
-cell, press `;` for each solution wanted, and go on.
+After you press a button, the cell below becomes the active cell, as it
+does after you run a cell, so you can carry on from there. The `;` key
+always applies to the most recent query that still has solutions, no
+matter which cell is selected. So you can run a cell, press `;` once for
+each extra solution you want, and keep going.
 
-While **5** or **All** runs, only **Stop** can be pressed, and it ends the
-query when the solutions being computed come: a query is never cut half
-way, so the session goes on with all it had. A solution that does not come
-is ended with **Interrupt**, which restarts the session.
+While **5** or **All** is running, the only button you can press is
+**Stop**. It takes effect once the solution being computed arrives. A query
+is never cut off halfway, so the session keeps everything it had. If a
+solution never arrives, use **Interrupt**, which restarts the session.
 
-When several queries can give another solution, the buttons of the latest
-are the ones that can be pressed; those of an earlier one can be pressed
-again when the later ones have no more solutions or were stopped. Running a
-cell again ends the query its run before left. The solutions asked for are
-saved with the notebook, and an answer of a session that ended has no
-buttons.
+If several queries still have solutions, only the buttons of the most
+recent one are enabled. The buttons of an earlier query are enabled again
+once the later ones run out of solutions or are stopped. Running a cell
+again ends the query that its previous run left open. The solutions you
+asked for are saved with the notebook. Answers from a session that has
+ended have no buttons.
 
-A cell that is `retry.` also asks the latest query for its next solution,
-and shows it under itself:
+You can also type `retry.` in a cell. It asks the most recent query for its
+next solution and shows it below the `retry.` cell:
 
 ```prolog
 retry.
@@ -106,7 +121,7 @@ retry.
 X = b ;
 ```
 
-**Earlier values.** In a query, `$X` stands for the value `X` had in an
+**Earlier values.** In a query, `$X` refers to the value that `X` had in an
 earlier query:
 
 ```prolog
@@ -120,7 +135,8 @@ Y = 6,
 X = 3.
 ```
 
-**Constraints** are shown where bindings would be:
+**Constraints.** If an answer leaves constraints on a variable, they are
+shown in place of a binding:
 
 ```prolog
 use_module(library(clpfd)).
@@ -132,13 +148,30 @@ X in 1..5, X #> 3.
 X in 4..5.
 ```
 
-**Input.** A goal that reads, such as `read(X)`, asks for a line in a box
-below the cell.
+`$X` also keeps the constraints on `X`. Variables from the same earlier
+answer stay linked, so here setting `S` to 2 also sets both elements of
+`L` to 1:
+
+```prolog
+L = [A, B], L ins 0..1, sum(L, #=, S).
+```
+```prolog
+T = $L, $S #= 2.
+```
+```
+T = [1, 1],
+L = [1, 1],
+S = 2.
+```
+
+**Input.** When a goal reads input, for example `read(X)`, a text box
+appears below the cell for you to type a line.
 
 ## Defining predicates
 
-A cell that starts with a line `%%user` holds clauses: it writes them to
-the notebook's own file, `NAME.user.pl` for `NAME.ipynb`, and loads it.
+To define predicates, start a cell with the line `%%user` and write the
+clauses after it. The clauses are saved to a file that belongs to the
+notebook (`NAME.user.pl` for `NAME.ipynb`), and the file is loaded.
 
 ```prolog
 %%user
@@ -153,77 +186,81 @@ grandparent(tom, Who).
 Who = ann.
 ```
 
-A clause written as a query is not run; the cell says where it belongs:
+If you type a clause in a cell without `%%user`, it is not run. You get
+this message:
 
 ```
 A clause is not a query. To define predicates, start the cell with %%user.
 ```
 
-`%%user+` adds the cell to that file and loads it again, and `%%file NAME`
-writes the cell to a file of its own. The magics below list the rest.
+`%%user+` appends the cell to the same file and loads it again.
+`%%file NAME` saves the cell to a file with the name you give. The next
+section lists all the magics.
 
 ## Magics
 
-A cell magic is the first line of a cell; a line magic is the whole cell.
+A cell magic goes on the first line of a cell and applies to the rest of
+it. A line magic is a cell with only that line.
 
 | Cell magic | What it does |
 |---|---|
-| `%%user` | Writes the rest of the cell to `NAME.user.pl` (`user.pl` in a console) and loads it |
+| `%%user` | Saves the rest of the cell to `NAME.user.pl` (`user.pl` in a console) and loads it |
 | `%%user+` | Appends the rest of the cell to that file and loads it |
-| `%%file FILE` | Writes the rest of the cell to FILE and loads it |
+| `%%file FILE` | Saves the rest of the cell to FILE and loads it |
 | `%%file+ FILE` | Appends the rest of the cell to FILE and loads it |
 | `%%load FILE` | The same as `%%file FILE` |
-| `%%save FILE` | Writes the rest of the cell to FILE, without loading it |
-| `%%table` | Shows each query of the cell as the table of its solutions |
-| `%%csv FILE` | As `%%table`, and writes the table to FILE with commas between the values |
-| `%%tsv FILE` | As `%%table`, with tabs between the values |
-| `%%highlight` | Shows the cell as code, without running it |
-| `%%tree` | Draws each term of the cell as a tree, as `show_term/1` |
-| `%%data` | Draws the plot the goal of the cell gives, as `show_data/1` |
+| `%%save FILE` | Saves the rest of the cell to FILE without loading it |
+| `%%table` | Shows the solutions of each query in the cell as a table |
+| `%%csv FILE` | Like `%%table`, and also saves the table to FILE as comma-separated values |
+| `%%tsv FILE` | Like `%%csv FILE`, with tab-separated values |
+| `%%highlight` | Shows the cell as code without running it |
+| `%%tree` | Draws each term in the cell as a tree, like `show_term/1` |
+| `%%data` | Draws the plot described by the goal in the cell, like `show_data/1` |
 
 | Line magic | What it does |
 |---|---|
-| `%bindings` | Prints the latest value of each variable of earlier queries |
+| `%bindings` | Prints the latest value of each variable from earlier queries |
 | `%queries` | Prints the queries that had a solution |
-| `%pwd` | Prints the working directory of the session |
-| `%help` | Prints the description of the predicates of module `jupyter` |
-| `%versions` | Prints the versions of the engine and of the notebook server |
+| `%pwd` | Prints the session's working directory |
+| `%help` | Prints a description of each predicate in the `jupyter` module |
+| `%versions` | Prints the versions of the engine and the notebook server |
 | `%flags` | Shows a table of the Prolog flags and their values |
 | `%magic` | Prints this list |
 
 ## The `jupyter` predicates
 
-The predicates of module `jupyter` work with the notebook. `jupyter:help.`
-describes each, and the kernel shows a predicate's description when asked
-where it is written (**Shift+Tab** in JupyterLab). Some also answer
-without the module: `print_table/1`, `print_and_save_table/3`,
-`print_queries`, `show_term/1`, `show_graph/2`, `show_data/1`, `retry` and
-`halt`.
+The `jupyter` module has predicates for working with the notebook.
+`jupyter:help.` describes all of them. In JupyterLab, pressing
+**Shift+Tab** with the cursor on a predicate shows its description. Some
+of them can also be called without the module prefix: `print_table/1`,
+`print_and_save_table/3`, `print_queries`, `show_term/1`, `show_graph/2`,
+`show_data/1`, `retry` and `halt`.
 
 | Predicate | What it does |
 |---|---|
-| `print_table(Goal)` | A table with a row for each solution of Goal and a column for each of its variables |
-| `print_table(Rows, Names)` | A table of a list of rows, under the names of its columns |
-| `print_and_save_table(Goal, Format, File)` | As `print_table/1`, and writes it to File, `csv` or `tsv` |
+| `print_table(Goal)` | Shows a table with one row for each solution of Goal and one column for each of its variables |
+| `print_table(Rows, Names)` | Shows a list of rows as a table, with Names as the column headers |
+| `print_and_save_table(Goal, Format, File)` | Like `print_table/1`, and also saves the table to File. Format is `csv` or `tsv` |
 | `display(Mime, Data)` | Shows Data as `image/svg+xml`, `text/html`, `text/markdown` or JSON |
-| `trace(Goal)` | Prints the calls, exits, retries and failures of Goal as it runs |
+| `trace(Goal)` | Prints every call, exit, retry and failure while Goal runs |
 | `show_term(Term)` | Draws Term as a tree |
-| `print_transition_graph(Pred, From, To, Label)` | Draws an edge for each solution of Pred |
-| `show_graph(Nodes, Edges)` | Draws the edges of one predicate between the nodes of another |
-| `show_data(Goal)` | Draws the plot Goal describes |
-| `import_library(Spec)` | Brings in a collection of libraries |
-| `print_queries`, `print_query_time`, `print_variable_bindings` | What ran: the queries, the time of the latest, the values `$Var` reads |
-| `pwd`, `cd(Dir)` | The session's working directory |
-| `versions`, `version(Ma, Mi, Pa, Status)` | The versions of the engine and of the notebook server |
-| `update_completion_data` | Gives the kernel the names to complete with, after loading code |
-| `halt` | Stops the session; the next cell starts a new one |
+| `print_transition_graph(Pred, From, To, Label)` | Draws a graph with one edge for each solution of Pred |
+| `show_graph(Nodes, Edges)` | Draws a graph that takes its nodes from one predicate and its edges from another |
+| `show_data(Goal)` | Draws the plot that Goal describes |
+| `import_library(Spec)` | Imports a collection of libraries (see [Libraries](#libraries)) |
+| `print_queries`, `print_query_time`, `print_variable_bindings` | Print the queries that ran, the time the latest one took, and the values that `$Var` refers to |
+| `pwd`, `cd(Dir)` | Print and change the session's working directory |
+| `versions`, `version(Ma, Mi, Pa, Status)` | The versions of the engine and the notebook server |
+| `update_completion_data` | Updates the names that **Tab** completes. Call it after loading code |
+| `halt` | Ends the session. The next cell you run starts a new one |
 
-The names of the predicates a notebook defined complete with **Tab**.
+**Tab** completes the names of the predicates defined in the notebook.
 
 ## Tables, graphs and plots
 
-**Tables.** `print_table/1` and `%%table` show a table, written as
-markdown, so it reads in a saved notebook too:
+**Tables.** `print_table/1` and `%%table` show the solutions of a query as
+a table. The table is stored as markdown, so it is still readable when the
+saved notebook is opened somewhere else:
 
 ```prolog
 jupyter:print_table(parent(P, C)).
@@ -234,21 +271,21 @@ jupyter:print_table(parent(P, C)).
 | tom | bob |
 | bob | ann |
 
-`%%csv FILE` and `print_and_save_table/3` write the table to a file as
-well.
+`%%csv FILE` and `print_and_save_table/3` also save the table to a file.
 
-**Pictures a program draws.** `jupyter:display(Mime, Data)` shows SVG, HTML,
-markdown or JSON that a query builds as text:
+**Rich output.** A query can build SVG, HTML, markdown or JSON as text and
+show it with `jupyter:display(Mime, Data)`:
 
 ```prolog
 jupyter:display('text/markdown', '**bold** text').
 ```
 
-**Graphs.** `show_term(f(a, g(1, b)))` draws the term as a tree, its
-arguments left to right, and `%%tree` draws the terms of a cell.
-`print_transition_graph/3,4` draws a predicate's solutions as edges, and
-`show_graph/2` draws nodes and edges given by two predicates, each with its
-own label, shape and colour:
+**Graphs.** `show_term(f(a, g(1, b)))` draws a term as a tree, with its
+arguments from left to right. `%%tree` does the same for every term in a
+cell. `print_transition_graph/3,4` draws one edge for each solution of a
+predicate. `show_graph/2` takes two predicates, one for the nodes and one
+for the edges, and each node and edge can have its own label, shape and
+colour:
 
 ```prolog
 %%user
@@ -260,13 +297,13 @@ step(ready, coin, ready).
 jupyter:print_transition_graph(step/3, 1, 3, 2).
 ```
 
-The kernel draws the graph as SVG in the page, and the output keeps its
-text in DOT beside the picture. `graphs.ipynb` has an example of each.
+The graph is drawn as SVG in the page. The output also stores the graph's
+DOT source next to the picture. `graphs.ipynb` has an example of each kind.
 
-**Plots.** `show_data(Goal)` and `%%data` draw a plot. The goal binds
-`Data`, or `_Data`, to a list of `Key-Value` pairs: `type` names the kind of
-plot, and the other keys are the options of the matplotlib function of that
-name.
+**Plots.** `show_data(Goal)` and `%%data` draw a plot. The goal must bind
+`Data` (or `_Data`) to a list of `Key-Value` pairs. The `type` key selects
+the kind of plot, and the other keys are the options of the matplotlib
+function with that name.
 
 ```prolog
 %%data
@@ -274,22 +311,24 @@ Data = [type-bar, title-'Fruit sold', x-[apples, pears, plums],
         height-[12, 7, 9], color-[orangered, gold, purple]]
 ```
 
-The kinds are plot, scatter, step, stem, ecdf, bar, barh, hist, pie,
-stackplot, errorbar, boxplot, eventplot, loglog, semilogx and semilogy. An
-option the notebook does not draw is named below the plot, as in
-`% Not drawn here: hatch.` `plots.ipynb` has one plot of each kind.
+The supported kinds are plot, scatter, step, stem, ecdf, bar, barh, hist,
+pie, stackplot, errorbar, boxplot, eventplot, loglog, semilogx and
+semilogy. If the notebook cannot draw one of the options you gave, it
+names the option below the plot, for example `% Not drawn here: hatch.`
+`plots.ipynb` has one plot of each kind.
 
-A saved notebook keeps each output in a form that needs no kernel to be
-shown: a table as markdown, a graph as SVG beside its DOT, and a plot as its
-Vega-Lite description. A viewer that does not draw Vega-Lite shows a plot as
-its text, such as `bar plot: Fruit sold`.
+A saved notebook stores every output in a format that can be displayed
+without a kernel: tables as markdown, graphs as SVG together with their
+DOT source, and plots as Vega-Lite specifications. A viewer that cannot
+draw Vega-Lite shows a short description of the plot, such as
+`bar plot: Fruit sold`.
 
 ## Files
 
-The file browser is what the engine sees, under `/drive`. Each notebook's
-session starts in the notebook's directory: a file saved or edited in the
-file browser is there for `consult/1` in the next cell, and a file a query
-writes appears in the file browser.
+The engine sees the files of the file browser under `/drive`. Each
+notebook's session starts in the folder that contains the notebook. If you
+save or edit a file in the file browser, the next cell can load it with
+`consult/1`. If a query writes a file, it shows up in the file browser.
 
 ```prolog
 %%file colours.pl
@@ -306,65 +345,68 @@ L = [red, blue].
 open('out.txt', write, _S), write(_S, hello), close(_S).
 ```
 
-A variable whose name starts with an underscore is not shown in the
-answer. `jupyter:pwd` and `jupyter:cd(Dir)` read and change the session's
-directory.
+`jupyter:pwd` prints the session's working directory and `jupyter:cd(Dir)`
+changes it.
 
 ## Libraries
 
-`use_module(library(Name))` loads the engine's libraries, as anywhere else:
-`clpfd`, `lists` and the others of the
+`use_module(library(Name))` loads the engine's own libraries, the same as
+outside a notebook: `clpfd`, `lists` and the others listed in the
 [predicate reference](predicates.md).
 
-Collections of other systems' libraries come in with
+You can also import the library collections of other Prolog systems with
 `jupyter:import_library/1`:
 
-- `jupyter:import_library(scryer)`, `swi` or `trealla`: the library of that
-  system, from the place WebShumway suggests for it;
+- `jupyter:import_library(scryer)`, `swi` or `trealla` imports that
+  system's library from the location WebShumway suggests for it.
 - `jupyter:import_library(Dialect:Location)` or
-  `jupyter:import_library(Location)`: a GitHub directory, a Prolog file, or
-  a `.zip` or `.tar.gz` archive, given by its URL or as a file of the
-  notebook. A site that does not let other sites read it is named as the
-  reason it cannot be read.
+  `jupyter:import_library(Location)` imports from a GitHub directory, a
+  Prolog file, or a `.zip` or `.tar.gz` archive. The location is a URL or
+  a file in the file browser. If a site does not allow other sites to read
+  its files, the error message says so.
 
-After it, `use_module(library(Name))` loads the libraries of the
-collection. The browser keeps the collections, for every notebook and for
-[WebShumway](webshumway.md#libraries), which shares them: one imported in
-the demo is there for the next cell of a notebook.
+Once a collection is imported, `use_module(library(Name))` loads its
+libraries. The browser stores the imported collections and shares them
+between all the notebooks and [WebShumway](webshumway.md#libraries). A
+collection you import in the demo is available in your notebooks too.
 
 ## Where your work is kept
 
-The notebooks and files are kept by the browser, in the site's storage. They
-stay from one visit to the next, in that browser, and go when the site's
-data is cleared. **File → Download** saves a notebook as a file, and the
-file browser uploads one.
+Your notebooks and files are stored by the browser, in the site's storage.
+They are still there the next time you visit with the same browser, and
+they are deleted if you clear the site's data. To keep a copy outside the
+browser, use **File → Download**. To bring a file in, upload it from the
+file browser.
 
-An example notebook you changed and saved is your copy from then on: the
-browser shows your copy, and a newer version that the site publishes stays
-behind it, with nothing to say so. To have the new version, rename or
-duplicate yours, then delete the example: the site's version comes back.
-Deleting it without keeping a copy loses your changes.
+Once you change and save one of the example notebooks, the browser keeps
+showing your copy. If the site later publishes a newer version of that
+example, you will not see it, and nothing tells you that it exists. To get
+the new version, rename or duplicate your copy and then delete the
+example. The site's version comes back. If you delete the example without
+keeping a copy, your changes are lost.
 
 ## Sessions
 
-Each notebook has a session of its own: an engine, with what the notebook
-defined and loaded, in its directory. A page holds up to ten sessions; a
-notebook beyond them says how to free a place. A session keeps running after
-its notebook's tab is closed, until it is shut down in the **Running
+Each notebook has its own session: a separate engine with everything the
+notebook has defined and loaded, working in the notebook's folder. A page
+can run up to ten sessions at the same time. If you open one more, the
+notebook tells you how to free one up. A session keeps running after you
+close its notebook's tab. To end it, shut it down in the **Running
 Terminals and Kernels** panel.
 
-**Restart** (in the **Kernel** menu) starts a new session, with nothing of
-what the old one defined. `%%user` files stay in the file browser, and a
-`%%user` cell loads its file again.
+**Restart** (in the **Kernel** menu) starts a new session, and everything
+the old one defined is gone. Your `%%user` files are still in the file
+browser, and running a `%%user` cell loads its file again.
 
-**Interrupt** stops the running query, and the session ends with it: the
-next cell starts a new session, and the cell says so. An interrupt that
-kept the session would keep, too, whatever the stopped query had done, such
-as an `assert` whose `retract` never ran, with no way to see it; a new
-session leaves nothing half done. An interrupt that comes before the cell's
-query starts runs nothing, and the session stays.
+**Interrupt** stops the running query and ends the session. The next cell
+you run starts a new session, and its output tells you so. The session is
+not kept because it would also keep whatever the stopped query had already
+done, for example an `assert` whose matching `retract` never ran, and you
+would have no way to see it. A new session has nothing left half done. If
+the interrupt arrives before the cell's query has started, nothing runs
+and the session is kept.
 
-**The tracer.** `jupyter:trace(Goal)` prints the ports of Goal as it runs:
+**The tracer.** `jupyter:trace(Goal)` prints each port of Goal as it runs:
 
 ```prolog
 jupyter:trace(append([1], [2], L)).
@@ -375,54 +417,56 @@ jupyter:trace(append([1], [2], L)).
 L = [1, 2].
 ```
 
-A notebook cannot answer at a breakpoint, so the tracer prints every port
-and never stops at one. A cell that is `trace`, `trace/1`, `trace/2` or
-`leash/1` says to call `jupyter:trace(Goal)`.
+A notebook cannot stop and wait for you at a breakpoint, so the tracer
+prints every port and never pauses. If you run `trace`, `trace/1`,
+`trace/2` or `leash/1` in a cell, the cell tells you to call
+`jupyter:trace(Goal)`.
 
 ### If the runtime stops answering
 
-In Safari, and in the other browsers built on WebKit, a thread of the
-runtime that runs the engine now and then misses a call from the page; a
-.NET app with nothing of Shumway in it does the same. The page notices a
-call that is late and wakes the runtime's threads, so the cell answers a
-few seconds later than it would have. Should the runtime still not answer,
-or not start, the cell that was waiting says so, and so does every cell
-after it in the page:
+In Safari and other browsers built on WebKit, the thread that runs the
+engine sometimes misses a call from the page. This is not specific to
+Shumway: a .NET app that does not use Shumway does the same. The page
+notices when a call is late and wakes the runtime's threads, so the cell
+answers a few seconds later than usual. If the runtime still does not
+answer, or does not start, the cell that was waiting shows this message,
+and so does every cell you run after it:
 
 ```
 The page's runtime stopped answering, and only reloading the page starts it again. Save the notebook first: its files stay, and the sessions start again with nothing loaded.
 ```
 
-Saving the notebook still works then, and reloading the page starts the
-runtime again. A query may take as long as it needs: the notebook tells a
-runtime that stopped from one that is busy.
+You can still save the notebook at that point, and reloading the page
+starts the runtime again. A query can take as long as it needs: the
+notebook can tell a busy runtime from one that has stopped.
 
 ## Compatibility
 
-The kernel speaks the protocol of Hercutalk, Logtalk's Jupyter kernel, and
-answers its magics and `jupyter` predicates as it does, which a corpus of
-sessions recorded from it checks. Hercutalk's widgets are not supported
-yet. Shumway adds `jupyter:display/2`, `jupyter:import_library/1` and the
-constraints left on an answer's variables. A notebook saved by hhu-stups'
-Prolog kernel opens with this one.
+The kernel uses the same protocol as Hercutalk, the Jupyter kernel of
+Logtalk, and its magics and `jupyter` predicates behave the same way. This
+is tested against a set of sessions recorded from Hercutalk. Hercutalk's
+widgets are not supported yet. Shumway adds `jupyter:display/2`,
+`jupyter:import_library/1`, and answers that show the constraints left on
+their variables. Notebooks saved with the hhu-stups Prolog kernel open
+with this kernel.
 
 ## A site of your own
 
-The kernel is a Python package, `jupyterlite-shumway-prolog-kernel`. With
-its wheel installed, JupyterLite builds a site that has the kernel:
+The kernel is available as a Python package,
+`jupyterlite-shumway-prolog-kernel`. Install it together with JupyterLite,
+and the site you build includes the kernel:
 
 ```bash
-python -m pip install jupyterlite-core jupyter-server <the wheel>
+python -m pip install jupyterlite-core jupyter-server jupyterlite-shumway-prolog-kernel
 jupyter lite build
 ```
 
-The build puts the engine in the site and makes its pages cross-origin
-isolated, so the site works on a host that sends no headers.
-[`jupyterlite/PACKAGE.md`](../../jupyterlite/PACKAGE.md) says what the build
-adds, how to make Prolog the kernel a notebook starts with, what to do on a
-host that sends the headers, and the kernel's settings: how many sessions a
-page holds, and how long a step waits for the runtime before asking it
-whether it still answers.
+The build copies the engine into the site and makes its pages cross-origin
+isolated, so the site works on hosts that cannot send the isolation
+headers. [`jupyterlite/PACKAGE.md`](../../jupyterlite/PACKAGE.md) explains
+what the build adds, how to make Prolog the default kernel, what to do on
+a host that does send the headers, and the kernel's settings, such as the
+number of sessions in a page and how long to wait for the runtime.
 
-[`jupyterlite/README.md`](../../jupyterlite/README.md) says how the wheel
-and this site are built and checked.
+[`jupyterlite/README.md`](../../jupyterlite/README.md) explains how the
+wheel and this site are built and tested.

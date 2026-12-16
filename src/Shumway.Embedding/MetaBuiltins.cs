@@ -478,6 +478,9 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("set_stream_position", 2, SetStreamPosition,
             Io, "set_stream_position(+Stream, +Position)",
             "Moves the stream to a position that stream_property/2 gave.", kind: PredicateKind.Iso);
+        BuiltinsRegistry.Register("open_string", 2, OpenString,
+            Io, "open_string(+Text, -Stream)",
+            "Opens an input stream that reads Text: an atom, or a list of characters or of codes.");
         // ISO read_term/2 — accepts a stream handle in arg 1 and unifies
         // the parsed term with arg 2. delegate to the existing
         // stream-aware reader so the builtin set covers both names.
@@ -920,10 +923,13 @@ public static partial class MetaBuiltins
             + "exist, or type_error if it isn't a save_state snapshot.");
         BuiltinsRegistry.Register("reconsult", 1, Reconsult,
             Database, "reconsult(+File)",
-            "Like consult/1 but first abolishes every predicate whose indicator "
-            + "appears in File (in the target module), so an edit-reload cycle "
-            + "replaces the file's predicates rather than duplicating clauses. "
-            + "Predicates not mentioned in File are left untouched.");
+            "Like consult/1, but File replaces what it defines, in the target "
+            + "module: a predicate is abolished where the load reaches its first "
+            + "mention in File, its first clause or its dynamic declaration, so "
+            + "reloading a file does not duplicate its clauses. A goal directive "
+            + "above that point sees the previous definition. Predicates File does "
+            + "not mention are left untouched; a module file loaded again starts "
+            + "without its previous load.");
     }
 
 }

@@ -5,7 +5,8 @@
 Shipped ([Phase 8](../../history/phase-8-closure.md)). Amended 2026-10-31,
 2026-11-24, 2026-11-25 and 2026-12-02: the code a query links lives in the
 one buffer (see the end). Amended 2026-12, clause selection:
-what a load in a goal leaves.
+what a load in a goal leaves. Amended 2026-12, the order of a file's
+directives: a goal directive runs where it stands.
 
 Implemented in chunks 114–128 (the closure doc maps them):
 
@@ -1244,6 +1245,80 @@ Tests: `StaticTurnedDynamicTests`, `DynamicChainSnapshotTests`,
 `RunningCodeLookupTests`, `VersionsByAddressTests`, `PublicUniquenessCheckTests`,
 `CompiledCodeMarkerTests`, `HostLoadTests`, `DroppedCodeTests`,
 `EngineCodeAtomTests`.
+
+## Amendment (2026-12): the order of a file's directives
+
+A load reads a file in order, and a goal directive is part of that order: it
+sees the program the text above it leaves, and what it changes applies to the
+text below it.
+
+- **A stop.** A goal directive (a directive that is no declaration, ISO
+  7.4.2) stops the reading, and so does the condition of an `:- if` or
+  `:- elif` that only a goal answers. The text read since the previous stop
+  commits as a segment, as a load commits a file; the goal runs; the reading
+  goes on with the next term. A stop with nothing read since the previous one
+  commits nothing, and a file's first segment commits at its end, empty or
+  not.
+- **What a goal sees.** The clauses above it, none below: a call to a
+  predicate the file defines further down raises the existence error. An
+  operator, a flag, a library directory or an expansion hook the goal sets
+  applies to the text below it.
+- **One predicate across stops.** Clauses on both sides of a stop are one
+  predicate. The next segment's commit gives it a new version with all of
+  them, so the static code stays immutable, and the stop does not break its
+  contiguity. A clause a goal asserts takes its place in the text:
+  `d(1). :- assertz(d(x)). d(2).` gives `d(1)`, `d(x)`, `d(2)`, and a file a
+  goal loads gives its clauses where the goal stands. A tabled predicate
+  keeps one driver, and the tables a goal filled from part of its clauses go
+  when the rest arrives.
+- **A later segment of a module** adds to what the module's first segment
+  committed: its clauses and its imports, and an export it defines comes
+  into user as the first segment's exports did. The module-local names
+  cover the clauses of every segment. A `:- module/2` below other text
+  leaves that text where it was loaded; the first commit under the module
+  replaces the module's previous load.
+- **Loading a file again** (`reconsult/1`, a module loaded again):
+  - In a file without `:- module/2`, a predicate is replaced at its first
+    mention in the text: its first clause, or its `dynamic` declaration. A
+    goal above that point sees the previous definition. A predicate the new
+    text does not mention stays.
+  - A module loaded again starts without its previous load: it goes at the
+    first commit under the module.
+  - The clauses the file gave a multifile predicate, or another module,
+    go at its first commit.
+  - A predicate only an assert made dynamic, which no file declares dynamic,
+    is the file's to define: after a reconsult that defines it, it is static.
+    Inside a goal, only a predicate that stays dynamic loses its clauses in
+    the goal's chain in place; one that stops being dynamic is abolished.
+- **An assert before the first mention** is an assert before the load:
+  `consult/1` keeps it and adds the file's clauses after it, a load that
+  replaces drops it.
+- **Conditions.** A condition in the forms the evaluator answers without
+  running the program (the user guide lists them) is answered the same way
+  by a load and by file-at-a-time compilation. Any other a load runs once as
+  a goal, on what is committed above it; one that raises is reported and
+  taken as false.
+  File-at-a-time compilation reports it and takes it as false, and its
+  warning says that compiling with `--consult` runs it.
+- **What stays.** `initialization/1` goals run once the file is loaded, in
+  order. Clauses apart with no `discontiguous` declaration are refused; the
+  segments committed before the refused clause stay loaded, and their goals
+  have run. Under `arity_compat` a goal directive is skipped with a warning,
+  a condition is answered by the evaluator alone, and only clauses are
+  mentions.
+- **Cost.** One commit for each stop with text read since the previous one:
+  goal directives at the top of a file, or one after another, cost nothing
+  more. A load in a goal stays deferred across its stops, and the next setup
+  adopts it once; a stop the file ends on leaves nothing to adopt. After a
+  stop the reading is again the start of a load: promotions suspended, the
+  merged view of precompiled code dropped, and a segment that only adds
+  clauses extends the index of clauses and the sets of heads.
+
+Tests: `DirectiveOrderTests`;
+`CompiledInitializationTests.AConditionOnlyAGoalAnswers_RunsInTheConsult_AndIsFalseInTheCompile`;
+`PredicatePropertyConditionTests.APropertyOnlyAGoalAnswers_RunsInTheConsult_AndIsFalseInTheCompile`;
+`BundleFlagDirectivesTests`;
+`LoadInAGoalAdoptionTests.AQueryADirectiveStartsFromTheHost_AdoptsTheLoad`.
 
 ## Quick reference
 

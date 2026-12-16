@@ -831,7 +831,8 @@ public static class ShmoLinker
                 }
                 var seedFids = ResolveSeedFids(stage9Seeds, byName);
                 var ic = new IlPredicateCompiler();
-                ic.WarmRegionCosts(predicates, fid => pools.TryGetValue(fid, out var set) ? set : default);
+                IlPredicateCompiler.LiteralPoolSet PoolsOf(int fid) => pools.TryGetValue(fid, out var set) ? set : default;
+                ic.WarmRegionCosts(predicates, PoolsOf);
 
                 // Stage 9c: cost-based root selection. Promote shared members to their own
                 // roots (excluded from absorption) to cut inter-root duplication; passed
@@ -845,7 +846,7 @@ public static class ShmoLinker
                     ? ms : 64;
                 stage9ForcedRoots = RegionRootSelector.ComputeForcedRoots(
                     predicates.Keys,
-                    (f, ex) => ic.RegionMemberFids(predicates[f], predicates, ex),
+                    (f, ex) => ic.RegionMemberFids(predicates[f], predicates, ex, PoolsOf),
                     f => predicates.TryGetValue(f, out var p) ? p.Bytecode.Length : 0,
                     minSaving);
                 if (stage9ForcedRoots.Count > 0)
@@ -862,7 +863,7 @@ public static class ShmoLinker
                 // the Stage-9c promotions via `extraExcluded`.
                 var regionReachable = RegionReachability.TrampolineReachable(
                     predicates, seedFids,
-                    fid => ic.RegionMemberFids(predicates[fid], predicates, stage9ForcedRoots));
+                    fid => ic.RegionMemberFids(predicates[fid], predicates, stage9ForcedRoots, PoolsOf));
                 var fullReachable = RegionReachability.TrampolineReachable(
                     predicates, seedFids, fid => new[] { fid });
                 foreach (int f in fullReachable)

@@ -23,7 +23,6 @@
 %   '$jupyter_attach': the streams jupyter_requests and jupyter_responses;
 %   '$jupyter_take_output'(-Chars): what the session wrote since the last
 %     call, to standard output or standard error, less one final line end;
-%   '$jupyter_open_text'(+Chars, -Stream): an input stream over a text;
 %   '$jupyter_error_text'(+Ball, -Chars): the line a top level shows for
 %     an error;
 %   '$jupyter_answer_text'(+Term, +Names, +Priority, -Chars): Term as a top
@@ -410,7 +409,7 @@ without_full_stop(Code, Queries) :-
     catch(text_queries(Stopped, Queries), error(syntax_error(_), _), fail).
 
 text_queries(Code, Queries) :-
-    '$jupyter_open_text'(Code, Stream),
+    open_string(Code, Stream),
     catch(read_queries(Stream, Queries), Error, true),
     close(Stream),
     (   nonvar(Error) -> throw(Error) ; true ).
@@ -745,47 +744,56 @@ goal_texts([Goal|Goals], Names, [str(Text)|Texts]) :-
     '$jupyter_answer_text'(Goal, Names, 999, Text),
     goal_texts(Goals, Names, Texts).
 
-remember([]).
-remember([Name=Value|Names]) :-
-    (   nonvar(Value), \+ hidden(Name) -> '$jupyter_remember'(Name, Value)
-    ;   true
-    ),
-    remember(Names).
+% The values an answer gives its variables, and a free variable it leaves
+% constraints on, are the latest values of the variables.
+remember(Names) :-
+    kept(Names, Pairs),
+    '$jupyter_remember'(Pairs).
 
-% $Var stands for the latest value an earlier query gave Var. When the query
-% has no other use of Var, Var itself takes that value, and so is shown.
+kept([], []).
+kept([Name=Value|Names], Pairs) :-
+    (   \+ hidden(Name), ( nonvar(Value) ; attvar(Value) ) -> Pairs = [Name-Value|Rest]
+    ;   Pairs = Rest
+    ),
+    kept(Names, Rest).
+
+% $Var stands for the latest value an earlier query gave Var, with its
+% constraints. When the query has no other use of Var, Var itself takes that
+% value, and so is shown. The state is s(Uses, Taken): the values read, and
+% the earlier answers they come from.
 with_previous(Goal, Names, Resolved) :-
-    replace(Goal, Names, Resolved, [], Uses),
+    replace(Goal, Names, Resolved, s([], []), s(Uses, _)),
     own_variables(Uses, Resolved).
 
-replace(Term, Names, Resolved, Uses0, Uses) :-
-    (   var(Term) -> Resolved = Term, Uses = Uses0
+replace(Term, Names, Resolved, S0, S) :-
+    (   var(Term) -> Resolved = Term, S = S0
     ;   Term = $(Variable), var(Variable) ->
-        (   used(Uses0, Variable, Value) -> Uses = Uses0
-        ;   previous_value(Variable, Names, Value),
-            Uses = [Variable-Value|Uses0]
+        S0 = s(Uses0, Taken0),
+        (   used(Uses0, Variable, Value) -> S = S0
+        ;   previous_value(Variable, Names, Value, Taken0, Taken),
+            S = s([Variable-Value|Uses0], Taken)
         ),
         Resolved = Value
     ;   compound(Term) ->
         Term =.. [Name|Arguments],
-        replace_all(Arguments, Names, ResolvedArguments, Uses0, Uses),
+        replace_all(Arguments, Names, ResolvedArguments, S0, S),
         Resolved =.. [Name|ResolvedArguments]
-    ;   Resolved = Term, Uses = Uses0
+    ;   Resolved = Term, S = S0
     ).
 
-replace_all([], _, [], Uses, Uses).
-replace_all([Term|Terms], Names, [Resolved|ResolvedTerms], Uses0, Uses) :-
-    replace(Term, Names, Resolved, Uses0, Uses1),
-    replace_all(Terms, Names, ResolvedTerms, Uses1, Uses).
+replace_all([], _, [], S, S).
+replace_all([Term|Terms], Names, [Resolved|ResolvedTerms], S0, S) :-
+    replace(Term, Names, Resolved, S0, S1),
+    replace_all(Terms, Names, ResolvedTerms, S1, S).
 
 used([Variable-Value|Uses], Wanted, Found) :-
     (   Variable == Wanted -> Found = Value
     ;   used(Uses, Wanted, Found)
     ).
 
-previous_value(Variable, Names, Value) :-
+previous_value(Variable, Names, Value, Taken0, Taken) :-
     name_of(Names, Variable, Name),
-    (   '$jupyter_value'(Name, Value) -> true
+    (   '$jupyter_value'(Name, Value, Taken0, Taken) -> true
     ;   throw(jupyter(no_previous_value(Name)))
     ).
 

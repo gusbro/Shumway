@@ -2164,10 +2164,6 @@ public sealed partial class PrologEngine
                 "warning" => Shumway.Core.UnknownAction.Warning,
                 _ => Shumway.Core.UnknownAction.Error,
             },
-            // String literal pool for IL-emitted get_pstr/put_pstr
-            // and the linked program byte array for the
-            // IL Call re-entry helper.
-            CurrentStringLiterals = queryModule.StringLiterals,
             // ADR-063: the pool itself, not a copy: a fact asserted at run
             // time adds its image, and a copy per assert was O(pool) each.
             CurrentImages = _literalPools.Images.Items,
@@ -2303,11 +2299,7 @@ public sealed partial class PrologEngine
 
         // ADR-015 chunk C step 4: refresh the interpreter's literal pools
         // after an incremental assertz/asserta interns a new literal.
-        engine.RefreshLiteralPoolsCallback = (s, f, b) =>
-        {
-            interp.RefreshLiteralPools(s, f, b);
-            engine.CurrentStringLiterals = s;
-        };
+        engine.RefreshLiteralPoolsCallback = (s, f, b) => interp.RefreshLiteralPools(s, f, b);
         // The versions the interpreter's copies were taken at, so the
         // per-assert refresh (three Snapshot() copies) runs only when a pool
         // changed since. Per activation: under the mutation broadcast a

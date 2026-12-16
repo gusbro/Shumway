@@ -1,0 +1,5 @@
+{"jsonrpc":"2.0","id":1,"method":"call","params":{"code":"use_module(library(clpfd))."}}
+{"jsonrpc":"2.0","id":2,"method":"call","params":{"code":"X in 3..9."}}
+{"jsonrpc":"2.0","id":3,"method":"call","params":{"code":"Y = $X, Y #> 5."}}
+{"jsonrpc":"2.0","id":4,"method":"call","params":{"code":"L = [A, B], L ins 0..1, sum(L, #=, S)."}}
+{"jsonrpc":"2.0","id":5,"method":"call","params":{"code":"T = $L, $S #= 2."}}

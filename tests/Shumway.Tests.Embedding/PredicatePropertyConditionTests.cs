@@ -7,7 +7,8 @@ namespace Shumway.Tests.Embedding;
 /// <c>predicate_property/2</c> in a condition of <c>:- if</c> answers what the
 /// builtin answers with the file loaded up to the directive: a predicate
 /// defined or declared further down is not there yet. The consult and
-/// file-at-a-time compilation keep the same branch.
+/// file-at-a-time compilation keep the same branch for a property both answer;
+/// one only a goal answers the consult runs.
 /// </summary>
 public sealed class PredicatePropertyConditionTests : IDisposable
 {
@@ -138,11 +139,11 @@ not_taken.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void APropertyItCannotAnswer_IsReported_AndTakenAsFalse(bool consult)
+    public void APropertyOnlyAGoalAnswers_RunsInTheConsult_AndIsFalseInTheCompile(bool consult)
     {
         var (defined, lines) = Link(Asking("predicate_property(atom_length(_, _), iso)"), consult);
-        Assert.Contains("not_taken", defined);
-        Assert.DoesNotContain("taken", defined);
-        Assert.Contains(lines, l => l.Contains("unsupported", StringComparison.Ordinal));
+        Assert.Contains(consult ? "taken" : "not_taken", defined);
+        Assert.DoesNotContain(consult ? "not_taken" : "taken", defined);
+        Assert.Equal(!consult, lines.Exists(l => l.Contains("unsupported", StringComparison.Ordinal)));
     }
 }

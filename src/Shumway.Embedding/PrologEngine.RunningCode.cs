@@ -174,7 +174,8 @@ public sealed partial class PrologEngine
             // point of Tier-0 names (ADR-049, point 16).
             int at = -1, ret = -1;
             if (artifact.BuildBase >= 0) at = TierZeroAddressOf(engine, artifact, cursor, out ret);
-            else if (artifact.TryGetPoint(cursor, out var point) && point.Alt)
+            else if ((del is null ? artifact.TryGetPoint(cursor, out var point)
+                         : artifact.TryGetPointOf(del, cursor, out point)) && point.Alt)
                 at = TierZeroAddressOf(engine, artifact, point, out ret);
             if (at < 0)
             {
