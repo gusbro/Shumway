@@ -28,6 +28,12 @@ namespace Shumway.Compiler.Il;
 /// equivalent to the unmemoized check, because the describers only ever use
 /// the body-opcode predicate as an accept/reject filter (never to branch
 /// between result shapes).</para>
+///
+/// <para>The literal pools are the same: they are the emit's, set on its
+/// thread, not the predicate's. The walk accepts an opcode that reads one
+/// and records the pool, and <see cref="Resolve{T}"/> asks for it, so a memo
+/// made before the pools are set does not refuse the shape to the emit that
+/// has them.</para>
 /// </summary>
 internal sealed class IlShapeMemo
 {
@@ -41,16 +47,21 @@ internal sealed class IlShapeMemo
     /// call-site metadata) can never resolve.</summary>
     private readonly int[] _callFids;
 
-    internal IlShapeMemo(object? info, List<int> callFids)
+    /// <summary>The literal pools the walk's opcodes read.</summary>
+    private readonly IlPools _pools;
+
+    internal IlShapeMemo(object? info, IlShapeDeps deps)
     {
         _info = info;
-        _callFids = callFids.ToArray();
+        _callFids = deps.CallFids.ToArray();
+        _pools = deps.Pools;
     }
 
-    /// <summary>Re-applies the calleeMap-dependent half of the analysis:
-    /// returns the memoized describe result iff the shape matched
-    /// structurally and every recorded <c>Call</c> callee resolves in
-    /// <paramref name="calleeMap"/>.</summary>
+    /// <summary>Re-applies the calleeMap- and pool-dependent half of the
+    /// analysis: returns the memoized describe result iff the shape matched
+    /// structurally, every recorded <c>Call</c> callee resolves in
+    /// <paramref name="calleeMap"/>, and the emit on this thread has the
+    /// pools.</summary>
     internal bool Resolve<T>(
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, out T? info)
         where T : class
@@ -63,7 +74,27 @@ internal sealed class IlShapeMemo
             foreach (int fid in _callFids)
                 if (fid < 0 || !calleeMap.ContainsKey(fid)) return false;
         }
+        if (!IlPredicateCompiler.HasPools(_pools)) return false;
         info = (T)_info;
         return true;
     }
+}
+
+/// <summary>What a structural walk's acceptance rests on besides the
+/// predicate: the callee of each <c>Call</c> it accepted and the literal
+/// pools its opcodes read.</summary>
+internal sealed class IlShapeDeps
+{
+    internal readonly List<int> CallFids = new();
+    internal IlPools Pools;
+}
+
+/// <summary>The literal pools an emit reads.</summary>
+[System.Flags]
+internal enum IlPools
+{
+    None = 0,
+    Floats = 1,
+    Strings = 2,
+    Images = 4,
 }

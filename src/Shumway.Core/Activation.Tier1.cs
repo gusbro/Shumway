@@ -291,15 +291,9 @@ public sealed partial class Activation
         }
     }
 
-    /// <summary>The activation's copy of the packed-text literal pool, set
-    /// by the embedding layer at query setup and refreshed with the pool.
-    /// Persisted IL's <c>get_pstr</c> / <c>put_pstr</c> read it by the id
-    /// the bundle's module gave the text; IL emitted at run time holds its
-    /// packed text itself.</summary>
-    public IReadOnlyList<TextLiteral>? CurrentStringLiterals { get; set; }
-
     /// <summary>ADR-063: the activation's copy of the image pool, for the
-    /// interpreter's <c>put_blit</c>; set beside the packed-text literals.</summary>
+    /// interpreter's <c>put_blit</c>; set by the embedding layer at query
+    /// setup.</summary>
     public IReadOnlyList<TermImage>? CurrentImages { get; set; }
 
     /// <summary>Per-query bytecode program, set alongside

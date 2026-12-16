@@ -129,7 +129,8 @@ public sealed class CompiledPredicate
     /// indexed-atom): the structural describe result — a pure function of
     /// the immutable bytecode / call sites / switch tables — plus the
     /// recorded <c>Call</c>-site callee fids whose calleeMap resolvability
-    /// is re-checked per call. <c>object</c>-typed because the result types
+    /// is re-checked per call, and the literal pools its opcodes read, which
+    /// are asked of the emit per call too. <c>object</c>-typed because the result types
     /// live in <c>Shumway.Compiler.Il</c> (which sees these internals via
     /// InternalsVisibleTo). A reference write is atomic, so the lazy
     /// once-write is safe for predicates shared across engines (a benign

@@ -103,11 +103,11 @@ public sealed partial class IlPredicateCompiler
         if (!PartsApply) return false;
         if (predicate.IlIndexedPartsShapeMemo is not IlShapeMemo memo)
         {
-            var callFids = new List<int>();
+            var deps = new IlShapeDeps();
             IlIndexedDispatch.TryDescribePastCursorBudget(predicate,
-                (op, pc) => IsClauseBodyOpcodeStructural(op, predicate, pc, callFids),
+                (op, pc) => IsClauseBodyOpcodeStructural(op, predicate, pc, deps),
                 out var raw);
-            memo = new IlShapeMemo(raw, callFids);
+            memo = new IlShapeMemo(raw, deps);
             predicate.IlIndexedPartsShapeMemo = memo;
         }
         return memo.Resolve(calleeMap, out info);
