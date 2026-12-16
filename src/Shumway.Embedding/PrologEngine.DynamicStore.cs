@@ -607,6 +607,14 @@ public sealed partial class PrologEngine
     /// the chainAddrs set) buy almost nothing.</summary>
     private const int ReclaimDeadThreshold = 4;
 
+    // Choice points a reclaim attempt may walk per dead clause it waits for.
+    // Large: the clauses it leaves linked are walked by every call that is
+    // not on a first-argument key.
+    private const int ReclaimWalkRatio = 256;
+
+    /// <summary>For a test: the choice points the reclaim attempts walked.</summary>
+    internal long ReclaimChoicePointsWalked;
+
     /// <summary>For a test: after each sweep, the chunks the chain's links
     /// still pass through that hold no live clause, and the most seen. A
     /// retired head stays where the trampoline points, so one is normal.</summary>
@@ -680,10 +688,11 @@ public sealed partial class PrologEngine
     }
 
     private bool ChoicePointInChain(Activation activation, DynChainState chain,
-        int lo, int hi, ref HashSet<int>? chainAddrs)
+        int lo, int hi, ref HashSet<int>? chainAddrs, ref int walked)
     {
         foreach (var (_, savedBp, _) in activation.EnumerateChoicePoints())
         {
+            walked++;
             if (savedBp < lo || savedBp > hi) continue;
             if (chainAddrs is null)
             {
@@ -705,7 +714,7 @@ public sealed partial class PrologEngine
         // fallback and aren't handled here.
         if (chain.HeadClauseAddr < 0 || chain.TrampolineExecuteOperandAddr < 0) return;
         int dead = chain.DeadChunks.Count;
-        if (dead < ReclaimDeadThreshold) return;
+        if (dead < ReclaimDeadThreshold || dead < chain.ReclaimAt) return;
         // A source-block clause (ChunkAddr < 0) isn't individually
         // relocatable — skip reclamation if the chain holds any. Counted as
         // entries come and go: walking for it is O(clauses) on every sweep,
@@ -727,12 +736,23 @@ public sealed partial class PrologEngine
         if (chain.HeadClauseAddr < lo) lo = chain.HeadClauseAddr;
         if (chain.HeadClauseAddr > hi) hi = chain.HeadClauseAddr;
         HashSet<int>? chainAddrs = null;
-        if (ChoicePointInChain(engine, chain, lo, hi, ref chainAddrs)) return;
+        int walked = 0;
+        bool inChain = ChoicePointInChain(engine, chain, lo, hi, ref chainAddrs, ref walked);
         // The goal walking the chain may be a suspended activation's: a
         // query nested in another runs on the same buffer.
-        if (ChainPatcher.OthersOnBuffer(engine) is { } others)
+        if (!inChain && ChainPatcher.OthersOnBuffer(engine) is { } others)
             foreach (var other in others)
-                if (ChoicePointInChain(other, chain, lo, hi, ref chainAddrs)) return;
+                if (ChoicePointInChain(other, chain, lo, hi, ref chainAddrs, ref walked))
+                {
+                    inChain = true;
+                    break;
+                }
+        ReclaimChoicePointsWalked += walked;
+        // The next attempt waits for as many more dead clauses as the choice
+        // points walked over ReclaimWalkRatio: under a deep stack, a walk per
+        // few retracts is quadratic. A shallow stack waits for none.
+        chain.ReclaimAt = (inChain ? dead : 0) + walked / ReclaimWalkRatio;
+        if (inChain) return;
         ChainReclaims++;
 
         // Safe and worthwhile — re-thread the chain through its live

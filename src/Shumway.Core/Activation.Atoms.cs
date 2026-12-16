@@ -180,8 +180,9 @@ public sealed partial class Activation
     /// disjoint) that a word of its control state points into: code dropped from
     /// the buffer that it can still run. Dropped code has no way in, so only a word
     /// copied while running in it leads back. Read conservatively: a word that only
-    /// looks like an address keeps a range longer.</summary>
-    public void MarkReachedCode(ReadOnlySpan<int> starts, ReadOnlySpan<int> ends, Span<bool> reached)
+    /// looks like an address keeps a range longer. Answers how many words it
+    /// read.</summary>
+    public int MarkReachedCode(ReadOnlySpan<int> starts, ReadOnlySpan<int> ends, Span<bool> reached)
     {
         // Every word of the control state that can hold a code address: the
         // continuation, the program counter and the return of the builtin in
@@ -195,6 +196,7 @@ public sealed partial class Activation
         // And where a builtin's choice point returns its next solution.
         for (int i = 0; i < _ilCpTop; i++)
             if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) Reach(holder.ReturnPc, starts, ends, reached);
+        return 3 + _stackTop + _catchFrames.Count + _ilCpTop;
     }
 
     /// <summary>Adds to <paramref name="words"/> every word of the control
@@ -450,10 +452,11 @@ public sealed partial class Activation
     // trail log and the wakeup queue (those of the table are added as the trace
     // reaches their variables); the keys of the external trail, which are atom
     // ids (IExternalTrailTarget); the findall, bagof and setof solutions in
-    // progress; and the objects of builtin choice points and of the foreign
-    // table that hold any.
+    // progress; the copies of the cleanups not run yet; and the objects of
+    // builtin choice points and of the foreign table that hold any.
     private void MarkAtomsOutsideCells(AtomMarkSet set)
     {
+        MarkCleanupCopyAtoms(set);
         foreach (var (home, module, _) in _attrTrailLog)
             if (home != int.MinValue) set.Add(module);
         for (int i = 0; i < _pendingWakeups.Count; i++)

@@ -252,7 +252,8 @@ public static partial class MetaBuiltins
         // setup_call_cleanup/3 cleanup-handler primitives.
         BuiltinsRegistry.Register("$scc_register", 2, SccRegister);
         BuiltinsRegistry.Register("$cp_owners", 0, CpOwners);
-        BuiltinsRegistry.Register("$scc_forget", 1, SccForget);
+        BuiltinsRegistry.Register("$scc_claim", 1, SccClaim);
+        BuiltinsRegistry.Register("$scc_claim", 2, SccClaimCopy);
         BuiltinsRegistry.Register("$pop_pending_cleanup", 2, PopPendingCleanup);
         // How a consult-time goal run by the prelude's '$consult_goal'/1 ended.
         BuiltinsRegistry.Register("$consult_goal_outcome", 1, ConsultGoalOutcome);

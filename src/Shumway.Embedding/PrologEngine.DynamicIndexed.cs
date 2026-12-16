@@ -13,6 +13,7 @@ public sealed partial class PrologEngine
 
     internal DynChainTable? GetChainTable(Activation engine) => ChainPatcher.GetChainTable(engine);
     internal long ReleasePassEntries => ChainPatcher.ReleasePassEntries;
+    internal long ReleasePassWords => ChainPatcher.ReleasePassWords;
     internal DynChainTable GetOrCreateChainTable(Activation engine) => ChainPatcher.GetOrCreateChainTable(engine);
     internal void RegisterLiveEngine(Activation engine) => ChainPatcher.RegisterLiveEngine(engine);
     internal void UnregisterLiveEngine(Activation engine) => ChainPatcher.UnregisterLiveEngine(engine);

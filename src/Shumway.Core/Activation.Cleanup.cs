@@ -3,22 +3,23 @@ using System.Collections.Generic;
 namespace Shumway.Core;
 
 // setup_call_cleanup/3 support (ADR-040 Tier-1). A "cleanup handler" ties a
-// Cleanup goal (stored stably as a '$cleanup_pending'/2 dynamic fact, keyed by an
-// integer Ref) to the choice-point level at which setup_call_cleanup registered
-// it. When that scope is discarded without the prelude's own synchronous fire
-// having run — an external cut past it, an exception unwinding from below, or the
-// query being torn down — the engine enqueues the Ref so the interpreter runs the
-// cleanup at its next safe point (modelled on the wakeup drain). The dynamic-fact
-// retract inside '$scc_fire'/1 is the exactly-once guard, so a redundant enqueue
-// is harmless. The prelude's deterministic-success / failure / error paths call
-// '$scc_fire'/1 directly and forget the handler first, so only genuinely-leftover
-// handlers ever fire asynchronously.
+// Cleanup goal, keyed by an integer Ref, to the choice-point level at which
+// setup_call_cleanup registered it. When that scope is discarded without the
+// prelude's own synchronous fire having run — an external cut past it, an
+// exception unwinding from below, or the query being torn down — the engine
+// enqueues the Ref so the interpreter runs the cleanup at its next safe point
+// (modelled on the wakeup drain). Every fire claims the Ref first
+// (ClaimCleanup) and only the first claim succeeds, so a redundant enqueue is
+// harmless.
+//
+// Not in the dynamic database: a clause asserted and retracted per call costs a
+// compile, and each retract under a deep stack walked the stack.
 public sealed partial class Activation
 {
     private struct CleanupHandler
     {
         public int Level;      // the choice-point pointer (_b) at registration
-        public int Ref;        // key into the '$cleanup_pending'/2 dynamic store
+        public int Ref;        // key into _cleanupCopies
         public bool Enqueued;  // already moved to the pending-run queue
         public Cell Live;      // the live Cleanup term (dereffed cell) — an
                                // async fire runs this, so its bindings reach
@@ -36,6 +37,12 @@ public sealed partial class Activation
     // outer drain short and lose the rest.
     private List<List<(int Ref, Cell Live, bool UseLive)>>? _cleanupDrains;
     private int _nextCleanupRef = 1;
+
+    // Each registered cleanup's copy, by Ref, until a fire claims it: what an
+    // exception unwind or the teardown runs, the heap below the catcher being
+    // gone. Off the heap: an image, a term of the embedding layer, or a boxed
+    // atomic cell. The entry is the exactly-once guard.
+    private Dictionary<int, object>? _cleanupCopies;
 
     /// <summary>Marks the live Cleanup terms as heap roots. A handler holds its
     /// goal so an async fire runs the real term and its bindings reach the
@@ -78,10 +85,11 @@ public sealed partial class Activation
     }
 
     /// <summary>Registers a cleanup handler at the current choice-point level and
-    /// returns its Ref (the key the caller stored the Cleanup goal under).
-    /// <paramref name="liveCleanup"/> is the cleanup term's dereffed cell,
-    /// used by the async fire paths so bindings survive.</summary>
-    public int RegisterCleanupHandler(Cell liveCleanup)
+    /// returns its Ref. <paramref name="liveCleanup"/> is the cleanup term's
+    /// dereffed cell, which the async fire paths run so bindings survive;
+    /// <paramref name="copy"/> is its copy, which <see cref="ClaimCleanup"/>
+    /// hands to the first fire.</summary>
+    public int RegisterCleanupHandler(Cell liveCleanup, object copy)
     {
         _cleanupHandlers ??= new List<CleanupHandler>();
         // Registration order is usually level order too, and saying so lets
@@ -91,13 +99,40 @@ public sealed partial class Activation
         int r = _nextCleanupRef++;
         _cleanupHandlers.Add(new CleanupHandler
             { Level = _b, Ref = r, Enqueued = false, Live = liveCleanup });
+        (_cleanupCopies ??= new Dictionary<int, object>())[r] = copy;
         ResetCutQuickFloor();
         return r;
     }
 
-    /// <summary>Drops a handler once the prelude has fired it synchronously
-    /// (deterministic success / failure / error), so it can never fire again.</summary>
-    public void ForgetCleanupHandler(int refId)
+    /// <summary>Claims the cleanup <paramref name="refId"/> for the one fire it
+    /// gets: drops its handler, so no cut or teardown enqueues it again, and
+    /// hands over its copy. True the first time, false once a fire has claimed
+    /// it.</summary>
+    public bool ClaimCleanup(int refId, out object? copy)
+    {
+        ForgetCleanupHandler(refId);
+        if (_cleanupCopies is { } copies && copies.TryGetValue(refId, out copy))
+        {
+            copies.Remove(refId);
+            return true;
+        }
+        copy = null;
+        return false;
+    }
+
+    // The atoms of the copies not claimed yet: nothing else holds them.
+    private void MarkCleanupCopyAtoms(AtomMarkSet set)
+    {
+        if (_cleanupCopies is not { } copies) return;
+        foreach (object copy in copies.Values)
+        {
+            if (copy is IAtomHolder holder) holder.MarkAtoms(set);
+            else if (copy is Cell { Tag: Tag.Atom } atom) set.Add(atom.AsAtomId);
+        }
+    }
+
+    // Drops a handler a fire claimed, so it can never fire again.
+    private void ForgetCleanupHandler(int refId)
     {
         if (_cleanupHandlers is null) return;
         for (int i = _cleanupHandlers.Count - 1; i >= 0; i--)
@@ -119,8 +154,8 @@ public sealed partial class Activation
     /// cut discards choice points but leaves the heap alone, so the fire may
     /// run the live Cleanup cell (bindings reach the caller); an exception
     /// unwind truncates the heap below the catcher, so the live cell may
-    /// point at reclaimed memory and the fire must use the stable
-    /// '$cleanup_pending' copy instead.</summary>
+    /// point at reclaimed memory and the fire must use the handler's copy
+    /// instead.</summary>
     public void FireCleanupsAbove(int barrier, bool heapIntact = true)
     {
         if (_cleanupHandlers is null || _cleanupHandlers.Count == 0) return;

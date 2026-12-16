@@ -268,4 +268,47 @@ public class AtomClaimTests
         // Or a .NET GC can take it before the collection, which then releases its claims.
         GC.KeepAlive(holder);
     }
+
+    /// <summary>A pending cleanup's copy is what an exception fire runs once
+    /// the heap below the catcher is gone, so it alone may hold its atoms:
+    /// an image's, or the atom that is the whole goal. Claimed, it lets go.
+    /// The live cells here hold nothing, as after that unwind.</summary>
+    [Fact]
+    public void APendingCleanupsCopyClaimsItsAtomsUntilAFireClaimsIt()
+    {
+        var e = NewActivation();
+        int inImage = Fresh("in_cleanup_image"), whole = Fresh("whole_cleanup");
+        var image = new TermImage(new[]
+        {
+            Cell.Functor(FunctorTable.Intern(AtomTable.Intern("g", permanent: true).Id, 1)),
+            Cell.Atom(inImage),
+        }, Tag.Str);
+        int imageRef = e.RegisterCleanupHandler(Cell.Int(0), image);
+        int atomRef = e.RegisterCleanupHandler(Cell.Int(0), Cell.Atom(whole));
+
+        e.MarkAtomDomain();
+        Assert.Equal(1, AtomTable.ClaimsOf(inImage));
+        Assert.Equal(1, AtomTable.ClaimsOf(whole));
+
+        Assert.True(e.ClaimCleanup(imageRef, out object? copy));
+        Assert.Same(image, copy);
+        Assert.True(e.ClaimCleanup(atomRef, out _));
+        e.MarkAtomDomain();
+        Assert.Equal(0, AtomTable.ClaimsOf(inImage));
+        Assert.Equal(0, AtomTable.ClaimsOf(whole));
+    }
+
+    /// <summary>The claim is the exactly-once guard: a cut and a teardown may
+    /// both enqueue a cleanup, and only the first fire runs it.</summary>
+    [Fact]
+    public void OnlyTheFirstClaimOfACleanupGetsItsCopy()
+    {
+        var e = NewActivation();
+        int r = e.RegisterCleanupHandler(Cell.Int(0), Cell.Atom(Fresh("once")));
+
+        Assert.True(e.ClaimCleanup(r, out object? first));
+        Assert.NotNull(first);
+        Assert.False(e.ClaimCleanup(r, out object? second));
+        Assert.Null(second);
+    }
 }
