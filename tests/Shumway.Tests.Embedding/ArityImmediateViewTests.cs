@@ -123,9 +123,16 @@ public sealed class ArityImmediateViewTests
         replaced_next :- r3(X), write(X), write(' '), X == 1, clause(r3(2), true, R), replace(R, r3(7)), fail.
         replaced_next.
 
+        :- dynamic(t/2).
+        t(go, 0). t(go, 1). t(go, 2).
+        lvl(I) :- I < 3, !, t(go, J), write(I-J), write(' '), J == I, I1 is I + 1, lvl(I1).
+        lvl(_) :- assertz(t(go, 9)), fail.
+        nested :- lvl(0).
+        nested.
+
         warm :- ( s(_), fail ; true ), ( d(_), fail ; true ), ( h(_), fail ; true ),
             ( n(_), fail ; true ), ( r2(_), fail ; true ), ( v(_), fail ; true ),
-            ( r3(_), fail ; true ).
+            ( r3(_), fail ; true ), ( t(_, _), fail ; true ).
         ";
 
     private static int Fid(string name, int arity)
@@ -146,8 +153,11 @@ public sealed class ArityImmediateViewTests
         e.ConsultString(Program);
         Assert.True(e.Query("warm.").Success);
         if (tier == "compiled")
+        {
             foreach (var name in new[] { "s", "d", "h", "n", "r2", "v", "r3" })
                 Assert.True(e.IlPromotion.IsPromoted(Fid(name, 1)), $"{name}/1 was not compiled");
+            Assert.True(e.IlPromotion.IsPromoted(Fid("t", 2)), "t/2 was not compiled");
+        }
         return (e, output);
     }
 
@@ -164,6 +174,236 @@ public sealed class ArityImmediateViewTests
         Assert.Equal(arity, Printed(a, aOut, goal));
         var (s, sOut) = Engine(tier, arity: false);
         Assert.Equal(standard, Printed(s, sOut, goal));
+    }
+
+    // The program linked into a bundle with its code compiled: the snapshot
+    // of a dynamic predicate comes compiled in the bundle, and a call runs in
+    // it from the first.
+    private const string BundledProgram = @"
+        :- dynamic(s/1).
+        s(1). s(2).
+        grow :- s(X), write(X), write(' '), X < 4, Y is X + 2, assertz(s(Y)), fail.
+        grow.
+        :- dynamic(h/1).
+        h(1). h(2).
+        front :- h(X), write(X), write(' '), X == 1, asserta(h(0)), fail.
+        front.
+        :- dynamic(d/1).
+        d(1). d(2). d(3).
+        removed :- d(X), write(X), write(' '), X == 1, retract(d(2)), fail.
+        removed.
+        :- dynamic(t/2).
+        t(go, 0). t(go, 1). t(go, 2).
+        lvl(I) :- I < 3, !, t(go, J), write(I-J), write(' '), J == I, I1 is I + 1, lvl(I1).
+        lvl(_) :- assertz(t(go, 9)), fail.
+        nested :- lvl(0).
+        nested.
+        :- dynamic(w/2).
+        w(k0, r(0, f(a, b, c, d, e, g))). w(k1, r(1, f(a, b, c, d, e, g))). w(k2, r(2, f(a, b, c, d, e, g))).
+        wl(I) :- I < 3, !, w(_, r(J, _)), write(I-J), write(' '), J == I, I1 is I + 1, wl(I1).
+        wl(_) :- assertz(w(k9, r(9, x))), fail.
+        wide :- wl(0).
+        wide.
+        ";
+
+    private static (PrologEngine Engine, StringWriter Out) Bundled(bool arity, bool stripWam)
+    {
+        var compiled = ShmoCompiler.TryCompileSource(BundledProgram, "bundled_view", ShmoBuildMode.Release,
+            arityCompat: arity);
+        Assert.True(compiled.Success, string.Join("; ", System.Linq.Enumerable.Select(compiled.Errors, x => x.Message)));
+        var linked = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { compiled.Object! },
+            EntryPoints = new PredicateRef[]
+            {
+                new("grow", 0), new("front", 0), new("removed", 0), new("nested", 0), new("wide", 0),
+            },
+            IncludeCompiledIl = true,
+            StripWam = stripWam,
+        });
+        Assert.True(linked.Success, string.Join("; ", System.Linq.Enumerable.Select(linked.Diagnostics, d => d.Message)));
+        var bundle = BundleReader.FromBytes(linked.Bytes!);
+        var output = new StringWriter();
+        var e = PrologEngine.FromBundle(bundle);
+        e.Out = output;
+        // ANTI-VACUITY: the mode is the bundle's, and each call runs in the
+        // bundle's compiled snapshot.
+        Assert.Equal(arity, e.Query("current_prolog_flag(arity_compat, true).").Success);
+        foreach (var name in new[] { "s", "h", "d" })
+            Assert.True(e.IlPromotion.IsPromoted(Fid(name, 1)), $"{name}/1 has no compiled code");
+        Assert.True(e.IlPromotion.IsPromoted(Fid("t", 2)), "t/2 has no compiled code");
+        Assert.True(e.IlPromotion.IsPromoted(Fid("w", 2)), "w/2 has no compiled code");
+        // w/2 has an image in each clause, and an index: a choice point of
+        // its code names a node of one of the two chains of its bytecode
+        // (the first argument's and the second's), three nodes each.
+        Shumway.Compiler.Il.IlPersistedEntry? w = null;
+        foreach (var entry in bundle.Entries)
+            if (entry.CompiledIlEntries is { Length: > 0 } table)
+                foreach (var pe in Shumway.Compiler.Il.IlPersistedEntryCodec.Decode(table))
+                    if (pe.Name == "w") w = pe;
+        Assert.True(w is { IndexGraph: not null, Parts: null }, "w/2 is not indexed in the bundle");
+        Assert.Equal(6, w!.SnapshotAlternatives!.Length / 2);
+        return (e, output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InABundleWithItsCodeCompiled_ACallSeesEachClauseAsItIs(bool stripWam)
+    {
+        var (a, aOut) = Bundled(arity: true, stripWam);
+        Assert.Equal("1 2 3 4 5 ", Printed(a, aOut, "grow"));
+        Assert.Equal("1 2 ", Printed(a, aOut, "front"));
+        Assert.Equal("1 3 ", Printed(a, aOut, "removed"));
+        Assert.Equal(NestedArity, Printed(a, aOut, "nested"));
+        Assert.Equal(NestedArity, Printed(a, aOut, "wide"));
+        var (s, sOut) = Bundled(arity: false, stripWam);
+        Assert.Equal("1 2 ", Printed(s, sOut, "grow"));
+        Assert.Equal("1 2 ", Printed(s, sOut, "front"));
+        Assert.Equal("1 2 3 ", Printed(s, sOut, "removed"));
+        Assert.Equal(NestedStandard, Printed(s, sOut, "nested"));
+        Assert.Equal(NestedStandard, Printed(s, sOut, "wide"));
+    }
+
+    // Three calls of t/2 open, one in another; the innermost adds a clause.
+    // Each call that has a clause left to try goes on to it.
+    private const string NestedArity = "0-0 1-0 1-1 2-0 2-1 2-2 1-2 1-9 0-1 0-2 0-9 ";
+    private const string NestedStandard = "0-0 1-0 1-1 2-0 2-1 2-2 1-2 0-1 0-2 ";
+
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("compiled")]
+    public void CallsOneInAnother_EachSeesAClauseAddedAtTheEnd(string tier)
+        => Prints(tier, "nested", arity: NestedArity, standard: NestedStandard);
+
+    // A dynamic predicate past the limits of one method is compiled as a head
+    // and parts. A choice point of a part names the part and a cursor of its
+    // own, and the last clause of a part goes on to the next part.
+    private const int PartsClauses = 80;
+    private const int RemovedAt = 50;
+
+    // "chain": no index. "indexed": an index, and every term of a body built
+    // by instructions. "images": an index, and a term of each body copied
+    // from an image (ADR-063).
+    private static string PartsProgram(string shape)
+    {
+        var s = new System.Text.StringBuilder(":- dynamic(big/2).\n");
+        for (int i = 0; i < PartsClauses; i++)
+        {
+            string answer = $"r(k{i}, {i}, f(a{i}, b{i}, c{i}, g(d{i}, e{i}, [p{i}, q{i}, s{i}])))";
+            s.Append(shape switch
+            {
+                "chain" => $"big(X, Y) :- X == go, Y = {answer}.\n",
+                "images" => $"big(k{i}, Y) :- atom(k{i}), Y = {answer}.\n",
+                _ => $"big(k{i}, Y) :- atom(k{i}), Y = r(k{i}, {i}, F), F = f(a{i}, b{i}, c{i}, G),"
+                    + $" G = g(d{i}, e{i}, L), L = [p{i}, q{i}, s{i}].\n",
+            });
+        }
+        string call = shape == "chain" ? "big(go, r(_, J, _))" : "big(_, r(_, J, _))";
+        // One call of big/2 open in another, PartsClauses deep: each counts
+        // the answers it gives. The deepest changes big/2.
+        s.Append($@"
+            nest(I, N, Change) :- I < N, !, {call}, nb_getval(seen, S), S1 is S + 1, nb_setval(seen, S1),
+                J == I, I1 is I + 1, nest(I1, N, Change).
+            nest(_, _, Change) :- call(Change), fail.
+            run(Change, Seen) :- nb_setval(seen, 0), ( nest(0, {PartsClauses}, Change) ; true ), nb_getval(seen, Seen).
+            warm :- ( {call}, fail ; true ).
+            ");
+        return s.ToString();
+    }
+
+    private static PrologEngine InParts(string how, string shape, bool arity)
+    {
+        string src = PartsProgram(shape);
+        if (how.StartsWith("bundle", System.StringComparison.Ordinal))
+        {
+            var compiled = ShmoCompiler.TryCompileSource(src, "parts_view", ShmoBuildMode.Release, arityCompat: arity);
+            Assert.True(compiled.Success, string.Join("; ", System.Linq.Enumerable.Select(compiled.Errors, x => x.Message)));
+            var linked = ShmoLinker.Link(new LinkConfig
+            {
+                Objects = new[] { compiled.Object! },
+                EntryPoints = new PredicateRef[] { new("run", 2), new("warm", 0) },
+                IncludeCompiledIl = true,
+                StripWam = how == "bundle-strip",
+            });
+            Assert.True(linked.Success, string.Join("; ", System.Linq.Enumerable.Select(linked.Diagnostics, d => d.Message)));
+            var bundle = BundleReader.FromBytes(linked.Bytes!);
+            // ANTI-VACUITY: the bundle holds big/2 in parts, cut along its
+            // index when it has one, and names the clause each choice point
+            // of its code tries. A chain has one for each clause after the
+            // first, the bridges between parts among them; an index, one for
+            // each node of the chain of its bytecode, and one for each bridge.
+            Shumway.Compiler.Il.IlPersistedEntry? big = null;
+            foreach (var entry in bundle.Entries)
+                if (entry.CompiledIlEntries is { Length: > 0 } table)
+                    foreach (var pe in Shumway.Compiler.Il.IlPersistedEntryCodec.Decode(table))
+                        if (pe.Name == "big") big = pe;
+            Assert.True(big?.Parts is { Methods.Length: >= 2 }, "big/2 is not in parts in the bundle");
+            Assert.Equal(shape != "chain", big!.Parts!.Graph is not null);
+            Assert.Equal(shape == "chain" ? PartsClauses - 1 : PartsClauses + big.Parts.Methods.Length - 1,
+                big.SnapshotAlternatives!.Length / 2);
+            var b = PrologEngine.FromBundle(bundle);
+            b.Out = new StringWriter();
+            Assert.True(b.IlPromotion.IsPromoted(Fid("big", 2)), "big/2 has no compiled code");
+            return b;
+        }
+        var e = new PrologEngine { Out = new StringWriter(), Warnings = new StringWriter(), Error = new StringWriter() };
+        if (how == "interpreted") e.IlPromotion.Threshold = 0;
+        else
+        {
+            e.IlPromotion.Threshold = 1;
+            e.IlPromotion.BackgroundCompilation = false;
+            e.IlPromotion.MaxIlPromotionBytecodeBytes = 1 << 20;
+        }
+        if (arity) Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
+        e.ConsultString(src);
+        Shumway.Compiler.Il.IlPredicateCompiler.LastPartCount = 0;
+        Assert.True(e.Query("warm.").Success);
+        if (how == "compiled")
+        {
+            Assert.True(e.IlPromotion.IsPromoted(Fid("big", 2)), "big/2 was not compiled");
+            Assert.True(Shumway.Compiler.Il.IlPredicateCompiler.LastPartCount >= 2, "big/2 was not compiled in parts");
+            Assert.Equal(shape == "chain", Shumway.Compiler.Il.IlPredicateCompiler.LastPartsWereAChain);
+        }
+        return e;
+    }
+
+    private static string Seen(string how, string shape, bool arity, string change)
+    {
+        var r = InParts(how, shape, arity).Query($"run({change}, Seen).");
+        Assert.True(r.Success, change);
+        return r.Bindings["Seen"].ToString()!;
+    }
+
+    [Theory]
+    [InlineData("interpreted", "chain")]
+    [InlineData("interpreted", "indexed")]
+    [InlineData("interpreted", "images")]
+    [InlineData("compiled", "chain")]
+    [InlineData("compiled", "indexed")]
+    [InlineData("compiled", "images")]
+    [InlineData("bundle", "chain")]
+    [InlineData("bundle", "indexed")]
+    [InlineData("bundle", "images")]
+    [InlineData("bundle-strip", "chain")]
+    [InlineData("bundle-strip", "indexed")]
+    [InlineData("bundle-strip", "images")]
+    public void APredicateCompiledInParts_ACallSeesEachClauseAsItIs(string how, string shape)
+    {
+        string add = shape == "chain"
+            ? $"assertz(big(go, r(new, {PartsClauses}, x)))"
+            : $"assertz(big(new, r(new, {PartsClauses}, x)))";
+        string remove = shape == "chain"
+            ? $"retract((big(A, B) :- A == go, B = r(k{RemovedAt}, {RemovedAt}, _)))"
+            : $"retract((big(k{RemovedAt}, _) :- _))";
+        const int all = PartsClauses * PartsClauses;
+        // Every call but the deepest, which tried the last clause, sees the
+        // clause added; every call that has not reached the clause removed
+        // does not see it.
+        Assert.Equal((all + PartsClauses - 1).ToString(), Seen(how, shape, arity: true, add));
+        Assert.Equal((all - RemovedAt).ToString(), Seen(how, shape, arity: true, remove));
+        Assert.Equal(all.ToString(), Seen(how, shape, arity: false, add));
+        Assert.Equal(all.ToString(), Seen(how, shape, arity: false, remove));
     }
 
     [Theory]

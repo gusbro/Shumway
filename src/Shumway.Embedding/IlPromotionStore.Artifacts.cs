@@ -37,6 +37,10 @@ internal sealed class Tier1Artifact
     /// against: a marker's payload less it is a pc of the source. -1 for code
     /// that names its points by cursor.</summary>
     public int BuildBase = -1;
+    /// <summary>ADR-015, amendment of 2026-12-07: for a bundle's code of a
+    /// dynamic predicate's snapshot, what the bundle says of its choice
+    /// points; null otherwise.</summary>
+    public BakedSnapshot? Baked;
     private Func<Activation, int, bool>? _resume;
 
     public Tier1Artifact(int functorId, PredicateDelegate del, IlArtifact[] codes, int[] atoms, bool permanent,
@@ -88,6 +92,39 @@ internal sealed class Tier1Artifact
         foreach (object o in held)
             if (ReferenceEquals(o, Delegate)) return true;
         return false;
+    }
+}
+
+/// <summary>ADR-015, amendment of 2026-12-07: a dynamic predicate's snapshot
+/// a bundle brought compiled. The clauses it was compiled from, and by the
+/// cursor of each choice point its code leaves, the clause the call tries
+/// there.</summary>
+internal sealed class BakedSnapshot
+{
+    public readonly Shumway.Compiler.Ast.Clause[] Clauses;
+    private readonly int[] _cursors, _clauses;
+
+    /// <param name="alternatives">Pairs of a cursor and a clause's place.</param>
+    public BakedSnapshot(Shumway.Compiler.Ast.Clause[] clauses, int[] alternatives)
+    {
+        Clauses = clauses;
+        _cursors = new int[alternatives.Length / 2];
+        _clauses = new int[_cursors.Length];
+        for (int i = 0; i < _cursors.Length; i++)
+        {
+            _cursors[i] = alternatives[2 * i];
+            _clauses[i] = alternatives[2 * i + 1];
+        }
+        System.Array.Sort(_cursors, _clauses);
+    }
+
+    /// <summary>The place in <see cref="Clauses"/> of the clause a choice
+    /// point at <paramref name="cursor"/> tries; -1 for a cursor the bundle
+    /// does not name.</summary>
+    public int ClauseAfter(int cursor)
+    {
+        int i = System.Array.BinarySearch(_cursors, cursor);
+        return i >= 0 ? _clauses[i] : -1;
     }
 }
 
@@ -192,12 +229,31 @@ public sealed partial class IlPromotionStore
     }
 
     private static bool IsSnapshotOf(Tier1Artifact a)
-        => a.Sources is { } sources && sources.TryGetValue(a.FunctorId, out var source)
+        => a.Baked is not null
+            || a.Sources is { } sources && sources.TryGetValue(a.FunctorId, out var source)
             && source.IsDynamicSnapshot;
+
+    // ADR-015, amendment of 2026-12-07: by functor, the snapshot of a dynamic
+    // predicate a bundle brought compiled, whose calls leave choice points.
+    private readonly Dictionary<int, BakedSnapshot> _bakedSnapshots = new();
+
+    /// <summary>The bundle's code of <paramref name="functorId"/>, bound from
+    /// here on, is a snapshot of its clauses that <paramref name="baked"/>
+    /// describes; null for none.</summary>
+    internal void NoteBakedSnapshot(int functorId, BakedSnapshot? baked)
+    {
+        if (baked is null) _bakedSnapshots.Remove(functorId);
+        else _bakedSnapshots[functorId] = baked;
+    }
 
     /// <summary>Whether <paramref name="del"/>, or the delegate it wraps, is
     /// code of <paramref name="artifact"/>.</summary>
     internal static bool OwnsDelegate(Tier1Artifact artifact, System.Delegate del) => Owns(artifact, del);
+
+    /// <summary>The same for a bundle's code, whose choice points name the
+    /// delegate the artifact holds, or one of its parts.</summary>
+    internal static bool IsBakedDelegate(Tier1Artifact artifact, System.Delegate del)
+        => ReferenceEquals(artifact.Delegate, del) || IlPredicateCompiler.PartOf(artifact.Delegate, del) >= 0;
 
     private static bool Owns(Tier1Artifact a, System.Delegate del)
     {
@@ -220,11 +276,19 @@ public sealed partial class IlPromotionStore
         CalleeRecorder? callees, IlPredicateCompiler.CpsCode? cps, bool permanent = false)
     {
         var codes = CodesOf(raw, cps);
-        if (permanent) return new Tier1Artifact(functorId, raw, codes, System.Array.Empty<int>(), permanent: true);
-        int[] atoms = AtomsOf(target, callees, codes);
-        if (codes.Length == 0 && target is not null)
-            atoms = Union(new List<int[]> { atoms, BytecodeImageAtoms(functorId, target) });
-        return new Tier1Artifact(functorId, raw, codes, atoms, permanent: false, SourcesOf(functorId, target, callees));
+        Tier1Artifact artifact;
+        if (permanent) artifact = new Tier1Artifact(functorId, raw, codes, System.Array.Empty<int>(), permanent: true);
+        else
+        {
+            int[] atoms = AtomsOf(target, callees, codes);
+            if (codes.Length == 0 && target is not null)
+                atoms = Union(new List<int[]> { atoms, BytecodeImageAtoms(functorId, target) });
+            artifact = new Tier1Artifact(functorId, raw, codes, atoms, permanent: false,
+                SourcesOf(functorId, target, callees));
+        }
+        // No bytecode read: a bundle's code.
+        if (target is null && _bakedSnapshots.TryGetValue(functorId, out var baked)) artifact.Baked = baked;
+        return artifact;
     }
 
     private static Dictionary<int, CompiledPredicate>? SourcesOf(int functorId, CompiledPredicate? target,

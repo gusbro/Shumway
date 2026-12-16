@@ -382,7 +382,8 @@ public sealed partial class IlPredicateCompiler
                     _emitPartCursorBase = HeadCursor(j, 0);
                     try
                     {
-                        EmitTryMeElseChainBody(emit, predicate, new TryMeElseChainInfo { Clauses = run },
+                        EmitTryMeElseChainBody(emit, predicate,
+                            new TryMeElseChainInfo { Clauses = run, EnteredBy = info.EnteredBy },
                             calleeMap, SelfFromHolder(Key(j)), typeof(Func<Activation, int, bool>),
                             new ChainPart { Next = j + 1 < count ? SelfFromHolder(Key(j + 1)) : null });
                         EmitRegionTail(emit);
@@ -524,8 +525,10 @@ public sealed partial class IlPredicateCompiler
         {
             patches.RemoveRange(sites, patches.Count - sites);
             _persistNextSentinel = sentinel;
-            // The predicate's own method is emitted next, from a clean state.
+            // The predicate's own method is emitted next, from a clean state:
+            // a trial's choice points are none of the bundle's.
             BeginMethodEmission();
+            _persistedSnapshotAlternatives = null;
         }
     }
 
@@ -550,7 +553,8 @@ public sealed partial class IlPredicateCompiler
             int[] partOfClause = cut.PartOfClause!;
             for (int i = 0; i < partOfClause.Length; i++)
                 if (partOfClause[i] == j) run.Add(cut.Chain!.Clauses[i]);
-            EmitTryMeElseChainBody(emit, predicate, new TryMeElseChainInfo { Clauses = run }, calleeMap, self,
+            EmitTryMeElseChainBody(emit, predicate,
+                new TryMeElseChainInfo { Clauses = run, EnteredBy = cut.Chain!.EnteredBy }, calleeMap, self,
                 typeof(PredicateDelegate),
                 new ChainPart
                 {

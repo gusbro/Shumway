@@ -148,11 +148,53 @@ public sealed partial class IlPredicateCompiler
     private static void NoteResumePoint(int markerFid, int cursor, int pcAfter, int codeFid = 0,
         bool alt = false, int retFid = 0, int retPc = -1)
     {
-        if (_artifact is not { } artifact) return;
+        if (_artifact is not { } artifact)
+        {
+            if (_persistedSnapshot is { } snapshot && alt && _scope is null
+                && markerFid == snapshot.FunctorId && (codeFid != 0 ? codeFid : CodeFid) == snapshot.FunctorId
+                && snapshot.ClauseEnteredAt(pcAfter) is int clause and >= 0)
+                (_persistedSnapshotAlternatives ??= new())[PartCursor(markerFid, cursor)] = clause;
+            return;
+        }
         // The cursor the marker carries: in a part, the head's form of it.
         artifact.AddPoint(new IlResumePoint(markerFid, PartCursor(markerFid, cursor),
             codeFid != 0 ? codeFid : CodeFid, pcAfter,
             Plain: _scope is null, Alt: alt, RetFid: retFid, RetPc: retPc));
+    }
+
+    // ADR-015, amendment of 2026-12-07: the dynamic predicate's snapshot a
+    // persisted emission is emitting, and the clause each choice point of its
+    // own tries, by cursor: a bundle keeps them, to move such a call to the
+    // live chain when the predicate changes under arity_compat. A cursor
+    // emitted again (a region planned again) names its last emission.
+    [ThreadStatic] private static Shumway.Compiler.Wam.CompiledPredicate? _persistedSnapshot;
+    [ThreadStatic] private static Dictionary<int, int>? _persistedSnapshotAlternatives;
+
+    /// <summary>Starts collecting the choice points of <paramref name="predicate"/>
+    /// when it is a dynamic predicate's snapshot; nothing for another.</summary>
+    public static void BeginSnapshotAlternatives(Shumway.Compiler.Wam.CompiledPredicate predicate)
+    {
+        _persistedSnapshot = predicate.IsDynamicSnapshot ? predicate : null;
+        _persistedSnapshotAlternatives = null;
+    }
+
+    /// <summary>The choice points collected since
+    /// <see cref="BeginSnapshotAlternatives"/>, as pairs of a cursor and the
+    /// place of the clause it tries; null for none.</summary>
+    public static int[]? TakeSnapshotAlternatives()
+    {
+        var collected = _persistedSnapshotAlternatives;
+        _persistedSnapshot = null;
+        _persistedSnapshotAlternatives = null;
+        if (collected is null) return null;
+        var pairs = new int[2 * collected.Count];
+        int i = 0;
+        foreach (var (cursor, clause) in collected)
+        {
+            pairs[i++] = cursor;
+            pairs[i++] = clause;
+        }
+        return pairs;
     }
 
     /// <summary>Before a call to a builtin that may change code: the method

@@ -1031,7 +1031,15 @@ nothing changes.
   entry still linked after it. The move is the retargeting of ADR-049 (points
   14 and 16): the cursor or address of a choice point names a clause of the
   code it was compiled from, and the clause names its entry in the chain, in
-  the plain layout and in the indexed one. The next clause is the next one
+  the plain layout and in the indexed one. A snapshot compiled in parts, past
+  the limits of one method, is moved as one compiled in one method: a choice
+  point of a part names the part and a cursor of its own, read as the cursor
+  of the whole, and the one at the end of a part names the first clause of the
+  next part. An IL snapshot a bundle brings was
+  compiled when the program was linked, from the bytecode the bundle may not
+  keep: the bundle keeps, for each choice point of the snapshot's own, the
+  place of the clause it tries next, and the store's clauses at load are the
+  ones it was compiled from. The next clause is the next one
   that can match the first argument as the call had it, not as it is bound
   now. An index retired while a call is in it is moved as the current one. A
   new call already leaves that code once the predicate changes (the
@@ -1051,7 +1059,10 @@ nothing changes.
   code lowers it to the top of the stack, and a walk raises it to the lowest
   choice point that stays there. With no call in that code a change walks
   nothing. A wasm module calls another without passing through C#, so for a
-  predicate with a module the walk goes over the whole stack.
+  predicate with a module the walk goes over the whole stack. A bundle's IL
+  snapshot bound at load runs with no guard, so its predicate's floor starts
+  at the bottom of the stack: the first change walks the whole stack once,
+  and no call enters that code after it.
 - **Builtins.** `retract/1` reads the end of its window from the live list at
   each step and does not copy the list when a clause in it is removed.
   `clause/2` and `clause/3` walk the live list from where they are. The clause
@@ -1061,8 +1072,9 @@ nothing changes.
 
 Cost: an OR at each `enter_dynamic`, a test of the mode at each entry into
 the snapshot index or the IL snapshot, and on each change of a predicate with
-a call in that code a walk of the choice points above the floor. Without the
-flag a change costs a test of the flag. A goal such as
+a call in that code a walk of the choice points above the floor. A bundle's
+snapshot costs nothing at a call, and a copy of the list of its clauses at
+load. Without the flag a change costs a test of the flag. A goal such as
 `p(X), assertz(p(Y)), fail` does not end under the flag when every answer
 adds a clause ahead of the call, as in Arity/Prolog32.
 

@@ -87,6 +87,11 @@ public static class PersistedIlBuilder
         /// it was compiled from; zero for any other predicate.</summary>
         public int SnapshotClauses { get; init; }
 
+        /// <summary>ADR-015, amendment of 2026-12-07: for a dynamic predicate's
+        /// snapshot, pairs of the cursor of a choice point of its own and the
+        /// place of the clause it tries; null for none.</summary>
+        public int[]? SnapshotAlternatives { get; init; }
+
         /// <summary>ADR-049: the predicates whose bytecode the method enters
         /// at a wake, whose WAM a bundle keeps.</summary>
         public int[] BytecodeEntered { get; init; } = Array.Empty<int>();
@@ -240,6 +245,7 @@ public static class PersistedIlBuilder
             var emitPrevPools = IlPredicateCompiler.BeginPools(pools?.Invoke(functorId) ?? default);
             IlPredicateCompiler.TakeBytecodeEntered();
             IlPredicateCompiler.TakePersistedIlBytes();
+            IlPredicateCompiler.BeginSnapshotAlternatives(pred);
             IlPredicateCompiler.CpsLayout? cps = null;
             try
             {
@@ -280,6 +286,7 @@ public static class PersistedIlBuilder
                     : $"shumway-persisted-il: skipped {functorName} "
                         + $"(fid={functorId}): {ex.GetType().Name}: {ex.Message}");
                 DiagDumpSkippedPredicate(functorName, functorId, pred, ex);
+                IlPredicateCompiler.TakeSnapshotAlternatives();
                 if (patches.Count > patchesBeforeThisPred)
                     patches.RemoveRange(patchesBeforeThisPred,
                         patches.Count - patchesBeforeThisPred);
@@ -316,6 +323,7 @@ public static class PersistedIlBuilder
                 Cost = IlPredicateCompiler.TakePersistedIlBytes(),
                 Tries = IlPredicateCompiler.ClausesACallTries(pred),
                 SnapshotClauses = pred.IsDynamicSnapshot ? pred.ClauseCount : 0,
+                SnapshotAlternatives = IlPredicateCompiler.TakeSnapshotAlternatives(),
                 BytecodeEntered = IlPredicateCompiler.TakeBytecodeEntered(),
             });
             IlPredicateCompiler.EndPools(emitPrevPools);

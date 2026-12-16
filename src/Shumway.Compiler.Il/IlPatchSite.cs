@@ -151,6 +151,12 @@ public sealed class IlPersistedEntry
     /// predicate only while those are all it has.</summary>
     public int SnapshotClauses { get; init; }
 
+    /// <summary>ADR-015, amendment of 2026-12-07: for a dynamic predicate's
+    /// snapshot, pairs of the cursor of a choice point of its own and the
+    /// place of the clause it tries; null for none. Under arity_compat a call
+    /// that leaves one moves to the live chain when the predicate changes.</summary>
+    public int[]? SnapshotAlternatives { get; init; }
+
     /// <summary>The predicate is in several methods
     /// (docs/design/region-jit-limits.md); null for one.
     /// <see cref="MethodName"/> is then its first part.</summary>
@@ -215,6 +221,10 @@ public static class IlPersistedEntryCodec
             bw.Write(e.Cost);
             bw.Write(e.Tries);
             bw.Write(e.SnapshotClauses);
+            var alternatives = e.SnapshotAlternatives;
+            bw.Write((uint)(alternatives?.Length ?? 0));
+            if (alternatives is not null)
+                foreach (int v in alternatives) bw.Write(v);
             var cps = e.Cps;
             bw.Write((uint)(cps?.Methods.Length ?? 0));
             if (cps is not null)
@@ -289,6 +299,13 @@ public static class IlPersistedEntryCodec
             int cost = br.ReadInt32();
             int tries = br.ReadInt32();
             int snapshotClauses = br.ReadInt32();
+            int[]? snapshotAlternatives = null;
+            uint alternativeCount = br.ReadUInt32();
+            if (alternativeCount > 0)
+            {
+                snapshotAlternatives = new int[alternativeCount];
+                for (int a = 0; a < snapshotAlternatives.Length; a++) snapshotAlternatives[a] = br.ReadInt32();
+            }
             IlPredicateCompiler.CpsLayout? cps = null;
             uint cpsMethods = br.ReadUInt32();
             if (cpsMethods > 0)
@@ -342,6 +359,7 @@ public static class IlPersistedEntryCodec
                 Cost = cost,
                 Tries = tries,
                 SnapshotClauses = snapshotClauses,
+                SnapshotAlternatives = snapshotAlternatives,
                 Cps = cps,
                 Parts = parts,
             });

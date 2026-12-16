@@ -156,6 +156,54 @@ public sealed class CompiledPredicate
     /// live.</summary>
     public bool IsDynamicSnapshot { get; set; }
 
+    /// <summary>ADR-015, amendment of 2026-12-07: the clause the instruction at
+    /// <paramref name="pc"/> of <see cref="Bytecode"/> enters, by its place
+    /// among the clauses: a chain instruction's own clause, or the target of
+    /// an index bucket's. -1 for any other instruction.</summary>
+    public int ClauseEnteredAt(int pc)
+    {
+        byte[] code = Bytecode;
+        if (pc < 0 || pc >= code.Length) return -1;
+        var op = (Opcode)code[pc];
+        int body = op switch
+        {
+            Opcode.TryMeElse or Opcode.RetryMeElse or Opcode.TrustMe => pc + OpcodeTable.Get(op).Size,
+            Opcode.Try or Opcode.Retry or Opcode.Trust => BytecodeIO.ReadInt32(code, pc + 1),
+            _ => -1,
+        };
+        if (body < 0) return -1;
+        // The clauses in order: what a call with its first argument unbound
+        // walks, a chain of clauses or a bucket of every one.
+        int at = 0;
+        for (int hops = 0; hops < 8 && at >= 0 && at < code.Length; hops++)
+        {
+            var sw = (Opcode)code[at];
+            if (sw == Opcode.SwitchOnTerm) at = BytecodeIO.ReadInt32(code, at + 1);
+            else if (sw == Opcode.SwitchOnArg) at = BytecodeIO.ReadInt32(code, at + 5);
+            else break;
+        }
+        for (int k = 0; at >= 0 && at < code.Length; k++)
+        {
+            var link = (Opcode)code[at];
+            switch (link)
+            {
+                case Opcode.TryMeElse or Opcode.RetryMeElse or Opcode.TrustMe:
+                    if (at + OpcodeTable.Get(link).Size == body) return k;
+                    if (link == Opcode.TrustMe) return -1;
+                    at = BytecodeIO.ReadInt32(code, at + 1);
+                    break;
+                case Opcode.Try or Opcode.Retry or Opcode.Trust:
+                    if (BytecodeIO.ReadInt32(code, at + 1) == body) return k;
+                    if (link == Opcode.Trust) return -1;
+                    at += OpcodeTable.Get(link).Size;
+                    break;
+                default:
+                    return -1;
+            }
+        }
+        return -1;
+    }
+
     /// <summary>ADR-034 — the snapshot's clause set contains rule clauses
     /// (bodies). The practical Arity model: a dynamic that ships rules
     /// (<c>:- visible</c> for findall/setof meta-call visibility) is

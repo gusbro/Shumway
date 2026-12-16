@@ -168,13 +168,20 @@ internal sealed partial class DynamicCodePatcher
         if (del is not null)
         {
             foreach (var a in code)
-                if (IlPromotionStore.OwnsDelegate(a, del))
+                if (a.Baked is not null ? IlPromotionStore.IsBakedDelegate(a, del) : IlPromotionStore.OwnsDelegate(a, del))
                 {
                     owner = a;
                     break;
                 }
             if (owner is null) return null;
-            if (owner.TryGetPoint(cursor, out var point) && point is { Alt: true, Plain: true }
+            // A bundle's code: the clause each choice point tries next is
+            // the bundle's to say, the bytecode it read is not at hand.
+            if (owner.Baked is { } baked)
+                return baked.ClauseAfter(Shumway.Compiler.Il.IlPredicateCompiler.HeadFormOf(owner.Delegate, del, cursor))
+                        is int next and >= 0
+                    ? AlternativeEntry(engine, fid, prog, chain, baked.Clauses, next, b, ref positions)
+                    : -1;
+            if (owner.TryGetPointOf(del, cursor, out var point) && point is { Alt: true, Plain: true }
                 && point.CodeFid == fid)
                 pc = point.Pc;
         }
@@ -194,14 +201,22 @@ internal sealed partial class DynamicCodePatcher
         if (pc < 0 || owner.Sources is not { } sources || !sources.TryGetValue(fid, out var snap)
             || E.SnapshotSourceOf(snap) is not { } source)
             return -1;
-        int k = SnapshotClauseAt(snap.Bytecode, pc);
+        int k = snap.ClauseEnteredAt(pc);
         int first = snap.ClauseCount - source.Store.Count;
         if (k < first || k >= snap.ClauseCount) return -1;
+        return AlternativeEntry(engine, fid, prog, chain, source.Store, k - first, b, ref positions);
+    }
+
+    // Where the call of the choice point at b goes on in the chain, trying
+    // the clause k of the store's clauses the snapshot was compiled from.
+    private int AlternativeEntry(Activation engine, int fid, byte[] prog, DynChainState chain,
+        IReadOnlyList<Clause> clauses, int k, int b, ref Dictionary<Clause, int>? positions)
+    {
         var callKey = CallKey(engine, b, fid);
         return chain.Indexed
-            ? IndexedAlternativeEntry(engine, prog, chain, E.PhysicalClausesFor(fid), source.Store, k - first,
-                callKey, ref positions)
-            : SnapshotAlternativeEntry(engine, prog, chain, source.Store, k - first, callKey, ref positions);
+            ? IndexedAlternativeEntry(engine, prog, chain, E.PhysicalClausesFor(fid), clauses, k, callKey,
+                ref positions)
+            : SnapshotAlternativeEntry(engine, prog, chain, clauses, k, callKey, ref positions);
     }
 
     // The alternative of the index snapshot at bp, a bucket's `retry L` or
@@ -330,52 +345,6 @@ internal sealed partial class DynamicCodePatcher
         if (FunctorTable.Lookup(fid).Arity == 0) return null;
         Cell a0 = engine.ChoicePointArgument(b, 0);
         return a0.Tag == Tag.Ref ? null : DynFirstArgKey.OfCall(engine, a0);
-    }
-
-    // The clause of a snapshot's bytecode the instruction at pc enters, by its
-    // place among the clauses: a chain instruction's own clause, or the
-    // target of an index bucket's. -1 for any other instruction.
-    private static int SnapshotClauseAt(byte[] code, int pc)
-    {
-        if (pc < 0 || pc >= code.Length) return -1;
-        var op = (Opcode)code[pc];
-        int body = op switch
-        {
-            Opcode.TryMeElse or Opcode.RetryMeElse or Opcode.TrustMe => pc + OpcodeTable.Get(op).Size,
-            Opcode.Try or Opcode.Retry or Opcode.Trust => BytecodeIO.ReadInt32(code, pc + 1),
-            _ => -1,
-        };
-        if (body < 0) return -1;
-        // The clauses in order: what a call with its first argument unbound
-        // walks, a chain of clauses or a bucket of every one.
-        int at = 0;
-        for (int hops = 0; hops < 8 && at >= 0 && at < code.Length; hops++)
-        {
-            var sw = (Opcode)code[at];
-            if (sw == Opcode.SwitchOnTerm) at = BytecodeIO.ReadInt32(code, at + 1);
-            else if (sw == Opcode.SwitchOnArg) at = BytecodeIO.ReadInt32(code, at + 5);
-            else break;
-        }
-        for (int k = 0; at >= 0 && at < code.Length; k++)
-        {
-            var link = (Opcode)code[at];
-            switch (link)
-            {
-                case Opcode.TryMeElse or Opcode.RetryMeElse or Opcode.TrustMe:
-                    if (at + OpcodeTable.Get(link).Size == body) return k;
-                    if (link == Opcode.TrustMe) return -1;
-                    at = BytecodeIO.ReadInt32(code, at + 1);
-                    break;
-                case Opcode.Try or Opcode.Retry or Opcode.Trust:
-                    if (BytecodeIO.ReadInt32(code, at + 1) == body) return k;
-                    if (link == Opcode.Trust) return -1;
-                    at += OpcodeTable.Get(link).Size;
-                    break;
-                default:
-                    return -1;
-            }
-        }
-        return -1;
     }
 }
 

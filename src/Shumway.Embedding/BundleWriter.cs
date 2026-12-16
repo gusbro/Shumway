@@ -746,6 +746,7 @@ public static class BundleWriter
                 Cost = pe.Cost,
                 Tries = pe.Tries,
                 SnapshotClauses = pe.SnapshotClauses,
+                SnapshotAlternatives = pe.SnapshotAlternatives,
                 Parts = pe.Parts,
             });
         }

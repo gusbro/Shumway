@@ -2545,6 +2545,11 @@ public sealed partial class IlPredicateCompiler
     private sealed class TryMeElseChainInfo
     {
         public required IReadOnlyList<(int Start, int End)> Clauses { get; init; }
+
+        /// <summary>A switched chain's: for each clause body, the try, retry
+        /// or trust that enters it. A clause there ends where the next body
+        /// starts, not at its dispatch instruction (ADR-049, point 14).</summary>
+        public IReadOnlyDictionary<int, int>? EnteredBy { get; init; }
     }
 
     /// <summary>Recognises the classical non-indexed multi-clause shape
@@ -2781,7 +2786,9 @@ public sealed partial class IlPredicateCompiler
         // source order — the WAM lays out clauseBodyPos in source
         // order and the chain emit indexes into it the same way.
         var addresses = new List<int>(predicate.ClauseCount);
+        var enteredBy = new Dictionary<int, int>(predicate.ClauseCount);
         addresses.Add(BytecodeIO.ReadInt32(code, pc + 1));
+        enteredBy[addresses[0]] = pc;
         pc += 9;
         bool sawTrust = false;
         while (pc < code.Length)
@@ -2790,12 +2797,14 @@ public sealed partial class IlPredicateCompiler
             if (op == Opcode.Retry)
             {
                 addresses.Add(BytecodeIO.ReadInt32(code, pc + 1));
+                enteredBy[addresses[^1]] = pc;
                 pc += 5;
                 continue;
             }
             if (op == Opcode.Trust)
             {
                 addresses.Add(BytecodeIO.ReadInt32(code, pc + 1));
+                enteredBy[addresses[^1]] = pc;
                 pc += 5;
                 sawTrust = true;
                 break;
@@ -2836,7 +2845,7 @@ public sealed partial class IlPredicateCompiler
             }
         }
 
-        info = new TryMeElseChainInfo { Clauses = ranges };
+        info = new TryMeElseChainInfo { Clauses = ranges, EnteredBy = enteredBy };
         return true;
     }
 

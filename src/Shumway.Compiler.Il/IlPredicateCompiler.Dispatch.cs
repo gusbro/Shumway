@@ -74,9 +74,13 @@ public sealed partial class IlPredicateCompiler
 
         _emitOwnerFid = predicate.FunctorId;
         // ADR-049 (point 14): clause i's choice point resumes at cursor i, and
-        // Tier-0's names the clause's dispatch instruction.
-        for (int i = 1; i < clauses.Count; i++)
-            NoteResumePoint(_emitOwnerFid, i, clauses[i - 1].End, alt: true);
+        // Tier-0's names the clause's dispatch instruction; the bridge's, that
+        // of the next part's first clause.
+        for (int i = 1; i < N; i++)
+        {
+            int next = clauses[i - 1].End;
+            NoteResumePoint(_emitOwnerFid, i, info.EnteredBy?[next] ?? next, alt: true);
+        }
 
         // CSE (mirrors the region Stage-11 hoist): every clause's
         // PushIlChoicePoint reloads the same self-delegate — a per-push holder
