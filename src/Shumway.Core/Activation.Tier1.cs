@@ -1080,6 +1080,9 @@ public sealed partial class Activation
                         System.Array.Copy(_ilCpStack, j + 1, _ilCpStack, j, _ilCpTop - j - 1);
                         _ilCpStack[--_ilCpTop] = default;
                         removed = true;
+                        // What is at j now lies above the walk, or is the
+                        // cleared top, whose key 0 would stop the scan there.
+                        j--;
                     }
                 }
             }
