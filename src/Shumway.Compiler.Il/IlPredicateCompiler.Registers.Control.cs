@@ -146,7 +146,7 @@ public sealed partial class IlPredicateCompiler
         if (method == EngineWakeBoundaryCallMethod || method == EngineWakeBoundaryProceedMethod
             || method == EngineWakeBoundaryAtMethod)
             return EmitGuardedCall(emit, rf, method, EmitHasPendingWakeups, 0);
-        if (method == EngineMaybeCollectHeapAtCallMethod)
+        if (method == EngineMaybeCollectHeapAtCallMethod || method == EngineMaybeCollectHeapAtCallRecheckingMethod)
             return EmitGuardedCall(emit, rf, method, e => e.Call(EngineCallSafePointDueGetter), null);
         return false;
     }

@@ -395,6 +395,8 @@ public sealed partial class IlPredicateCompiler
         Row(EngineMakeFloatMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
         Row(EngineMaybeCollectHeapAtCallMethod, MachineRegs.All, MachineRegs.All);
         Row(EngineMaybeCollectHeapMethod, MachineRegs.All, MachineRegs.All);
+        Row(EngineSelfTailSafePointMethod, MachineRegs.All, MachineRegs.All);
+        Row(EngineMaybeCollectHeapAtCallRecheckingMethod, MachineRegs.All, MachineRegs.All);
         Row(EngineNeckCutMethod, MachineRegs.All, MachineRegs.All);
         Row(EngineOccursModeGetter, MachineRegs.None, MachineRegs.None);
         Row(GuardedBuiltinCallDirectMethod, MachineRegs.All, MachineRegs.All);

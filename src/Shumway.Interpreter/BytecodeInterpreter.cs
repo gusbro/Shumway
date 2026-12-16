@@ -1072,7 +1072,7 @@ public sealed partial class BytecodeInterpreter
                     // ADR-016 safe point — heap GC needs every goal
                     // boundary regardless of dispatch tier. The callee's
                     // functor bounds the live registers.
-                    _engine.MaybeCollectHeapAtCall(functorId);
+                    _engine.MaybeCollectHeapAtCallRechecking(functorId);
                     if (!ilFn(_engine, 0))
                     {
                         if (!TryBacktrack()) return InterpreterResult.Failed;
@@ -1132,7 +1132,7 @@ public sealed partial class BytecodeInterpreter
                         && _engine.TryTakeDebugClauseEntry(target, out var enterClause))
                         target = enterClause(_engine);
                     // ADR-016 safe point.
-                    _engine.MaybeCollectHeap();
+                    _engine.MaybeCollectHeapRechecking();
                     _engine.SetPc(target);
                     break;
                 }
@@ -1171,7 +1171,7 @@ public sealed partial class BytecodeInterpreter
                     _engine.Debug?.OnCallFunctor(_engine, functorId, true);   // ADR-035
                     if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
                     _engine.SetB0(_engine.B);  // tail call still enters a new procedure
-                    _engine.MaybeCollectHeapAtCall(functorId);
+                    _engine.MaybeCollectHeapAtCallRechecking(functorId);
                     if (!ilFn(_engine, 0))
                     {
                         if (!TryBacktrack()) return InterpreterResult.Failed;
@@ -1221,7 +1221,7 @@ public sealed partial class BytecodeInterpreter
                     if (_engine.DebugClauseEntryArmed
                         && _engine.TryTakeDebugClauseEntry(target, out var enterClause))
                         target = enterClause(_engine);
-                    _engine.MaybeCollectHeap();
+                    _engine.MaybeCollectHeapRechecking();
                     _engine.SetPc(target);
                     break;
                 }

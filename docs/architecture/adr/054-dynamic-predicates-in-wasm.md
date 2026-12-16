@@ -79,11 +79,12 @@ in flight can finish in it.
    to the wasm compiler keeps the predicate's own functor, which is what the
    member is installed under, and the shadow's address is its bias.
 4. **Install.** The member is a module of its own, never part of a batch,
-   and no module bakes a direct jump to it, itself included: every call to
-   it goes through its entry row. The store keeps it apart from the
-   relink bookkeeping (`ReconcileWithLink` never sees it); the translation
-   of a build pc leaves a shadow address as it is, since a shadow never
-   moves.
+   and no other module bakes a direct jump to it: every call to it goes
+   through its entry row, but its own last call to itself, a jump the
+   engine guards as on the IL tier (ADR-023, amendment of 2026-12). The
+   store keeps it apart from the relink bookkeeping (`ReconcileWithLink`
+   never sees it); the translation of a build pc leaves a shadow address as
+   it is, since a shadow never moves.
 5. **Retire on mutation.** `PrologEngine.InvalidateIlForFunctor`, which
    every mutation reaches, evicts the IL store's delegate and then tells the
    wasm store, which RETIRES the member (`WasmModuleRegistry.Retire`): its

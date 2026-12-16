@@ -67,6 +67,36 @@ public sealed class PersistedDynamicSnapshotTests : IDisposable
         Assert.True(e.Query("findall(X, shared_hook(X), [z, a]).").Success);
     }
 
+    // A self tail call is a new call: it sees a clause its caller added,
+    // though the bundle's snapshot the caller runs in does not have it.
+    // The clause that mutates: from its own body, the snapshot's method
+    // running the builtin, and through a call it has to return from.
+    [Theory]
+    [InlineData(@"asserta(bloop(0, new))")]
+    [InlineData(@"add_new")]
+    public void ABundleSnapshot_SelfTailCallAfterAMutation_SeesTheMutation(string mutation)
+    {
+        var e = PrologEngine.FromBundle(BundleReader.FromBytes(ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[]
+            {
+                ShmoCompiler.CompileSource(@"
+                    :- dynamic bloop/2.
+                    bloop(0, done).
+                    bloop(N, R) :- N > 0, N1 is N - 1, " + mutation + @", bloop(N1, R).
+                    add_new :- asserta(bloop(0, new)).
+                    ", "bundle_loop", ShmoBuildMode.Release),
+            },
+            EntryPoints = new PredicateRef[] { new("bloop", 2), new("add_new", 0) },
+            StripSource = true,
+            IncludeCompiledIl = true,
+        }).Bytes!));
+        // ANTI-VACUITY: the call that mutates runs in the bundle's snapshot.
+        Assert.True(e.IlPromotion.IsPromoted(Fid("bloop", 2)), "the bundle's snapshot is not bound");
+
+        Assert.True(e.Query("bloop(1, R), R == new.").Success);
+    }
+
     [Fact]
     public void WithTheTierOff_ADynamicPredicateTwoBundlesSeed_StaysOnBytecode()
     {

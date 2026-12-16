@@ -653,6 +653,7 @@ public sealed partial class IlPredicateCompiler
         ruleInlineSites ??= ComputeRuleInlineSites(predicate, calleeMap);
 
         _emitOwnerFid = predicate.FunctorId;
+        _emitOwnerSnapshot = predicate.IsDynamicSnapshot;
         // Cursor dispatch: 0 → start; N → resume_N; baseCursor+j → inlined
         // fact clause-(j+2) re-entry (the backtrack alternative). Cursors are
         // dense small ints from 0 (ComputeInlineSites allocates contiguous
@@ -824,6 +825,10 @@ public sealed partial class IlPredicateCompiler
     /// strictly within one synchronous emit, so thread-static is exact.</summary>
     [System.ThreadStatic]
     private static int _emitOwnerFid;
+
+    // ADR-023: the method being emitted is a dynamic predicate's snapshot.
+    [System.ThreadStatic]
+    private static bool _emitOwnerSnapshot;
 
     /// <summary>when non-null, the emit pipeline is building
     /// a persisted-bundle .dll. Every functor/atom/resume-marker constant

@@ -171,3 +171,35 @@ code leaves the stamp where it was, since "run the bytecode" is right
 whatever its clauses are.
 
 Tests: `DynamicIlPromotionTests`.
+
+## Amendment (2026-12): a snapshot's call to itself
+
+A snapshot's last call to its own predicate is a jump to the entry of its
+method. That is a new call, and it does not pass through the dispatch a
+mutation evicts, so a loop that calls itself last would never see a clause
+asserted or retracted while it runs. The wasm tier makes the same jump
+(ADR-054, point 4).
+
+The jump goes through a safe point. The walk that frees retired code
+(`IlPromotionStore.ReleaseRetiredUnreached`) marks an activation that can
+still run an evicted snapshot (`Activation.StaleSnapshotReached`). While the
+mark holds, every safe point of that activation is due, and the one in front
+of the jump (`SelfTailSafePoint`) sends the call the way of any other tail
+call: through the dispatch, to the code the predicate has now. In the wasm
+tier the mark stages a heap watermark of zero, so the test in front of the
+jump hands the call to the interpreter, and so does every other test of the
+watermark. A chain sees the mark at its next exchange with the host, as it
+sees a cancellation. A running snapshot's method is named nowhere the walk
+looks, so the walk that clears the mark runs only from safe points outside
+a snapshot's code: Tier-0's loop and the code of static predicates. It runs
+after 1024 of them, and after twice as many each time it finds the snapshot
+still in use, up to 2^20. A bundle's IL snapshot is taken to jump to itself.
+
+Cost: with no evicted snapshot in use, none; the safe points test the same
+limit as before, and in the wasm tier the jump replaces a lookup of the
+entry row. While one is in use, every safe point of the activation takes
+its slow path, and a wasm chain leaves for the interpreter at its first
+call.
+
+Tests: `DynamicIlPromotionTests`, `PersistedDynamicSnapshotTests`,
+`SnapshotSelfTailWasmTests`.

@@ -477,6 +477,17 @@ public sealed partial class IlPredicateCompiler
     // ADR-016 — the call-boundary form: the callee functor bounds the live registers.
     private static readonly MethodInfo EngineMaybeCollectHeapAtCallMethod =
         typeof(Activation).GetMethod(nameof(Activation.MaybeCollectHeapAtCall))!;
+    // ADR-023 — its due form in front of a snapshot's jump to its own entry,
+    // and its form in any other code, where the engine may recheck.
+    private static readonly MethodInfo EngineSelfTailSafePointMethod =
+        typeof(Activation).GetMethod(nameof(Activation.SelfTailSafePoint))!;
+    private static readonly MethodInfo EngineMaybeCollectHeapAtCallRecheckingMethod =
+        typeof(Activation).GetMethod(nameof(Activation.MaybeCollectHeapAtCallRechecking))!;
+
+    // ADR-023: the call safe point of the method being emitted. A snapshot's
+    // method runs unseen by the engine's walk, so it never rechecks.
+    private static MethodInfo CallSafePointMethod
+        => _emitOwnerSnapshot ? EngineMaybeCollectHeapAtCallMethod : EngineMaybeCollectHeapAtCallRecheckingMethod;
     private static readonly MethodInfo EngineCurrentFunctorAddressesGetter =
         typeof(Activation).GetProperty(nameof(Activation.CurrentFunctorAddresses))!.GetGetMethod()!;
     private static readonly MethodInfo IlExecuteHelperResolveMethod =
@@ -1070,6 +1081,7 @@ public sealed partial class IlPredicateCompiler
     {
         var failLabel = emit.DefineLabel("fail");
         _emitOwnerFid = predicate.FunctorId;
+        _emitOwnerSnapshot = predicate.IsDynamicSnapshot;
         // Self-tail-recursion → in-method loop: a self Execute
         // branches here (args already in registers) rather than the marker /
         // dispatch-loop round trip. For a leaf the body start is the cursor-0

@@ -803,6 +803,7 @@ public sealed partial class IlPredicateCompiler
     {
         int regionFid = region.Root.FunctorId;
         _emitOwnerFid = regionFid;
+        _emitOwnerSnapshot = region.Root.IsDynamicSnapshot;
         _emitMemberFid = 0;
 
         // Stage 11 (IL-size / CSE): every multi-clause / indexed member's
@@ -1844,7 +1845,7 @@ public sealed partial class IlPredicateCompiler
         if (!RegionGcSafePoints) return;
         emit.LoadArgument(0);
         EmitFunctorId(emit, fid);
-        EmitHelperCall(emit, EngineMaybeCollectHeapAtCallMethod);
+        EmitHelperCall(emit, CallSafePointMethod);
     }
 
     /// <summary>A single-clause rule whose body can be inlined flat into a caller

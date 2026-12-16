@@ -105,6 +105,7 @@ internal static partial class IlInlineTable
         ["Shumway.Core.Activation::MakeFloat(System.Double)"] = 0,   // unprofitable inline
         ["Shumway.Core.Activation::MaybeCollectHeap()"] = 1,   // inlined
         ["Shumway.Core.Activation::MaybeCollectHeapAtCall(System.Int32)"] = 1,   // inlined
+        ["Shumway.Core.Activation::MaybeCollectHeapAtCallRechecking(System.Int32)"] = 1,   // inlined
         ["Shumway.Core.Activation::NeckCut()"] = 1,   // inlined
         ["Shumway.Core.Activation::PopGuardContFail()"] = 1,   // inlined
         ["Shumway.Core.Activation::PopGuardContOk()"] = 1,   // inlined
@@ -125,6 +126,7 @@ internal static partial class IlInlineTable
         ["Shumway.Core.Activation::ResumeMarkerOf(System.Int32,System.Int32)"] = 1,   // inlined
         ["Shumway.Core.Activation::RetargetFrame(System.Int32,System.Int32,System.Int32,System.Int32)"] = 5,   // inlined
         ["Shumway.Core.Activation::RetryMeElse(System.Int32)"] = 0,   // unprofitable inline
+        ["Shumway.Core.Activation::SelfTailSafePoint(System.Int32)"] = 0,   // noinline per IL/cached result
         ["Shumway.Core.Activation::SetB0(System.Int32)"] = 1,   // inlined
         ["Shumway.Core.Activation::SetCp(System.Int32)"] = 1,   // inlined
         ["Shumway.Core.Activation::SetPc(System.Int32)"] = 0,   // unprofitable inline

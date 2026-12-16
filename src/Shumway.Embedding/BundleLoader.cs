@@ -1710,7 +1710,8 @@ internal sealed class BundleLoader
             // predicate is which before the image loads, so all bind now.
             if (LoadedModule(entry) is { } untabled)
                 foreach (var (_, functorId, del, wakes) in untabled.Bound)
-                    E.IlPromotion.RegisterBoundDelegate(functorId, del, wakes, fromBundle: true);
+                    E.IlPromotion.RegisterBoundDelegate(functorId, del, wakes, fromBundle: true,
+                        selfTailSnapshot: E._dynStore.IsDynamic(functorId));
             return;
         }
         var index = ReadPersistedIndex(table, entry.CompiledIlPatches);
@@ -1772,7 +1773,8 @@ internal sealed class BundleLoader
                 continue;
             }
             if (module.DelegateOf(fid) is not { } del) continue;
-            E.IlPromotion.RegisterBoundDelegate(fid, del, wakes, fromBundle: true);
+            E.IlPromotion.RegisterBoundDelegate(fid, del, wakes, fromBundle: true,
+                selfTailSnapshot: E._dynStore.IsDynamic(fid));
             var bound = module;
             if (hasCps) E.IlPromotion.OfferBoundCps(fid, del, () => bound.BindCps(fid), cost);
         }

@@ -172,9 +172,42 @@ public sealed partial class Activation
     {
         _safePointLimit = _gcThreshold > 0 ? _gcThreshold : int.MaxValue;
         Interlocked.MemoryBarrier();
-        if (_cancelRequested || _deadlineAt != 0 || _safePointRequests != 0 || _gcDiagActive)
+        if (_cancelRequested || _deadlineAt != 0 || _safePointRequests != 0 || _gcDiagActive
+            || _staleSnapshotReached)
             _safePointLimit = 0;
     }
+
+    // ADR-023: this activation can still run code of a dynamic predicate's
+    // snapshot that a mutation evicted. Volatile: the engine sets it from the
+    // thread that mutates.
+    private volatile bool _staleSnapshotReached;
+    private int _staleSnapshotVisits;
+    // Doubles while a recheck finds the snapshot still in use: a choice point
+    // in it may outlive a long loop, and each recheck walks the stacks.
+    private int _staleSnapshotRecheckAfter = StaleSnapshotRecheckFirst;
+
+    /// <summary>ADR-023: whether a call, a continuation or a choice point of
+    /// this activation is in the compiled snapshot of a dynamic predicate that
+    /// changed since. While it is, every safe point is due, and the one in
+    /// front of a snapshot's jump to its own entry sends the call through the
+    /// dispatch loop (<see cref="SelfTailSafePoint"/>). Set by the engine.</summary>
+    public bool StaleSnapshotReached
+    {
+        get => _staleSnapshotReached;
+        set
+        {
+            if (value && !_staleSnapshotReached) _staleSnapshotRecheckAfter = StaleSnapshotRecheckFirst;
+            _staleSnapshotReached = value;
+            if (value) _safePointLimit = 0;
+        }
+    }
+
+    /// <summary>Asks the engine, every so many safe points, whether
+    /// <see cref="StaleSnapshotReached"/> still holds. Set by the engine.</summary>
+    public Action<Activation>? StaleSnapshotRecheck { get; set; }
+
+    private const int StaleSnapshotRecheckFirst = 1024;
+    private const int StaleSnapshotRecheckLast = 1 << 20;
 
     /// <summary>Called at engine safe points (goal boundaries — see the
     /// interpreter's dispatch / resume-marker sites) to run a collection
@@ -430,6 +463,28 @@ public sealed partial class Activation
         SafePointDueAtCall(functorId);
     }
 
+    /// <summary><see cref="MaybeCollectHeap"/> and
+    /// <see cref="MaybeCollectHeapAtCall"/> where no compiled method of a
+    /// dynamic predicate's snapshot is running unseen: in Tier-0's loop, in
+    /// the code of a static predicate. ADR-023's recheck may run there.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void MaybeCollectHeapRechecking()
+    {
+        Diagnostics.AreaTrace.Note(CellsAllocated, _stackTop, _b, _heapTop);
+        if (_heapTop < _safePointLimit) return;
+        SafePointDueRechecking();
+    }
+
+    /// <inheritdoc cref="MaybeCollectHeapRechecking"/>
+    [System.Runtime.CompilerServices.MethodImpl(HelperImpl.FixedInline)]
+    public void MaybeCollectHeapAtCallRechecking(int functorId)
+    {
+        Diagnostics.AreaTrace.Note(CellsAllocated, _stackTop, _b, _heapTop);
+        if (_heapTop < _safePointLimit) return;
+        SafePointDueAtCallRechecking(functorId);
+    }
+
     /// <summary>Safe point at a dispatch whose target may be a resume marker
     /// (functor recoverable — precise) or a raw code address (not — the
     /// conservative full-bank scan stands in).</summary>
@@ -491,10 +546,55 @@ public sealed partial class Activation
         finally { RearmSafePointLimit(); }
     }
 
+    /// <summary>ADR-023: the due safe point in front of the jump a dynamic
+    /// predicate's snapshot makes to its own entry, which compiled code calls
+    /// when <see cref="CallSafePointDue"/>. True when the jump must not be
+    /// taken: the call is a new one, and the snapshot may not be the
+    /// predicate any more (<see cref="StaleSnapshotReached"/>).</summary>
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public bool SelfTailSafePoint(int functorId)
+    {
+        Diagnostics.AreaTrace.Note(CellsAllocated, _stackTop, _b, _heapTop);
+        if (_heapTop < _safePointLimit) return false;
+        SafePointDueAtCall(functorId);
+        return _staleSnapshotReached;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void SafePointDueRechecking()
+    {
+        RecheckStaleSnapshot();
+        SafePointDue();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void SafePointDueAtCallRechecking(int functorId)
+    {
+        RecheckStaleSnapshot();
+        SafePointDueAtCall(functorId);
+    }
+
+    // ADR-023. Never under a snapshot's method: running, it is named nowhere
+    // the engine's walk looks, and would be taken for unused.
+    private void RecheckStaleSnapshot()
+    {
+        if (_staleSnapshotReached && ++_staleSnapshotVisits >= _staleSnapshotRecheckAfter)
+        {
+            _staleSnapshotVisits = 0;
+            StaleSnapshotRecheck?.Invoke(this);
+            if (_staleSnapshotReached && _staleSnapshotRecheckAfter < StaleSnapshotRecheckLast)
+                _staleSnapshotRecheckAfter *= 2;
+        }
+    }
+
     [System.Runtime.CompilerServices.MethodImpl(
         System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private void SafePointDueAtDispatch(int target)
     {
+        RecheckStaleSnapshot();
         if (!SafePointPending()) return;
         try
         {

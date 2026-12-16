@@ -290,4 +290,109 @@ public sealed class DynamicIlPromotionTests
         // but the assert did take effect for later calls.
         Assert.True(e.Query("d(99).").Success);
     }
+
+    // A self tail call is a new call: it sees a clause its caller added,
+    // though the snapshot the caller runs in does not have it.
+    [Fact]
+    public void SelfTailCall_AfterAMutation_SeesTheMutation()
+    {
+        var e = Activation(@"
+            :- dynamic loop/2.
+            loop(0, done).
+            loop(N, R) :- N > 0, N1 is N - 1, ( N1 =:= 0, nb_getval(go, true) -> asserta(loop(0, new)) ; true ), loop(N1, R).
+            ");
+        int fid = Fid("loop", 2);
+        for (int i = 0; i < 5; i++)
+            Assert.True(e.Query("nb_setval(go, false), loop(3, R), R == done.").Success);
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        Assert.True(e.IlPromotion.IsPromoted(fid));
+
+        Assert.True(e.Query("nb_setval(go, true), loop(3, R), R == new.").Success);
+    }
+
+    // The same for a call that is not the last of its clause.
+    [Fact]
+    public void SelfCall_AfterAMutation_SeesTheMutation()
+    {
+        var e = Activation(@"
+            :- dynamic walk/2.
+            walk(0, done).
+            walk(N, R) :- N > 0, N1 is N - 1, ( N1 =:= 0, nb_getval(go, true) -> asserta(walk(0, new)) ; true ), walk(N1, R0), R = R0.
+            ");
+        int fid = Fid("walk", 2);
+        for (int i = 0; i < 5; i++)
+            Assert.True(e.Query("nb_setval(go, false), walk(3, R), R == done.").Success);
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        Assert.True(e.IlPromotion.IsPromoted(fid));
+
+        Assert.True(e.Query("nb_setval(go, true), walk(3, R), R == new.").Success);
+    }
+
+    // A call that began before the mutation goes on to its next clause in
+    // the snapshot, and the self tail call that clause makes is a new call.
+    [Theory]
+    [InlineData(@"alt(X), ( X == a, nb_getval(go, true) -> nb_setval(go, false), asserta(alt(new)), fail ; true )")]
+    [InlineData(@"probe(X)")]
+    public void SelfTailCall_FromAClauseResumedAfterAMutation_SeesTheMutation(string goal)
+    {
+        var e = Activation(@"
+            :- dynamic alt/1.
+            alt(a).
+            alt(X) :- nb_getval(k, K), K > 0, K1 is K - 1, nb_setval(k, K1), alt(X).
+            probe(X) :- alt(X), ( X == a, nb_getval(go, true) -> nb_setval(go, false), asserta(alt(new)), fail ; true ).
+            ");
+        int fid = Fid("alt", 1);
+        for (int i = 0; i < 5; i++)
+            Assert.True(e.Query("nb_setval(k, 1), nb_setval(go, false), " + goal + ", X == a.").Success);
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        Assert.True(e.IlPromotion.IsPromoted(fid));
+
+        Assert.True(e.Query("nb_setval(k, 1), nb_setval(go, true), " + goal + ", X == new.").Success);
+    }
+
+    // The safe points an evicted snapshot keeps due stop once nothing runs it,
+    // with no other mutation to say so, in a loop that stays in its own code:
+    // compiled; on Tier-0 through the dispatch loop; on Tier-0 calling itself
+    // by address, as a predicate never to be compiled does.
+    [Theory]
+    [InlineData("compiled")]
+    [InlineData("dispatched")]
+    [InlineData("linked")]
+    public void AnEvictedSnapshotNothingRunsAnyMore_StopsKeepingTheSafePointsDue(string loop)
+    {
+        const string spin = @"
+            spin(0) :- !.
+            spin(N) :- N1 is N - 1, spin(N1).
+            ";
+        var e = Activation(@"
+            :- dynamic loop/2.
+            loop(0, done).
+            loop(N, R) :- N > 0, N1 is N - 1, ( N1 =:= 0, nb_getval(go, true) -> asserta(loop(0, new)) ; true ), loop(N1, R).
+            " + (loop == "linked" ? "" : spin));
+        e.RegisterPredicates<StaleSnapshotProbe>();
+        // Compiled first, or nothing compiled after: an install walks the
+        // stack and would clear the mark itself.
+        string warm = loop == "compiled" ? ", spin(20000)" : "";
+        for (int i = 0; i < 5; i++)
+            Assert.True(e.Query($"nb_setval(go, false), loop(3, R), R == done{warm}.").Success);
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        Assert.True(e.IlPromotion.IsPromoted(Fid("loop", 2)));
+        if (loop != "compiled") e.IlPromotion.PromotionsSuspended = true;
+        if (loop == "linked")
+        {
+            e.IlPromotion.MaxIlPromotionBytecodeBytes = 1;
+            e.ConsultString(spin);
+        }
+
+        // ANTI-VACUITY: the snapshot was in use when the clause was added.
+        Assert.True(e.Query(@"nb_setval(go, true), loop(3, _), evicted_snapshot_in_use, spin(20000), \+ evicted_snapshot_in_use.").Success);
+    }
+}
+
+/// <summary><c>evicted_snapshot_in_use/0</c>: whether the activation still
+/// counts an evicted snapshot of a dynamic predicate as running.</summary>
+public sealed partial class StaleSnapshotProbe
+{
+    [PrologPredicate("evicted_snapshot_in_use/0")]
+    public static bool InUse(Activation engine) => engine.StaleSnapshotReached;
 }

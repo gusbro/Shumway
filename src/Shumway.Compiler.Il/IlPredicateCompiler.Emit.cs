@@ -2275,9 +2275,34 @@ public sealed partial class IlPredicateCompiler
                     emit.LoadArgument(0);
                     EmitHelperCall(emit, EngineBGetter);
                     EmitHelperCall(emit, EngineSetB0Method);
-                    emit.LoadArgument(0);
-                    emit.LoadConstant(selfFunctorId);
-                    EmitHelperCall(emit, EngineMaybeCollectHeapAtCallMethod);
+                    // ADR-023: the jump enters a dynamic predicate's snapshot
+                    // past the guard every other new call comes through. The
+                    // due safe point answers whether the snapshot may be
+                    // stale; the call then goes the way of any tail call.
+                    IlLabel? staleSnapshot = null;
+                    if (_emitOwnerSnapshot)
+                    {
+                        if (_artifact is { } compiling) compiling.SnapshotSelfTail = true;
+                        staleSnapshot = emit.DefineLabel($"selftail_stale_{NextLabelSeq()}");
+                        var current = emit.DefineLabel($"selftail_current_{NextLabelSeq()}");
+                        // Tested as the guarded safe points test it, with no
+                        // flush of a heap top held in a local: a stale
+                        // snapshot makes the safe point due at any top.
+                        emit.LoadArgument(0);
+                        emit.Call(EngineCallSafePointDueGetter);
+                        emit.BranchIfFalse(current);
+                        emit.LoadArgument(0);
+                        emit.LoadConstant(selfFunctorId);
+                        EmitHelperCall(emit, EngineSelfTailSafePointMethod);
+                        emit.BranchIfTrue(staleSnapshot);
+                        emit.MarkLabel(current);
+                    }
+                    else
+                    {
+                        emit.LoadArgument(0);
+                        emit.LoadConstant(selfFunctorId);
+                        EmitHelperCall(emit, CallSafePointMethod);
+                    }
                     // A chain predicate's cursor-0 entry re-reads the incoming
                     // cursor (arg 1) to pick clause 0; a fresh self-call must
                     // restart from clause 0, so reset it. Harmless for the
@@ -2289,8 +2314,12 @@ public sealed partial class IlPredicateCompiler
                         emit.StoreArgument(1);
                     }
                     emit.Branch(selfTailLabel);
-                    pc += OpcodeTable.Get(op).Size;
-                    continue;
+                    if (staleSnapshot is null)
+                    {
+                        pc += OpcodeTable.Get(op).Size;
+                        continue;
+                    }
+                    emit.MarkLabel(staleSnapshot);
                 }
 #if DEBUG
                 if (DebugMode)
@@ -2901,6 +2930,7 @@ public sealed partial class IlPredicateCompiler
             resumeLabels[j] = emit.DefineLabel($"idx_call_resume_{j + 1}");
 
         _emitOwnerFid = predicate.FunctorId;
+        _emitOwnerSnapshot = predicate.IsDynamicSnapshot;
         // ADR-049 (point 14): node n's choice point resumes at cursor n + 1.
         for (int n = 0; n < info.Nodes.Count; n++)
             if (info.Nodes[n].Pc >= 0) NoteResumePoint(_emitOwnerFid, n + 1, info.Nodes[n].Pc, alt: true);

@@ -176,8 +176,9 @@ public sealed class WasmModuleRegistry
     /// bytecode, while its resume rows stay, so a choice point or a
     /// continuation inside it still lands in the module it came from. A
     /// dynamic predicate's snapshot is retired this way on a mutation: the
-    /// call in flight finishes on the clauses it began with. No caller
-    /// bakes a jump to a snapshot member, so there is nothing to cascade.
+    /// call in flight finishes on the clauses it began with. No other
+    /// member bakes a jump to a snapshot member, so there is nothing to
+    /// cascade; the jump of its last call to itself is guarded (ADR-023).
     /// Returns false when the functor has no member here.</summary>
     public bool Retire(int functorId)
     {

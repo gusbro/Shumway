@@ -540,8 +540,10 @@ public sealed partial class Activation
         // compact and steps aside exactly as it did before.
         m[WasmAbi.ExtraTrailBase] = _trailEverything ? 0 : bases.ExtraTrailBase;
         m[WasmAbi.HeapTop] = _heapTop;
-        m[WasmAbi.HeapWatermark] = _gcThreshold > 0
-            ? System.Math.Min(_gcThreshold, bases.HeapLimitCells)
+        // ADR-023: zero while a snapshot may be stale, as the safe point limit,
+        // so a snapshot's jump to its own entry steps out.
+        m[WasmAbi.HeapWatermark] = _staleSnapshotReached ? 0
+            : _gcThreshold > 0 ? System.Math.Min(_gcThreshold, bases.HeapLimitCells)
             : bases.HeapLimitCells;
         m[WasmAbi.StackTop] = _stackTop;
         m[WasmAbi.ChoiceTop] = _b;

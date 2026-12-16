@@ -32,6 +32,9 @@ internal sealed class Tier1Artifact
     /// <summary>ADR-049 (point 13): a load retired the code, which may call
     /// what the program no longer calls: a resume continues on Tier-0.</summary>
     public bool RetiredByLoad;
+    /// <summary>ADR-023: the code is a dynamic predicate's snapshot that may
+    /// jump to its own entry, past the guard of a new call.</summary>
+    public bool SnapshotSelfTail;
     /// <summary>ADR-049 (point 16): for code that names its bytecode by
     /// address, a wasm build, the address of the predicate it was built
     /// against: a marker's payload less it is a pc of the source. -1 for code
@@ -291,6 +294,16 @@ public sealed partial class IlPromotionStore
         return artifact;
     }
 
+    // ADR-023: whether a snapshot's code may jump to its own entry. Code
+    // compiled elsewhere, a bundle's, is taken to.
+    private static bool SelfTailIn(Tier1Artifact artifact)
+    {
+        if (artifact.Codes.Length == 0) return true;
+        foreach (var code in artifact.Codes)
+            if (code.SnapshotSelfTail) return true;
+        return false;
+    }
+
     private static Dictionary<int, CompiledPredicate>? SourcesOf(int functorId, CompiledPredicate? target,
         CalleeRecorder? callees)
     {
@@ -547,12 +560,40 @@ public sealed partial class IlPromotionStore
             var reachedFid = new bool[fidArray.Length];
             var running = new HashSet<int>();
             var held = new List<object>();
+            bool snapshots = false;
+            foreach (var a in _retired) snapshots |= a.SnapshotSelfTail;
             if (LiveActivations is { } live)
                 foreach (var activation in live())
                 {
-                    activation.MarkReachedMarkers(fidArray, reachedFid);
-                    AddRunning(activation, running);
-                    activation.CollectIlChoicePointDelegates(held);
+                    if (!snapshots)
+                    {
+                        activation.MarkReachedMarkers(fidArray, reachedFid);
+                        AddRunning(activation, running);
+                        activation.CollectIlChoicePointDelegates(held);
+                        activation.StaleSnapshotReached = false;
+                        continue;
+                    }
+                    // ADR-023: per activation, for the one that can still
+                    // run an evicted snapshot.
+                    var ownFid = new bool[fidArray.Length];
+                    var ownRunning = new HashSet<int>();
+                    var ownHeld = new List<object>();
+                    activation.MarkReachedMarkers(fidArray, ownFid);
+                    AddRunning(activation, ownRunning);
+                    activation.CollectIlChoicePointDelegates(ownHeld);
+                    bool stale = false;
+                    foreach (var a in _retired)
+                        if (a.SnapshotSelfTail
+                            && (ownFid[System.Array.BinarySearch(fidArray, a.FunctorId)]
+                                || ownRunning.Contains(-a.FunctorId) || a.ReachedBy(ownRunning, ownHeld)))
+                        {
+                            stale = true;
+                            break;
+                        }
+                    activation.StaleSnapshotReached = stale;
+                    for (int i = 0; i < ownFid.Length; i++) reachedFid[i] |= ownFid[i];
+                    running.UnionWith(ownRunning);
+                    held.AddRange(ownHeld);
                 }
             int kept = 0;
             for (int i = 0; i < _retired.Count; i++)
@@ -592,7 +633,9 @@ public sealed partial class IlPromotionStore
             return false;
         }
         var del = isDynamic ? GuardDynamicSnapshot(functorId, result.Delegate) : result.Delegate;
-        InstallDelegate(functorId, del, ArtifactFor(functorId, result.Delegate, target, callees, result.Cps));
+        var artifact = ArtifactFor(functorId, result.Delegate, target, callees, result.Cps);
+        artifact.SnapshotSelfTail = isDynamic && SelfTailIn(artifact);
+        InstallDelegate(functorId, del, artifact);
         RecordCopies(functorId, callees);
         if (result.Cps is { } cps) _cpsCode[functorId] = cps;
         if (result.ProfileKey >= 0) _pgoProfileKeys[functorId] = result.ProfileKey;

@@ -73,6 +73,7 @@ public sealed partial class IlPredicateCompiler
             resumeLabels[j] = emit.DefineLabel($"call_resume_{j + 1}");
 
         _emitOwnerFid = predicate.FunctorId;
+        _emitOwnerSnapshot = predicate.IsDynamicSnapshot;
         // ADR-049 (point 14): clause i's choice point resumes at cursor i, and
         // Tier-0's names the clause's dispatch instruction; the bridge's, that
         // of the next part's first clause.
@@ -471,6 +472,7 @@ public sealed partial class IlPredicateCompiler
 
         var failLabel = emit.DefineLabel("fail");
         _emitOwnerFid = predicate.FunctorId;
+        _emitOwnerSnapshot = predicate.IsDynamicSnapshot;
 
         // Per-clause body labels. For trivial clauses the
         // body is `get_atom + proceed`; for non-trivial

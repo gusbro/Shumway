@@ -296,6 +296,9 @@ public static class WasmPredicateCompiler
         private readonly Dictionary<int, int> _callee = new();   // call-site pc -> functor
         // fid -> entry address (the member's bias): the in-group call map.
         private readonly Dictionary<int, int> _entryByFid = new();
+        // fid -> entry address of a dynamic predicate's snapshot, for its own
+        // tail call alone.
+        private readonly Dictionary<int, int> _snapshotEntryByFid = new();
         // fid -> the module of a library that defines it (WasmGroupMember.Module).
         private readonly Dictionary<int, string> _moduleByFid = new();
         // (callerFid, calleeFid) -> call sites between them, for the coupling
@@ -401,13 +404,16 @@ public static class WasmPredicateCompiler
             for (int sec = 0; sec < _members.Count; sec++)
             {
                 var m = _members[sec];
-                // A dynamic predicate's snapshot is never jumped to directly,
-                // itself included: its calls go through the entry row, which
+                // A dynamic predicate's snapshot is never jumped to directly
+                // by another member: its calls go through the entry row, which
                 // a mutation clears (ADR-054), so a call that starts after the
                 // mutation reaches the predicate as it is then. A baked jump
-                // would run the old snapshot for it.
+                // would run the old snapshot for it. Its last call to itself
+                // is a jump, guarded as ADR-023 says.
                 if (!m.Predicate.IsDynamicSnapshot)
                     _entryByFid[m.Predicate.FunctorId] = m.Bias;
+                else
+                    _snapshotEntryByFid[m.Predicate.FunctorId] = m.Bias;
                 if (m.Module is { } module) _moduleByFid[m.Predicate.FunctorId] = module;
                 foreach (var site in m.Predicate.CallSites)
                     _callee[m.Bias + site.OpcodeOffset] = site.CalleeFunctorId;
@@ -10823,11 +10829,14 @@ public static class WasmPredicateCompiler
                 EmitReturn(WasmVerdict.BuiltinRequest);
                 return;
             }
-            if (InGroup(OwnerAt(pc), callee, out int calleeEntry))
+            if (InGroup(OwnerAt(pc), callee, out int calleeEntry)
+                || _snapshotEntryByFid.TryGetValue(callee, out calleeEntry) && callee == OwnerAt(pc))
             {
                 // An in-group tail call: back to the dispatch at the entry,
                 // unless the heap crossed the watermark (the engine collects
-                // there). Baked for the same reason as EmitCall.
+                // there). Baked for the same reason as EmitCall. ADR-023: a
+                // snapshot's call to itself too, and the engine lowers the
+                // watermark to zero while the snapshot may be stale.
                 Op(new LocalGet(LH));
                 LoadSlot32(WasmAbi.HeapWatermark);
                 Op(new Int32GreaterThanOrEqualSigned());

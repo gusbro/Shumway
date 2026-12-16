@@ -26,6 +26,10 @@ public sealed class IlArtifact
     /// point 9); code compiled for the debugger has no wake points.</summary>
     public bool WakePoints { get; } = IlPredicateCompiler.WakePoints;
 
+    /// <summary>ADR-023: whether its code is a dynamic predicate's snapshot
+    /// that jumps to its own entry, past the guard of a new call.</summary>
+    public bool SnapshotSelfTail { get; internal set; }
+
     /// <summary>The delegates the compile created, the continuation methods'
     /// among them.</summary>
     public IReadOnlyList<Delegate> Delegates => Volatile.Read(ref _delegates);

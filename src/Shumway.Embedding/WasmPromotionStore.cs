@@ -691,6 +691,21 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
         => predicate.Bytecode.Length > 0
            && predicate.Bytecode[0] == (byte)Opcode.EnterDynamic;
 
+    // ADR-023: whether a snapshot's module may jump to its own entry, which
+    // it does for a last call to itself. Both opcodes the compiler makes a
+    // jump of: no compiler emits deallocate_execute today, but leaving it out
+    // would let a snapshot that uses it go stale unmarked.
+    private static bool CallsItselfLast(CompiledPredicate snapshot)
+    {
+        foreach (var site in snapshot.CallSites)
+        {
+            if (site.CalleeFunctorId != snapshot.FunctorId) continue;
+            var op = (Opcode)snapshot.Bytecode[site.OpcodeOffset];
+            if (op is Opcode.Execute or Opcode.DeallocateExecute) return true;
+        }
+        return false;
+    }
+
     /// <summary>ADR-054: takes a dynamic predicate's snapshot out of new
     /// calls and keeps it for the calls running in it. Wired by a host that
     /// can (<see cref="WasmModuleRegistry.Retire"/>); without it, dynamic
@@ -735,7 +750,8 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
             return null;
         }
         settled = false;
-        ilStore.RegisterBoundDelegate(functorId, del, compiledFrom: shadow.Snapshot);
+        ilStore.RegisterBoundDelegate(functorId, del, compiledFrom: shadow.Snapshot,
+            selfTailSnapshot: CallsItselfLast(shadow.Snapshot));
         ilStore.NoteBuildBase(functorId, shadow.Address);
         _shadows[functorId] = shadow.Address;
         ShadowPromotions++;
@@ -921,7 +937,8 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
             _bakedSnapshots.Remove(functorId);
             return null;
         }
-        ilStore.RegisterBoundDelegate(functorId, del, compiledFrom: shadow.Snapshot);
+        ilStore.RegisterBoundDelegate(functorId, del, compiledFrom: shadow.Snapshot,
+            selfTailSnapshot: CallsItselfLast(shadow.Snapshot));
         ilStore.NoteBuildBase(functorId, shadow.Address);
         _shadows[functorId] = shadow.Address;
         _bakedShadows.Add(functorId);

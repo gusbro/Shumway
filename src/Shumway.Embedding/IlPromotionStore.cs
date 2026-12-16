@@ -482,9 +482,11 @@ public sealed partial class IlPromotionStore
         if (stamp != offer.Stamp || _delegates.ContainsKey(offer.FunctorId)) return false;
         var prepared = RunOnLargeStack(() => Prepare(offer));
         if (!offer.Wakes) _bound.Add(offer.FunctorId);
+        var artifact = ArtifactFor(offer.FunctorId, prepared.Delegate, null, null, prepared.Cps, permanent: true);
+        artifact.SnapshotSelfTail = offer.IsDynamic && SelfTailIn(artifact);
         InstallDelegate(offer.FunctorId,
             offer.IsDynamic ? GuardDynamicSnapshot(offer.FunctorId, prepared.Delegate) : prepared.Delegate,
-            ArtifactFor(offer.FunctorId, prepared.Delegate, null, null, prepared.Cps, permanent: true));
+            artifact);
         if (prepared.Cps is { } cps) _cpsCode[offer.FunctorId] = cps;
         CalleeChanged?.Invoke(offer.FunctorId);
         return true;
@@ -2123,9 +2125,10 @@ public sealed partial class IlPromotionStore
     /// compiled at run time call instead of absorbing. <paramref name="compiledFrom"/>:
     /// the predicate a module compiled at run time was built from, whose atoms
     /// the module claims (ADR-003); null for a bundle's code, which claims
-    /// nothing.</summary>
+    /// nothing. <paramref name="selfTailSnapshot"/>: the code is a dynamic
+    /// predicate's snapshot that may jump to its own entry (ADR-023).</summary>
     public void RegisterBoundDelegate(int functorId, PredicateDelegate del, bool wakes = false,
-        bool fromBundle = false, CompiledPredicate? compiledFrom = null)
+        bool fromBundle = false, CompiledPredicate? compiledFrom = null, bool selfTailSnapshot = false)
     {
         if (_delegates.ContainsKey(functorId)) return;
         if (fromBundle) _bundleCode.Add(functorId);
@@ -2135,8 +2138,9 @@ public sealed partial class IlPromotionStore
         // delegate bound by hand still has to be reached from them.
         if (Threshold <= 0 && Wasm is not { Enabled: true })
             BytecodeOnlyChanged();
-        InstallDelegate(functorId, del,
-            ArtifactFor(functorId, del, compiledFrom, null, null, permanent: compiledFrom is null));
+        var artifact = ArtifactFor(functorId, del, compiledFrom, null, null, permanent: compiledFrom is null);
+        artifact.SnapshotSelfTail = selfTailSnapshot;
+        InstallDelegate(functorId, del, artifact);
         CalleeChanged?.Invoke(functorId);
     }
 

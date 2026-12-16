@@ -2182,6 +2182,9 @@ public sealed partial class PrologEngine
             // ADR-034 — the host-lifetime mutated-dynamics set, shared by
             // reference so baked staleness tests see mutations live.
             MutatedDynamicFids = _mutatedDynamicFids,
+            // ADR-023: the walk that tells whether an evicted snapshot is
+            // still in use.
+            StaleSnapshotRecheck = _ => IlPromotion.ReleaseRetiredUnreached(),
             // ADR-035 — the debug seam. Null unless a session is attached
             // (trace/0, or a debugger), in which case the Tier-0 interpreter
             // raises the four Prolog ports on it. A lazy session
