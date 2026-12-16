@@ -77,10 +77,7 @@ public sealed partial class IlPredicateCompiler
         // Tier-0's names the clause's dispatch instruction; the bridge's, that
         // of the next part's first clause.
         for (int i = 1; i < N; i++)
-        {
-            int next = clauses[i - 1].End;
-            NoteResumePoint(_emitOwnerFid, i, info.EnteredBy?[next] ?? next, alt: true);
-        }
+            NoteResumePoint(_emitOwnerFid, i, clauses[i - 1].End, alt: true);
 
         // CSE (mirrors the region Stage-11 hoist): every clause's
         // PushIlChoicePoint reloads the same self-delegate — a per-push holder
@@ -303,7 +300,7 @@ public sealed partial class IlPredicateCompiler
         byte[] code = predicate.BytecodeUnfused;
         if (code.Length < 17) return false;
         if ((Opcode)code[0] != Opcode.SwitchOnTerm) return false;
-        // ADR-025 — same linear-scan caveat as TryDescribeSwitchedChain.
+        // ADR-025: a linear scan would read an inline ITE as a clause boundary.
         if (ContainsInlineIteOpcode(code)) return false;
 
         // VarLbl, ConstLbl, ListLbl, StructLbl operand offsets.
@@ -334,9 +331,8 @@ public sealed partial class IlPredicateCompiler
         // only through the var-dispatch try/retry/trust chain, not
         // through switch_on_atom. The IndexedAtom emit only emits the
         // atom-direct dispatch, so a query with a non-empty list
-        // would fall through to fail. Reject this shape so the
-        // SwitchedChain recogniser takes over — it walks the
-        // var-dispatch chain which covers every clause.
+        // would fall through to fail. Reject this shape so another
+        // recogniser takes over.
         if (table.Count != predicate.ClauseCount) return false;
         // The switch table is sorted by atom id (the WAM compiler uses a
         // SortedDictionary) but the var-dispatch path must enumerate
@@ -383,7 +379,7 @@ public sealed partial class IlPredicateCompiler
             {
                 // Validate the full body is in the IL subset (same check
                 // TryMeElseChain uses). If not, give up — fall back to
-                // SwitchedChain (or another shape).
+                // another shape.
                 int q = start;
                 while (q < end)
                 {

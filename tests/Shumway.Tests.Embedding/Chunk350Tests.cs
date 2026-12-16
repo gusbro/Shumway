@@ -8,7 +8,7 @@ namespace Shumway.Tests.Embedding;
 /// <summary>
 /// Chunk 350 (Phase 28): extends the chunk-349 self-tail-recursion in-method
 /// loop from the indexed-dispatch path to single-clause predicates
-/// (leaf / meta-CP) and try-me-else / switched chains. A chain re-reads the
+/// (leaf / meta-CP) and try-me-else chains. A chain re-reads the
 /// incoming cursor to pick its clause, so a self-call resets the cursor to 0
 /// and branches to the chain top — a fresh self-call must restart from clause 0,
 /// not re-enter the clause it was called from. Verified through a persisted IL
@@ -42,7 +42,7 @@ public class Chunk350Tests
     public void ChainSelfRecursion_EnumeratesInClauseOrder()
     {
         // path/2: first arg is a var in both clauses, so no first-arg indexing
-        // — a try-me-else / switched chain. The recursive path/2 in clause 2 is
+        // — a try-me-else chain. The recursive path/2 in clause 2 is
         // a self tail call. If the cursor were not reset, the recursive call
         // would re-enter clause 2 (skip the direct edge in clause 1) and miss
         // solutions; resetting to 0 restarts at clause 1.

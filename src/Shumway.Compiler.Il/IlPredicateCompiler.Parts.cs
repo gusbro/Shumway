@@ -382,8 +382,7 @@ public sealed partial class IlPredicateCompiler
                     _emitPartCursorBase = HeadCursor(j, 0);
                     try
                     {
-                        EmitTryMeElseChainBody(emit, predicate,
-                            new TryMeElseChainInfo { Clauses = run, EnteredBy = info.EnteredBy },
+                        EmitTryMeElseChainBody(emit, predicate, new TryMeElseChainInfo { Clauses = run },
                             calleeMap, SelfFromHolder(Key(j)), typeof(Func<Activation, int, bool>),
                             new ChainPart { Next = j + 1 < count ? SelfFromHolder(Key(j + 1)) : null });
                         EmitRegionTail(emit);
@@ -454,8 +453,7 @@ public sealed partial class IlPredicateCompiler
         if (TryDescribeIndexed(predicate, calleeMap, out var indexed)) { }
         else if (TryDescribeIndexedForParts(predicate, calleeMap, out indexed)) pastCursors = true;
         else if (TryDescribeIndexedAtomPredicate(predicate, calleeMap, out _)) return null;
-        else if (!TryDescribeTryMeElseChain(predicate, calleeMap, out chain)
-                 && !TryDescribeSwitchedChain(predicate, calleeMap, out chain)) return null;
+        else if (!TryDescribeTryMeElseChain(predicate, calleeMap, out chain)) return null;
         if (!pastCursors && predicate.BytecodeUnfused.Length < PersistedPartsProbeBytes) return null;
         byte[]? graph = null;
         if (indexed is not null)
@@ -553,8 +551,7 @@ public sealed partial class IlPredicateCompiler
             int[] partOfClause = cut.PartOfClause!;
             for (int i = 0; i < partOfClause.Length; i++)
                 if (partOfClause[i] == j) run.Add(cut.Chain!.Clauses[i]);
-            EmitTryMeElseChainBody(emit, predicate,
-                new TryMeElseChainInfo { Clauses = run, EnteredBy = cut.Chain!.EnteredBy }, calleeMap, self,
+            EmitTryMeElseChainBody(emit, predicate, new TryMeElseChainInfo { Clauses = run }, calleeMap, self,
                 typeof(PredicateDelegate),
                 new ChainPart
                 {

@@ -2545,11 +2545,6 @@ public sealed partial class IlPredicateCompiler
     private sealed class TryMeElseChainInfo
     {
         public required IReadOnlyList<(int Start, int End)> Clauses { get; init; }
-
-        /// <summary>A switched chain's: for each clause body, the try, retry
-        /// or trust that enters it. A clause there ends where the next body
-        /// starts, not at its dispatch instruction (ADR-049, point 14).</summary>
-        public IReadOnlyDictionary<int, int>? EnteredBy { get; init; }
     }
 
     /// <summary>Recognises the classical non-indexed multi-clause shape
@@ -2715,25 +2710,12 @@ public sealed partial class IlPredicateCompiler
         return clauseStart;
     }
 
-    /// <summary>recognises the first/multi-arg
-    /// indexed shape — bytecode opens with <c>switch_on_term</c>
-    /// (level 0) and may chain into one or more <c>switch_on_arg</c>
-    /// (levels 1+) before a final <c>try / retry* / trust</c> chain
-    /// over every clause in source order. The shape is what the WAM
-    /// compiler emits for any static multi-clause predicate whose
-    /// first (or first-few) arguments can be discriminated against
-    /// concrete atoms / ints / structures.
-    ///
-    /// <para>The IL emit (<see cref="CompileSwitchedChain"/>) does
-    /// not reproduce the switch dispatch — it just walks the
-    /// extracted clause bodies linearly, exactly like
-    /// <see cref="CompileTryMeElseChain"/>. The switch tables in the
-    /// bytecode are an optimisation that pre-filters by tag/key; the
-    /// linear scan is correct because each clause body's own
-    /// head-matching opcodes filter the same way (just without the
-    /// pre-dispatch). The IL gives up the O(1) switch dispatch but
-    /// gains everything else IL gives (native code for the body
-    /// opcodes, no per-opcode interpreter overhead).</para></summary>
+    /// <summary>The clause ranges of a predicate whose bytecode opens with
+    /// <c>switch_on_term</c> (then maybe <c>switch_on_arg</c>) and goes on
+    /// to one <c>try / retry* / trust</c> chain over every clause in source
+    /// order. Only the fact inliner reads them: a predicate this accepts,
+    /// <see cref="TryDescribeIndexed"/> accepts too, and it compiles as the
+    /// full indexed dispatch.</summary>
     private static bool TryDescribeSwitchedChain(
         CompiledPredicate predicate,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap,
@@ -2786,9 +2768,7 @@ public sealed partial class IlPredicateCompiler
         // source order — the WAM lays out clauseBodyPos in source
         // order and the chain emit indexes into it the same way.
         var addresses = new List<int>(predicate.ClauseCount);
-        var enteredBy = new Dictionary<int, int>(predicate.ClauseCount);
         addresses.Add(BytecodeIO.ReadInt32(code, pc + 1));
-        enteredBy[addresses[0]] = pc;
         pc += 9;
         bool sawTrust = false;
         while (pc < code.Length)
@@ -2797,14 +2777,12 @@ public sealed partial class IlPredicateCompiler
             if (op == Opcode.Retry)
             {
                 addresses.Add(BytecodeIO.ReadInt32(code, pc + 1));
-                enteredBy[addresses[^1]] = pc;
                 pc += 5;
                 continue;
             }
             if (op == Opcode.Trust)
             {
                 addresses.Add(BytecodeIO.ReadInt32(code, pc + 1));
-                enteredBy[addresses[^1]] = pc;
                 pc += 5;
                 sawTrust = true;
                 break;
@@ -2845,21 +2823,9 @@ public sealed partial class IlPredicateCompiler
             }
         }
 
-        info = new TryMeElseChainInfo { Clauses = ranges, EnteredBy = enteredBy };
+        info = new TryMeElseChainInfo { Clauses = ranges };
         return true;
     }
-
-    /// <summary>emits IL for a switched-chain predicate by
-    /// reusing the <see cref="CompileTryMeElseChain"/>
-    /// path. The two recognisers produce the same
-    /// <see cref="TryMeElseChainInfo"/> shape (per-clause body
-    /// ranges); the emit doesn't need to know which dispatch path
-    /// the WAM emitted — it always walks clauses linearly with IL
-    /// CPs at boundaries.</summary>
-    private PredicateDelegate CompileSwitchedChain(
-        CompiledPredicate predicate, TryMeElseChainInfo info,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
-        => CompileTryMeElseChain(predicate, info, calleeMap);
 
     /// <summary>emits IL for a fully indexed predicate,
     /// reproducing the WAM switch dispatch (O(1) key lookup) and bucket

@@ -637,21 +637,19 @@ public sealed partial class IlPredicateCompiler
     /// process-independent (functor id baked via the patch mechanism; dispatch model
     /// rebuilt lazily from the linked code + switch tables at first call, or decoded
     /// from the persisted <see cref="IlIndexGraph"/>), so both the runtime and
-    /// persisted-bundle paths use it. The indexed-atom / try-me-else / switched-chain
+    /// persisted-bundle paths use it. The indexed-atom and try-me-else
     /// recognisers remain as fallbacks for shapes the full indexed doesn't model.</summary>
     internal bool CanCompileCore(CompiledPredicate predicate,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap)
     {
         if (predicate.ClauseCount == 1) return CanCompileSingleClause(predicate, calleeMap);
         // full indexed dispatch (O(1) switch + bucket chains).
-        // Preferred over the linear IndexedAtom / SwitchedChain recognisers
-        // for any switch-led shape; those remain as fallbacks for shapes it
-        // doesn't model.
+        // Preferred over the linear IndexedAtom recogniser for any switch-led
+        // shape; it remains as a fallback for shapes it doesn't model.
         if (TryDescribeIndexed(predicate, calleeMap, out _)) return true;
         if (TryDescribeIndexedForParts(predicate, calleeMap, out _)) return true;
         if (TryDescribeIndexedAtomPredicate(predicate, calleeMap, out _)) return true;
-        if (TryDescribeTryMeElseChain(predicate, calleeMap, out _)) return true;
-        return TryDescribeSwitchedChain(predicate, calleeMap, out _);
+        return TryDescribeTryMeElseChain(predicate, calleeMap, out _);
     }
 
     /// <summary>Wraps <see cref="IlIndexedDispatch.TryDescribe"/> with the
@@ -725,7 +723,7 @@ public sealed partial class IlPredicateCompiler
     /// reading the predicate's WAM bytecode at first call
     /// (<see cref="IlIndexedDispatch"/>). Such a predicate's WAM body must not
     /// be stripped (--strip-wam) — it would crash on first dispatch. Every other
-    /// IL shape (single-clause, indexed-atom, try-me-else / switched chain) bakes
+    /// IL shape (single-clause, indexed-atom, try-me-else chain) bakes
     /// the whole dispatch into the IL and is safe to strip.</summary>
     internal static bool UsesWamBackedIndexedDispatch(
         CompiledPredicate predicate,
@@ -889,8 +887,6 @@ public sealed partial class IlPredicateCompiler
             return CompileIndexedAtomPredicate(predicate, info!, calleeMap);
         if (TryDescribeTryMeElseChain(predicate, calleeMap, out var chain))
             return CompileTryMeElseChain(predicate, chain!, calleeMap);
-        if (TryDescribeSwitchedChain(predicate, calleeMap, out var switched))
-            return CompileSwitchedChain(predicate, switched!, calleeMap);
         throw new NotSupportedException(
             $"Multi-clause predicate (fid={predicate.FunctorId}, clauses={predicate.ClauseCount}) "
             + "is outside the IL subset.");
@@ -1266,17 +1262,6 @@ public sealed partial class IlPredicateCompiler
                 throw new InvalidOperationException(
                     "Try-me-else chain predicate needs a delegates field for self-reference.");
             EmitTryMeElseChainBody(emit, predicate, chainInfo!, calleeMap, emitSelf,
-                typeof(PredicateDelegate));   // persisted path: SelfFromArrayField → PredicateDelegate
-        }
-        else if (TryDescribeSwitchedChain(predicate, calleeMap, out var switchedInfo))
-        {
-            // switch_on_term-headed predicates emit through
-            // the same try_me_else body emitter — only the recogniser
-            // differs.
-            if (emitSelf is null)
-                throw new InvalidOperationException(
-                    "Switched-chain predicate needs a delegates field for self-reference.");
-            EmitTryMeElseChainBody(emit, predicate, switchedInfo!, calleeMap, emitSelf,
                 typeof(PredicateDelegate));   // persisted path: SelfFromArrayField → PredicateDelegate
         }
         else
