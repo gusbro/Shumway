@@ -63,4 +63,10 @@ public struct CatchFrame
     /// keeps them current when it moves the records.</summary>
     public int PushRecord;
     public int DeactivateRecord;
+
+    /// <summary>The highest active frame below this one when it was pushed,
+    /// -1 for none: the highest active frame again once this one closes or
+    /// goes. A frame is only ever closed while it is the highest active one,
+    /// and the frames below it do not change while it is active.</summary>
+    public int ActiveBelow;
 }
