@@ -1510,7 +1510,9 @@ public sealed partial class Activation
                 {
                     if (CatchDiag)
                         System.Console.Error.WriteLine($"[catch] undo-push recIdx={entry.HeapIdx} count={_catchFrames.Count}");
-                    _catchFrames.RemoveAt(_catchFrames.Count - 1);
+                    int top = _catchFrames.Count - 1;
+                    if (top == _topActiveCatch) _topActiveCatch = _catchFrames[top].ActiveBelow;
+                    _catchFrames.RemoveAt(top);
                 }
                 else
                 {
@@ -1522,6 +1524,8 @@ public sealed partial class Activation
                     _catchFrames[entry.HeapIdx] = f;
                     // Active again, so the scan has to be able to reach it.
                     if (entry.HeapIdx > _catchScanFrom) _catchScanFrom = entry.HeapIdx;
+                    // Undone in the reverse order: everything above it is closed.
+                    _topActiveCatch = entry.HeapIdx;
                 }
                 break;
             default:

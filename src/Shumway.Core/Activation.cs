@@ -117,6 +117,11 @@ public sealed partial class Activation
     // there. Anything that activates a frame raises it; only deactivating
     // lowers it.
     private int _catchScanFrom = -1;
+    // The highest active catch frame, exact, -1 for none; with the frames'
+    // ActiveBelow, what lets a wasm staging read the catch floor without a
+    // walk of the frames. Exact unlike the scan's start: the floor is read
+    // from it.
+    private int _topActiveCatch = -1;
 
     // ----- pooled scratch for the embedding layer's term
     // walkers (Materializer — findall runs it once per solution). Cleared on
