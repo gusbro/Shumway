@@ -254,6 +254,9 @@ public sealed class BundlePromotionPolicyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "bundle")]
+    [Trait("Area", "il")]
     public void AStrippedBundlesContinuationMethods_AreEarnedTheSameWay()
     {
         bool saved = Shumway.Compiler.Il.IlPredicateCompiler.CpsMode;

@@ -297,6 +297,8 @@ aux(1).
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "bundle")]
     public void TheToolKeepsTheTextAndRebuildsWhatWasBuiltWithout()
     {
         string dep = ":- module(dep, [d/1]).\nd(7).\n";

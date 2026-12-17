@@ -117,6 +117,8 @@ public sealed class UnwrapWithShapeTests(ITestOutputHelper o)
     /// <summary>And the same walk over a term carrying attributed
     /// variables, which is what a propagator goal is.</summary>
     [DiagFact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheWalkOverAttributedVariables()
     {
         var plain = new PrologEngine();

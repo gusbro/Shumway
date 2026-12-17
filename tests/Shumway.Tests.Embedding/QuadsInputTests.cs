@@ -121,6 +121,8 @@ public sealed class QuadsInputTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "quads")]
     public void ALoopingGoalsOutputStaysInTheHarness()
     {
         // A quad is a test being run: its goal's output belongs to the

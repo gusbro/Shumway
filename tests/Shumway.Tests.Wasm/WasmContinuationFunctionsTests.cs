@@ -323,6 +323,8 @@ public sealed class WasmContinuationFunctionsTests(ITestOutputHelper o) : IDispo
     // the other form does: the whole corpus as one group is cut the same way
     // in both forms, and its transfers are tail calls all the same.
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheBudgetGrainCutsAsThePartitionsDo()
     {
         var engine = new PrologEngine();

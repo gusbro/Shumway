@@ -82,6 +82,8 @@ public sealed class AssertAllocationTests
     // grows with the largest fact it has seen: a set or a dictionary kept
     // that way is cleared at the cost of its capacity, at every compile.
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "dynamic")]
     public void AfterAVeryLargeFact_AFactCompilesAsFastAsBefore()
     {
         var e = new PrologEngine();

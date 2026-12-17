@@ -145,6 +145,8 @@ public sealed class CellsAllocatedDerivationTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "memory")]
     public void TheCountIsTheOneThePerAllocationCounterGave()
     {
         var plain = Engine(0);

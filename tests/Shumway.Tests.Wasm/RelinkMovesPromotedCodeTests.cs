@@ -17,6 +17,8 @@ namespace Shumway.Tests.Wasm;
 public sealed class RelinkMovesPromotedCodeTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void AConsultThatMovesPromotedCode_LeavesItRunnable()
     {
         // A module loaded again replaces its previous load: the findall's

@@ -191,6 +191,8 @@ public sealed class QuadsAnswerDescriptionTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "quads")]
     public void ALoopingQuadStillRunsUnderTheTimeLimit()
     {
         // The alternatives carry more than a class now, and a stale pattern

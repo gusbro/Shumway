@@ -32,12 +32,19 @@ public sealed class DeepTermRenderingTests
         return e;
     }
 
+    // The cases of WritingATermFarDeeperThanTheStack_JustWritesIt that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "terms")]
+    [InlineData("portray_clause(X)")]
+    public void WritingATermFarDeeperThanTheStack_JustWritesIt_Slow(string goal)
+        => WritingATermFarDeeperThanTheStack_JustWritesIt(goal);
+
     [Theory]
     [InlineData("write(X)")]
     [InlineData("writeq(X)")]
     [InlineData("print(X)")]
     [InlineData("write_canonical(X)")]
-    [InlineData("portray_clause(X)")]
     public void WritingATermFarDeeperThanTheStack_JustWritesIt(string goal)
     {
         var e = Engine();
@@ -69,6 +76,8 @@ public sealed class DeepTermRenderingTests
     /// iterative, so with elision off it renders the whole thing rather than
     /// refusing. Safe is not the goal; capable is.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "terms")]
     public void TheAnswerDisplayRendersAnyDepth()
     {
         var e = Engine();
