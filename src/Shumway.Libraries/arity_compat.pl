@@ -132,6 +132,7 @@ arity_concat_codes([Part|Parts], Codes, Tail) :-
 %! int_text(?Number, ?Text) | Arity compatibility | Relates a number to its text. From a number, its decimal form, without the `.0` of a float with no fraction. From an atom, the number it reads as; fails for one that does not read as a number, and for a hexadecimal one (`0x...`).
 int_text(Number, Text) :-
     number(Number), !,
+    (   var(Text) -> true ; atom(Text) ),
     number_codes(Number, Codes),
     (   append(Whole, [0'., 0'0], Codes) -> atom_codes(Text, Whole)
     ;   atom_codes(Text, Codes)
@@ -158,7 +159,7 @@ float_text(Number, Text, _) :-
     catch(number_codes(Number, Codes), _, fail).
 
 %! list_text(?Codes, ?Text) | Arity compatibility | Relates a list of character codes to the atom of those characters.
-list_text(Codes, Text) :- atom_codes(Text, Codes).
+list_text(Codes, Text) :- catch(atom_codes(Text, Codes), error(_, _), fail).
 
 %! atom_string(?Atom, ?String) | Arity compatibility | Relates an atom to the string of its characters. Under arity_compat a `$text$` is read as an atom, so the two are the same atom; fails when neither is one.
 atom_string(Atom, String) :- Atom = String, atom(Atom).
