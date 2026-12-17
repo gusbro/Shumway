@@ -1556,7 +1556,8 @@ Everything above the last goal directive before that clause stays loaded,
 and the goals up there have already run.
 
 Under `arity_compat` goal directives do not run. The load warns about each
-one and goes on.
+one and goes on. The clauses of a predicate need not be together: all of
+them load, in the order of the text, with no error and no warning.
 
 ### Standard order of terms
 

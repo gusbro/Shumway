@@ -133,7 +133,9 @@ nothing else defines is dynamic: `assert/1`, `retract/1` and `abolish/1` work
 on it, and after an `abolish/1` the next consult brings it back dynamic. A
 name the engine or the program already defines keeps what it is. The program
 the host loads (`ConsultFile`, `ConsultString`, a bundle) is the compiled
-program, and stays static.
+program, and stays static. The clauses of a predicate need not be together
+in the text: all of them load, in the order of the text, with no error and
+no warning.
 
 A call to a dynamic predicate sees each clause as it is when the call reaches
 it, as in Arity's interpreter. The user guide has the rule and examples:
