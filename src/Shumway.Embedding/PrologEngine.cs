@@ -1241,8 +1241,17 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         MetaBuiltins.EnsureRegistered();
         SeedControlMetaTemplates();
         // An image's atoms live while code names its pool entry (ADR-003).
-        _literalPools.Images.OnNamed = image => RetainCode(ImageAtomIds(image));
-        _literalPools.Images.OnUnnamed = image => DropCode(ImageAtomIds(image));
+        // Weakly: the process's cache of static links keeps the pools of the
+        // engine that linked, and must not keep the engine with them.
+        var self = new WeakReference<PrologEngine>(this);
+        _literalPools.Images.OnNamed = image =>
+        {
+            if (self.TryGetTarget(out var engine)) engine.RetainCode(ImageAtomIds(image));
+        };
+        _literalPools.Images.OnUnnamed = image =>
+        {
+            if (self.TryGetTarget(out var engine)) engine.DropCode(ImageAtomIds(image));
+        };
         // A fact kept as the image of its head claims its atoms while the store holds it.
         _dynStore.ClaimAtoms = RetainCode;
         _dynStore.ReleaseAtoms = DropCode;
