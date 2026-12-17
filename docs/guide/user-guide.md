@@ -1637,8 +1637,9 @@ Under the flag this writes the numbers 1 to 5. Without it, it writes 1 and
 X + 1, assertz(p(Y)), fail` writes only 1: the call is in its last clause
 when it adds the new one.
 
-`retract/1`, `clause/2`, `clause/3` and `recorded/3` see the clauses the
-same way. A clause that `assert/2` puts at a position follows the same rule.
+`retract/1`, `clause/2` and `clause/3` see the clauses the same way, and
+`recorded/3` and `retrieveh/3` the terms recorded under a key or in a hash
+table. A clause that `assert/2` puts at a position follows the same rule.
 A clause that `replace/2` puts in place of another is seen by a call that
 has not entered the old one yet. `restore/0` keeps the clauses a predicate
 starts with in common with the state it goes back to, so a call running in
