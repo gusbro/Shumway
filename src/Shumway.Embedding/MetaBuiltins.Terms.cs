@@ -743,17 +743,17 @@ public static partial class MetaBuiltins
             case "runtime":
             case "cpu_time":
             {
-                long total = PrologEngine.StatsRuntimeMs();
+                long total = host.StatsRuntimeMs();
                 return UnifyMsPair(engine, total, host.StatsTakeDelta(key, total));
             }
             case "user_time":
             {
-                long total = PrologEngine.StatsUserTimeMs();
+                long total = host.StatsUserTimeMs();
                 return UnifyMsPair(engine, total, host.StatsTakeDelta(key, total));
             }
             case "system_time":
             {
-                long total = PrologEngine.StatsSystemTimeMs();
+                long total = host.StatsSystemTimeMs();
                 return UnifyMsPair(engine, total, host.StatsTakeDelta(key, total));
             }
             case "walltime":
@@ -764,7 +764,7 @@ public static partial class MetaBuiltins
             case "cputime":
             case "process_cputime":
                 return engine.UnifyRegisterWithCell(1, Materializer.MaterializeAsCell(
-                    engine, new FloatTerm(PrologEngine.StatsRuntimeMs() / 1000.0)));
+                    engine, new FloatTerm(host.StatsRuntimeMs() / 1000.0)));
             case "real_time":
                 return engine.UnifyRegisterWithCell(1, Materializer.MaterializeAsCell(
                     engine, new FloatTerm(host.StatsWalltimeMs() / 1000.0)));
@@ -820,7 +820,7 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "statistics/0 requires the engine to be hosted by a PrologEngine.");
 
-        long runtime = PrologEngine.StatsRuntimeMs();
+        long runtime = host.StatsRuntimeMs();
         var report = new System.Text.StringBuilder();
         report.Append("Runtime:   ").Append(Seconds(runtime))
               .Append(" sec  (").Append(runtime).Append(" ms)\n");

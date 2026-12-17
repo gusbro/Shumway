@@ -55,6 +55,12 @@ standard library and compiled libraries arrive already compiled. The first
 line of the top level names the tier in use. Programs behave identically on
 either tier; only speed differs.
 
+A browser keeps no CPU time. The CPU time that `statistics/0` and
+`statistics/2` report (`runtime`, `cputime`, `user_time`) is the time the
+engine spends working. Waiting for the next goal, for input, for the page to
+show output, or in `sleep/1` does not count, and `system_time` is 0. In a notebook each
+session counts its own.
+
 ### Keys
 
 | | |

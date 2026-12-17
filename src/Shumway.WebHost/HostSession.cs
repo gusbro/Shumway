@@ -39,6 +39,7 @@ public sealed class HostSession : IDisposable
 {
     private readonly Func<HostSession, PrologEngine> _boot;
     private readonly BlockingCollection<Action> _queue = new();
+    private readonly WorkMeter _work = new();
     private readonly object _threadLock = new();
     private Thread? _thread;
     private int _threadId;
@@ -53,8 +54,8 @@ public sealed class HostSession : IDisposable
         _boot = boot;
         _pageThread = pageThread;
         _page = page;
-        Output = new PageOutput(pageThread, page);
-        Input = new PageInput(pageThread, page);
+        Output = new PageOutput(pageThread, page) { Meter = _work };
+        Input = new PageInput(pageThread, page) { Meter = _work };
     }
 
     private readonly SynchronizationContext? _pageThread;
@@ -132,7 +133,12 @@ public sealed class HostSession : IDisposable
             var thread = new Thread(() =>
             {
                 _threadId = Environment.CurrentManagedThreadId;
-                foreach (Action item in _queue.GetConsumingEnumerable()) item();
+                foreach (Action item in _queue.GetConsumingEnumerable())
+                {
+                    _work.Start();
+                    try { item(); }
+                    finally { _work.Stop(); }
+                }
             })
             { IsBackground = true, Name = "shumway-engine" };
             thread.Start();
@@ -159,6 +165,8 @@ public sealed class HostSession : IDisposable
         engine.Error = Output.ErrorWriter;
         engine.In = Input;
         engine.InitializationRunning = InitializationRunning;
+        // Its CPU time is this thread's work: the browser keeps no CPU time.
+        engine.WorkClock = _work;
         Input.Reset();
         engine.SetCwdScope(CwdScope.Engine, _directory);
         TopLevel = new TopLevelSession(engine);
