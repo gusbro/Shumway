@@ -3071,12 +3071,12 @@ public sealed partial class BytecodeInterpreter
                 }
 
                 case Opcode.AEvalBin:
-                    Shumway.Builtins.ArithEvalStack.Bin(BytecodeIO.ReadInt32(code, pc + 1), _engine.PreferRationals);
+                    Shumway.Builtins.ArithEvalStack.Bin(_engine, BytecodeIO.ReadInt32(code, pc + 1));
                     _engine.SetPc(pc + 5); inClause = true;
                     break;
 
                 case Opcode.AEvalUn:
-                    Shumway.Builtins.ArithEvalStack.Un(BytecodeIO.ReadInt32(code, pc + 1));
+                    Shumway.Builtins.ArithEvalStack.Un(_engine, BytecodeIO.ReadInt32(code, pc + 1));
                     _engine.SetPc(pc + 5); inClause = true;
                     break;
 

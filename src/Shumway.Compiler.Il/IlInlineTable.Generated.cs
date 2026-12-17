@@ -14,7 +14,7 @@ internal static partial class IlInlineTable
     public const string MeasuredArchitecture = "X64";
     private static readonly Dictionary<string, int> Table = new(System.StringComparer.Ordinal)
     {
-        ["Shumway.Builtins.ArithEvalStack::Bin(System.Int32,System.Boolean)"] = 7,   // inlined
+        ["Shumway.Builtins.ArithEvalStack::Bin(Shumway.Core.Activation,System.Int32)"] = 7,   // inlined
         ["Shumway.Builtins.ArithEvalStack::Cmp(System.Int32)"] = 2,   // inlined
         ["Shumway.Builtins.ArithEvalStack::FusedBin(Shumway.Core.Activation,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)"] = 35,   // inlined
         ["Shumway.Builtins.ArithEvalStack::FusedBinCold(Shumway.Core.Activation,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)"] = 0,   // noinline per IL/cached result
@@ -30,7 +30,7 @@ internal static partial class IlInlineTable
         ["Shumway.Builtins.ArithEvalStack::SetReg(Shumway.Core.Activation,System.Int32)"] = 5,   // inlined
         ["Shumway.Builtins.ArithEvalStack::TryFusedBinInt(Shumway.Core.Activation,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Int64&)"] = 29,   // inlined
         ["Shumway.Builtins.ArithEvalStack::TryFusedCmpInt(Shumway.Core.Activation,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)"] = 24,   // inlined
-        ["Shumway.Builtins.ArithEvalStack::Un(System.Int32)"] = 1,   // inlined
+        ["Shumway.Builtins.ArithEvalStack::Un(Shumway.Core.Activation,System.Int32)"] = 1,   // inlined
         ["Shumway.Builtins.ArithEvalStack::get_IsEmpty()"] = 1,   // inlined
         ["Shumway.Builtins.AtomCharBuiltins::AtomLength(Shumway.Core.Activation)"] = 0,   // too many il bytes
         ["Shumway.Builtins.BuiltinEntry::get_Impl()"] = 1,   // inlined
@@ -170,7 +170,6 @@ internal static partial class IlInlineTable
         ["Shumway.Core.Activation::get_GuardContTop()"] = 1,   // inlined
         ["Shumway.Core.Activation::get_HeapTop()"] = 1,   // inlined
         ["Shumway.Core.Activation::get_OccursMode()"] = 1,   // inlined
-        ["Shumway.Core.Activation::get_PreferRationals()"] = 1,   // inlined
         ["Shumway.Core.Activation::set_BuiltinReturnPc(System.Int32)"] = 1,   // inlined
         ["Shumway.Core.Activation::set_IlTailCallPending(System.Boolean)"] = 1,   // inlined
         ["Shumway.Core.Cell::.ctor(System.Int64)"] = 1,   // inlined

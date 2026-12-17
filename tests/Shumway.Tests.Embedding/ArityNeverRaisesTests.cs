@@ -5,10 +5,11 @@ namespace Shumway.Tests.Embedding;
 
 /// <summary>Arity has no exceptions. Under <c>arity_compat</c> a predicate of
 /// Arity's fails where the standard has it raise an error for an argument it
-/// cannot take, in each tier and inside a nested goal. Its arithmetic still
-/// raises, a file or syntax error is as <c>fileerrors/2</c> and
-/// <c>syntaxerrors/2</c> say, and a program's own <c>throw/1</c> is caught as
-/// always.</summary>
+/// cannot take, in each tier and inside a nested goal. Its arithmetic answers
+/// <c>err</c> (<see cref="ArityArithmeticErrTests"/>) and raises under
+/// <c>arithmetic_errors</c> set to <c>error</c>, a file or syntax error is as
+/// <c>fileerrors/2</c> and <c>syntaxerrors/2</c> say, and a program's own
+/// <c>throw/1</c> is caught as always.</summary>
 public sealed class ArityNeverRaisesTests
 {
     // Each goal is run from a clause of the program, so that compiled code
@@ -166,9 +167,10 @@ public sealed class ArityNeverRaisesTests
     [InlineData("default")]
     [InlineData("tier0")]
     [InlineData("tier1")]
-    public void ArithmeticAndAProgramsOwnBall_StillRaise(string tier)
+    public void ArithmeticUnderTheErrorSetting_AndAProgramsOwnBall_StillRaise(string tier)
     {
         var e = Engine(tier, arity: true);
+        Assert.True(e.Query("set_prolog_flag(arithmetic_errors, error).").Success);
         HoldsEachTime(e, "catch((arithmetic, fail), error(type_error(evaluable, _), _), true).");
         HoldsEachTime(e, "catch((comparison, fail), error(type_error(evaluable, _), _), true).");
         HoldsEachTime(e, "catch(thrown, Ball, true), Ball == mine.");

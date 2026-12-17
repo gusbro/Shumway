@@ -2154,7 +2154,10 @@ internal static class Prelude
             call(Call).
 
         %! tab(+N) | Input / output | Writes N spaces to the current output stream.
-        tab(N) :- ( N =< 0 -> true ; write(' '), N1 is N - 1, tab(N1) ).
+        % The count is evaluated once, and must be a number: under
+        % arity_compat a count that answers err would never reach 0.
+        tab(N) :- Count is N, number(Count), '$tab'(Count).
+        '$tab'(N) :- ( N =< 0 -> true ; write(' '), N1 is N - 1, '$tab'(N1) ).
 
         %! findall(?Template, :Goal, -List, ?Tail) | Findall & aggregation | Like findall/3 but the result is a difference list ending in Tail.
         findall(Template, Goal, List, Tail) :-

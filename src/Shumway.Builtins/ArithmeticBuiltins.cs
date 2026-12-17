@@ -27,34 +27,50 @@ public static class ArithmeticBuiltins
         if (rhs.Tag == Tag.Int)
             return engine.UnifyRegisterWithCell(0, rhs);   // `X is 7`.
 
-        Number result = ArithmeticEvaluator.Evaluate(engine, rhs);
-        Cell cell = result.ToCell(engine);
+        Cell cell;
+        try { cell = ArithmeticEvaluator.Evaluate(engine, rhs).ToCell(engine); }
+        catch (PrologRuntimeException re) when (ArithEvalStack.AnswersErr(engine, re))
+        {
+            cell = ArithEvalStack.ErrCell;
+        }
         return engine.UnifyRegisterWithCell(0, cell);
     }
 
     public static bool ArithEqual(Activation engine) =>
         TryFastIntCompare(engine, out int cmp) ? cmp == 0
-        : Number.Compare(EvaluateA(engine), EvaluateB(engine)) == 0;
+        : CompareSlow(engine, out cmp) && cmp == 0;
 
     public static bool ArithNotEqual(Activation engine) =>
         TryFastIntCompare(engine, out int cmp) ? cmp != 0
-        : Number.Compare(EvaluateA(engine), EvaluateB(engine)) != 0;
+        : CompareSlow(engine, out cmp) && cmp != 0;
 
     public static bool ArithLess(Activation engine) =>
         TryFastIntCompare(engine, out int cmp) ? cmp < 0
-        : Number.Compare(EvaluateA(engine), EvaluateB(engine)) < 0;
+        : CompareSlow(engine, out cmp) && cmp < 0;
 
     public static bool ArithGreater(Activation engine) =>
         TryFastIntCompare(engine, out int cmp) ? cmp > 0
-        : Number.Compare(EvaluateA(engine), EvaluateB(engine)) > 0;
+        : CompareSlow(engine, out cmp) && cmp > 0;
 
     public static bool ArithLessOrEqual(Activation engine) =>
         TryFastIntCompare(engine, out int cmp) ? cmp <= 0
-        : Number.Compare(EvaluateA(engine), EvaluateB(engine)) <= 0;
+        : CompareSlow(engine, out cmp) && cmp <= 0;
 
     public static bool ArithGreaterOrEqual(Activation engine) =>
         TryFastIntCompare(engine, out int cmp) ? cmp >= 0
-        : Number.Compare(EvaluateA(engine), EvaluateB(engine)) >= 0;
+        : CompareSlow(engine, out cmp) && cmp >= 0;
+
+    // False when a side raised and answers err: every comparison with err
+    // fails, =\= too.
+    private static bool CompareSlow(Activation engine, out int cmp)
+    {
+        try { cmp = Number.Compare(EvaluateA(engine), EvaluateB(engine)); return true; }
+        catch (PrologRuntimeException re) when (ArithEvalStack.AnswersErr(engine, re))
+        {
+            cmp = 0;
+            return false;
+        }
+    }
 
     // Cached functor ids for the common arithmetic ops. FunctorTable
     // is process-global and these names are permanent, so a per-process
