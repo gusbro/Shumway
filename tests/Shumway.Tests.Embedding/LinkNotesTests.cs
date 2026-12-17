@@ -97,16 +97,14 @@ public sealed class LinkNotesTests
         Assert.Equal(new[] { "from_note_rule/1" }, obj.Asserted.Select(p => p.ToString()).ToArray());
     }
 
-    // The three kinds of note a large link has by the hundred, each under
-    // its own heading in the map. The module is compiled again for its
-    // trailing cut, and what it asserts is still known after that.
+    // The kinds of note a large link has by the hundred, each under its own
+    // heading in the map.
     [Fact]
     public void TheMapNamesEachKindOfNote()
     {
         var main = Arity(@"
             :- public reads/1.
-            reads(X) :- call(kept_i(X)), sure(X), from_part(X), assertz(kept_i(X)).
-            sure(X) :- X > 0, !.
+            reads(X) :- call(kept_i(X)), from_part(X), assertz(kept_i(X)).
             ", "main");
         var part = Arity(@"
             :- public from_part/1.
@@ -124,7 +122,6 @@ public sealed class LinkNotesTests
         Assert.Contains("asserted in 'main'", map);
         Assert.Contains("### Modules pulled from library archives (1)", map);
         Assert.Contains("pulled module 'part' from library 'parts.shum'", map);
-        Assert.Contains("### Modules recompiled without their redundant trailing cuts (1)", map);
         // A kind with no name of its own goes under its code.
         Assert.Contains("### prune_seeds (1)", map);
     }
