@@ -91,10 +91,10 @@ public sealed class LinkNotesTests
     public void AnAssertInADynamicClause_IsInTheObject()
     {
         var obj = Arity(@"
-            :- dynamic rule_i/1.
-            rule_i(X) :- assertz(from_rule_i(X)).
+            :- dynamic note_rule/1.
+            note_rule(X) :- assertz(from_note_rule(X)).
             ", "rules");
-        Assert.Equal(new[] { "from_rule_i/1" }, obj.Asserted.Select(p => p.ToString()).ToArray());
+        Assert.Equal(new[] { "from_note_rule/1" }, obj.Asserted.Select(p => p.ToString()).ToArray());
     }
 
     // The three kinds of note a large link has by the hundred, each under
