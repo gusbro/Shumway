@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>Single-threaded compat shims (SWI/SICStus surface):
+/// <summary>Single-threaded compat shims (the reference systems' surface):
 /// <c>with_mutex/2</c> + mutex no-ops, message queues as FIFO buffers,
 /// <c>must_be/2</c>, <c>print_message/2</c>, and <c>module_property/2</c>.</summary>
 public sealed class ShimPredicatesTests
@@ -61,6 +61,148 @@ public sealed class ShimPredicatesTests
         var e = new PrologEngine();
         Assert.True(e.Query(
             "message_queue_create(Q1), message_queue_create(Q2), Q1 \\== Q2.").Success);
+        // a fresh id is never a queue the program named
+        Assert.True(e.Query(
+            @"message_queue_create('$mq_q_3'), message_queue_create(Q), Q \== '$mq_q_3'.").Success);
+    }
+
+    [Fact]
+    public void MessageQueue_GetTakesOneMessage_AndLeavesNoAlternative()
+    {
+        var e = new PrologEngine();
+        Assert.True(e.Query(
+            @"message_queue_create(Q), thread_send_message(Q, a), thread_send_message(Q, b),
+              findall(M, thread_get_message(Q, M), L), L == [a],
+              findall(M, thread_get_message(Q, M), L2), L2 == [b].").Success);
+    }
+
+    [Fact]
+    public void MessageQueue_GetTakesTheFirstMessageThatUnifies()
+    {
+        var e = new PrologEngine();
+        Assert.True(e.Query(
+            @"message_queue_create(Q),
+              thread_send_message(Q, f(1)), thread_send_message(Q, g(2)), thread_send_message(Q, f(3)),
+              thread_get_message(Q, g(X)), X == 2,
+              thread_get_message(Q, A), thread_get_message(Q, B), A == f(1), B == f(3).").Success);
+    }
+
+    /// <summary>A loop that drains a queue by failure and sends to it again
+    /// takes one message. Under arity_compat a retract left open would get
+    /// back each message it sent, and the loop would never end (the count
+    /// stops it at 100 here).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MessageQueue_ADrainByFailureThatSendsAgain_Ends(bool arity)
+    {
+        var e = new PrologEngine();
+        if (arity) Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
+        Assert.True(e.Query(
+            @"message_queue_create(Q), nb_setval(n, 0),
+              thread_send_message(Q, 1), thread_send_message(Q, 2),
+              (   thread_get_message(Q, M), nb_getval(n, N), N1 is N + 1, nb_setval(n, N1),
+                  N1 < 100, thread_send_message(Q, M), fail
+              ;   true
+              ),
+              nb_getval(n, C), C == 1,
+              thread_get_message(Q, X), thread_get_message(Q, Y), X == 2, Y == 1.").Success);
+    }
+
+    [Fact]
+    public void MessageQueue_PeekGivesTheFirstMessageThatUnifies_AndKeepsIt()
+    {
+        var e = new PrologEngine();
+        Assert.True(e.Query(
+            @"message_queue_create(Q), thread_send_message(Q, f(1)), thread_send_message(Q, g(2)),
+              thread_peek_message(Q, g(X)), X == 2,
+              findall(M, thread_peek_message(Q, M), L), L == [f(1)],
+              thread_get_message(Q, f(_)), thread_get_message(Q, g(_)).").Success);
+    }
+
+    [Fact]
+    public void MessageQueue_KeepsACopyOfTheMessage()
+    {
+        var e = new PrologEngine();
+        Assert.True(e.Query(
+            @"message_queue_create(Q), thread_send_message(Q, f(A, A, _)), A = 1,
+              thread_get_message(Q, M), M = f(X, Y, _), var(X), X == Y.").Success);
+    }
+
+    [Fact]
+    public void MessageQueue_NamedByAnAtomOrAnAlias()
+    {
+        var e = new PrologEngine();
+        Assert.True(e.Query(
+            @"message_queue_create(q), thread_send_message(q, x), thread_get_message(q, X), X == x.").Success);
+        // the last alias option names the queue; an option it does not know is ignored
+        Assert.True(e.Query(
+            @"message_queue_create(Q, [foo, alias(q1), alias(q2)]), Q == q2,
+              thread_send_message(q2, x), thread_get_message(q2, x),
+              catch(thread_send_message(q1, x), error(E, _), true),
+              E == existence_error(message_queue, q1).").Success);
+        // without an alias the queue is a fresh one
+        Assert.True(e.Query(
+            @"message_queue_create(Q, [max_size(2)]), atom(Q), Q \== q2,
+              thread_send_message(Q, a), thread_get_message(Q, a).").Success);
+        // a destroyed queue takes its messages with it, and its name is free again
+        Assert.True(e.Query(
+            @"thread_send_message(q, a), message_queue_destroy(q),
+              catch(thread_get_message(q, _), error(E, _), true), E == existence_error(message_queue, q),
+              message_queue_create(q), \+ thread_peek_message(q, _).").Success);
+    }
+
+    public static TheoryData<string, string> QueueErrors() => new()
+    {
+        { "thread_get_message(_, _)", "instantiation_error" },
+        { "thread_send_message(_, a)", "instantiation_error" },
+        { "thread_peek_message(_, _)", "instantiation_error" },
+        { "message_queue_destroy(_)", "instantiation_error" },
+        { "thread_get_message(nosuchq, _)", "existence_error(message_queue, nosuchq)" },
+        { "thread_send_message(nosuchq, a)", "existence_error(message_queue, nosuchq)" },
+        { "thread_send_message(nosuchq, a, [])", "existence_error(message_queue, nosuchq)" },
+        { "thread_peek_message(nosuchq, _)", "existence_error(message_queue, nosuchq)" },
+        { "message_queue_destroy(nosuchq)", "existence_error(message_queue, nosuchq)" },
+        { "message_queue_create(q), message_queue_destroy(q), message_queue_destroy(q)",
+          "existence_error(message_queue, q)" },
+        { "thread_get_message(f(x), _)", "type_error(message_queue, f(x))" },
+        { "thread_send_message(f(x), a)", "type_error(message_queue, f(x))" },
+        { "message_queue_create(f(x))", "type_error(message_queue, f(x))" },
+        { "message_queue_create(1)", "type_error(message_queue, 1)" },
+        { "message_queue_create(q), message_queue_create(q)", "permission_error(create, message_queue, q)" },
+        { "message_queue_create(q, [])", "type_error(variable, q)" },
+        { "message_queue_create(_, _)", "instantiation_error" },
+        { "message_queue_create(_, [a|_])", "instantiation_error" },
+        { "message_queue_create(_, [_])", "instantiation_error" },
+        { "message_queue_create(_, foo)", "type_error(list, foo)" },
+        { "message_queue_create(_, [a|foo])", "type_error(list, [a|foo])" },
+        { "message_queue_create(_, [alias(_)])", "instantiation_error" },
+        { "message_queue_create(_, [alias(1)])", "type_error(atom, 1)" },
+        { "message_queue_create(_, [alias(q)]), message_queue_create(_, [alias(q)])",
+          "permission_error(create, message_queue, q)" },
+        { "message_queue_create(q), message_queue_create(_, [alias(q)])",
+          "permission_error(create, message_queue, q)" },
+        { "message_queue_create(Q), thread_send_message(Q, a, foo)", "type_error(list, foo)" },
+        { "message_queue_create(Q), thread_send_message(Q, a, [_])", "instantiation_error" },
+    };
+
+    [Theory]
+    [MemberData(nameof(QueueErrors))]
+    public void MessageQueue_RaisesTheReferenceSystemsErrors(string goal, string error)
+    {
+        var e = new PrologEngine();
+        Assert.True(e.Query($"catch(({goal}), error(E, _), true), E == {error}.").Success,
+            $"{goal} should raise {error}");
+    }
+
+    [Fact]
+    public void MessageQueue_ErrorNamesThePredicate()
+    {
+        var e = new PrologEngine();
+        Assert.True(e.Query(
+            @"catch(thread_get_message(nosuchq, _), error(_, C), true), C == thread_get_message/2.").Success);
+        Assert.True(e.Query(
+            @"catch(message_queue_create(_, foo), error(_, C), true), C == message_queue_create/2.").Success);
     }
 
     [Fact]
