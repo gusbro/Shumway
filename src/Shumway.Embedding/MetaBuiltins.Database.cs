@@ -598,9 +598,9 @@ public static partial class MetaBuiltins
         return engine.UnifyRegisterWithCell(0, Shumway.Core.Cell.Int(n));
     }
 
-    /// <summary><c>'$scc_register'(-Ref)</c> — registers a setup_call_cleanup
-    /// cleanup handler at the current choice-point level; Ref keys the stored
-    /// Cleanup goal.</summary>
+    /// <summary><c>'$scc_register'(-Ref, +Cleanup)</c> — registers a
+    /// setup_call_cleanup cleanup handler at the current choice-point level,
+    /// with the live Cleanup term and a copy of it.</summary>
     public static bool SccRegister(Activation engine)
     {
         // arg 1 is the live Cleanup term — capture its dereffed cell so an
@@ -615,17 +615,42 @@ public static partial class MetaBuiltins
             live = at.Tag == Tag.Ref ? Cell.Ref(idx) : at;
         }
         return engine.UnifyRegisterWithCell(0,
-            Shumway.Core.Cell.Int(engine.RegisterCleanupHandler(live)));
+            Shumway.Core.Cell.Int(engine.RegisterCleanupHandler(live, CleanupCopy(engine, live))));
     }
 
-    /// <summary><c>'$scc_forget'(+Ref)</c> — drops a handler the prelude fired
-    /// synchronously so it can never fire again asynchronously.</summary>
-    public static bool SccForget(Activation engine)
+    // The copy an exception or teardown fire runs, taken at registration: an
+    // atom as it is, a structure as an image, and what an image cannot carry
+    // (a list, a big number, a cyclic term) as a term.
+    private static object CleanupCopy(Activation engine, Cell live)
     {
-        Term r = MaterializeRegister(engine, 0);
-        if (r is IntTerm it) engine.ForgetCleanupHandler((int)it.Value);
-        return true;
+        if (live.Tag == Tag.Atom) return live;
+        if (Shumway.Core.TermImageCopier.FromHeap(engine, live) is { } image) return image;
+        return MaterializeRegister(engine, 1);
     }
+
+    private static Cell PlantCleanupCopy(Activation engine, object copy) => copy switch
+    {
+        Shumway.Core.TermImage image => engine.BuildImage(image),
+        Cell atom => atom,
+        _ => Materializer.MaterializeAsCell(engine, (Term)copy),
+    };
+
+    private static int CleanupRef(Activation engine)
+    {
+        Cell r = engine.GetRegister(0);
+        if (r.Tag == Tag.Ref) r = engine.GetHeap(engine.Deref(r.AsHeapIndex));
+        return (int)r.AsInt;
+    }
+
+    /// <summary><c>'$scc_claim'(+Ref)</c> — claims the cleanup Ref for a fire
+    /// that runs its live term; fails once another fire has claimed it.</summary>
+    public static bool SccClaim(Activation engine) => engine.ClaimCleanup(CleanupRef(engine), out _);
+
+    /// <summary><c>'$scc_claim'(+Ref, -Copy)</c> — claims the cleanup Ref for a
+    /// fire that runs its copy, and gives the copy.</summary>
+    public static bool SccClaimCopy(Activation engine)
+        => engine.ClaimCleanup(CleanupRef(engine), out object? copy)
+            && engine.UnifyRegisterWithCell(1, PlantCleanupCopy(engine, copy!));
 
     /// <summary><c>'$pop_pending_cleanup'(-Ref)</c> — pops one Ref enqueued by an
     /// engine teardown path (cut / exception unwind / query end); fails when the

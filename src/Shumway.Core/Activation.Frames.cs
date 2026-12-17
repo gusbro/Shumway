@@ -327,6 +327,7 @@ public sealed partial class Activation
             CatchFrame f = _catchFrames[i];
             f.Active = false;
             _catchFrames[i] = f;
+            _topActiveCatch = f.ActiveBelow;
             if (CatchDiag)
                 System.Console.Error.WriteLine($"[catch] deact-above idx={i} xTop={_extraTrailTop}");
             EnsureExtraTrailCapacity(1);
@@ -384,7 +385,9 @@ public sealed partial class Activation
             RecoveryCp = (int)_stack[_e + EnvCpOffset].Data,
             PushRecord = _extraTrailTop,
             DeactivateRecord = -1,
+            ActiveBelow = _topActiveCatch,
         });
+        _topActiveCatch = index;
         if (CatchDiag)
             System.Console.Error.WriteLine($"[catch] push idx={index} xTop={_extraTrailTop}");
         EnsureExtraTrailCapacity(1);
@@ -418,6 +421,7 @@ public sealed partial class Activation
         {
             if (!_catchFrames[i].Active) continue;
             CatchFrame f = _catchFrames[i];
+            _topActiveCatch = f.ActiveBelow;
             if (TryReclaimCatchFrame(i, f))
             {
                 _catchScanFrom = i - 1;

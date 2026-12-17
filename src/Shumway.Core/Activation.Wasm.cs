@@ -486,7 +486,45 @@ public sealed partial class Activation
     public static long DiagStagingVerifyTicks;
 #if SHUMWAY_DIAG
     private int _stagingsSinceVerify;
+    private int _stagingsSinceCatchVerify;
 #endif
+
+    // The highest active frame's heap snapshot, and the highest frame's trail
+    // snapshots: the frames' snapshots grow with their index (CompactTrails
+    // relies on it too), so those are the maxima. Not a walk of the frames: a
+    // staging per builtin made a deep nest of catch/3 quadratic.
+    private void CatchCompactionBounds(out int floor, out int snapBind, out int snapExtra)
+    {
+        floor = _topActiveCatch >= 0 ? _catchFrames[_topActiveCatch].SnapHeapTop : 0;
+        int top = _catchFrames.Count - 1;
+        snapBind = top >= 0 ? _catchFrames[top].SnapBindingTrailTop : 0;
+        snapExtra = top >= 0 ? _catchFrames[top].SnapExtraTrailTop : 0;
+    }
+
+    /// <summary>What <see cref="CatchCompactionBounds"/> and a walk of every
+    /// frame disagree on, the highest active frame included, or null. The
+    /// judgement is unconditional, so a test can ask for it in any build.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public string? CatchBoundsDisagreement()
+    {
+        CatchCompactionBounds(out int floor, out int snapBind, out int snapExtra);
+        int wFloor = 0, wBind = 0, wExtra = 0, wTop = -1;
+        for (int i = 0; i < _catchFrames.Count; i++)
+        {
+            CatchFrame f = _catchFrames[i];
+            if (f.Active)
+            {
+                wTop = i;
+                if (f.SnapHeapTop > wFloor) wFloor = f.SnapHeapTop;
+            }
+            if (f.SnapBindingTrailTop > wBind) wBind = f.SnapBindingTrailTop;
+            if (f.SnapExtraTrailTop > wExtra) wExtra = f.SnapExtraTrailTop;
+        }
+        if (floor == wFloor && snapBind == wBind && snapExtra == wExtra && _topActiveCatch == wTop)
+            return null;
+        return $"read floor={floor} binding={snapBind} extra={snapExtra} highest active={_topActiveCatch}; "
+            + $"walked {wFloor} {wBind} {wExtra} {wTop} over {_catchFrames.Count} frames";
+    }
 
     public bool TryFillWasmMailbox(System.Span<long> m, in WasmMailboxBases bases)
     {
@@ -596,14 +634,7 @@ public sealed partial class Activation
         // maxima are the opposite question -- a compaction that leaves both
         // trail tops at or above them clipped no snapshot, and clipping is
         // control state a module cannot write.
-        int catchFloor = 0, snapBind = 0, snapExtra = 0;
-        for (int i = 0; i < _catchFrames.Count; i++)
-        {
-            CatchFrame f = _catchFrames[i];
-            if (f.Active && f.SnapHeapTop > catchFloor) catchFloor = f.SnapHeapTop;
-            if (f.SnapBindingTrailTop > snapBind) snapBind = f.SnapBindingTrailTop;
-            if (f.SnapExtraTrailTop > snapExtra) snapExtra = f.SnapExtraTrailTop;
-        }
+        CatchCompactionBounds(out int catchFloor, out int snapBind, out int snapExtra);
         // Armed here rather than in each world: every staging is a
         // handover, and the image is what the module reads. A divergence
         // from the store is a module computing on a lie, and this is the
@@ -621,6 +652,13 @@ public sealed partial class Activation
             AttrMirrorVerify("wasm staging");
             AttrLogMirrorAssert();
             DiagStagingVerifyTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tv;
+        }
+        // Amortized as the check above, by the frames it walks.
+        if (++_stagingsSinceCatchVerify >= System.Math.Max(1, _catchFrames.Count / 64))
+        {
+            _stagingsSinceCatchVerify = 0;
+            if (CatchBoundsDisagreement() is { } bad)
+                throw new System.InvalidOperationException($"[CATCH-BOUNDS] wasm staging: {bad}");
         }
 #endif
         m[WasmAbi.CatchHeapFloor] = catchFloor;

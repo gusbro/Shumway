@@ -142,7 +142,9 @@ internal sealed partial class DynamicCodePatcher
         // running while it retracts the others keeps every one of them, and
         // so does any word of a control stack that reads as an address of
         // one. The next pass waits for the list to double, so the passes
-        // cost in all what the list grew to.
+        // cost in all what the list grew to; and for as many entries as the
+        // control words it read over ReleaseScanRatio, or a retract under a
+        // deep stack pays for the whole stack every few retracts.
         if (dropped.Count < table.ReleaseAt) return;
         dropped.Sort(static (a, b) => a.Start.CompareTo(b.Start));
         int n = dropped.Count;
@@ -164,13 +166,15 @@ internal sealed partial class DynamicCodePatcher
             ends[i] = dropped[i].End;
         }
         byte[]? program = null;
+        long scanned = 0;
         for (int i = _liveEngines.Count - 1; i >= 0; i--)
             if (_liveEngines[i].TryGetTarget(out var engine)
                 && ReferenceEquals(engine.HostChainTable, table))
             {
-                engine.MarkReachedCode(starts, ends, reached);
+                scanned += engine.MarkReachedCode(starts, ends, reached);
                 program ??= engine.CurrentProgram;
             }
+        ReleasePassWords += scanned;
         // And the bytecode compiled code the activations may resume into was
         // compiled from: a resume of code a load retired continues there
         // (ADR-049, point 13). Only a load drops a version; a retract's chunks
@@ -188,8 +192,12 @@ internal sealed partial class DynamicCodePatcher
             else Release(table, dropped[i], recycle: true, program ?? E._persistentProgram);
         }
         dropped.RemoveRange(kept, n - kept);
-        table.ReleaseAt = kept * 2;
+        table.ReleaseAt = (int)System.Math.Max(kept * 2L,
+            System.Math.Min(int.MaxValue, scanned / ReleaseScanRatio));
     }
+
+    // Control words a release pass may read per dropped entry it looks at.
+    private const int ReleaseScanRatio = 8;
 
     // Dropped code an activation reaches reaches what it points into: a dead
     // chunk's <next> leads to the dead chunk after it, which a choice point
@@ -248,6 +256,10 @@ internal sealed partial class DynamicCodePatcher
     /// <summary>The dropped ranges the release passes looked at, summed: what
     /// the passes cost.</summary>
     internal long ReleasePassEntries;
+
+    /// <summary>The control words the release passes read, summed: what
+    /// walking the activations' stacks cost them.</summary>
+    internal long ReleasePassWords;
 
     // Reused across checks: a chain reclaim checks every few retracts.
     private int[] _reachStarts = System.Array.Empty<int>();
@@ -2735,6 +2747,10 @@ internal sealed class DynChainState
     // unlinked, and the count the next sweep waits for after one a goal in
     // flight blocked (DynamicCodePatcher.NoteIndexedRetract).
     public int IndexedDead, IndexedSweepAt;
+
+    // The dead clauses the next reclaim attempt waits for
+    // (PrologEngine.TryReclaimDeadDynamicChain).
+    public int ReclaimAt;
 
     // The indexed layout: the body chunks and the chain entries placed in the
     // buffer by the in-place asserts, by address, with their lengths. The sweep

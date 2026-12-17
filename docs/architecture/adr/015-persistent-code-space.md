@@ -327,7 +327,11 @@ suspended one is on.
 **The two layouts.**
 
 - A plain chain records one link to re-make per retirement and replays
-  them (`GarbageCollectClauses`), from four dead entries on.
+  them (`GarbageCollectClauses`), from four dead entries on. An attempt
+  walks every choice point, so the next one waits for as many more dead
+  entries as it walked choice points over 256: under a deep stack the dead
+  entries stay linked a little longer, and the walks cost in proportion to
+  the retracts.
 - The indexed layout has a chain per key and one of all clauses, and a
   retract kills the clause's entry in each. They are unlinked in one walk
   of every chain (`DynamicCodePatcher.SweepIndexedDead`) once the retracts
@@ -1229,14 +1233,17 @@ Not built:
   needs each tier's hold on an address settled: a Tier-1 delegate, the wasm
   tier's copy of the code, debug information.
 
-### A release pass waits for the dropped code to double
+### A release pass waits for the dropped code to grow
 
 Code dropped from a buffer is released once no activation on the buffer
 reaches it. A pass keeps what a running clause's continuation reaches, and
-what any raw word of the control stack could name, so a pass at every drop
-was quadratic for a goal that retracts many clauses. A pass runs when the
-dropped code is twice what the last pass kept, and when an activation
-leaves the buffer at the end of its query.
+what any raw word of the control stack could name, and it reads every word
+of every activation's control stack. A pass at every drop was quadratic for
+a goal that retracts many clauses, and for a recursion that retracts once
+per level. A pass runs when the dropped code is twice what the last pass
+kept and at least the control words it read over eight, and when an
+activation leaves the buffer at the end of its query. The cost: under a deep
+stack, the bytes of retracted clauses wait longer to be reused.
 
 Tests: `StaticTurnedDynamicTests`, `DynamicChainSnapshotTests`,
 `LoadInAGoalTests`, `LoadInAGoalAdoptionTests`, `LoadInAGoalWasmTests`,
@@ -1244,7 +1251,7 @@ Tests: `StaticTurnedDynamicTests`, `DynamicChainSnapshotTests`,
 `AdoptedLoadMapsTests`, `StaticHeadSetTests`, `RuntimeImportMapTests`,
 `RunningCodeLookupTests`, `VersionsByAddressTests`, `PublicUniquenessCheckTests`,
 `CompiledCodeMarkerTests`, `HostLoadTests`, `DroppedCodeTests`,
-`EngineCodeAtomTests`.
+`EngineCodeAtomTests`, `RetractUnderADeepStackTests`.
 
 ## Amendment (2026-12): the order of a file's directives
 
