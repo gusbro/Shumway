@@ -10,6 +10,43 @@ namespace Shumway.Tests.Embedding;
 /// </summary>
 public class StatisticsBuiltinTests
 {
+    // A host that keeps the engine's CPU time (the web host, ADR-068) gives
+    // the engine its clock: every CPU series reads it, all of it user time.
+    [Fact]
+    public void TheCpuSeries_ReadTheHostsClock()
+    {
+        long now = 0;
+        var clock = new WorkMeter(() => now, 1000);
+        Assert.True(clock.Start());
+        now = 12345;
+        var e = new PrologEngine { WorkClock = clock };
+        Assert.True(e.Query("statistics(runtime, [12345, 12345]).").Success);
+        Assert.True(e.Query("statistics(cputime, T), T =:= 12.345.").Success);
+        Assert.True(e.Query("statistics(process_cputime, T), T =:= 12.345.").Success);
+        Assert.True(e.Query("statistics(user_time, [12345, _]).").Success);
+        Assert.True(e.Query("statistics(system_time, [0, _]).").Success);
+        var s = e.Query("with_output_to(atom(A), statistics).");
+        Assert.True(s.Success);
+        Assert.Contains("Runtime:   12.345 sec  (12345 ms)",
+            ((Shumway.Compiler.Ast.AtomTerm)s["A"]!).Name);
+        now = 12400;
+        Assert.True(e.Query("statistics(runtime, [12400, 55]).").Success);
+    }
+
+    // sleep/1 stops the host's clock while it sleeps, and starts it again.
+    [Fact]
+    public void ASleep_IsNotWork()
+    {
+        var clock = new WorkMeter();
+        Assert.True(clock.Start());
+        var e = new PrologEngine { WorkClock = clock };
+        var r = e.Query("statistics(runtime, [A, _]), sleep(0.6), statistics(runtime, [B, _]), D is B - A.");
+        Assert.True(r.Success);
+        long d = long.Parse(r["D"]!.ToString()!);
+        Assert.True(d < 300, $"the sleep counted as work: {d} ms");
+        Assert.True(clock.Stop(), "the clock was not started again after the sleep");
+    }
+
     [Fact]
     public void Statistics0_ReportsBothGarbageCollectors()
     {

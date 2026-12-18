@@ -304,8 +304,11 @@ public static partial class MetaBuiltins
             Tag.Ref or Tag.AttVar => throw new ShumwayPrologException(IsoError.InstantiationError()),
             _ => throw new ShumwayPrologException(IsoError.TypeError("number", new AtomTerm("sleep"))),
         };
-        if (seconds > 0)
-            System.Threading.Thread.Sleep(TimeSpan.FromSeconds(seconds));
+        if (seconds <= 0) return true;
+        // Sleeping is not work: a host's clock of the engine's CPU time stops.
+        bool working = engine.Host is PrologEngine { WorkClock: { } clock } && clock.Stop();
+        try { System.Threading.Thread.Sleep(TimeSpan.FromSeconds(seconds)); }
+        finally { if (working) ((PrologEngine)engine.Host!).WorkClock!.Start(); }
         return true;
     }
 

@@ -1,4 +1,5 @@
 using System.Text;
+using Shumway.Embedding;
 
 namespace Shumway.WebHost;
 
@@ -38,6 +39,9 @@ public sealed class PageOutput
         Writer = new Channel(this, asError: false);
         ErrorWriter = new Channel(this, asError: true);
     }
+
+    /// <summary>The session's work clock, stopped while the throttle waits.</summary>
+    internal WorkMeter? Meter { get; init; }
 
     /// <summary>Program output.</summary>
     public TextWriter Writer { get; }
@@ -80,11 +84,16 @@ public sealed class PageOutput
         // thread: the page thread took the branch in Write.
         if (overHighWater)
         {
-            _drained.Wait(100);
-            // The search wakes the instant the flush lands and refills, so the
-            // page thread would go straight back to painting. These few
-            // milliseconds per 64 KB are the gap a cancel gets through.
-            Thread.Sleep(5);
+            bool working = Meter?.Stop() == true;
+            try
+            {
+                _drained.Wait(100);
+                // The search wakes the instant the flush lands and refills, so the
+                // page thread would go straight back to painting. These few
+                // milliseconds per 64 KB are the gap a cancel gets through.
+                Thread.Sleep(5);
+            }
+            finally { if (working) Meter!.Start(); }
         }
     }
 

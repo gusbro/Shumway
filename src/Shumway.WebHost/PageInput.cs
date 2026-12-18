@@ -1,4 +1,5 @@
 using Shumway.Core;
+using Shumway.Embedding;
 
 namespace Shumway.WebHost;
 
@@ -29,6 +30,9 @@ public sealed class PageInput : TextReader, IReopenableInput
         _pageThread = pageThread;
         _page = page ?? throw new ArgumentNullException(nameof(page));
     }
+
+    /// <summary>The session's work clock, stopped while a read waits.</summary>
+    internal WorkMeter? Meter { get; init; }
 
     public override int Peek() => Available() ? _buffer[_at] : -1;
 
@@ -61,7 +65,9 @@ public sealed class PageInput : TextReader, IReopenableInput
                 if (_at < _buffer.Length) return true;
                 if (_eof || _closed) return false;
                 // Wait releases the lock, so the answer can arrive.
-                Monitor.Wait(_lock);
+                bool working = Meter?.Stop() == true;
+                try { Monitor.Wait(_lock); }
+                finally { if (working) Meter!.Start(); }
             }
         }
     }

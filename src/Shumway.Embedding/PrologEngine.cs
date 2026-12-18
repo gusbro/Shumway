@@ -133,38 +133,66 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         (System.Diagnostics.Stopwatch.GetTimestamp() - _statsWallStart) * 1000L
             / System.Diagnostics.Stopwatch.Frequency;
 
-    /// <summary>Process CPU milliseconds (user + kernel) so far — the
-    /// <c>runtime</c> series. Process-wide, but for a single-threaded
-    /// benchmark loop it tracks the engine's own compute.</summary>
-    internal static long StatsRuntimeMs() =>
+    /// <summary>The clock of the CPU series when the host keeps one: the
+    /// time the engine works. The web host sets it (ADR-068). Null: the
+    /// process's CPU time.</summary>
+    internal WorkMeter? WorkClock { get; set; }
+
+    // The browser keeps no CPU time: its getrusage answers 1 s user and 2 s
+    // system, always. Without a host clock there, the time since the first
+    // engine stands for it.
+    private static readonly long s_firstEngineStart = System.Diagnostics.Stopwatch.GetTimestamp();
+
+    private static long ElapsedSinceFirstEngineMs() =>
+        (System.Diagnostics.Stopwatch.GetTimestamp() - s_firstEngineStart) * 1000L
+            / System.Diagnostics.Stopwatch.Frequency;
+
+    /// <summary>CPU milliseconds (user + kernel) so far: the <c>runtime</c>
+    /// series. Process-wide, but for a single-threaded benchmark loop it
+    /// tracks the engine's own compute.</summary>
+    internal long StatsRuntimeMs()
+    {
+        if (WorkClock is { } clock) return clock.TotalMs();
 #if NETFRAMEWORK
         // Environment.CpuUsage is .NET 8+; the Process property is the same
         // number fetched the pre-8 way.
-        (long)System.Diagnostics.Process.GetCurrentProcess()
+        return (long)System.Diagnostics.Process.GetCurrentProcess()
             .TotalProcessorTime.TotalMilliseconds;
 #else
-        (long)System.Environment.CpuUsage.TotalTime.TotalMilliseconds;
+        if (OperatingSystem.IsBrowser()) return ElapsedSinceFirstEngineMs();
+        return (long)System.Environment.CpuUsage.TotalTime.TotalMilliseconds;
 #endif
+    }
 
-    /// <summary>Process CPU milliseconds spent in user code — the GNU
-    /// <c>user_time</c> series, which is the same clock split.</summary>
-    internal static long StatsUserTimeMs() =>
+    /// <summary>CPU milliseconds spent in user code: the GNU
+    /// <c>user_time</c> series, which is the same clock split. A host clock
+    /// and the browser count it all as user time.</summary>
+    internal long StatsUserTimeMs()
+    {
+        if (WorkClock is { } clock) return clock.TotalMs();
 #if NETFRAMEWORK
-        (long)System.Diagnostics.Process.GetCurrentProcess()
+        return (long)System.Diagnostics.Process.GetCurrentProcess()
             .UserProcessorTime.TotalMilliseconds;
 #else
-        (long)System.Environment.CpuUsage.UserTime.TotalMilliseconds;
+        if (OperatingSystem.IsBrowser()) return ElapsedSinceFirstEngineMs();
+        return (long)System.Environment.CpuUsage.UserTime.TotalMilliseconds;
 #endif
+    }
 
-    /// <summary>Process CPU milliseconds spent in the kernel on this
-    /// process's behalf — the GNU <c>system_time</c> series.</summary>
-    internal static long StatsSystemTimeMs() =>
+    /// <summary>CPU milliseconds spent in the kernel on this process's
+    /// behalf: the GNU <c>system_time</c> series. Zero under a host clock
+    /// and in the browser.</summary>
+    internal long StatsSystemTimeMs()
+    {
+        if (WorkClock is not null) return 0;
 #if NETFRAMEWORK
-        (long)System.Diagnostics.Process.GetCurrentProcess()
+        return (long)System.Diagnostics.Process.GetCurrentProcess()
             .PrivilegedProcessorTime.TotalMilliseconds;
 #else
-        (long)System.Environment.CpuUsage.PrivilegedTime.TotalMilliseconds;
+        if (OperatingSystem.IsBrowser()) return 0;
+        return (long)System.Environment.CpuUsage.PrivilegedTime.TotalMilliseconds;
 #endif
+    }
 
     /// <summary>The delta for one statistics key since the previous call with
     /// that key, updating the reference.</summary>
