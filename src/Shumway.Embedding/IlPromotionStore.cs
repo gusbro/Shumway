@@ -17,6 +17,9 @@ namespace Shumway.Embedding;
 /// </summary>
 public sealed partial class IlPromotionStore
 {
+    // The background compiles this engine has queued: the workers skip them
+    // once the engine is dropped (IlCompileWorker.Keeper).
+    private readonly IlCompileWorker.Keeper _keeper = new();
     private readonly Dictionary<int, int> _counters = new();
     private readonly Dictionary<int, PredicateDelegate> _delegates = new();
     private readonly HashSet<int> _unpromotable = new();
@@ -415,7 +418,7 @@ public sealed partial class IlPromotionStore
         _pendingCompiles.Add(offer.FunctorId);
         NoteCode(offer.FunctorId, CodePending);
         int functorId = offer.FunctorId;
-        IlCompileWorker.RunAsync(
+        IlCompileWorker.RunAsync(_keeper,
             () => (object?)Prepare(offer),
             (result, error) => _completedCompiles.Enqueue(new CompletedCompile(
                 functorId, (IlPredicateCompiler.PgoCompileResult?)result, stamp, error?.Message, offer.IsDynamic)));
@@ -459,7 +462,7 @@ public sealed partial class IlPromotionStore
         _pendingCps.Add(functorId);
         var del = waiting.Delegate;
         var bind = waiting.Bind;
-        IlCompileWorker.RunAsync(
+        IlCompileWorker.RunAsync(_keeper,
             () => (object?)new IlPredicateCompiler.PgoCompileResult(del, -1, bind()),
             (result, _) => _completedCompiles.Enqueue(new CompletedCompile(
                 functorId, (IlPredicateCompiler.PgoCompileResult?)result, stamp, null, false, CpsOnly: true)),
@@ -1695,7 +1698,7 @@ public sealed partial class IlPromotionStore
             long turn = _emitTicketNext++;
             try
             {
-                IlCompileWorker.RunAsync(
+                IlCompileWorker.RunAsync(_keeper,
                     () =>
                     {
                         // The emission takes its turn, in queue order, as with one
@@ -1739,7 +1742,7 @@ public sealed partial class IlPromotionStore
                             return;
                         }
                         var cpsCallees = Recording(capturedCallees);
-                        IlCompileWorker.RunAsync(
+                        IlCompileWorker.RunAsync(_keeper,
                             () => WithContexts(() => (object?)(plain with
                             {
                                 Cps = TryCompileCps(capturedTarget, cpsCallees, plain.Delegate),
@@ -1903,7 +1906,7 @@ public sealed partial class IlPromotionStore
                 _mutationStamp.TryGetValue(functorId, out int stamp);
                 _pgoProfileKeys.Remove(functorId);
                 var pgoCallees = Recording(calleeMap);
-                IlCompileWorker.RunAsync(
+                IlCompileWorker.RunAsync(_keeper,
                     () =>
                     {
                         var prevPools = EnterPools(pgoPools);
@@ -1921,7 +1924,9 @@ public sealed partial class IlPromotionStore
                     },
                     (result, _) => _pgoReady.Enqueue(
                         (functorId, result as PredicateDelegate, stamp, predicate, pgoCallees)),
-                    lowPriority: true);
+                    lowPriority: true,
+                    // The compile releases the profile's counters, which are the process's.
+                    dropped: ReleaseProfile(profileKey));
                 continue;
             }
             var syncPgoRoots = RootsFor(functorId);
@@ -1950,6 +1955,14 @@ public sealed partial class IlPromotionStore
     public bool IsPgoOptimized(int functorId) => _pgoOptimized.Contains(functorId);
 
     public bool IsPgoInstrumented(int functorId) => _pgoProfileKeys.ContainsKey(functorId);
+
+    // Not a lambda where the compile is queued: it would share the closure
+    // that holds the engine.
+    private static Action ReleaseProfile(int profileKey)
+        => () => Shumway.Compiler.Il.IlProfileCounters.Release(profileKey);
+
+    /// <summary>The key of the functor's profile while it is instrumented, else -1.</summary>
+    internal int ProfileKeyOf(int functorId) => _pgoProfileKeys.TryGetValue(functorId, out int key) ? key : -1;
 
     // The synthetic __query__/N wrappers have a different body per query under the
     // same functor id — caching one query's IL would replay it for every later query
