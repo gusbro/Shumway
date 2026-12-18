@@ -55,6 +55,24 @@ build-time diagnostic constants (`-p:ShumwayDiag=true` and friends) are
 catalogued in [`docs/guide/configuration.md`](docs/guide/configuration.md) —
 the trace/dump/profile switches live there.
 
+### Slow tests
+
+A test that takes 4 seconds or more on its own, on a machine with nothing
+else running, carries `[Trait("Category", "Slow")]` and one or more
+`[Trait("Area", ...)]` traits naming what it covers: `wasm`, `il`, `bundle`,
+`dynamic`, `terms`, `memory`, `attvar`, `quads`, `debugger` or
+`compression`. A test whose cases each repeat an expensive setup is made
+cheaper instead: the cases share the setup. When only some cases of a theory
+are slow, they move to a method of their own that carries the traits.
+
+`tests/gate.ps1` leaves the Slow tests out, except those of the areas the
+change touches. The script lists the files of each area, and a changed test
+file brings in the areas of its own tests; `-Areas` adds areas by hand.
+`tests/gate.ps1 -Level full` runs all of them, before a merge, and so does
+the CI of a pull request. A test that measures wall-clock time also carries
+`[Trait("Category", "WallClock")]`: a shared runner cannot hold it, so only
+the local full gate runs it.
+
 ### The NuGet package
 
 The engine is published as one package, `Shumway` (`build/Shumway.Package`):

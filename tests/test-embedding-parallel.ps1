@@ -12,7 +12,8 @@
 #
 # Usage:
 #   powershell -File tests/test-embedding-parallel.ps1            # routine gate (Category!=Slow)
-#   powershell -File tests/test-embedding-parallel.ps1 -Full      # pre-phase-close (includes Slow)
+#   powershell -File tests/test-embedding-parallel.ps1 -Areas il,bundle   # + the Slow tests of those areas
+#   powershell -File tests/test-embedding-parallel.ps1 -Full      # every Slow test: before a merge, and in CI
 #   powershell -File tests/test-embedding-parallel.ps1 -MaxParallel 3   # at most 3 at once
 #
 # The partitions are class-name-prefix buckets, hand-balanced from the
@@ -22,6 +23,9 @@
 
 param(
     [switch] $Full,
+    # Comma-separated Area traits whose Slow tests run too (tests/gate.ps1
+    # passes the areas a change touches).
+    [string] $Areas = '',
     # The suite is multi-targeted (netfx-target branch): without an explicit
     # framework a bare `dotnet test` would run BOTH flavors of every bucket.
     [string] $Framework = 'net10.0',
@@ -83,16 +87,31 @@ $parts = @(
 # parallelism is on (AssemblyInfo: MaxParallelThreads=3), so each bucket
 # process is itself a live multi-engine exercise. Classes that mutate
 # process-wide state (Console.Error, env vars, cwd, ==-asserts on global
-# counters) are tagged Concurrency=exclusive and run in a single serial pass
-# AFTER the buckets, apart from everyone.
+# counters) are tagged Concurrency=exclusive: their own process, beside the
+# buckets, runs them one at a time (one xUnit collection). A process of their
+# own is all they need; do not move them back after the buckets, where the
+# longest of them adds its whole time to the run. Classes that need a machine
+# with nothing else on it (wall-clock margins, JIT events) are tagged
+# Concurrency=quiet and run alone, after everything else.
 # Category=Aot is Native AOT's, which only its own check runs
 # (tests/gate.ps1 -Level aot): out of every run here, -Full included.
-$buckets = foreach ($p in $parts) {
-    $f = if ($Full) { "(Category!=Aot)&($($p.Expr))" } else { "(Category!=Slow)&(Category!=Aot)&($($p.Expr))" }
-    @{ Name = $p.Name; Filter = "($f)&(Concurrency!=exclusive)" }
+$slow = '(Category!=Slow)'
+foreach ($a in ($Areas -split ',')) { if ($a.Trim() -ne '') { $slow += "|(Area=$($a.Trim()))" } }
+$base = if ($Full) { '(Category!=Aot)' } else { "($slow)&(Category!=Aot)" }
+# The exclusive population in three processes: alone, its classes take three
+# minutes, and one process beside the buckets took twice that, more than any
+# bucket. LoadInAGoal* is a third of it.
+$excl = "$base&(Concurrency=exclusive)"
+$notLoads = '(FullyQualifiedName!~Embedding.LoadInAGoal)'
+$buckets = @(
+    @{ Name = 'excl-ac'; Filter = "$excl&$notLoads&($(Letters 'ABC'))" },
+    @{ Name = 'excl-dz'; Filter = "$excl&$notLoads&(FullyQualifiedName!~Embedding.A)&(FullyQualifiedName!~Embedding.B)&(FullyQualifiedName!~Embedding.C)" },
+    @{ Name = 'excl-ld'; Filter = "$excl&(FullyQualifiedName~Embedding.LoadInAGoal)" }
+)
+$buckets += foreach ($p in $parts) {
+    @{ Name = $p.Name; Filter = "$base&($($p.Expr))&(Concurrency!=exclusive)&(Concurrency!=quiet)" }
 }
-$exclusiveFilter = if ($Full) { '(Category!=Aot)&(Concurrency=exclusive)' }
-                   else { '(Category!=Slow)&(Category!=Aot)&(Concurrency=exclusive)' }
+$quietFilter = "$base&(Concurrency=quiet)"
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
@@ -169,21 +188,21 @@ foreach ($e in $procs) {
     }
 }
 
-# Phase 2: the exclusive population, alone in the process, serially (they all
-# share one xUnit collection). Runs only after every parallel bucket is done.
-$exLog = Join-Path $logDir 'exclusive.log'
+# Phase 2: the quiet population, alone on the machine, serially (they all
+# share one xUnit collection). Runs only after every other process is done.
+$exLog = Join-Path $logDir 'quiet.log'
 # A failing test writes to stderr, and under 'Stop' the redirect turns that
 # line into a terminating error: the script ended here, with no summary and
 # no name of the test that failed.
 $ErrorActionPreference = 'Continue'
 dotnet test $proj -c $Configuration -f $Framework --no-build --nologo @fxProps `
-    --filter $exclusiveFilter --blame-hang-timeout 300s @crashArgs `
+    --filter $quietFilter --blame-hang-timeout 300s @crashArgs `
     @(if ($Platform -ne '') { @('--', "RunConfiguration.TargetPlatform=$Platform") }) *> $exLog
 $exExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 $exTail = (Get-Content $exLog | Select-String -Pattern 'Passed!|Failed!' | Select-Object -Last 1)
 if ($null -eq $exTail) { $exTail = "(no summary - see $exLog)" }
-Write-Host ("[parallel] {0,-8} {1}" -f 'excl', $exTail)
+Write-Host ("[parallel] {0,-8} {1}" -f 'quiet', $exTail)
 if (($exExit -ne 0) -or ("$exTail" -notmatch 'Passed!')) {
     $failed = $true
     Get-Content $exLog | Select-String -Pattern '^\s*Failed ' |

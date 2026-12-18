@@ -24,6 +24,8 @@ namespace Shumway.Tests.Wasm;
 public sealed class IncrementalCompileCostTests(ITestOutputHelper o)
 {
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void CompilingOneAtATimeIsNotMuchWorseThanOneBatch()
     {
         var e = new PrologEngine();

@@ -369,13 +369,21 @@ public sealed class CompiledWakePointTests : IDisposable
             Assert.Equal(Answer(plain, g), Answer(bundled, g));
     }
 
+    // The cases of ABundlesDynamicPredicateWakes_AsTheInterpreterDoes that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
+    [Trait("Area", "bundle")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ABundlesDynamicPredicateWakes_AsTheInterpreterDoes_Slow(bool continuationMethods, bool stripWam)
+        => ABundlesDynamicPredicateWakes_AsTheInterpreterDoes(continuationMethods, stripWam);
+
     // The same from an executable's bundle, which bakes the prelude and the
     // snapshots of the dynamic predicates it ships with clauses.
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
     public void ABundlesDynamicPredicateWakes_AsTheInterpreterDoes(bool continuationMethods, bool stripWam)
     {
         IlPredicateCompiler.CpsMode = continuationMethods;
@@ -407,12 +415,20 @@ public sealed class CompiledWakePointTests : IDisposable
             Assert.Equal(Answer(plain, g), Answer(bundled, g));
     }
 
+    // The cases of ABakedPreludesCompiledCodeIsItsBytecodes that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
+    [Trait("Area", "bundle")]
+    [InlineData(true)]
+    public void ABakedPreludesCompiledCodeIsItsBytecodes_Slow(bool continuationMethods)
+        => ABakedPreludesCompiledCodeIsItsBytecodes(continuationMethods);
+
     // A wake hands the activation to bytecode by functor: the compiled code of
     // a bundle's module is the code of the bytecode that module ships. The
     // baked prelude's helpers ($prelude$$shum_disj_N) are numbered by the compile
     // that made them.
     [Theory]
-    [InlineData(true)]
     [InlineData(false)]
     public void ABakedPreludesCompiledCodeIsItsBytecodes(bool continuationMethods)
     {
@@ -437,11 +453,19 @@ public sealed class CompiledWakePointTests : IDisposable
         Assert.True(helpers > 50, $"only {helpers} prelude helpers compiled");
     }
 
+    // The cases of ABundleReferencesOnlyPublicMembers that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
+    [Trait("Area", "bundle")]
+    [InlineData(true)]
+    public void ABundleReferencesOnlyPublicMembers_Slow(bool continuationMethods)
+        => ABundleReferencesOnlyPublicMembers(continuationMethods);
+
     // Persisted IL runs in an assembly of its own, without the access checks
     // waived (a collectible one has them waived): every member it references
     // outside it is public.
     [Theory]
-    [InlineData(true)]
     [InlineData(false)]
     public void ABundleReferencesOnlyPublicMembers(bool continuationMethods)
     {

@@ -173,6 +173,8 @@ public sealed class WasmTypeTestTests(ITestOutputHelper o, WasmTypeTestCorpus sh
 
     /// <summary>Counted: a loop of type tests no longer leaves the module.</summary>
     [DiagFact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void ALoopOfTypeTestsMakesNoBuiltinExit()
     {
         var (e, _) = BuildTiered();

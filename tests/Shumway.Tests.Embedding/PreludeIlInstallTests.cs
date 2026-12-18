@@ -13,6 +13,9 @@ namespace Shumway.Tests.Embedding;
 public sealed class PreludeIlInstallTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
+    [Trait("Area", "bundle")]
     public void EveryBakedPredicateInstalls()
     {
         var e = new PrologEngine();

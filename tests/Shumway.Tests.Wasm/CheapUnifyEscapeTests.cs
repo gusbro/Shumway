@@ -79,6 +79,8 @@ public sealed class CheapUnifyEscapeTests(ITestOutputHelper o)
     /// is the anti-vacuity: =/2 shows in the builtin ranking with the count
     /// the deopts used to have.</summary>
     [DiagFact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheAttvarBindLeavesAsABuiltinRequestNotADeopt()
     {
         var (engine, _) = TieredEngine.Build("""

@@ -81,6 +81,8 @@ public sealed class DebuggableCodeStaysOffTheTierTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheBatchLeavesDebuggableCodeOut(bool debug)
     {
         var (engine, wasm) = Tiered(threshold: 1_000_000, debug);

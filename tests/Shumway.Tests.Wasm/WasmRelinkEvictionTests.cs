@@ -86,6 +86,8 @@ public class WasmRelinkEvictionTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void ALibraryLoadEvictsNothingAndTheProgramStaysCorrect()
     {
         var (engine, wasm) = TieredEngine();
@@ -139,6 +141,8 @@ public class WasmRelinkEvictionTests
     /// the translation and this is the "bytecode corruption" crash again --
     /// and the code space could never compact.</summary>
     [DiagFact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void AConsultAfterALibraryLoadCompactsAndTheTierTranslates()
     {
         var (engine, wasm, world) = TieredEngineWithWorld();
@@ -221,6 +225,8 @@ public class WasmRelinkEvictionTests
     /// module; a sibling that never calls the redefined functor stays where
     /// it was. Nothing else is rebuilt.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void ARedefinitionEvictsTheFunctorAndItsBakedCallers()
     {
         var (engine, wasm, world) = TieredEngineWithWorld();

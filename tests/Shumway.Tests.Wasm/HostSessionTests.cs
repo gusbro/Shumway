@@ -234,6 +234,8 @@ public sealed class HostSessionTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public async Task TwoSessions_ConsultTheSameProgramAtOnce()
     {
         const string template = @"

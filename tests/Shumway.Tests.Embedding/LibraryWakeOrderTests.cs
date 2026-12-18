@@ -55,9 +55,17 @@ public sealed class LibraryWakeOrderTests
             "coroutining's hook did not fire on binding its variable");
     }
 
+    // The cases of ClpfdThenCoroutining_BothWake that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "attvar")]
+    [Trait("Area", "il")]
+    [InlineData(true)]
+    public void ClpfdThenCoroutining_BothWake_Slow(bool tier1)
+        => ClpfdThenCoroutining_BothWake(tier1);
+
     [Theory]
     [InlineData(false)]
-    [InlineData(true)]
     public void ClpfdThenCoroutining_BothWake(bool tier1)
     {
         var e = Loaded(tier1, "clpfd", "coroutining");

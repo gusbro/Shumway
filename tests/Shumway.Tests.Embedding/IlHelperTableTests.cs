@@ -42,6 +42,8 @@ public sealed class IlHelperTableTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
     public void EachRowIsWhatTheMethodDoes()
     {
         var handles = Handles();

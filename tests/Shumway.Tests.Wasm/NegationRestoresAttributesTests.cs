@@ -20,9 +20,10 @@ namespace Shumway.Tests.Wasm;
 /// propagation itself is identical on both tiers for the first 371
 /// attribute writes; the tier then makes 51 more and stops touching
 /// attributes at all.</para></summary>
-public sealed class NegationRestoresAttributesTests(ITestOutputHelper o)
+public sealed class NegationRestoresAttributesTests(ITestOutputHelper o, NegationEngines shared)
+    : IClassFixture<NegationEngines>
 {
-    private const string Corpus = """
+    internal const string Corpus = """
         :- use_module(library(clpfd)).
         % The constraint lives ONLY inside the negation, so afterwards the
         % variable must be bare again.
@@ -57,12 +58,8 @@ public sealed class NegationRestoresAttributesTests(ITestOutputHelper o)
     [InlineData("deeper")]
     public void ADoubleNegationLeavesNothingBehind(string goal)
     {
-        var plain = new PrologEngine();
-        plain.IlPromotion.Threshold = 0;
-        plain.ConsultString(Corpus);
+        var (plain, tiered) = (shared.Plain.Value, shared.Tier.Value);
         string p0 = Answer(() => plain.Query($"{goal}(_, R), R == bare.").Success);
-
-        var (tiered, _) = TieredEngine.Build(Corpus);
         string t = Answer(() => tiered.Query($"{goal}(_, R), R == bare.").Success);
         o.WriteLine($"{goal}: tier0={p0} tier={t}");
         Assert.Equal(p0, t);
@@ -73,4 +70,23 @@ public sealed class NegationRestoresAttributesTests(ITestOutputHelper o)
         try { return run() ? "bare" : "attributed"; }
         catch (System.Exception ex) { return ex.Message; }
     }
+}
+
+/// <summary>The corpus on Tier-0 and on the tier, built once for the class:
+/// loading clpfd into both, and compiling what the goals reach, is what a
+/// case cost. Safe to share because the cases only ask, and each asks its
+/// own predicate, which promotes on its first call as it did in an engine of
+/// its own.</summary>
+public sealed class NegationEngines
+{
+    internal Lazy<PrologEngine> Plain { get; } = new(() =>
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(NegationRestoresAttributesTests.Corpus);
+        return plain;
+    });
+
+    internal Lazy<PrologEngine> Tier { get; } = new(() =>
+        TieredEngine.Build(NegationRestoresAttributesTests.Corpus).Engine);
 }

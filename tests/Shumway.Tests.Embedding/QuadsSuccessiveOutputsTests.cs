@@ -31,6 +31,8 @@ public sealed class QuadsSuccessiveOutputsTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "quads")]
     public void TwoOutputClaimsSayWhatOneJoinedClaimSays()
     {
         // The issue's pair, verbatim in shape: the same goal and the same

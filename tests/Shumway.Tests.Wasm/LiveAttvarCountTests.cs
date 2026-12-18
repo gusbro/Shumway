@@ -21,9 +21,10 @@ namespace Shumway.Tests.Wasm;
 /// backtracking freed and something reused, a record no sweep reached --
 /// reports one more here and nowhere else, because the answers stay
 /// right.</para></summary>
-public sealed class LiveAttvarCountTests(ITestOutputHelper o)
+public sealed class LiveAttvarCountTests(ITestOutputHelper o, LiveAttvarEngines shared)
+    : IClassFixture<LiveAttvarEngines>
 {
-    private const string Corpus = """
+    internal const string Corpus = """
         :- use_module(library(clpfd)).
         live(N) :- '$live_attvars'(L), length(L, N).
         % Constrained, then abandoned by backtracking: nothing should be
@@ -70,13 +71,8 @@ public sealed class LiveAttvarCountTests(ITestOutputHelper o)
     [InlineData("loopout")]
     public void BothTiersHoldTheSameAttributedVariables(string goal)
     {
-        var plain = new PrologEngine();
-        plain.IlPromotion.Threshold = 0;
-        plain.ConsultString(Corpus);
-        string p0 = Count(plain, goal);
-
-        var (tiered, _) = TieredEngine.Build(Corpus);
-        string t = Count(tiered, goal);
+        string p0 = Count(shared.Plain.Value, goal);
+        string t = Count(shared.Tier.Value, goal);
         o.WriteLine($"{goal}: tier0={p0} tier={t}");
         Assert.Equal(p0, t);
     }
@@ -103,4 +99,23 @@ public sealed class LiveAttvarCountTests(ITestOutputHelper o)
         }
         catch (System.Exception ex) { return ex.Message; }
     }
+}
+
+/// <summary>The corpus on Tier-0 and on the tier, built once for the class:
+/// loading clpfd into both, and compiling what the goals reach, is what a
+/// case cost. Safe to share because the cases only ask, and the count is of
+/// the attributed variables the query holds: an earlier case leaves none in
+/// the next one's, on either tier, or the two counts part.</summary>
+public sealed class LiveAttvarEngines
+{
+    internal Lazy<PrologEngine> Plain { get; } = new(() =>
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(LiveAttvarCountTests.Corpus);
+        return plain;
+    });
+
+    internal Lazy<PrologEngine> Tier { get; } = new(() =>
+        TieredEngine.Build(LiveAttvarCountTests.Corpus).Engine);
 }

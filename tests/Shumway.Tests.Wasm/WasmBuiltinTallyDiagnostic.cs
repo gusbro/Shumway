@@ -66,6 +66,8 @@ public class WasmBuiltinTallyDiagnostic
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TallyOverTheVanRoyCorpus()
     {
         string dir = Path.Combine(RepoRoot(), "benchmarks", "vanroy");

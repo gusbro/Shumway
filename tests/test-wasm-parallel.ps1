@@ -8,8 +8,9 @@
 #
 # Usage:
 #   powershell -File tests/test-wasm-parallel.ps1                    # Debug, the diagnostic tests skipped
-#   powershell -File tests/test-wasm-parallel.ps1 -Configuration Release -Diag   # the gate
-#   powershell -File tests/test-wasm-parallel.ps1 -Configuration Release -Diag -Filter "Category!=Slow"   # CI
+#   powershell -File tests/test-wasm-parallel.ps1 -Configuration Release -Diag -Filter "Category!=Slow"   # the gate
+#   powershell -File tests/test-wasm-parallel.ps1 -Configuration Release -Diag   # the full gate: Slow too
+#   powershell -File tests/test-wasm-parallel.ps1 -Configuration Release -Diag -Filter "Category!=WallClock"   # CI
 #
 # The buckets are first letters of the class name, balanced from per-class
 # timings (2026-10-09: about 110 s of test time each). Rebalance by moving
@@ -39,7 +40,9 @@ function NotLetters([string] $l) {
 $parts = @(
     @{ Name = 'a-b';    Expr = Letters 'AB' },
     @{ Name = 'c-j';    Expr = Letters 'CDEFGJ' },
-    @{ Name = 'i-r';    Expr = Letters 'ILMNOPQR' },
+    # LoadInAGoalWasmTests alone takes as long as a bucket.
+    @{ Name = 'i-r';    Expr = "($(Letters 'ILMNOPQR'))&(FullyQualifiedName!~Wasm.LoadInAGoal)" },
+    @{ Name = 'load';   Expr = '(FullyQualifiedName~Wasm.LoadInAGoal)' },
     # The complement of the others, so every test runs exactly once.
     @{ Name = 'rest';   Expr = NotLetters 'ABCDEFGJILMNOPQR' }
 )

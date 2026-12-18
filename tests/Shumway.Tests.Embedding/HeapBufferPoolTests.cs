@@ -35,6 +35,8 @@ public class HeapBufferPoolTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "memory")]
     public void DecayedPeak_DropsOversizedBuffer_AfterSmallQueries()
     {
         // Needs a buffer genuinely above the 1M-cell (8 MB) retention floor:
@@ -126,6 +128,8 @@ public class HeapBufferPoolTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "memory")]
     public void ReusedBuffer_QueriesStayCorrect()
     {
         // Semantics with a recycled (stale-content) buffer: results identical

@@ -16,10 +16,10 @@ namespace Shumway.Tests.Embedding;
 /// writes the table there instead of comparing. The JIT remembers a callee
 /// it once refused for its own code, so the probes of the methods known
 /// before any compilation go first, and the generator is run with this
-/// class alone in the process. Exclusive: the JIT's events reach the
-/// listener late or not at all under the load of other classes.</summary>
+/// class alone in the process. Quiet: the JIT's events reach the listener
+/// late or not at all under the load of other classes or other processes.</summary>
 [Collection("exclusive")]
-[Trait("Concurrency", "exclusive")]
+[Trait("Concurrency", "quiet")]
 public sealed class IlInlineTableTests
 {
     // A corpus wide enough to make the emitter call every helper it has:
