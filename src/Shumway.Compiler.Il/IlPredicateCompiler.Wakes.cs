@@ -230,6 +230,33 @@ public sealed partial class IlPredicateCompiler
     // wake hands the activation to its bytecode, and no region takes it.
     [ThreadStatic] private static bool _noBytecode;
 
+    // ADR-049: a wake point in a CP-free guard hands the activation to the
+    // predicate's bytecode. A predicate with none is emitted again with the
+    // choice point of every guard pushed at its clause, where a wake point
+    // re-enters the method.
+    private sealed class GuardWakeWithoutBytecode : NotSupportedException
+    {
+        public GuardWakeWithoutBytecode()
+            : base("ADR-049: a wake point in a guard of a predicate with no bytecode.") { }
+    }
+
+    [ThreadStatic] private static bool _guardsPushFirst;
+
+    /// <summary>Whether an emission was refused for a wake point in a guard
+    /// with no bytecode to hand the activation to: the predicate is emitted
+    /// again inside a <see cref="GuardsFirstScope"/>.</summary>
+    internal static bool RefusedForAGuardsWake(Exception refusal)
+        => refusal is GuardWakeWithoutBytecode;
+
+    /// <summary>The emissions inside it take no CP-free guard.</summary>
+    internal readonly struct GuardsFirstScope : IDisposable
+    {
+        // Declared: `new GuardsFirstScope()` would not run a field initializer.
+        public GuardsFirstScope() => _guardsPushFirst = true;
+
+        public void Dispose() => _guardsPushFirst = false;
+    }
+
     // In a persist batch, the functors whose bytecode the bundle carries.
     [ThreadStatic] private static ISet<int>? _bytecodeShipped;
 
@@ -670,8 +697,9 @@ public sealed partial class IlPredicateCompiler
     /// inlined callee returns after its call site, and the cut level its
     /// clause took is the choice point below its own. A chain's later clauses
     /// are alternatives that run in the callee's bytecode. A nesting that
-    /// does not end in a guard, or one with no bytecode to run, is not
-    /// compiled: the predicate stays on Tier-0.</summary>
+    /// does not end in a guard is not compiled: the predicate stays on
+    /// Tier-0. One with no bytecode to run is emitted again without its
+    /// CP-free guards (<see cref="GuardWakeWithoutBytecode"/>).</summary>
     private static void EmitScopedWakePoint(IlEmit emit, int pc)
     {
         // The inlined callees, outermost first, and the guard around them, or
@@ -699,7 +727,7 @@ public sealed partial class IlPredicateCompiler
         if ((guard is null && shared is null && !DeoptWakes) || opaque != _opaqueDepth)
             throw new NotSupportedException("ADR-049: a wake point inside a construct with no guard.");
         if (_noBytecode || guard is { HasBytecode: false })
-            throw new NotSupportedException("ADR-049: a wake point in a guard of a predicate with no bytecode.");
+            throw new GuardWakeWithoutBytecode();
         int n = levels.Count;
         var fids = new int[n];
         var allocated = new bool[n];

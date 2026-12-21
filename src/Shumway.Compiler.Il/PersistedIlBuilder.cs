@@ -230,6 +230,13 @@ public static class PersistedIlBuilder
             // guaranteed by the runtime, so slot and functorId both
             // live in the name where they can be parsed unambiguously.
             string methodName = SanitiseMethodName($"P_{slot}_{functorId}_{functorName}");
+            // ADR-049, point 10: set once the emission was refused for a wake
+            // point in a guard with no bytecode. The predicate is emitted
+            // again with no CP-free guard, as another method: the refused one
+            // stays in the type under the first name.
+            bool guardsFirst = false;
+        emitAgain:
+            if (guardsFirst) methodName += "_g";
             // Snapshot patch-list size before this predicate's
             // emit so we can roll back partially-recorded patches on a
             // mid-emit failure (otherwise the post-Save scan would look
@@ -243,6 +250,7 @@ public static class PersistedIlBuilder
             IlPredicateCompiler.CpsLayout? cps = null;
             try
             {
+                using var first = guardsFirst ? new IlPredicateCompiler.GuardsFirstScope() : default;
                 // ADR-061: the method and its continuation methods push the same
                 // choice points, as at run time; a dynamic snapshot keeps its own.
                 using var wam = IlPredicateCompiler.WamChoicePoints(
@@ -271,6 +279,14 @@ public static class PersistedIlBuilder
                 when (ex is NotSupportedException or IlEmitException)
             {
                 IlPredicateCompiler.EndPools(emitPrevPools);
+                if (patches.Count > patchesBeforeThisPred)
+                    patches.RemoveRange(patchesBeforeThisPred,
+                        patches.Count - patchesBeforeThisPred);
+                if (!guardsFirst && IlPredicateCompiler.RefusedForAGuardsWake(ex))
+                {
+                    guardsFirst = true;
+                    goto emitAgain;
+                }
                 // CanPersist accepted this predicate but the emit failed (an
                 // emitter check, or a construct the IL compiler does not
                 // handle). The runtime promotion store skips such a predicate;
@@ -280,9 +296,6 @@ public static class PersistedIlBuilder
                     : $"shumway-persisted-il: skipped {functorName} "
                         + $"(fid={functorId}): {ex.GetType().Name}: {ex.Message}");
                 DiagDumpSkippedPredicate(functorName, functorId, pred, ex);
-                if (patches.Count > patchesBeforeThisPred)
-                    patches.RemoveRange(patchesBeforeThisPred,
-                        patches.Count - patchesBeforeThisPred);
                 continue;
             }
             // Persist the dispatch graph for an indexed predicate so its WAM can

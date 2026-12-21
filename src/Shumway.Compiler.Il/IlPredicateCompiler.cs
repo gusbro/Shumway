@@ -837,6 +837,17 @@ public sealed partial class IlPredicateCompiler
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
     {
         ArgumentNullException.ThrowIfNull(predicate);
+        try { return CompileOnce(predicate, calleeMap); }
+        catch (GuardWakeWithoutBytecode) when (!_guardsPushFirst)
+        {
+            using var first = new GuardsFirstScope();
+            return CompileOnce(predicate, calleeMap);
+        }
+    }
+
+    private PredicateDelegate CompileOnce(CompiledPredicate predicate,
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap)
+    {
         using var code = new CodeScope(predicate);
         using var artifact = new ArtifactScope();
         DiagnoseInlineCandidates(predicate, calleeMap);
