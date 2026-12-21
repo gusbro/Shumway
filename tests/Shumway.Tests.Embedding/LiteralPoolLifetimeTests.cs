@@ -136,6 +136,9 @@ public sealed class LiteralPoolLifetimeTests
             big(g(1, 2, 3, 4, 5, 6, 7, 8, 9)).
             """;
         var engine = new PrologEngine();
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, its dispatch answers from the table and compiles none.
+        engine.FactTables = false;
         engine.IlPromotion.Threshold = 1;
         engine.IlPromotion.BackgroundCompilation = false;
         engine.ConsultString(program);

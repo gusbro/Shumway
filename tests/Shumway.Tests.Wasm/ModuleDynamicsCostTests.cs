@@ -123,6 +123,11 @@ public sealed class ModuleDynamicsCostTests
     {
         var m = Engine(tier1: true);
         var u = new PrologEngine();
+        // The promoted callees are the subject: a table of facts would
+        // answer the loops at the call site, and neither be asked for.
+        m.FactTables = false;
+        u.FactTables = false;
+        Succeeds(m, "assertz(pmc:dyn_u(0)), loop_u(1000), bench_declared(1000).");
         u.IlPromotion.Threshold = 1;
         u.ConsultString("""
             loop_x(0) :- !.

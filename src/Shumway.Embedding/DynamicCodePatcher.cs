@@ -11,9 +11,8 @@ namespace Shumway.Embedding;
 /// <summary>
 /// The dynamic-code patcher (extracted component): the per-buffer chain
 /// tables, the live-engine registry, buffer-ownership / sync-after-mutation
-/// logic, the corruption tripwire, and the in-place mutation of
-/// extensible-indexed dynamic predicates (append / prepend / retract across
-/// every chain level, sub-switch extension, free-chunk reuse). First-stage
+/// logic, the corruption tripwire, the clause selection of ADR-041 and the
+/// fact tables, and free-chunk reuse. First-stage
 /// extraction: still back-references the owning engine (E) for the linked
 /// buffers, generation clock, flags, clause store and the incremental-assert
 /// helpers — the seam narrows in a later pass.
@@ -644,13 +643,32 @@ internal sealed partial class DynamicCodePatcher
     {
         var table = GetChainTable(engine);
         if (table is null) return SelDiag(0, -2, "no-table");
+        // Fact tables: an entry point's chain, remembered for the
+        // activation. Its program only grows while it runs, so an address
+        // names one predicate for as long as the chain table is the same.
+        var remembered = engine.HostDynCache as DynEntryCache;
         int fid;
-        if (predsByAddr is not null
-            && predsByAddr.TryGetValue(trampolinePc, out var pred))
-            fid = pred.FunctorId;
-        else if (!table.TrampolineFids.TryGetValue(trampolinePc, out fid))
-            return SelDiag(0, -2, $"unknown-trampoline@{trampolinePc}");
-        if (!table.Chains.TryGetValue(fid, out var state) || state.LiveCount == 0)
+        DynChainState? state;
+        bool known = false;
+        if (FactTables && remembered is not null
+            && remembered.Slots[(trampolinePc >> 1) & DynEntryCache.Mask] is var slot
+            && slot.Pc == trampolinePc && ReferenceEquals(slot.Table, table)
+            && slot.State is { LiveCount: > 0 } slotState && slotState.IsAttachedTo(table))
+        {
+            fid = slot.Fid;
+            state = slotState;
+            known = true;
+        }
+        else
+        {
+            if (predsByAddr is not null
+                && predsByAddr.TryGetValue(trampolinePc, out var pred))
+                fid = pred.FunctorId;
+            else if (!table.TrampolineFids.TryGetValue(trampolinePc, out fid))
+                return SelDiag(0, -2, $"unknown-trampoline@{trampolinePc}");
+            table.Chains.TryGetValue(fid, out state);
+        }
+        if (state is null || state.LiveCount == 0)
         {
             // ISO abolish/1: once abolished the predicate is undefined — a
             // new call (this dispatch) is an undefined-procedure call, so
@@ -683,6 +701,19 @@ internal sealed partial class DynamicCodePatcher
         // below regardless of the first argument.
         var prog = engine.CurrentProgram;
         if (prog is null) return -2;
+
+        // The call answered from the chain's table of facts, when it takes it.
+        if (FactTables)
+        {
+            if (!known)
+            {
+                remembered ??= (DynEntryCache)(engine.HostDynCache = new DynEntryCache());
+                remembered.Slots[(trampolinePc >> 1) & DynEntryCache.Mask] = new DynEntryCache.Slot(trampolinePc, fid, state, table);
+            }
+            // Asked already where the call was dispatched, and not taken.
+            if (engine.FactNotTaken == fid) engine.FactNotTaken = -1;
+            else if (TryAnswerFromTable(engine, state, fid, prog) is var fromTable and not -2) return fromTable;
+        }
 
         // ADR-041, clause selection amendment: a predicate's calls go through the index
         // built over its chain, but for a call that may match a clause added
@@ -1081,6 +1112,16 @@ internal sealed class DynChainState
     public long Offered;
     public bool SnapshotRefused;
 
+    /// <summary>The chain's clauses as rows a call is answered from
+    /// (<see cref="FactRowTable"/>); null while it has none.</summary>
+    public FactRowTable? Rows;
+    // Calls since the chain last had no table: one is built when they are
+    // worth its rows.
+    public int CallsWithoutTable;
+    // The address of a proceed in the chain's code, where a call answered
+    // from the rows continues; -1 when not looked for.
+    public int ProceedAddr = -1;
+
     /// <summary>The arguments calls have come bound in, one bit each, kept
     /// when the chain changes: the snapshot indexes these alone. A predicate
     /// of more than 32 arguments has every bit.</summary>
@@ -1302,6 +1343,8 @@ internal sealed class DynChainState
     // exactly that slot.
     public DynChainEntry? FirstLive, LastLive;
     public int LiveCount;
+    // The live entries whose clause has a body.
+    public int LiveRules;
 
     // The live entries change in AppendEntry, PrependEntry, RetireEntry and
     // ClearEntries alone, and each counts here. With the store's stamp it
@@ -1361,6 +1404,13 @@ internal sealed class DynChainState
     {
         if (e.Retired) return;
         e.Retired = true;
+        // With no table, a clause leaving takes a call back: a predicate
+        // emptied and filled again between a few calls never earns one.
+        if (Rows is { } rowsOnRetire)
+        {
+            if (!rowsOnRetire.Retire(e, died)) { Rows = null; CallsWithoutTable = 0; }
+        }
+        else if (CallsWithoutTable > 0) CallsWithoutTable--;
         LiveChanges++;
         RetiredCount++;
         CountDown(e.Clause);
@@ -1379,6 +1429,7 @@ internal sealed class DynChainState
         if (e.NextLive is { } nx) nx.PrevLive = e.PrevLive; else LastLive = e.PrevLive;
         e.PrevLive = e.NextLive = null;
         LiveCount--;
+        if (e.Clause.Kind != ClauseKind.Fact) LiveRules--;
     }
 
     /// <summary>Drops the retired entries once they reach half the list --
@@ -1443,6 +1494,7 @@ internal sealed class DynChainState
     public void AppendEntry(DynChainEntry e)
     {
         ChainGrew();
+        if (Rows is { } rowsOnAppend && !rowsOnAppend.Append(e, first: false)) Rows = null;
         Entries.Add(e); Index(e, first: false); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries++;
         if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
@@ -1450,6 +1502,7 @@ internal sealed class DynChainState
         if (LastLive is { } t) t.NextLive = e; else FirstLive = e;
         LastLive = e;
         LiveCount++;
+        if (e.Clause.Kind != ClauseKind.Fact) LiveRules++;
         LiveChanges++;
     }
 
@@ -1459,6 +1512,7 @@ internal sealed class DynChainState
     public void PrependEntry(DynChainEntry e, int oldHeadAddr)
     {
         ChainGrew();
+        if (Rows is { } rowsOnPrepend && !rowsOnPrepend.Append(e, first: true)) Rows = null;
         // A head that holds no live clause (the empty stub, or a retired
         // entry: a head retires in place, its record bypasses nothing) is
         // now behind this entry, where every dispatch would walk it. The
@@ -1482,6 +1536,7 @@ internal sealed class DynChainState
         if (FirstLive is { } h) h.PrevLive = e; else LastLive = e;
         FirstLive = e;
         LiveCount++;
+        if (e.Clause.Kind != ClauseKind.Fact) LiveRules++;
         LiveChanges++;
         // The new entry is at 0 and the validated ones are each one place up.
         if (VerifiedCount > VerifiedFrom)
@@ -1494,6 +1549,8 @@ internal sealed class DynChainState
     public void ClearEntries()
     {
         ChainChanged();
+        Rows = null;
+        CallsWithoutTable = 0;
         if (_entryAt is { } map)
         {
             foreach (var e in Entries) Forget(map, e);
@@ -1511,6 +1568,7 @@ internal sealed class DynChainState
         SourceBlockEntries = 0;
         FirstLive = LastLive = null;
         LiveCount = 0;
+        LiveRules = 0;
         LiveChanges++;
         RetiredCount = 0;
         PendingBypass.Clear();
@@ -2080,6 +2138,10 @@ internal sealed class DynChainEntry
     /// than re-derived on every dispatch -- interning the head atom per entry
     /// per call was most of what the selection cost.</summary>
     public readonly DynFirstArgKey Key;
+
+    // The entry's row in the table of facts that holds it.
+    public int RowIndex = -1;
+    public FactRowTable? RowOwner;
 }
 
 /// <summary>A dynamic clause's first argument, reduced to what dispatch-time

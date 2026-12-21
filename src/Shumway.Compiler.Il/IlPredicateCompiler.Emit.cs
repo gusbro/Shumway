@@ -466,6 +466,7 @@ public sealed partial class IlPredicateCompiler
             // intra-region call become br's into the shared region method instead
             // of returning to the dispatch loop. Handled before the normal opcode
             // switch so the region layout takes precedence.
+            if (regionCtx is not null) regionCtx.CalleeMap = calleeMap;
             if (regionCtx is not null
                 && TryEmitRegionOpcode(emit, code, pc, op, regionCtx, ref pc))
                 continue;
@@ -2068,6 +2069,15 @@ public sealed partial class IlPredicateCompiler
                 EmitResumeMarker(emit, _emitOwnerFid, resumeCursor);
                 EmitHelperCall(emit, EngineSetCpMethod);
                 CpsRecordContinuation(resumeCursor);   // ADR-061
+                // Fact tables: answered, the call goes on at its
+                // resume label as when the callee returns.
+                if (IsDynamicCallee(calleeMap, siteFunctorId))
+                {
+                    emit.LoadArgument(0);
+                    EmitResumeMarker(emit, _emitOwnerFid, resumeCursor);
+                    EmitHelperCall(emit, EngineBuiltinReturnPcSetter);
+                    EmitFactCall(emit, siteFunctorId, failLabel, resumeLabels[siteIdx - 1]);
+                }
                 if (!EmitCpsCall(emit, siteFunctorId))
                 {
                     // engine.SetPc(callee entry marker): a constant of this
@@ -2277,6 +2287,25 @@ public sealed partial class IlPredicateCompiler
                 emit.LoadArgument(0);
                 EmitHelperCall(emit, EngineBGetter);
                 EmitHelperCall(emit, EngineSetB0Method);
+                // Fact tables: answered, the tail call returns as
+                // a proceed does; a row's choice point comes back to the
+                // caller's continuation.
+                if (!suppressProceedReturn && IsDynamicCallee(calleeMap, siteFunctorId))
+                {
+                    emit.LoadArgument(0);
+                    emit.LoadArgument(0);
+                    EmitHelperCall(emit, EngineCpGetter);
+                    EmitHelperCall(emit, EngineBuiltinReturnPcSetter);
+                    var factAnswered = emit.DefineLabel($"factAnswered_pc{pc}_{NextLabelSeq()}");
+                    var factNotTaken = emit.DefineLabel($"factNotTaken_pc{pc}_{NextLabelSeq()}");
+                    EmitFactCall(emit, siteFunctorId, failLabel, factAnswered);
+                    emit.Branch(factNotTaken);
+                    emit.MarkLabel(factAnswered);
+                    EmitCpsProceed(emit);
+                    emit.LoadConstant(true);
+                    EmitReturn(emit);
+                    emit.MarkLabel(factNotTaken);
+                }
                 if (!EmitCpsCall(emit, siteFunctorId))   // ADR-061
                 {
                     emit.LoadArgument(0);

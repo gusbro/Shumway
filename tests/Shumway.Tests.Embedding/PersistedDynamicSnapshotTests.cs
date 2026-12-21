@@ -56,6 +56,9 @@ public sealed class PersistedDynamicSnapshotTests : IDisposable
     public void WithTheTierOn_TheSnapshotOfEveryClauseCompilesAtTheFirstCall()
     {
         var e = new PrologEngine();
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, its dispatch answers from the table and compiles none.
+        e.FactTables = false;
         e.IlPromotion.Threshold = 32;
         Assert.True(e.Query("assertz(shared_hook(z)).").Success);
         e.LoadBundle(Seeding("first_seed", "a"));

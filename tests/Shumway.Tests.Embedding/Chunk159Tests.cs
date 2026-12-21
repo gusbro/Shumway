@@ -36,6 +36,9 @@ public class Chunk159Tests
         // is stable while it warms and promotes (a later mutation would evict it —
         // see DynamicIlPromotionTests).
         var e = new PrologEngine();
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, its dispatch answers from the table and compiles none.
+        e.FactTables = false;
         e.IlPromotion.Threshold = 2;        // and IL-promote it.
         e.ConsultString(":- dynamic d/1.");
         e.Query("assertz(d(a)).");

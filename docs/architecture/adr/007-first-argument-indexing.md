@@ -252,7 +252,7 @@ Implementation strategy: when a predicate is declared `:- dynamic`, the compiler
 
 The bytecode encoding leaves room for this: the dynamic predicate.s Phase-1 bytecode is just `try_me_else` chains; in later work a separate code path or runtime decision can dispatch to an indexed version.
 
-ADR-041 (clause selection amendment) gives this intent its run-time form on Tier 0: once a predicate's calls have gone through many of its clauses since it last changed, an index over its chain is built at a call, and its calls go through it until an `assertz`, an `asserta` or the sweep changes the chain.
+ADR-041 gives this intent its run-time form: a dynamic predicate keeps the plain chain, and what selects its clauses is data beside the chain. A call of a predicate of facts is answered from a table of its clauses, keyed on every argument (fact tables amendment). For the others, once a predicate's calls have gone through many of its clauses since it last changed, an index over its chain is built at a call (clause selection amendment).
 
 ### Auto-declaration of dynamic predicates
 

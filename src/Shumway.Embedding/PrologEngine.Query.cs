@@ -2170,6 +2170,8 @@ public sealed partial class PrologEngine
         engine.DynChainSelect = (e, pc) =>
             ChainPatcher.SelectDynChainCandidate(e, pc, selectMap);
         engine.DynChainNext = ChainPatcher.NextDynChainCandidate;
+        // A call of a dynamic predicate answered from its table of facts.
+        engine.DynFactCall = ChainPatcher.FactCallByFid;
         // ISO number_chars/number_codes fall back to the full term reader for the
         // operator/quoting cases the token parser can't cover (`'-'1` → -1).
         MetaBuiltins.WireNumberFromChars(engine);
@@ -2374,6 +2376,7 @@ public sealed partial class PrologEngine
         {
             WasmSuspended = _debugEvalDepth > 0,
             BareAliases = BareLibraryAliases(),
+            FactDispatch = ChainPatcher.FactDispatch,
         };
 
         // PGO phase-2 pass. Once per query setup, off the

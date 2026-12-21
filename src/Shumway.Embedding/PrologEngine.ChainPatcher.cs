@@ -18,6 +18,18 @@ public sealed partial class PrologEngine
     internal void RegisterLiveEngine(Activation engine) => ChainPatcher.RegisterLiveEngine(engine);
     internal void UnregisterLiveEngine(Activation engine) => ChainPatcher.UnregisterLiveEngine(engine);
 
+    /// <summary>Whether calls of dynamic predicates are answered from their
+    /// fact tables (ADR-041, fact tables amendment).</summary>
+    internal bool FactTables
+    {
+        get => ChainPatcher.FactTables;
+        set => ChainPatcher.FactTables = value;
+    }
+    internal long FactCallsAnswered => ChainPatcher.FactCallsAnswered;
+    internal long FactCallsFailed => ChainPatcher.FactCallsFailed;
+    internal long FactCallsDeclined => ChainPatcher.FactCallsDeclined;
+    internal long FactDispatchEntries => ChainPatcher.FactDispatchEntries;
+
     /// <summary>Dynamic mutations broadcast to suspended activations.</summary>
     internal long BroadcastTargets
     {

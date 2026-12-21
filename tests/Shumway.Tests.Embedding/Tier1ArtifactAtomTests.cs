@@ -285,6 +285,9 @@ public sealed class Tier1ArtifactAtomTests
         string s = Suffix();
         Run(e =>
         {
+            // The snapshot of a predicate of facts is the subject: with the
+            // fact tables on, its dispatch answers from the table and compiles none.
+            e.FactTables = false;
             e.ConsultString($":- dynamic(s/1).\ns(a_{s}).");
             e.IlPromotion.EvictionChurnLimit = 100;
             int fid = Fid("s", 1);

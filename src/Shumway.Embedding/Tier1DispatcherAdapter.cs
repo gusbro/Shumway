@@ -88,6 +88,11 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     /// out.</summary>
     public bool WasmSuspended { get; init; }
 
+    /// <summary>ADR-041, fact tables: what the dispatch of a predicate of
+    /// facts alone runs (<see cref="DynamicCodePatcher.FactDispatch"/>);
+    /// null for any other predicate.</summary>
+    public Func<Activation, int, int, Func<Activation, bool>?>? FactDispatch { get; init; }
+
     /// <summary>ADR-056, amendment: the bare name of each predicate of a
     /// library without a module directive, to its module's functor. The link
     /// resolves a call by that name through it, and so does the compiler's
@@ -301,6 +306,16 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
                 _dispatchCache[targetAddress] = null!;
                 return null;
             }
+        }
+
+        // ADR-041, fact tables: a predicate of facts alone is answered from
+        // its table and no snapshot is compiled for it. Not with a wasm
+        // tier, whose modules call the snapshot from inside.
+        if (_engine is not null && _store.Wasm is not { Enabled: true }
+            && FactDispatch?.Invoke(_engine, functorId, targetAddress) is { } facts)
+        {
+            _dispatchCache[targetAddress] = facts;
+            return facts;
         }
 
         _store.WholeDispatches++;

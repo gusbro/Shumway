@@ -48,6 +48,10 @@ public sealed class DynamicWithoutSnapshotTests
     {
         var e = new PrologEngine();
         e.IlPromotion.BackgroundCompilation = false;
+        // The dispatch's answer is the subject: a table of facts would
+        // answer the compiled caller at the call site, and the dispatch not
+        // be asked.
+        e.FactTables = false;
         e.ConsultString(Program);
         return e;
     }
