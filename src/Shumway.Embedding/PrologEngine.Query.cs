@@ -999,46 +999,7 @@ public sealed partial class PrologEngine
         ValidatePublicUniqueness();
         if (LoadProfEnabled) ProfUniqTicks += System.Diagnostics.Stopwatch.GetTimestamp() - profUq0;
 
-        // JIT indexing: a dynamic predicate compiles unindexed until its
-        // runtime call count crosses the JIT threshold. One called past it
-        // since its compile is laid out indexed in place; when one of them
-        // cannot be (TryFlipHotnessInPlace), its stale compile is dropped and
-        // the program laid out again, before the product validity check since
-        // the drop bumps _programStamp. The unindexed set then names every
-        // dynamic functor still below the threshold.
-        long profHt0 = LoadProfEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        var unindexedFunctors = new HashSet<int>();
-        var hotnessSeen = new HashSet<int>();
-        List<int>? hotnessFlipped = null;
-        foreach (int fid in _dynStore.Functors) NoteHotness(fid);
-        foreach (int fid in _dynStore.ClauseFunctors) NoteHotness(fid);
-        void NoteHotness(int fid)
-        {
-            if (!hotnessSeen.Add(fid)) return;
-            if (!_jitIndexProfile.IsHot(fid)) unindexedFunctors.Add(fid);
-            // One whose calls go to a snapshot is not laid out again for
-            // them: while its snapshot compiles aside it runs its bytecode
-            // past the threshold, and its calls are about to leave it.
-            if (_jitIndexProfile.HotnessChangedSinceCompile(fid)
-                && IlPromotion.Wasm?.RunsAsSnapshot(fid) != true)
-                (hotnessFlipped ??= new()).Add(fid);
-        }
-        if (hotnessFlipped is not null && TryFlipHotnessInPlace(hotnessFlipped) is { } whyNotInPlace)
-        {
-            foreach (int fid in hotnessFlipped)
-            {
-                // route through the drop helper so the merged skip-compile
-                // cache stays in step.
-                DropDynamicPredicateCacheEntry(fid);
-                if (LoadProfEnabled) ProfProductDrop("setup " + ProfSetupCalls + " hotness flip (" + whyNotInPlace + "): "
-                    + FunctorDisplayName(fid) + "#" + fid + " calls=" + _jitIndexProfile.CallCountFor(fid)
-                    + " was=" + _jitIndexProfile.CompileDecision(fid));
-            }
-            // The persistent buffer runs the chain the cold compile emitted.
-            InvalidatePersistent("hotness flip");
-        }
         long profPc0 = LoadProfEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        if (LoadProfEnabled) ProfHotnessTicks += profPc0 - profHt0;
 
         // Pre-compute the fail-stub address — it sits at the end of the
         // launcher prefix, at offset Call(9) + Halt(1) = 10. Both compiles
@@ -1572,7 +1533,7 @@ public sealed partial class PrologEngine
             NonDebuggableFunctors = _nonDebuggableFunctors,  // ADR-035
             ElideRedundantCuts = false,   // ADR-030 — pre-elided above
         }.Compile(
-            allRewritten, skipCompileCache, unindexedFunctors, _literalPools,
+            allRewritten, skipCompileCache, _literalPools,
             dynamicFunctors: _dynStore.Functors, failStubAddr: failStubAddr);
 
         // Cross-activation helper visibility (the Logtalk-under-promotion fix):
@@ -1607,10 +1568,6 @@ public sealed partial class PrologEngine
             foreach (var pred in module.Predicates)
             {
                 if (!_dynStore.IsDynamic(pred.FunctorId)) continue;
-                // Snapshot the JIT-indexing decision this compile used so
-                // a later query can detect a cold→hot flip.
-                _jitIndexProfile.RecordCompileDecision(
-                    pred.FunctorId, _jitIndexProfile.IsHot(pred.FunctorId));
                 if (_dynamicPredicateCache.ContainsKey(pred.FunctorId)) continue;
                 DynamicPredicateCompiles++;
                 if (ReferenceEquals(pred.PoolsRef, _literalPools)
@@ -1802,7 +1759,7 @@ public sealed partial class PrologEngine
             NonDebuggableFunctors = _nonDebuggableFunctors,  // ADR-035
             ElideRedundantCuts = _flags.ElideRedundantCuts,   // ADR-030
         }.Compile(
-            queryClauses, cache: null, unindexedFunctors, _literalPools,
+            queryClauses, cache: null, _literalPools,
             dynamicFunctors: _dynStore.Functors, failStubAddr: failStubAddr);
         // The versions the query module's copies of the pools were taken at.
         var poolVersions = new int[3];
@@ -2203,8 +2160,7 @@ public sealed partial class PrologEngine
         engine.MetaArgSpecOf = MetaArgSpec;
         engine.JitControl = IlPromotion.SetJitThreshold;
         engine.JitFormControl = IlPromotion.SetJitForm;
-        // ADR-041 — first-arg clause selection for unindexed dynamic chains at
-        // enter_dynamic (determinism must not depend on JIT hotness). Reads
+        // ADR-041 — clause selection for dynamic chains at enter_dynamic. Reads
         // this setup's address map, set later in it, not the host's current
         // one: a query nested in this one (a directive of a file it consults)
         // links a program of its own and replaces that, while this query goes
@@ -2414,7 +2370,7 @@ public sealed partial class PrologEngine
             IlPromotion.ForgetUnresolvedCallRefusals();
         }
         interp.Tier1Dispatcher = new Tier1DispatcherAdapter(
-            IlPromotion, linkResult.PredicatesByAddress, _jitIndexProfile, engine)
+            IlPromotion, linkResult.PredicatesByAddress, engine)
         {
             WasmSuspended = _debugEvalDepth > 0,
             BareAliases = BareLibraryAliases(),

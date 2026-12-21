@@ -162,16 +162,13 @@ public class Chunk158Tests
     public void Watermark_AfterAutoCompact_InPlaceMutationsResume()
     {
         var e = new PrologEngine();
-        e.JitIndexing.Threshold = 1;
         e.CompactWatermark = 2;
         e.ConsultString(":- dynamic d/1, g/1.");
         e.Query("assertz(d(a)).");
         e.Query("assertz(d(b)).");
-        Assert.True(e.Query("d(a).").Success);   // hot
-        Assert.True(e.Query("d(a).").Success);   // laid out indexed at this setup
+        Assert.True(e.Query("d(a).").Success);
+        Assert.True(e.Query("d(a).").Success);
         long drops = e.PersistentInvalidations;
-        // The growth goes to a cold predicate of its own: a key of a kind the
-        // hot one's layout has no switch for would lay it out again instead.
         GrowToTheDouble(e, "g");
         // The next check compacts.
         Assert.True(e.Query("d(a).").Success);

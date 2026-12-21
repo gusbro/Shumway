@@ -231,9 +231,8 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
     public bool CompileAllOnConsult { get; set; }
 
     // The static link the batch last reconciled against. Identity, not a
-    // program stamp: a consult replaces the link, while an assert or a
-    // dynamic hotness flip bumps _programStamp without touching the static
-    // program at all. Keying on the stamp made every other goal reconcile
+    // program stamp: a consult replaces the link, while an assert bumps
+    // _programStamp without touching the static program at all. Keying on the stamp made every other goal reconcile
     // 800-odd predicates -- hashing each one's bytecode -- for nothing, which
     // reads to the user as the engine thinking for a second after each query.
     private object? _lastLink;

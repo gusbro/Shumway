@@ -451,9 +451,6 @@ public sealed partial class PrologEngine
             baseMap[fid] = at;
             byAddress[at] = pred;
             _liveDeclaredDynamics.Add(fid);
-            // Its chain is the plain one of a cold compile: the setup lays it
-            // out indexed when its calls cross the threshold.
-            _jitIndexProfile.RecordCompileDecision(fid, false);
         }
         foreach (int fid in stubbed) _liveDeclaredDynamics.Add(fid);
         _persistentAddressesCache = addresses;

@@ -932,6 +932,9 @@ public sealed partial class IlPromotionStore
     /// while it lasts (ADR-011, clause selection amendment).</summary>
     internal long SuspendedRecords;
 
+    /// <summary>Dispatches that found no answer held for their site.</summary>
+    internal long WholeDispatches;
+
     /// <summary>True while a tracer is attached (ADR-035): a call is
     /// dispatched to its bytecode whatever compiled code the predicate has,
     /// and counts toward no promotion. Nothing is dropped, so the compiled

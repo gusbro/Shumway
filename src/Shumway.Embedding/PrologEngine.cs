@@ -998,14 +998,6 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// <c>engine.IlPromotion.Threshold = 0</c> keeps the engine on Tier-0.</summary>
     public IlPromotionStore IlPromotion { get; } = new();
 
-    /// <summary>JIT indexing profile. Tracks per-predicate
-    /// runtime call counts so the engine can defer building switch
-    /// tables for a dynamic predicate until it proves hot. Set
-    /// <c>engine.JitIndexing.Threshold</c> to tune (or, in tests, to
-    /// force) the cold→hot transition.</summary>
-    public JitIndexProfile JitIndexing => _jitIndexProfile;
-    private readonly JitIndexProfile _jitIndexProfile = new();
-
     /// <summary>Pre-decoded compiled modules from any bundle loaded
     /// with a <see cref="BundleEntry.CompiledBytecode"/> blob
     ///. Future runtime paths
@@ -1515,7 +1507,6 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         // doesn't recompile the whole program from scratch.
         foreach (var (fid, pred) in _staticPredicateCache)
             sub._staticPredicateCache[fid] = pred;
-        _jitIndexProfile.CopyInto(sub._jitIndexProfile);
         return sub;
     }
 

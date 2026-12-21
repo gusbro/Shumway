@@ -10,7 +10,7 @@ Includes live-link coverage: mid-query trampolines register their address in the
 
 ## Context
 
-An **unindexed** dynamic predicate compiles to a `try_me_else` /
+A dynamic predicate compiles to a `try_me_else` /
 `retry_me_else` chain. Dispatch pushes a choice point blindly, so a call that
 matches any non-last clause reports **non-deterministic** even when no later
 clause could possibly match:
@@ -20,31 +20,31 @@ clause could possibly match:
 ?- call_det(t(b), D).   % D = false — GNU/SWI report true
 ```
 
-Once the predicate crosses `JitIndexProfile.Threshold` and recompiles indexed,
-the same call reports det. That makes **observable semantics depend on a
-performance knob and on call history** — unacceptable: determinism must be
-uniform across Tier-0 WAM and Tier-1 IL (whose ADR-023/031 machinery is
-already CP-disciplined) and independent of hotness. This is the dominant
+When this was decided, a predicate whose calls crossed a threshold was
+recompiled with an indexed layout, and the same call then reported det. That
+made **observable semantics depend on a performance knob and on call
+history** — unacceptable: determinism must be uniform across Tier-0 WAM and
+Tier-1 IL (whose ADR-023/031 machinery is already CP-disciplined) and
+independent of hotness. This is the dominant
 failure of the Logtalk library sweep (lgtunit `deterministic` tests over the
 multifile-as-dynamic type-check library).
 
-Raising/lowering the JIT threshold is explicitly rejected as a fix (it
-conflates JIT with semantics, and was measured to break nothing less than the
-bundle dynamic-seeds path while not even covering Logtalk's live-link chains,
-which bypass the JIT profile).
+Raising or lowering that threshold was rejected as a fix: it conflates a
+tuning value with semantics, and it did not cover Logtalk's live-link
+chains.
 
 ## Decision
 
 Select candidate clauses **at dispatch time, in the Tier-0 chain machinery
-itself**, keyed by the call's first argument — uniformly for cold, hot,
-live-linked and mid-query-consulted chains:
+itself**, keyed by the call's first argument — uniformly for every chain,
+live-linked and mid-query-consulted ones included:
 
 1. **Per-entry first-arg key.** Every chain entry record in the per-engine
    `DynChainTable` gains the clause's first-argument key, known at clause
    compile time: `Atom(id)` / `Int(v)` / `Struct(fid)` / `List` / `Var`
    (catch-all). The key rides the SAME registration/mutation paths the table
-   already maintains (append / prepend / retract / in-place extend), so it
-   stays correct under every mutation the chunk-155/156 machinery supports.
+   already maintains (append / prepend / retract), so it stays correct
+   under every mutation.
 
 2. **Selection in `enter_dynamic`.** At the trampoline, dereference the
    call's first argument:
@@ -76,16 +76,14 @@ same address can be another predicate's trampoline.
 ## Consequences
 
 - `call_det`/`deterministic` answers become a property of the program, not
-  of temperature: the two-line repro reports det on the FIRST call, matching
-  GNU/SWI, and keeps reporting det at every tier and hotness.
+  of call history: the two-line repro reports det on the first call, matching
+  GNU/SWI, and keeps reporting det at every tier.
 - Logtalk's live-link chains get the same discipline (same table, same
-  dispatch), which the JIT-threshold approach could never reach.
+  dispatch).
 - Compiled shapes do not change: no new opcodes, no bundle-format impact,
   the dynamic-seeds path untouched.
 - Cost: one deref + one small table lookup per dynamic dispatch of a
   bound-first-arg call.
-- The JIT indexed compile remains purely a performance upgrade (O(1)
-  dispatch), as it always should have been.
 
 ## Amendment (2026-09-11): the key really is per entry now
 
@@ -98,9 +96,7 @@ selection must see every entry to prove there is no SECOND candidate. So it
 always paid the full O(entries), including on the path it was meant to speed
 up.
 
-That is invisible while the JIT's indexed recompile is doing the real work,
-because that recompile happens at query SETUP. It is not invisible for a
-predicate built and used inside ONE query, which never reaches it — which is
+It showed in a predicate built and used inside one query — which is
 what `setup_call_cleanup/3` did, asserting a `'$cleanup_pending'` clause per
 level. A nest of it was quadratic for this reason. It no longer uses the
 dynamic database: the cleanup handler keeps the copy of the goal.
@@ -151,8 +147,8 @@ predicate. Now:
 What keeps it safe: a choice point's alternative is still a chain
 instruction of the predicate, which is what dead-chain reclamation looks
 for; order is clause order; and anything the index does not know (an entry
-not in the map, the indexed layout, an argument that keys nothing, a first
-argument not bound) runs the chain as before. The selection lives in Tier 0
+not in the map, an argument that keys nothing, a first argument not bound)
+runs the chain as before. The selection lives in Tier 0
 alone.
 
 ### A quiet predicate's calls go through an index over its chain
@@ -183,8 +179,8 @@ index: the index the compiler gives a static predicate with the same heads
    `check_visible`. After an `assertz` or `asserta`, a call that may match
    an added clause is selected on the chain; the others stay in the
    snapshot.
-5. **Retirement.** The sweep that unlinks dead entries, the indexed
-   recompile, and anything that builds the code space again retire it. A
+5. **Retirement.** The sweep that unlinks dead entries and anything that
+   builds the code space again retire it. A
    retired snapshot is dropped code, released once no activation reaches
    it; a reached snapshot keeps the chunks its leaves jump to, so a call
    open in it goes on with the clauses it began with.
@@ -193,11 +189,6 @@ index: the index the compiler gives a static predicate with the same heads
 Dynamic predicates still execute on Tier 0. Tier-1 and the wasm tier compile
 their own snapshot (ADR-023, ADR-054) and never see this one. No instruction,
 layout or saved format changes.
-
-Left open: whether the indexed recompile of a hot dynamic predicate is still
-worth keeping next to the snapshot. From the query after it happens, its
-layout, indexed on the first argument alone, replaces the chain, the
-selector and the snapshot.
 
 Tests: `DynamicChainCandidateTests`, `DynamicChainSnapshotTests`, every
 answer checked against the chain with no snapshot: calls by the second
@@ -209,5 +200,4 @@ same code space.
 ## Conformance case
 
 The repro above joins the regression suite: first-call `call_det(t(b), D)`
-must yield `D = true` with the JIT threshold at its default, and equally
-with the threshold forced high (never-hot) and low (always-hot).
+must yield `D = true`.

@@ -14,8 +14,7 @@ namespace Shumway.Tests.Embedding;
 ///
 /// <para>Correctness: after compaction every query must return the
 /// same answers as before. Trade-off: the next query pays one re-
-/// link cost; subsequent queries start fresh with append-only growth
-/// (the chunk-155b-f in-place paths).</para>
+/// link cost; subsequent queries start fresh with append-only growth.</para>
 /// </summary>
 public class Chunk157Tests
 {
@@ -26,7 +25,6 @@ public class Chunk157Tests
     public void CompactDynamicBuffer_LeavesDispatchCorrect()
     {
         var e = new PrologEngine();
-        e.JitIndexing.Threshold = 1;
         e.ConsultString(":- dynamic d/1.");
         e.Query("assertz(d(a)).");
         e.Query("assertz(d(b)).");
@@ -50,7 +48,6 @@ public class Chunk157Tests
         // Heavy churn — assertz then retract many clauses, then
         // compact, then assertz some more.
         var e = new PrologEngine();
-        e.JitIndexing.Threshold = 1;
         e.ConsultString(":- dynamic d/1.");
         for (int i = 0; i < 50; i++)
             e.Query($"assertz(d({i})).");
@@ -74,7 +71,6 @@ public class Chunk157Tests
         // mutations should still use the in-place path (chunks
         // 155b-f), not get stuck in rebuild mode.
         var e = new PrologEngine();
-        e.JitIndexing.Threshold = 1;
         e.ConsultString(":- dynamic d/1.");
         e.Query("assertz(d(a)).");
         e.Query("assertz(d(b)).");
@@ -110,7 +106,6 @@ public class Chunk157Tests
         // Multi-arg dynamic predicates went through chunk 156 in-
         // place. Compaction must work for them too.
         var e = new PrologEngine();
-        e.JitIndexing.Threshold = 1;
         e.ConsultString(":- dynamic shape/2.");
         e.Query("assertz(shape(circle, area)).");
         e.Query("assertz(shape(square, area)).");

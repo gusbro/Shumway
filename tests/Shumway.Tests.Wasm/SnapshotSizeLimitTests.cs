@@ -9,10 +9,9 @@ namespace Shumway.Tests.Wasm;
 /// <summary>A dynamic predicate whose snapshot has more instructions than
 /// <see cref="WasmPromotionStore.MaxSnapshotInstructions"/> runs its bytecode.
 /// When the code its clauses have already puts it over, it is refused before
-/// the snapshot is taken; else the compile refuses it. Once its calls cross the
-/// JIT indexing threshold it is laid out indexed in place, as under the IL tier:
-/// no build of the product and no new layout of the code space, so the
-/// snapshots already running stay. Every answer is checked against Tier-0.</summary>
+/// the snapshot is taken; else the compile refuses it. Its calls cause no
+/// build of the product and no new layout of the code space, so the snapshots
+/// already running stay. Every answer is checked against Tier-0.</summary>
 public sealed class SnapshotSizeLimitTests
 {
     // t/2 has 40 facts and s/1 one: the limit sits between their snapshots.
@@ -47,7 +46,7 @@ public sealed class SnapshotSizeLimitTests
     [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(true, false)]
-    public void ALargeSnapshotIsRefused_AndThePredicateIsLaidOutIndexedInPlace(bool compiledAside, bool early)
+    public void ALargeSnapshotIsRefused_AndEveryCallerReachesThePredicate(bool compiledAside, bool early)
     {
         int saved = WasmPromotionStore.MaxSnapshotInstructions;
         try
@@ -56,7 +55,6 @@ public sealed class SnapshotSizeLimitTests
             plain.IlPromotion.Threshold = 0;
             plain.ConsultString(Corpus);
             var (tiered, _, world) = TieredEngine.BuildWithWorld(Corpus, wasmThreshold: 4);
-            tiered.JitIndexing.Threshold = 3;
             var wasm = tiered.IlPromotion.Wasm!;
             if (compiledAside)
                 wasm.SnapshotCompiler = (snapshot, digest, done) =>
@@ -78,12 +76,9 @@ public sealed class SnapshotSizeLimitTests
             if (compiledAside)
                 // s/1's, and t/2's unless it was refused before it was taken.
                 Assert.Equal(early ? 1 : 2, wasm.SnapshotCompilesRequested);
-            Assert.True(tiered.JitIndexing.IsHot(t));
-            Assert.Equal(0, tiered.HotnessFlipsInPlace);
 
             long builds = tiered.ProgramProductBuilds, drops = tiered.PersistentInvalidations;
             Agree(plain, tiered, "look(k3, V), V == 3.");
-            Assert.Equal(1, tiered.HotnessFlipsInPlace);
             Assert.Equal(builds, tiered.ProgramProductBuilds);
             Assert.Equal(drops, tiered.PersistentInvalidations);
             Assert.True(wasm.HasShadow(s), "the snapshot of s/1 went with a new layout");
@@ -97,7 +92,6 @@ public sealed class SnapshotSizeLimitTests
             Agree(plain, tiered, @"retract(t(k3, 3)), \+ look(k3, _).");
             Agree(plain, tiered, "assertz(t(new, 99)), look(new, V), V == 99.");
             Agree(plain, tiered, "findall(K, t(K, _), Ks), length(Ks, 40), memberchk(new, Ks).");
-            Assert.Equal(1, tiered.HotnessFlipsInPlace);
         }
         finally
         {

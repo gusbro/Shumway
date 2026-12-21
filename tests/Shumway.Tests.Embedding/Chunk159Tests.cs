@@ -36,7 +36,6 @@ public class Chunk159Tests
         // is stable while it warms and promotes (a later mutation would evict it —
         // see DynamicIlPromotionTests).
         var e = new PrologEngine();
-        e.JitIndexing.Threshold = 1;        // make it hot fast.
         e.IlPromotion.Threshold = 2;        // and IL-promote it.
         e.ConsultString(":- dynamic d/1.");
         e.Query("assertz(d(a)).");
@@ -74,7 +73,6 @@ public class Chunk159Tests
         // assertz mutate dispatch through the chunk-155/156 hooks
         // and queries see the right answers.
         var e = new PrologEngine();
-        e.JitIndexing.Threshold = 1;
         e.IlPromotion.Threshold = 2;
         e.ConsultString(":- dynamic d/1.");
         e.Query("assertz(d(1)).");

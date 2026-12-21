@@ -958,8 +958,7 @@ internal sealed class BundleLoader
     /// one (its bytecode begins with <see cref="Shumway.Core.Opcode.EnterDynamic"/>
     ///). Dynamic predicates must keep using the
     /// <see cref="Shumway.Core.Opcode.Call"/> / <see cref="Shumway.Core.Opcode.Execute"/>
-    /// path so the OnDispatch hook can bump the JitIndexProfile
-    /// counter that drives re-indexing.</summary>
+    /// path, which is where their chain is entered.</summary>
     private static bool IsDynamicPredicate(Shumway.Compiler.Wam.CompiledPredicate pred)
         => pred.Bytecode.Length > 0
             && pred.Bytecode[0] == (byte)Shumway.Core.Opcode.EnterDynamic;

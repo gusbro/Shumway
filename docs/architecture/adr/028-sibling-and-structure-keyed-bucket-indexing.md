@@ -249,12 +249,10 @@ cross-process (`--strip-wam` and full-WAM), as ADR-027 did.
   captures the measured wins.
 - **Deferred** (symmetric follow-ups): recursively re-partitioning a keyed sub-group
   that is itself ≥ 2 (deeper nesting); mixed atom+int keys at one position (as
-  ADR-027); sub-paths deeper than 2 hops; and the same treatment for **dynamic**
-  indexed predicates (`CompileIndexedDynamic`).
+  ADR-027); sub-paths deeper than 2 hops.
 - **Code size**: a `BucketSwitch` adds ~17–21 bytes + a table per partitioned bucket.
   Bounded and strictly runtime-positive; if size becomes a concern, gate on bucket
-  size (e.g. only ≥ 3) or reuse the chunk-75 JIT-indexing hotness gate. Static
-  predicates pay it once at compile time.
+  size (e.g. only ≥ 3). Static predicates pay it once at compile time.
 - **Relationship to ADR-021** (register allocator, rejected): orthogonal — this is a
   dispatch-shape change, not a register concern.
 

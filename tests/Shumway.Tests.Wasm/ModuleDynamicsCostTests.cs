@@ -122,7 +122,6 @@ public sealed class ModuleDynamicsCostTests
     public void OnTier1_TheModulesCase_CostsWhatTheGlobalModulesDoes()
     {
         var m = Engine(tier1: true);
-        Succeeds(m, "assertz(pmc:dyn_u(0)), loop_u(1000), bench_declared(1000).");
         var u = new PrologEngine();
         u.IlPromotion.Threshold = 1;
         u.ConsultString("""

@@ -626,9 +626,8 @@ uses_k(R) :- findall(X, k(X), R)." },
             new[] { @"assertz(k(3)), R = ok", @"uses_k(R)" },
             Before: new[] { @"uses_k(_)" }, Load: @"assertz(k(2)), reconsult('$/extra.pl')"),
 
-        // A dynamic predicate another file declared and gave clauses to, laid
-        // out indexed by then: a clause under a key it did not have lays the
-        // program out.
+        // A dynamic predicate another file declared and gave clauses to: its
+        // chain takes the new ones.
         ["a_reconsult_that_replaces_a_dynamic_predicate"] = new(
             new[] { "base.pl", @":- dynamic d/1.
 d(1).
@@ -637,12 +636,11 @@ uses_d(R) :- findall(X, d(X), R).", "two.pl", @":- dynamic d/1.
 d(7)." },
             new[] { "base.pl" }, new[] { "two.pl" }, @"uses_d(R)", @"uses_d(_), d(_)",
             new[] { @"assertz(d(8)), R = ok", @"uses_d(R)", @"retract(d(7)), R = ok", @"uses_d(R)" },
-            Adopted: false, Before: new[] { @"uses_d(_)", @"d(_)" }, Load: @"reconsult('$/two.pl')"),
+            Before: new[] { @"uses_d(_)", @"d(_)" }, Load: @"reconsult('$/two.pl')"),
 
-        // A dynamic predicate laid out indexed by then, replaced by clauses
-        // under keys it had: calls with the key bound find the new clauses
-        // alone.
-        ["a_reconsult_that_replaces_an_indexed_dynamic_predicate"] = new(
+        // A dynamic predicate with several keys, replaced by clauses under
+        // keys it had: calls with the key bound find the new clauses alone.
+        ["a_reconsult_that_replaces_a_keyed_dynamic_predicate"] = new(
             new[] { "base.pl", @":- dynamic e/2.
 e(a, 1).
 e(b, 2).

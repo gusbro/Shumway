@@ -244,17 +244,12 @@ moves that wait to the install.
   clause's code there, less the link and the visibility check the chain adds
   to it, is in the snapshot too. Taking the snapshot of a large table cost a
   query 0.3 to 0.8 s in a page only to see it refused.
-- When the calls of such a predicate cross the JIT indexing threshold, it is
-  laid out indexed in place of its chain, as under the IL tier. The wasm
-  tier used to refuse this, so the whole program was laid out again, and
-  every snapshot running was dropped with the old layout.
 - A snapshot refused while it compiled in the background is not taken again
   by the call that finds the refusal.
 
 Measured on the page, with a runtime and its 967 library modules attached,
 the goals paced and the processor capped at 99%. The query in which a large
-table became hot went from 1.1 s to 0.15 s. The next query went from 0.15 s
-to 0.26 s, because it lays the table out indexed. The runtime's bundle no
+table became hot went from 1.1 s to 0.15 s. The runtime's bundle no
 longer carries its large snapshots: the `.tar.gz` of the runtime and the
 libraries went from 18.3 MB to 17.5 MB.
 
