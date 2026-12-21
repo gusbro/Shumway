@@ -157,6 +157,27 @@ public sealed class IlCompileWorkerTests
         return new WeakReference(e);
     }
 
+    // A compile fails one way, whichever mode asked for it: what the work
+    // threw, whatever it is, goes to the caller that waits as it goes to a
+    // background item's completion, and the worker runs the next item.
+    [Fact]
+    public void WhatACompileThrows_GoesToTheCallerThatWaitsAsToACompletion()
+    {
+        var thrown = new InvalidOperationException("not a limit of the JIT");
+        object? result = IlCompileWorker.TryRunSync<object?>(() => throw thrown, out var waited);
+        Assert.Null(result);
+        Assert.Same(thrown, waited);
+        Assert.Same(thrown, Assert.Throws<InvalidOperationException>(
+            () => IlCompileWorker.RunSync<object?>(() => throw thrown)));
+
+        Exception? completed = null;
+        using var done = new ManualResetEventSlim(false);
+        IlCompileWorker.RunAsync(() => throw thrown, (_, error) => { completed = error; done.Set(); });
+        Assert.True(done.Wait(60_000), "the background item did not complete");
+        Assert.Same(thrown, completed);
+        Assert.Equal(7, IlCompileWorker.RunSync(() => 7));
+    }
+
     [Fact]
     public void AnEngineThatLinkedAProgram_GoesWhenDropped()
         => Assert.True(Collected(LinkFirstAndDrop()), "the program's link keeps the engine that made it");

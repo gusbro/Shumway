@@ -525,6 +525,20 @@ expansion hook runs under that suspension.
 Tests: `SuspendedPromotionDispatchTests`, `CompiledCodeCallSiteTests`,
 `CpsCallSiteTests`.
 
+## Amendment (2026-12): a compile that fails
+
+A compile runs on a compile worker whether the engine's thread waits for it
+(`BackgroundCompilation` off, a warm-up, a profile's recompile) or not, and
+what it throws is caught in one place, whatever it is. Either caller takes
+it the same way: the predicate stays on Tier-0, refused for good with the
+reason (`compile-failed:`), and no exception reaches the query. The two
+modes differ in the size of predicate they take, not in how a compile ends.
+
+Tests: `IlCompileWorkerTests` (what a compile throws goes to the caller
+that waits as to a completion, and the worker runs the next item) and
+`TierOneJitLimitsTests` (a predicate past the JIT's limits ends the same
+compiled in the background, by a caller that waits and by a warm-up).
+
 ## Related ADRs
 
 - ADR-006 (Bytecode Encoding): the IL compiler consumes bytecode.
