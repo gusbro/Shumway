@@ -261,16 +261,19 @@ no clause code run for a fact.
    first dispatched in a query: one that takes a rule while the query runs
    keeps its entry, and rule 7 gives the calls a rule may answer to the
    chain. A predicate with a rule is counted and compiled as a snapshot,
-   which answers the calls dispatched to it, and so does the compiled code a
-   bundle carries for a dynamic predicate. Any other call asks the table in
-   the selection hook at `enter_dynamic`. With the wasm tier on the dispatch
+   which answers the calls dispatched to it. A bundle follows the same rule:
+   it bakes no snapshot of a predicate of facts alone, whose enter_dynamic
+   form the callers it carries compiled ask at their sites, and bakes the
+   snapshot of one with a rule. Any other call asks the table in the
+   selection hook at `enter_dynamic`. With the wasm tier on the dispatch
    holds no entry of the table: a module calls the snapshot from inside
    (ADR-054).
 
 `SHUMWAY_FACT_TABLES=0` turns the tables off.
 
 Tests: `FactTableTests`, every answer checked against the chain with no
-table, `FactTableDebuggerTests`, and on the wasm tier
+table, `FactTableDebuggerTests`, for a bundle `DynamicPersistedIlTests`, and
+on the wasm tier
 `DynamicShadowTests.APredicateOfFactsAloneIsCountedTowardItsSnapshot`.
 
 ## Conformance case

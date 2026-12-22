@@ -700,17 +700,24 @@ public sealed class FactTableTests
         Assert.True(e.FactCallsAnswered >= 90, $"the table answered {e.FactCallsAnswered} calls");
     }
 
-    // A bundle that carries a dynamic predicate's compiled code runs as it
-    // was built: the code is bound when the bundle loads, and answers the
-    // calls dispatched to the predicate.
+    // A bundle follows the same rule: it carries no compiled snapshot of a
+    // predicate of facts alone, and the callers it carries compiled ask the
+    // table at their sites.
     [Fact]
-    public void TheCompiledFactsABundleCarries_AnswerTheCallsDispatchedToThem()
+    public void ABundlesPredicateOfFactsAlone_IsAnsweredFromItsTable_ByItsCompiledCallersToo()
     {
-        const string source = ":- dynamic(bf/2).\nbf(1, v1). bf(2, v2). bf(3, v3). bf(4, v4).\n";
+        const string source = """
+            :- dynamic(bf/2).
+            bf(1, v1). bf(2, v2). bf(3, v3). bf(4, v4).
+            :- dynamic(bm/2).
+            bm(1, v1). bm(2, v2).
+            bm(K, none) :- K == none.
+            pick(K, V) :- bf(K, V), atom(V).
+            """;
         byte[] bytes = ShmoLinker.Link(new LinkConfig
         {
             Objects = new[] { ShmoCompiler.CompileSource(source, "m", ShmoBuildMode.Release) },
-            EntryPoints = new PredicateRef[] { new("bf", 2) },
+            EntryPoints = new PredicateRef[] { new("bf", 2), new("bm", 2), new("pick", 2) },
             StripSource = true,
             BakePrelude = true,
             IncludeCompiledIl = true,
@@ -718,11 +725,19 @@ public sealed class FactTableTests
         var e = PrologEngine.FromBundle(BundleReader.FromBytes(bytes));
         e.Out = new StringWriter();
         e.IlPromotion.PersistedCallsPerByte = 0;
-        int fid = Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern("bf", permanent: true).Id, 2);
-        Assert.True(e.IlPromotion.IsPromoted(fid), "the bundle carries no compiled code of the predicate");
-        Assert.True(e.Query("forall(between(1, 100, I), (K is I mod 4 + 1, bf(K, _))).").Success);
-        Assert.Equal(0, e.FactCallsAnswered + e.FactCallsFailed);
+        int Fid(string name) => Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern(name, permanent: true).Id, 2);
+        // A rule among the clauses: carried compiled, as before.
+        Assert.True(e.IlPromotion.IsPromoted(Fid("bm")), "the bundle carries no compiled code of the predicate with a rule");
+        Assert.False(e.IlPromotion.IsPromoted(Fid("bf")), "the bundle carries a snapshot of the predicate of facts");
         Assert.Equal("L = [v1, v2, v3, v4]", Solutions(e, "findall(V, bf(_, V), L)."));
+        // The caller the bundle carries compiled: taken at its first calls.
+        for (int i = 0; i < 3; i++) Assert.True(e.Query("pick(2, _).").Success);
+        Assert.True(Compiled(e, "pick/2"), "the bundle's caller was not compiled");
+        long answered = e.FactCallsAnswered, entries = e.FactDispatchEntries;
+        Assert.True(e.Query("forall(between(1, 50, I), (K is I mod 4 + 1, pick(K, _))).").Success);
+        Assert.True(e.FactCallsAnswered - answered >= 50, $"the table answered {e.FactCallsAnswered - answered} calls");
+        Assert.Equal(entries, e.FactDispatchEntries);
+        Assert.False(e.IlPromotion.IsPromoted(Fid("bf")));
     }
 
     private static string Facts(string name, int count)

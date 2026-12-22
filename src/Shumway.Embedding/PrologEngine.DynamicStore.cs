@@ -186,6 +186,13 @@ public sealed partial class PrologEngine
         return snap;
     }
 
+    /// <summary>ADR-041, fact tables (rule 9): whether no clause of the
+    /// predicate has a body, for a bundle's bake: such a predicate is
+    /// answered from its table where the bundle loads, and no snapshot of it
+    /// is baked. The dispatch reads the same of the chain
+    /// (<see cref="DynamicCodePatcher.FactDispatch"/>).</summary>
+    internal bool IsOfFactsAlone(int fid) => !HasRule(ClausesInStore(fid));
+
     private static bool HasRule(IReadOnlyList<Clause> clauses)
     {
         for (int i = 0; i < clauses.Count; i++)
