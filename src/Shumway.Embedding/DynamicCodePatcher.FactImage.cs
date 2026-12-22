@@ -89,8 +89,9 @@ internal sealed class FactTableImage : IWasmFactTables
         int Of(int[] array, int count, int which);
     }
 
-    // The arrays of one table, numbered: four of its own, then four an argument.
-    private static int ArrayCount(int arity) => 4 + 4 * arity;
+    // The arrays of one table, numbered: seven of its own, then four an argument.
+    private const int OwnArrays = 7;
+    private static int ArrayCount(int arity) => OwnArrays + 4 * arity;
 
     private static void Describe<TPlace>(FactRowTable t, int[] d, ref TPlace place) where TPlace : IPlace
     {
@@ -103,9 +104,13 @@ internal sealed class FactTableImage : IWasmFactTables
         d[WasmAbi.FactId / 4] = t.ImageId;
         d[WasmAbi.FactCount / 4] = rows;
         d[WasmAbi.FactEntries / 4] = place.Of(t.EntryAddresses(), rows, 3);
+        bool structured = t.Structured;
+        d[WasmAbi.FactValues / 4] = structured ? place.Of(t.Values, rows * arity, 4) : 0;
+        d[WasmAbi.FactEnds / 4] = structured ? place.Of(t.Ends, rows * arity, 5) : 0;
+        d[WasmAbi.FactTerms / 4] = structured ? place.Of(t.Terms, t.TermCells, 6) : 0;
         for (int i = 0; i < arity; i++)
         {
-            int arg = (WasmAbi.FactArgs + i * WasmAbi.FactArgBytes) / 4, which = 4 + 4 * i;
+            int arg = (WasmAbi.FactArgs + i * WasmAbi.FactArgBytes) / 4, which = OwnArrays + 4 * i;
             if (!t.HashOfArgument(i, out long[] keys, out int[] head, out int[] live, out int[] chain, out int shift))
             {
                 d[arg + WasmAbi.FactArgKeys / 4] = 0;
@@ -154,6 +159,7 @@ internal sealed class FactTableImage : IWasmFactTables
                 tables++;
                 int rows = t.RowCount, arity = t.Arity;
                 bytes += DescriptorInts(arity) * 4 + rows * arity * 8 + rows * 8 + 2 * Aligned(rows * 4);
+                if (t.Structured) bytes += rows * arity * 8 + Aligned(rows * arity * 4) + t.TermCells * 8;
                 for (int i = 0; i < arity; i++)
                     if (t.HashOfArgument(i, out long[] keys, out _, out _, out _, out _))
                         bytes += keys.Length * 8 + 2 * Aligned(keys.Length * 4) + Aligned(rows * 4);

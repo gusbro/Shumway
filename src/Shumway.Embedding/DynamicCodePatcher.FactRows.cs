@@ -834,10 +834,80 @@ internal sealed class FactRowTable
         return into[arg] = h;
     }
 
-    /// <summary>Whether a module answers the table's calls itself: a table
-    /// of atoms and integers, with no row waiting for its place (ADR-054,
-    /// fact tables amendment).</summary>
-    internal bool InModule => _usable && _atomic && _entered == _count;
+    /// <summary>Whether a module answers the table's calls itself: no row
+    /// waits for its place, and every row is of atoms and integers or one
+    /// a module reads (ADR-054, fact tables amendment).</summary>
+    internal bool InModule => _usable && _entered == _count && (_atomic || ReadByModules());
+
+    // What a module reads of a table with structures or floats, for the
+    // image alone and filled when it is asked for: the cells of each such
+    // row's image, relocated into one array; by row and argument the cell
+    // a variable takes, the argument's own or the root of its term there,
+    // and where that term's block ends.
+    private long[] _terms = Array.Empty<long>();
+    private long[] _values = Array.Empty<long>();
+    private int[] _ends = Array.Empty<int>();
+    private int _termCells, _valued;
+
+    internal bool Structured => !_atomic;
+    internal long[] Values => _values;
+    internal int[] Ends => _ends;
+    internal long[] Terms => _terms;
+    internal int TermCells => _termCells;
+
+    // A row is read by a module when its terms are ground, of atoms,
+    // integers and floats, and each argument's is in one block: the rows
+    // the host unifies from the block (not a clause's, not a whole head's).
+    // A row is looked at once, but for one no module reads, where the
+    // looking stops for good.
+    private bool ReadByModules()
+    {
+        int arity = _arity;
+        if (_values.Length != _deep.Length)
+        {
+            Array.Resize(ref _values, _deep.Length);
+            Array.Resize(ref _ends, _deep.Length);
+        }
+        for (; _valued < _count; _valued++)
+        {
+            int row = _valued, at = row * arity;
+            if (_code[row] || _whole[row]) return false;
+            var image = _images[row];
+            if (image is null)
+            {
+                Array.Copy(_deep, at, _values, at, arity);
+                continue;
+            }
+            if (!IsGround(image)) return false;
+            int length = image.Length, home = _termCells;
+            if (home + length > _terms.Length)
+                Array.Resize(ref _terms, Math.Max(256, Math.Max(_terms.Length * 2, home + length)));
+            image.CopyTo(_terms, home);
+            _termCells = home + length;
+            var cells = image.Cells;
+            for (int i = 0; i < arity; i++)
+            {
+                Cell ic = cells[i + 1];
+                _values[at + i] = _terms[home + i + 1];
+                _ends[at + i] = ic.Tag switch
+                {
+                    Tag.Str or Tag.Lis => home + image.BlockEnd(ic.AsHeapIndex),
+                    Tag.Ref => home + ic.AsHeapIndex + 2,       // a float's two cells
+                    _ => 0,
+                };
+            }
+        }
+        return true;
+    }
+
+    // No variable and no string: each is behind a REF cell, as a float is.
+    private static bool IsGround(TermImage image)
+    {
+        var cells = image.Cells;
+        for (int i = 0; i < cells.Length; i++)
+            if (cells[i].Tag == Tag.Ref && cells[cells[i].AsHeapIndex].Tag != Tag.Float) return false;
+        return true;
+    }
 
     internal int Arity => _arity;
     internal int RowCount => _count;

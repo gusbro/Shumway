@@ -276,23 +276,37 @@ about 15 us in a browser, against 0.2 us for a call inside a module. The
 host answers such a call from a table of the predicate's facts (ADR-041). A
 module now reads that table.
 
-1. **What the host publishes.** Its tables of atoms and integers, as a
-   directory by call marker and a descriptor a table with the addresses of
-   the table's arrays (`WasmAbi.FactArity` and on): the cells of the rows,
-   the generation each row died at, the rows in clause order, the address
-   of each row's chain instruction, and the hash of each argument the host
-   has built. A table has a number no other table of the process has. In a
+1. **What the host publishes.** Its tables whose rows are ground, of atoms,
+   integers, floats, and structures and lists of them, as a directory by
+   call marker and a descriptor a table with the addresses of the table's
+   arrays (`WasmAbi.FactArity` and on): the cells of the rows, the
+   generation each row died at, the rows in clause order, the address of
+   each row's chain instruction, and the hash of each argument the host has
+   built. A table has a number no other table of the process has. In a
    browser the arrays are the engine's own, pinned by the image for as long
    as its tables live. A world with a memory of its own takes a copy. The
    host writes them only while no module runs, and a module sees a change
    at the staging after it.
-2. **The call.** A call whose callee has no module calls a function of its
+2. **Rows with terms.** A table with a structure, a list or a float in a row
+   has three arrays more, which the host fills when the image is described
+   and not before, so a program with no module pays nothing for them: the
+   cells of each such row's image, relocated into one array, and by row and
+   argument the cell a variable takes (the argument's own, or the root of
+   its term in that array) and where the term's block ends. A row is read
+   by a module when the host unifies it from its blocks: not a rule, not a
+   row with a variable or a string, not one whose arguments share a term,
+   not an integer past a cell. One such row and the table is the host's.
+3. **The call.** A call whose callee has no module calls a function of its
    own module (`fact_call`) with the callee's marker. The function finds the
    table, takes the rows under the key of the bound argument with the
    fewest, skips the rows dead at the generation the staging gave, and
-   unifies the first row that may match with the arguments left unbound.
-   The call then returns as a call of a module does.
-3. **The rows after the first.** When a second row may match, the function
+   unifies the first row that may match with the arguments left unbound: a
+   variable takes the row's cell, or a copy of its term's block at the heap
+   top, relocated as a block of an image is (ADR-063). The call then
+   returns as a call of a module does. No hash is asked of an argument once
+   a key has brought the candidates down to a row: the host builds none for
+   it either.
+4. **The rows after the first.** When a second row may match, the function
    pushes a choice point before it unifies the first. It is a choice point
    of the machine: its alternative is the chain instruction of the second
    row's clause and its view is the call's, so the host can retry it along
@@ -306,7 +320,7 @@ module now reads that table.
    row, and moves the choice point to the row after it, or pops it at the
    last. The rows are the ones the call began with: a row added since is
    past the count saved, and a row retracted since died after the view.
-4. **When the host goes on instead.** The module goes on only where it can
+5. **When the host goes on instead.** The module goes on only where it can
    tell that nothing changed under the call: the directory has a table
    under the marker with the number saved (a table built again has
    another), the choice point saves the table's arity and six cells, its
@@ -315,18 +329,21 @@ module now reads that table.
    alternative on when it retries the choice point itself, so a call the
    host took a row of stays the host's. A restore a module does not make is
    the host's too: one with a woken goal pending, or with an entry of the
-   other trail that is no cell put back. In each case the failure returns
-   to the host with nothing moved.
-5. **Not taken**, and the call leaves for the host as before: no table, or
-   one with a structure, a variable, a float or a string in a row; a row
-   waiting for its place; a clause with no chain instruction of its own; an
-   attributed variable among the arguments; a bound argument whose hash the
-   host has not built, which the host builds answering that call; no room
-   on the trail for the bindings, or on the stack for the choice point.
-6. **Every call site asks.** The function is called wherever a callee has no
+   other trail that is no cell put back. So is a row whose terms the heap
+   has no room for. In each case the failure returns to the host with
+   nothing moved.
+6. **Not taken**, and the call leaves for the host as before: no table, or
+   one with a row no module reads; a row waiting for its place; a clause
+   with no chain instruction of its own; an attributed variable among the
+   arguments; a bound argument whose hash the host has not built, which the
+   host builds answering that call; no room on the trail for the bindings,
+   on the stack for the choice point or on the heap for the row's terms.
+   In a table with terms, also an argument bound to a structure, a list or
+   a float, and one variable in two arguments.
+7. **Every call site asks.** The function is called wherever a callee has no
    module, with no knowledge of the callee when the caller is compiled. The
    baked modules of the libraries grew 0.5% for it.
-7. **The snapshot.** A call the module answers is not dispatched, so it is
+8. **The snapshot.** A call the module answers is not dispatched, so it is
    not counted toward a snapshot. A predicate whose calls the table takes
    has none compiled, as in Tier-1 IL (ADR-023). The calls the table does
    not take are counted as before, and a snapshot, once installed, is

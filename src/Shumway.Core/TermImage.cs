@@ -80,6 +80,18 @@ public sealed class TermImage : IEquatable<TermImage>, IAtomHolder
         }
     }
 
+    /// <summary>As <see cref="CopyTo(Cell[], int)"/>, into an array of raw cells.</summary>
+    public void CopyTo(long[] area, int start)
+    {
+        var src = _cells;
+        long b = start;
+        for (int i = 0; i < src.Length; i++)
+        {
+            long d = src[i].Data;
+            area[start + i] = d + b * Step[(int)(d >> Cell.TagShift) & 0xF];
+        }
+    }
+
     /// <summary>The cell that names the copy at <paramref name="start"/>.</summary>
     public Cell RootCell(int start) => Root == Tag.Lis ? Cell.Lis(start) : Cell.Str(start);
 

@@ -660,13 +660,23 @@ public static class WasmAbi
     public const int FactId = 20;
     public const int FactCount = 24;
     public const int FactEntries = 28;
+    /// <summary>For a table with structures or floats in its rows, zero
+    /// for one of atoms and integers: by row and argument the cell a
+    /// variable takes (i64), the argument's own or the root of its term,
+    /// and the end of that term's block (i32, zero for a cell); and the
+    /// cells the terms are in (i64), which the roots and the ends index.
+    /// A block copied to the heap is relocated as an image is
+    /// (TermImage.CopyBlockTo).</summary>
+    public const int FactValues = 32;
+    public const int FactEnds = 36;
+    public const int FactTerms = 40;
     /// <summary>Then, an argument each, the hash of the rows by that
     /// argument: the addresses of its keys (i64), of each key's first row
     /// (i32, -1 an empty slot), of how many live rows it has (i32) and of
     /// each row's next under its key (i32), its shift and its mask. Zero
     /// keys: the host has not built that hash, and a call bound in the
     /// argument leaves for it.</summary>
-    public const int FactArgs = 32;
+    public const int FactArgs = 44;
     public const int FactArgBytes = 24;
     public const int FactArgKeys = 0;
     public const int FactArgHead = 4;
