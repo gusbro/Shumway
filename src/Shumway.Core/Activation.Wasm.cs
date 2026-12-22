@@ -109,7 +109,7 @@ public sealed partial class Activation
 
     /// <summary>Told, when a chain of modules ends, how many calls it
     /// answered from fact tables and how many it failed from them.</summary>
-    public Action<long, long>? WasmFactAnswersNoted { get; set; }
+    public Action<long, long, long>? WasmFactAnswersNoted { get; set; }
 
     /// <summary>Grows the register bank to at least
     /// <paramref name="count"/> registers, before the runner takes its view:

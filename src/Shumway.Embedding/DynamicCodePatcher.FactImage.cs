@@ -18,6 +18,7 @@ internal sealed class FactTableImage : IWasmFactTables
     private readonly List<int> _changed = new();
 
     private static long _versions;
+    private static int _tables;
 
     public long Version { get; private set; } = System.Threading.Interlocked.Increment(ref _versions);
 
@@ -39,13 +40,19 @@ internal sealed class FactTableImage : IWasmFactTables
             state.FactImageChanged = false;
             _states.Add((fid, state));
         }
-        if (state.Rows is { } rows) (rows.Image, rows.ImageState) = (this, state);
+        if (state.Rows is { } rows)
+        {
+            (rows.Image, rows.ImageState) = (this, state);
+            rows.ImageId = System.Threading.Interlocked.Increment(ref _tables);
+        }
         Touch(state);
     }
 
-    // The table a module answers the chain's calls from, if it has one.
+    // The table a module answers the chain's calls from, if it has one. Every
+    // clause has a chain instruction of its own, as for the host's table: a
+    // call with rows left rests its choice point on one.
     private static FactRowTable? Offered(DynChainState state)
-        => state.Rows is { InModule: true } table ? table : null;
+        => state.SelectsByKey && state.Rows is { InModule: true } table ? table : null;
 
     private static int DirectoryRows(int tables)
     {
@@ -82,8 +89,8 @@ internal sealed class FactTableImage : IWasmFactTables
         int Of(int[] array, int count, int which);
     }
 
-    // The arrays of one table, numbered: three of its own, then four an argument.
-    private static int ArrayCount(int arity) => 3 + 4 * arity;
+    // The arrays of one table, numbered: four of its own, then four an argument.
+    private static int ArrayCount(int arity) => 4 + 4 * arity;
 
     private static void Describe<TPlace>(FactRowTable t, int[] d, ref TPlace place) where TPlace : IPlace
     {
@@ -93,9 +100,12 @@ internal sealed class FactTableImage : IWasmFactTables
         d[WasmAbi.FactCells / 4] = place.Of(t.Cells, rows * arity, 0);
         d[WasmAbi.FactDied / 4] = place.Of(t.Died, rows, 1);
         d[WasmAbi.FactAllNext / 4] = place.Of(t.NextRows, rows, 2);
+        d[WasmAbi.FactId / 4] = t.ImageId;
+        d[WasmAbi.FactCount / 4] = rows;
+        d[WasmAbi.FactEntries / 4] = place.Of(t.EntryAddresses(), rows, 3);
         for (int i = 0; i < arity; i++)
         {
-            int arg = (WasmAbi.FactArgs + i * WasmAbi.FactArgBytes) / 4, which = 3 + 4 * i;
+            int arg = (WasmAbi.FactArgs + i * WasmAbi.FactArgBytes) / 4, which = 4 + 4 * i;
             if (!t.HashOfArgument(i, out long[] keys, out int[] head, out int[] live, out int[] chain, out int shift))
             {
                 d[arg + WasmAbi.FactArgKeys / 4] = 0;
@@ -143,7 +153,7 @@ internal sealed class FactTableImage : IWasmFactTables
                 if (Offered(state) is not { } t) continue;
                 tables++;
                 int rows = t.RowCount, arity = t.Arity;
-                bytes += DescriptorInts(arity) * 4 + rows * arity * 8 + rows * 8 + Aligned(rows * 4);
+                bytes += DescriptorInts(arity) * 4 + rows * arity * 8 + rows * 8 + 2 * Aligned(rows * 4);
                 for (int i = 0; i < arity; i++)
                     if (t.HashOfArgument(i, out long[] keys, out _, out _, out _, out _))
                         bytes += keys.Length * 8 + 2 * Aligned(keys.Length * 4) + Aligned(rows * 4);

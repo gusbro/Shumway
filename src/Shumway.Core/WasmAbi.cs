@@ -640,6 +640,9 @@ public static class WasmAbi
     /// and the ones they failed from one.</summary>
     public const int FactAnswered = 99;
     public const int FactFailed = 100;
+    /// <summary>The solutions past a call's first that the chain's modules
+    /// took from a fact table.</summary>
+    public const int FactResumed = 101;
 
     // A fact table's descriptor, i32 fields at these byte offsets: its
     // arity, the first row in clause order, and the addresses of its
@@ -650,13 +653,20 @@ public static class WasmAbi
     public const int FactCells = 8;
     public const int FactDied = 12;
     public const int FactAllNext = 16;
+    /// <summary>What a call with more than one row left goes on by: the
+    /// table's identity, which no other table has, how many rows it holds,
+    /// and the address of each row's chain instruction (i32), where the
+    /// host resumes the call.</summary>
+    public const int FactId = 20;
+    public const int FactCount = 24;
+    public const int FactEntries = 28;
     /// <summary>Then, an argument each, the hash of the rows by that
     /// argument: the addresses of its keys (i64), of each key's first row
     /// (i32, -1 an empty slot), of how many live rows it has (i32) and of
     /// each row's next under its key (i32), its shift and its mask. Zero
     /// keys: the host has not built that hash, and a call bound in the
     /// argument leaves for it.</summary>
-    public const int FactArgs = 20;
+    public const int FactArgs = 32;
     public const int FactArgBytes = 24;
     public const int FactArgKeys = 0;
     public const int FactArgHead = 4;
@@ -665,7 +675,24 @@ public static class WasmAbi
     public const int FactArgShift = 16;
     public const int FactArgMask = 20;
 
-    public const int SlotCount = 101;
+    /// <summary>The choice point of a call with more than one row left is
+    /// the chain's own, at the chain instruction of the call's next row,
+    /// with these cells after the arguments it saves: the predicate's call
+    /// marker, its table's identity, the next row, how many rows the table
+    /// had when the call began, the arguments the call came bound in as
+    /// bits, and the argument whose hash the rows are followed by, -1 for
+    /// every row. A module that finds the row's chain instruction in the
+    /// choice point goes on from the table; the host, and a module that
+    /// does not, from the chain.</summary>
+    public const int FactCursorCells = 6;
+    public const int FactCursorMarker = 0;
+    public const int FactCursorTable = 1;
+    public const int FactCursorRow = 2;
+    public const int FactCursorLimit = 3;
+    public const int FactCursorBound = 4;
+    public const int FactCursorArgument = 5;
+
+    public const int SlotCount = 102;
     public const int SlotSize = 8;
     public const int ByteSize = SlotCount * SlotSize;
 

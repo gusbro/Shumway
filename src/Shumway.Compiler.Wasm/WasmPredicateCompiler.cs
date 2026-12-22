@@ -2827,7 +2827,11 @@ public static class WasmPredicateCompiler
             // the chain needed does not apply to what is emitted any more:
             // the copies are identical but for the miss.
             EmitResumeProbe(LT1);
-            if (missReturnsToHost) EmitReturn(WasmVerdict.Fail);   // a foreign CP
+            if (missReturnsToHost)
+            {
+                EmitFactRetry();
+                EmitReturn(WasmVerdict.Fail);                      // a foreign CP
+            }
             else if (_cps) EmitCpsTransfer((uint)(_parts.Count + 1), _failCase);
             else EmitContinueReturn();                             // LCur is still FAIL
         }
@@ -5657,10 +5661,11 @@ public static class WasmPredicateCompiler
         }
 
         /// <summary>ADR-054, fact tables amendment: a callee with no module
-        /// may be a dynamic predicate the host holds a table of. A call one
-        /// row of it may match is answered here; what the table does not
-        /// take falls through, to the exit. A wake point comes before every
-        /// call, so no goal is pending here (ADR-049).</summary>
+        /// may be a dynamic predicate the host holds a table of. Its call is
+        /// answered here from the table's first row for it, with a choice
+        /// point when it has another; what the table does not take falls
+        /// through, to the exit. A wake point comes before every call, so no
+        /// goal is pending here (ADR-049).</summary>
         private void EmitFactCall(int marker, int returnAddr)
         {
             Op(new LocalGet(0));
@@ -5674,11 +5679,15 @@ public static class WasmPredicateCompiler
             Op(new Int32GreaterThanOrEqualSigned());
             OpenIf();
             {
-                // 1 answered, 2 failed after a binding: both left the trail's
-                // top in the mailbox. 0 failed and bound nothing.
+                // 1 answered, 2 failed after a binding: both left in the
+                // mailbox what the helper moved, the trail's top and the
+                // choice point's registers. 0 failed and moved nothing.
                 Op(new LocalGet(LT0));
                 OpenIf();
                 LoadSlot32(WasmAbi.TrailTop); Op(new LocalSet(LTR));
+                LoadSlot32(WasmAbi.ChoiceTop); Op(new LocalSet(LB));
+                LoadSlot32(WasmAbi.StackTop); Op(new LocalSet(LST));
+                LoadSlot32(WasmAbi.HeapBacktrack); Op(new LocalSet(LHB));
                 CloseNested();
                 Op(new LocalGet(LT0));
                 Op(new Int32Constant(1));
@@ -5692,269 +5701,467 @@ public static class WasmPredicateCompiler
             CloseNested();
         }
 
+        // What the fact helper and the resolver's fact retry keep in locals,
+        // borrowed from banks neither uses otherwise.
+        private const uint LFDesc = LAtSlot, LFArity = LAtVal, LFI = LMetaBase, LFBound = LMetaGuard,
+                           LFBest = LMetaArity, LFChain = LGoalBase, LFNext = LDomI, LFFirst = LDomJ,
+                           LFRow = LKT, LFCells = LKH, LFSlot = LKBar, LFMask = LKEB, LFDied = LKFloor,
+                           LFArg = LKER, LFLimit = LKEW, LFFrame = LKBR, LFMarker = LKBW, LFResult = LKETop;
+        private const uint LFView = LAtKey;                 // i64
+
+        private void FGet(uint l) => Op(new LocalGet(l));
+        private void FSet(uint l) => Op(new LocalSet(l));
+        private void FConst(int v) => Op(new Int32Constant(v));
+        private void FField(uint at, int offset) { FGet(at); Op(new Int32Load { Offset = (uint)offset }); }
+        // base + index * size, the address of an element.
+        private void FElement(Action @base, uint index, int shift)
+        {
+            @base(); FGet(index); FConst(shift); Op(new Int32ShiftLeft()); Op(new Int32Add());
+        }
+        private void FBump(uint l) { FGet(l); FConst(1); Op(new Int32Add()); FSet(l); }
+        private void FBranch(int opened) => Op(new Branch((uint)(_extraDepth - opened - 1)));
+        private void FBranchIf(int opened) => Op(new BranchIf((uint)(_extraDepth - opened - 1)));
+        private void FTally(int counter) => StoreSlot64(counter, () =>
+        {
+            LoadSlot64(counter);
+            Op(new Int64Constant(1));
+            Op(new Int64Add());
+        });
+        // The i32 a choice point's cell holds, `cell` cells past `at`.
+        private void FCell(uint at, int cell)
+        {
+            FGet(at); Op(new Int64Load { Offset = (uint)(cell * 8) }); Op(new Int32WrapInt64());
+        }
+        private void FCellStore(uint at, int cell, Action value)
+        {
+            FGet(at); RawInt(value); Op(new Int64Store { Offset = (uint)(cell * 8) });
+        }
+
+        /// <summary>LFDesc = the descriptor of the table the directory holds
+        /// for the call marker in LFMarker; branches to
+        /// <paramref name="none"/> when it holds none.</summary>
+        private void EmitFactFind(int none)
+        {
+            LoadSlot32(WasmAbi.FactDirBase);
+            Op(new Int32EqualZero());
+            FBranchIf(none);
+            LoadSlot32(WasmAbi.FactDirMask); FSet(LFMask);
+            // FactTableImage.Slot
+            FGet(LFMarker); FConst(unchecked((int)2654435761u)); Op(new Int32Multiply()); FSet(LFSlot);
+            FGet(LFSlot); FGet(LFSlot); FConst(15); Op(new Int32ShiftRightUnsigned()); Op(new Int32ExclusiveOr());
+            FGet(LFMask); Op(new Int32And()); FSet(LFSlot);
+            int rows = _extraDepth; OpenLoop();
+            {
+                FElement(() => LoadSlot32(WasmAbi.FactDirBase), LFSlot, 3); FSet(LT1);
+                FField(LT1, 0); FSet(LT0);
+                FGet(LT0); Op(new Int32EqualZero());
+                FBranchIf(none);
+                FGet(LT0); FGet(LFMarker); Op(new Int32NotEqual());
+                OpenIf();
+                FGet(LFSlot); FConst(1); Op(new Int32Add()); FGet(LFMask); Op(new Int32And()); FSet(LFSlot);
+                FBranch(rows);
+                CloseNested();
+            }
+            CloseNested();
+            FField(LT1, 4); FSet(LFDesc);
+        }
+
+        /// <summary>LFRow = the next row from LFChain on, along LFNext, that
+        /// the call sees and whose cells are the registers' in the arguments
+        /// of LFBound, -1 for none; LFChain is left past it. A row is seen
+        /// when it is live at LFView and, with <paramref name="limited"/>,
+        /// below LFLimit.</summary>
+        private void EmitFactNextRow(bool limited)
+        {
+            int found = _extraDepth; OpenBlock();
+            int walk = _extraDepth; OpenLoop();
+            {
+                FGet(LFChain); FSet(LFRow);
+                FGet(LFRow); FConst(0); Op(new Int32LessThanSigned());
+                FBranchIf(found);
+                FElement(() => FGet(LFNext), LFRow, 2); Op(new Int32Load()); FSet(LFChain);
+                FElement(() => FGet(LFDied), LFRow, 3); Op(new Int64Load()); FGet(LFView);
+                Op(new Int64LessThanOrEqualSigned());
+                FBranchIf(walk);
+                if (limited)
+                {
+                    FGet(LFRow); FGet(LFLimit); Op(new Int32GreaterThanOrEqualSigned());
+                    FBranchIf(walk);
+                }
+                FField(LFDesc, WasmAbi.FactCells);
+                FGet(LFRow); FGet(LFArity); Op(new Int32Multiply()); FConst(3); Op(new Int32ShiftLeft());
+                Op(new Int32Add()); FSet(LFCells);
+                FConst(0); FSet(LFI);
+                int other = _extraDepth; OpenBlock();
+                int arguments = _extraDepth; OpenLoop();
+                {
+                    FGet(LFI); FGet(LFArity); Op(new Int32GreaterThanOrEqualSigned());
+                    FBranchIf(found);
+                    FGet(LFBound); FGet(LFI); Op(new Int32ShiftRightUnsigned()); FConst(1); Op(new Int32And());
+                    OpenIf();
+                    FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load());
+                    FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load());
+                    Op(new Int64NotEqual());
+                    FBranchIf(other);
+                    CloseNested();
+                    FBump(LFI);
+                    FBranch(arguments);
+                }
+                CloseNested();
+                CloseNested();
+                FBranch(walk);
+            }
+            CloseNested();
+            CloseNested();
+        }
+
+        /// <summary>The arguments the call left unbound take the cells of
+        /// row LFFirst. LFResult = 1, or 2 when a variable the call has
+        /// twice took one cell and met another.</summary>
+        private void EmitFactUnifyRow()
+        {
+            FField(LFDesc, WasmAbi.FactCells);
+            FGet(LFFirst); FGet(LFArity); Op(new Int32Multiply()); FConst(3); Op(new Int32ShiftLeft());
+            Op(new Int32Add()); FSet(LFCells);
+            FConst(1); FSet(LFResult);
+            FConst(0); FSet(LFI);
+            int unified = _extraDepth; OpenBlock();
+            int unify = _extraDepth; OpenLoop();
+            {
+                FGet(LFI); FGet(LFArity); Op(new Int32GreaterThanOrEqualSigned());
+                FBranchIf(unified);
+                FGet(LFBound); FGet(LFI); Op(new Int32ShiftRightUnsigned()); FConst(1); Op(new Int32And());
+                Op(new Int32EqualZero());
+                OpenIf();
+                {
+                    FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load()); FSet(LC0);
+                    Deref();
+                    TagOfC0();
+                    OpenIf();
+                    {
+                        // Bound by an argument before it: one variable twice in the call.
+                        FGet(LC0);
+                        FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load());
+                        Op(new Int64NotEqual());
+                        OpenIf();
+                        FConst(2); FSet(LFResult);
+                        FBranch(unified);
+                        CloseNested();
+                    }
+                    OpenElse();
+                    {
+                        FGet(LDa); FGet(LHB); Op(new Int32LessThanSigned());
+                        OpenIf();
+                        FElement(() => FGet(LTrailB), LTR, 2); FGet(LDa); Op(new Int32Store());
+                        FBump(LTR);
+                        CloseNested();
+                        CellStoreDyn(LHeapB, LDa, 0, () =>
+                        {
+                            FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load());
+                        });
+                    }
+                    CloseNested();
+                }
+                CloseNested();
+                FBump(LFI);
+                FBranch(unify);
+            }
+            CloseNested();
+            CloseNested();
+        }
+
         /// <summary>What <see cref="EmitFactCall"/> calls, with the callee's
         /// call marker where the entry cursor goes: the host's
         /// FactRowTable.Call for a table of atoms and integers, read through
         /// the descriptor the directory names (WasmAbi.FactArity and on).
         /// -1 with nothing done, for the host to answer: no table, an
         /// attributed variable among the arguments, a bound argument whose
-        /// hash the host has not built, no room for the bindings, or two
-        /// rows the call may match, whose choice point is the host's. 0 no
-        /// row, nothing bound. Otherwise the trail's top is in the mailbox:
-        /// 1 unified with the row, 2 failed after a variable was bound.
+        /// hash the host has not built, no room for the bindings or for the
+        /// choice point. 0 no row, nothing moved. Otherwise the trail's top,
+        /// the choice point, the stack's top and the heap's backtrack mark
+        /// are in the mailbox: 1 unified with the row, 2 failed after a
+        /// variable was bound.
         ///
-        /// <para>A bound argument is left dereferenced in its register, which
-        /// is the same term: the rows are compared with the registers.</para></summary>
+        /// <para>A call with a second row leaves a choice point at that
+        /// row's chain instruction, as the host's table does for a call it
+        /// hands to the chain, with the cursor's cells after the arguments
+        /// (WasmAbi.FactCursorCells). A bound argument is left dereferenced
+        /// in its register, which is the same term: the rows are compared
+        /// with the registers, and the choice point saves them so.</para></summary>
         private FunctionBody BuildFactCallBody()
         {
-            const uint marker = 1;
-            const uint desc = LAtSlot, arity = LAtVal, i = LMetaBase, whole = LMetaGuard, best = LMetaArity,
-                       chain = LGoalBase, next = LDomI, first = LDomJ, row = LKT, cells = LKH,
-                       slot = LKBar, mask = LKEB, died = LKFloor, arg = LT0, t = LT1, result = LT2;
-            const uint view = LAtKey;                        // i64
             _code = new List<Instruction>();
             _extraDepth = 0;
-            void Get(uint l) => Op(new LocalGet(l));
-            void Set(uint l) => Op(new LocalSet(l));
-            void Const(int v) => Op(new Int32Constant(v));
-            void Field(uint at, int offset) { Get(at); Op(new Int32Load { Offset = (uint)offset }); }
-            // base + index * size, the address of an element.
-            void Element(Action @base, uint index, int shift)
-            {
-                @base(); Get(index); Const(shift); Op(new Int32ShiftLeft()); Op(new Int32Add());
-            }
-            void Bump(uint l) { Get(l); Const(1); Op(new Int32Add()); Set(l); }
-            void BitOfWhole() { Get(whole); Get(i); Op(new Int32ShiftRightUnsigned()); Const(1); Op(new Int32And()); }
-            void RegAddr() => Element(() => Get(LRegsB), i, 3);
-            void BranchTo(int opened) => Op(new Branch((uint)(_extraDepth - opened - 1)));
-            void BranchIfTo(int opened) => Op(new BranchIf((uint)(_extraDepth - opened - 1)));
-            void Tally(int counter) => StoreSlot64(counter, () =>
-            {
-                LoadSlot64(counter);
-                Op(new Int64Constant(1));
-                Op(new Int64Add());
-            });
-
+            const int cursor = WasmAbi.FactCursorCells;
             int slow = _extraDepth; OpenBlock();
             {
-                LoadSlot32(WasmAbi.FactDirBase);
-                Op(new Int32EqualZero());
-                BranchIfTo(slow);
-                LoadSlot32(WasmAbi.FactDirMask); Set(mask);
-                // FactTableImage.Slot
-                Get(marker); Const(unchecked((int)2654435761u)); Op(new Int32Multiply()); Set(slot);
-                Get(slot); Get(slot); Const(15); Op(new Int32ShiftRightUnsigned()); Op(new Int32ExclusiveOr());
-                Get(mask); Op(new Int32And()); Set(slot);
-                int rows = _extraDepth; OpenLoop();
-                {
-                    Element(() => LoadSlot32(WasmAbi.FactDirBase), slot, 3); Set(t);
-                    Field(t, 0); Set(arg);
-                    Get(arg); Op(new Int32EqualZero());
-                    BranchIfTo(slow);
-                    Get(arg); Get(marker); Op(new Int32NotEqual());
-                    OpenIf();
-                    Get(slot); Const(1); Op(new Int32Add()); Get(mask); Op(new Int32And()); Set(slot);
-                    BranchTo(rows);
-                    CloseNested();
-                }
-                CloseNested();
-                Field(t, 4); Set(desc);
-                Field(desc, WasmAbi.FactArity); Set(arity);
+                FGet(1); FSet(LFMarker);
+                EmitFactFind(slow);
+                FField(LFDesc, WasmAbi.FactArity); FSet(LFArity);
                 // Room for every binding, asked before any is made: there
                 // is no stepping aside after.
-                Get(LTR); Get(arity); Op(new Int32Add());
+                FGet(LTR); FGet(LFArity); Op(new Int32Add());
                 LoadSlot32(WasmAbi.TrailLimit);
                 Op(new Int32GreaterThanOrEqualSigned());
-                BranchIfTo(slow);
-                LoadSlot64(WasmAbi.DbGeneration); Set(view);
+                FBranchIf(slow);
+                LoadSlot64(WasmAbi.DbGeneration); FSet(LFView);
 
                 int fail = _extraDepth; OpenBlock();
                 {
                     // The bound arguments, and the one with the fewest rows
                     // under its key: its rows are the candidates.
-                    Const(0); Set(whole);
-                    Const(int.MaxValue); Set(best);
-                    Const(0); Set(next);
-                    Const(0); Set(i);
+                    FConst(0); FSet(LFBound);
+                    FConst(int.MaxValue); FSet(LFBest);
+                    FConst(0); FSet(LFNext);
+                    FConst(-1); FSet(LFArg);
+                    FConst(0); FSet(LFI);
                     int bound = _extraDepth; OpenBlock();
                     int each = _extraDepth; OpenLoop();
                     {
-                        Get(i); Get(arity); Op(new Int32GreaterThanOrEqualSigned());
-                        BranchIfTo(bound);
-                        RegAddr(); Op(new Int64Load()); Set(LC0);
+                        FGet(LFI); FGet(LFArity); Op(new Int32GreaterThanOrEqualSigned());
+                        FBranchIf(bound);
+                        FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load()); FSet(LC0);
                         Deref();
                         TagOfC0();
                         OpenIf();
                         {
-                            TagOfC0(); Const((int)Tag.AttVar); Op(new Int32Equal());
-                            BranchIfTo(slow);
-                            TagOfC0(); Const((int)Tag.Atom); Op(new Int32NotEqual());
-                            TagOfC0(); Const((int)Tag.Int); Op(new Int32NotEqual());
+                            TagOfC0(); FConst((int)Tag.AttVar); Op(new Int32Equal());
+                            FBranchIf(slow);
+                            TagOfC0(); FConst((int)Tag.Atom); Op(new Int32NotEqual());
+                            TagOfC0(); FConst((int)Tag.Int); Op(new Int32NotEqual());
                             Op(new Int32And());
-                            BranchIfTo(fail);
-                            RegAddr(); Get(LC0); Op(new Int64Store());
-                            Get(whole); Const(1); Get(i); Op(new Int32ShiftLeft()); Op(new Int32Or()); Set(whole);
-                            Get(desc); Get(i); Const(WasmAbi.FactArgBytes); Op(new Int32Multiply()); Op(new Int32Add());
-                            Set(arg);
-                            Field(arg, WasmAbi.FactArgs + WasmAbi.FactArgKeys); Op(new Int32EqualZero());
-                            BranchIfTo(slow);
-                            Field(arg, WasmAbi.FactArgs + WasmAbi.FactArgMask); Set(mask);
+                            FBranchIf(fail);
+                            FElement(() => FGet(LRegsB), LFI, 3); FGet(LC0); Op(new Int64Store());
+                            FGet(LFBound); FConst(1); FGet(LFI); Op(new Int32ShiftLeft()); Op(new Int32Or()); FSet(LFBound);
+                            FGet(LFDesc); FGet(LFI); FConst(WasmAbi.FactArgBytes); Op(new Int32Multiply()); Op(new Int32Add());
+                            FSet(LT0);
+                            FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgKeys); Op(new Int32EqualZero());
+                            FBranchIf(slow);
+                            FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgMask); FSet(LFMask);
                             // ArgHash.Find
-                            Get(LC0); Op(new Int64Constant(unchecked((long)11400714819323198485UL))); Op(new Int64Multiply());
-                            Field(arg, WasmAbi.FactArgs + WasmAbi.FactArgShift); Op(new Int64ExtendInt32Unsigned());
-                            Op(new Int64ShiftRightUnsigned()); Op(new Int32WrapInt64()); Set(slot);
+                            FGet(LC0); Op(new Int64Constant(unchecked((long)11400714819323198485UL))); Op(new Int64Multiply());
+                            FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgShift); Op(new Int64ExtendInt32Unsigned());
+                            Op(new Int64ShiftRightUnsigned()); Op(new Int32WrapInt64()); FSet(LFSlot);
                             int find = _extraDepth; OpenLoop();
                             {
-                                Element(() => Field(arg, WasmAbi.FactArgs + WasmAbi.FactArgHead), slot, 2);
-                                Op(new Int32Load()); Set(t);
-                                Get(t); Const(0); Op(new Int32LessThanSigned());
-                                BranchIfTo(fail);
-                                Element(() => Field(arg, WasmAbi.FactArgs + WasmAbi.FactArgKeys), slot, 3);
-                                Op(new Int64Load()); Get(LC0); Op(new Int64NotEqual());
+                                FElement(() => FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgHead), LFSlot, 2);
+                                Op(new Int32Load()); FSet(LT1);
+                                FGet(LT1); FConst(0); Op(new Int32LessThanSigned());
+                                FBranchIf(fail);
+                                FElement(() => FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgKeys), LFSlot, 3);
+                                Op(new Int64Load()); FGet(LC0); Op(new Int64NotEqual());
                                 OpenIf();
-                                Get(slot); Const(1); Op(new Int32Add()); Get(mask); Op(new Int32And()); Set(slot);
-                                BranchTo(find);
+                                FGet(LFSlot); FConst(1); Op(new Int32Add()); FGet(LFMask); Op(new Int32And()); FSet(LFSlot);
+                                FBranch(find);
                                 CloseNested();
                             }
                             CloseNested();
-                            Element(() => Field(arg, WasmAbi.FactArgs + WasmAbi.FactArgRows), slot, 2);
-                            Op(new Int32Load()); Set(row);
-                            Get(row); Get(best); Op(new Int32LessThanSigned());
+                            FElement(() => FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgRows), LFSlot, 2);
+                            Op(new Int32Load()); FSet(LFRow);
+                            FGet(LFRow); FGet(LFBest); Op(new Int32LessThanSigned());
                             OpenIf();
-                            Get(row); Set(best);
-                            Get(t); Set(chain);
-                            Field(arg, WasmAbi.FactArgs + WasmAbi.FactArgNext); Set(next);
+                            FGet(LFRow); FSet(LFBest);
+                            FGet(LT1); FSet(LFChain);
+                            FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgNext); FSet(LFNext);
+                            FGet(LFI); FSet(LFArg);
                             CloseNested();
                         }
                         CloseNested();
-                        Bump(i);
-                        BranchTo(each);
+                        FBump(LFI);
+                        FBranch(each);
                     }
                     CloseNested();
                     CloseNested();
-                    Get(next); Op(new Int32EqualZero());
+                    FGet(LFNext); Op(new Int32EqualZero());
                     OpenIf();
-                    Field(desc, WasmAbi.FactAllHead); Set(chain);
-                    Field(desc, WasmAbi.FactAllNext); Set(next);
+                    FField(LFDesc, WasmAbi.FactAllHead); FSet(LFChain);
+                    FField(LFDesc, WasmAbi.FactAllNext); FSet(LFNext);
                     CloseNested();
-                    Field(desc, WasmAbi.FactDied); Set(died);
+                    FField(LFDesc, WasmAbi.FactDied); FSet(LFDied);
 
-                    // The row the call may match, live at its generation.
-                    // A second one, and the call is the host's.
-                    Const(-1); Set(first);
-                    int found = _extraDepth; OpenBlock();
-                    int walk = _extraDepth; OpenLoop();
+                    // The call's first row, and its second if it has one.
+                    EmitFactNextRow(limited: false);
+                    FGet(LFRow); FConst(0); Op(new Int32LessThanSigned());
+                    FBranchIf(fail);
+                    FGet(LFRow); FSet(LFFirst);
+                    EmitFactNextRow(limited: false);
+                    FGet(LFRow); FConst(0); Op(new Int32GreaterThanOrEqualSigned());
+                    OpenIf();
                     {
-                        Get(chain); Set(row);
-                        Get(row); Const(0); Op(new Int32LessThanSigned());
-                        BranchIfTo(found);
-                        Element(() => Get(next), row, 2); Op(new Int32Load()); Set(chain);
-                        Element(() => Get(died), row, 3); Op(new Int64Load()); Get(view);
-                        Op(new Int64LessThanOrEqualSigned());
-                        BranchIfTo(walk);
-                        Field(desc, WasmAbi.FactCells);
-                        Get(row); Get(arity); Op(new Int32Multiply()); Const(3); Op(new Int32ShiftLeft());
-                        Op(new Int32Add()); Set(cells);
-                        Const(0); Set(i);
-                        int other = _extraDepth; OpenBlock();
+                        FGet(LST); FGet(LFArity); Op(new Int32Add()); FConst(11 + cursor); Op(new Int32Add());
+                        LoadSlot32(WasmAbi.StackLimit);
+                        Op(new Int32GreaterThanSigned());
+                        FBranchIf(slow);
+                        // The choice point, as Activation.PushChoicePoint
+                        // writes one of that many registers.
+                        CellStoreDyn(LStackB, LST, 0, () => RawInt(() =>
                         {
-                            int same = _extraDepth; OpenBlock();
-                            int arguments = _extraDepth; OpenLoop();
-                            {
-                                Get(i); Get(arity); Op(new Int32GreaterThanOrEqualSigned());
-                                BranchIfTo(same);
-                                BitOfWhole();
-                                OpenIf();
-                                Element(() => Get(cells), i, 3); Op(new Int64Load());
-                                RegAddr(); Op(new Int64Load());
-                                Op(new Int64NotEqual());
-                                BranchIfTo(other);
-                                CloseNested();
-                                Bump(i);
-                                BranchTo(arguments);
-                            }
-                            CloseNested();
-                            CloseNested();
-                            Get(first); Const(0); Op(new Int32GreaterThanOrEqualSigned());
-                            BranchIfTo(slow);
-                            Get(row); Set(first);
+                            FGet(LFArity); FConst(cursor); Op(new Int32Add());
+                        }));
+                        FConst(0); FSet(LFI);
+                        int saved = _extraDepth; OpenBlock();
+                        int save = _extraDepth; OpenLoop();
+                        {
+                            FGet(LFI); FGet(LFArity); Op(new Int32GreaterThanOrEqualSigned());
+                            FBranchIf(saved);
+                            CellAddr(LStackB, LST);
+                            FGet(LFI); FConst(3); Op(new Int32ShiftLeft()); Op(new Int32Add());
+                            FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load());
+                            Op(new Int64Store { Offset = 8 });
+                            FBump(LFI);
+                            FBranch(save);
                         }
                         CloseNested();
-                        BranchTo(walk);
-                    }
-                    CloseNested();
-                    CloseNested();
-                    Get(first); Const(0); Op(new Int32LessThanSigned());
-                    BranchIfTo(fail);
-
-                    // The arguments the call left unbound take the row's.
-                    // The arguments the call left unbound take the first row's.
-                    Field(desc, WasmAbi.FactCells);
-                    Get(first); Get(arity); Op(new Int32Multiply()); Const(3); Op(new Int32ShiftLeft());
-                    Op(new Int32Add()); Set(cells);
-                    Const(1); Set(result);
-                    Const(0); Set(i);
-                    int unified = _extraDepth; OpenBlock();
-                    int unify = _extraDepth; OpenLoop();
-                    {
-                        Get(i); Get(arity); Op(new Int32GreaterThanOrEqualSigned());
-                        BranchIfTo(unified);
-                        BitOfWhole(); Op(new Int32EqualZero());
-                        OpenIf();
-                        {
-                            RegAddr(); Op(new Int64Load()); Set(LC0);
-                            Deref();
-                            TagOfC0();
-                            OpenIf();
-                            {
-                                // Bound by an argument before it: one variable twice in the call.
-                                Get(LC0);
-                                Element(() => Get(cells), i, 3); Op(new Int64Load());
-                                Op(new Int64NotEqual());
-                                OpenIf();
-                                Const(2); Set(result);
-                                BranchTo(unified);
-                                CloseNested();
-                            }
-                            OpenElse();
-                            {
-                                Get(LDa); Get(LHB); Op(new Int32LessThanSigned());
-                                OpenIf();
-                                Element(() => Get(LTrailB), LTR, 2); Get(LDa); Op(new Int32Store());
-                                Bump(LTR);
-                                CloseNested();
-                                CellStoreDyn(LHeapB, LDa, 0, () =>
-                                {
-                                    Element(() => Get(cells), i, 3); Op(new Int64Load());
-                                });
-                            }
-                            CloseNested();
-                        }
                         CloseNested();
-                        Bump(i);
-                        BranchTo(unify);
+                        CellAddr(LStackB, LST);
+                        FGet(LFArity); FConst(3); Op(new Int32ShiftLeft()); Op(new Int32Add());
+                        FConst(8); Op(new Int32Add()); FSet(LFFrame);
+                        FCellStore(LFFrame, WasmAbi.FactCursorMarker, () => FGet(LFMarker));
+                        FCellStore(LFFrame, WasmAbi.FactCursorTable, () => FField(LFDesc, WasmAbi.FactId));
+                        FCellStore(LFFrame, WasmAbi.FactCursorRow, () => FGet(LFRow));
+                        FCellStore(LFFrame, WasmAbi.FactCursorLimit, () => FField(LFDesc, WasmAbi.FactCount));
+                        FCellStore(LFFrame, WasmAbi.FactCursorBound, () => FGet(LFBound));
+                        FCellStore(LFFrame, WasmAbi.FactCursorArgument, () => FGet(LFArg));
+                        FCellStore(LFFrame, cursor + 0, () => FGet(LE));
+                        FCellStore(LFFrame, cursor + 1, () => FGet(LCP));
+                        FCellStore(LFFrame, cursor + 2, () => FGet(LB));
+                        FCellStore(LFFrame, cursor + 3, () =>
+                        {
+                            FElement(() => FField(LFDesc, WasmAbi.FactEntries), LFRow, 2); Op(new Int32Load());
+                        });
+                        FCellStore(LFFrame, cursor + 4, () => FGet(LTR));
+                        FCellStore(LFFrame, cursor + 5, () => LoadSlot32(WasmAbi.ExtraTrailTop));
+                        FCellStore(LFFrame, cursor + 6, () => FGet(LH));
+                        FCellStore(LFFrame, cursor + 7, () => FGet(LHB));
+                        // The generation the call began at: the chain's clauses are seen from it too.
+                        FGet(LFFrame);
+                        FGet(LFView);
+                        Op(new Int64Constant(Cell.PayloadMask));
+                        Op(new Int64And());
+                        Op(new Int64Constant(RawIntTag));
+                        Op(new Int64Or());
+                        Op(new Int64Store { Offset = (uint)((cursor + 8) * 8) });
+                        FCellStore(LFFrame, cursor + 9, () => LoadSlot32(WasmAbi.CutBarrier));
+                        FGet(LST); FSet(LB);
+                        FGet(LST); FGet(LFArity); Op(new Int32Add()); FConst(11 + cursor); Op(new Int32Add()); FSet(LST);
+                        FGet(LH); FSet(LHB);
                     }
                     CloseNested();
-                    CloseNested();
+
+                    EmitFactUnifyRow();
                     StoreSlotFromI32Local(WasmAbi.TrailTop, LTR);
-                    Get(result); Const(1); Op(new Int32Equal());
+                    StoreSlotFromI32Local(WasmAbi.ChoiceTop, LB);
+                    StoreSlotFromI32Local(WasmAbi.StackTop, LST);
+                    StoreSlotFromI32Local(WasmAbi.HeapBacktrack, LHB);
+                    FGet(LFResult); FConst(1); Op(new Int32Equal());
                     OpenIf();
-                    Tally(WasmAbi.FactAnswered);
+                    FTally(WasmAbi.FactAnswered);
                     OpenElse();
-                    Tally(WasmAbi.FactFailed);
+                    FTally(WasmAbi.FactFailed);
                     CloseNested();
-                    Get(result);
+                    FGet(LFResult);
                     Op(new Return());
                 }
                 CloseNested();                              // fail
-                Tally(WasmAbi.FactFailed);
-                Const(0);
+                FTally(WasmAbi.FactFailed);
+                FConst(0);
                 Op(new Return());
             }
             CloseNested();                                  // slow
-            Const(-1);
+            FConst(-1);
             Op(new End());                                  // the function
             return new FunctionBody { Locals = CpsEngineLocals(), Code = _code };
+        }
+
+        /// <summary>The resolver's fail case, for a choice point no module
+        /// pushed: when it is one <see cref="BuildFactCallBody"/> left and
+        /// its alternative is still the chain instruction of the cursor's
+        /// row, the call goes on from the table here. That row is unified
+        /// and the choice point moved to the row after it, or dropped with
+        /// none left, as a retry and a trust do. Anything else falls
+        /// through with nothing moved, to the host: a choice point of
+        /// another kind, a table the host has since replaced, a call the
+        /// host took over along the chain, whose alternative it moved on.</summary>
+        private void EmitFactRetry()
+        {
+            const int cursor = WasmAbi.FactCursorCells;
+            int none = _extraDepth; OpenBlock();
+            {
+                CellLoadDyn(LStackB, LB);
+                Op(new Int32WrapInt64());
+                FSet(LFBest);                               // the registers the choice point saves
+                // Where the cursor's cells would be. A choice point that
+                // saves fewer registers has other cells there, of the stack
+                // below it: the count is compared once the table is known.
+                CellAddr(LStackB, LB);
+                FGet(LFBest); FConst(cursor - 1); Op(new Int32Subtract()); FConst(3); Op(new Int32ShiftLeft());
+                Op(new Int32Add()); FSet(LFFrame);
+                FCell(LFFrame, WasmAbi.FactCursorMarker); FSet(LFMarker);
+                EmitFactFind(none);
+                FField(LFDesc, WasmAbi.FactArity); FSet(LFArity);
+                FGet(LFArity); FConst(cursor); Op(new Int32Add()); FGet(LFBest); Op(new Int32NotEqual());
+                FBranchIf(none);
+                FField(LFDesc, WasmAbi.FactId); FCell(LFFrame, WasmAbi.FactCursorTable); Op(new Int32NotEqual());
+                FBranchIf(none);
+                FCell(LFFrame, WasmAbi.FactCursorRow); FSet(LFFirst);
+                FElement(() => FField(LFDesc, WasmAbi.FactEntries), LFFirst, 2); Op(new Int32Load());
+                FCell(LFFrame, cursor + 3); Op(new Int32NotEqual());
+                FBranchIf(none);
+                FCell(LFFrame, WasmAbi.FactCursorArgument); FSet(LFArg);
+                FGet(LFArg); FConst(0); Op(new Int32LessThanSigned());
+                OpenIf();
+                FField(LFDesc, WasmAbi.FactAllNext); FSet(LFNext);
+                OpenElse();
+                {
+                    FGet(LFDesc); FGet(LFArg); FConst(WasmAbi.FactArgBytes); Op(new Int32Multiply()); Op(new Int32Add());
+                    FSet(LT0);
+                    // The host dropped the hash the rows were followed by.
+                    FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgKeys); Op(new Int32EqualZero());
+                    FBranchIf(none);
+                    FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgNext); FSet(LFNext);
+                }
+                CloseNested();
+
+                // The trail goes back to where the call found room for every
+                // binding. Nothing the restore writes before stepping aside
+                // is other than what the host's own restore of this choice
+                // point writes.
+                EmitRestoreCommon(-1, () => EmitReturn(WasmVerdict.Fail));
+                FCell(LFFrame, WasmAbi.FactCursorBound); FSet(LFBound);
+                FCell(LFFrame, WasmAbi.FactCursorLimit); FSet(LFLimit);
+                FGet(LFFrame); Op(new Int64Load { Offset = (uint)((cursor + 8) * 8) });
+                Op(new Int64Constant(Cell.PayloadMask)); Op(new Int64And()); FSet(LFView);
+                FField(LFDesc, WasmAbi.FactDied); FSet(LFDied);
+                FElement(() => FGet(LFNext), LFFirst, 2); Op(new Int32Load()); FSet(LFChain);
+                EmitFactNextRow(limited: true);
+                FGet(LFRow); FConst(0); Op(new Int32GreaterThanOrEqualSigned());
+                OpenIf();
+                {
+                    FCellStore(LFFrame, WasmAbi.FactCursorRow, () => FGet(LFRow));
+                    FCellStore(LFFrame, cursor + 3, () =>
+                    {
+                        FElement(() => FField(LFDesc, WasmAbi.FactEntries), LFRow, 2); Op(new Int32Load());
+                    });
+                }
+                OpenElse();
+                {
+                    FCell(LFFrame, cursor + 7); FSet(LHB);
+                    FGet(LB); FSet(LT2);
+                    FCell(LFFrame, cursor + 2); FSet(LB);
+                    FGet(LT2); FSet(LST);
+                }
+                CloseNested();
+                EmitFactUnifyRow();
+                FTally(WasmAbi.FactResumed);
+                FGet(LFResult); FConst(1); Op(new Int32NotEqual());
+                OpenIf();
+                GoFail();
+                CloseNested();
+                FConst(_proceedCase);
+                FSet(LCur);
+                BrDispatch();
+            }
+            CloseNested();
         }
 
         /// <summary>A call whose callee lives in another module: resolve it
@@ -11618,12 +11825,24 @@ public static class WasmPredicateCompiler
         /// <summary>The shared restore of retry/trust: registers, E, CP, the
         /// trail unwind, H, ViewGen and B0 -- RestoreCommonFromCurrentCp,
         /// cell for cell. Leaves arity in LT0 and the ctl base in LT1.</summary>
-        private void EmitRestoreCommon(int pcForDeopt)
+        /// <param name="aside">For a restore that is no instruction of the
+        /// module's: what it does where the instruction would step aside to
+        /// the host.</param>
+        private void EmitRestoreCommon(int pcForDeopt, Action? aside = null)
         {
             // A pending wake may belong to a binding this backtrack undoes:
             // the interpreter's restore drops it before the heap grows over
             // its home.
-            EmitFlagsCheck(pcForDeopt);
+            if (aside is null) EmitFlagsCheck(pcForDeopt);
+            else
+            {
+                LoadSlot64(WasmAbi.Flags);
+                Op(new Int64Constant(0));
+                Op(new Int64NotEqual());
+                OpenIf();
+                aside();
+                CloseNested();
+            }
             CellLoadDyn(LStackB, LB);
             Op(new Int32WrapInt64());
             Op(new LocalSet(LT0));                          // arity
@@ -11690,7 +11909,8 @@ public static class WasmPredicateCompiler
             Op(new LocalGet(LT2)); Op(new LocalSet(LTR));
             OpenElse();
             int unwindId = _env.UnwindCpTrailsBuiltinId;
-            if (unwindId >= 0)
+            if (aside is not null) aside();
+            else if (unwindId >= 0)
             {
                 StoreSlot64(WasmAbi.BuiltinId, () => Op(new Int64Constant(
                     _env.EncodeBuiltinId(unwindId, -1))));

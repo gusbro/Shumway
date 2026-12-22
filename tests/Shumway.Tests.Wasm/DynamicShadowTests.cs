@@ -170,6 +170,9 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
         plain.IlPromotion.Threshold = 0;
         plain.ConsultString(ModuleCorpus);
         var (tiered, _) = TieredEngine.Build(ModuleCorpus);
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, a module answers its calls from the table and none is counted.
+        tiered.FactTables = false;
         Agree(plain, tiered, "mrun(20).");
         // The module's dynamic is its own, under its mangled name (ADR-038,
         // amendment); user reaches it through the import of the export.

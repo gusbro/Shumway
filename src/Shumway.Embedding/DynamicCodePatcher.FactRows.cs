@@ -28,13 +28,15 @@ internal sealed partial class DynamicCodePatcher
     /// caller's site.</summary>
     internal long FactDispatchEntries;
 
-    // The calls a chain of WebAssembly modules answered or failed from tables itself.
-    internal long FactCallsInModule;
-    internal void NoteWasmFactAnswers(long answered, long failed)
+    // The calls a chain of WebAssembly modules answered or failed from tables
+    // itself, and the solutions past a call's first it took from them.
+    internal long FactCallsInModule, FactRowsResumedInModule;
+    internal void NoteWasmFactAnswers(long answered, long failed, long resumed)
     {
         FactCallsAnswered += answered;
         FactCallsFailed += failed;
         FactCallsInModule += answered + failed;
+        FactRowsResumedInModule += resumed;
     }
 
     /// <summary>The <c>Activation.DynFactCall</c> hook: the call of
@@ -234,6 +236,11 @@ internal sealed class FactRowTable
     /// it has none.</summary>
     internal FactTableImage? Image;
     internal DynChainState? ImageState;
+    /// <summary>What a module knows the table by: no other table has it.</summary>
+    internal int ImageId;
+    // Each row's chain instruction, for the image alone: filled when it is asked for.
+    private int[] _entryAddr = Array.Empty<int>();
+    private int _addressed;
     // Per row and argument: the key of the whole term, and of its functor.
     private long[] _deep = Array.Empty<long>();
     private long[] _shallow = Array.Empty<long>();
@@ -838,6 +845,16 @@ internal sealed class FactRowTable
     internal long[] Cells => _deep;
     internal long[] Died => _died;
     internal int[] NextRows => _all.Next;
+
+    /// <summary>The address of each row's chain instruction, where a choice
+    /// point resumes its clause. An entry's address is its own for good, so
+    /// only the rows added since the last time are looked at.</summary>
+    internal int[] EntryAddresses()
+    {
+        if (_entryAddr.Length != _died.Length) Array.Resize(ref _entryAddr, _died.Length);
+        for (; _addressed < _count; _addressed++) _entryAddr[_addressed] = _entries[_addressed].EntryAddr;
+        return _entryAddr;
+    }
 
     /// <summary>The hash of the rows by an argument, when it is built.</summary>
     internal bool HashOfArgument(int arg, out long[] keys, out int[] head, out int[] rows, out int[] next, out int shift)

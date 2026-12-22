@@ -1181,6 +1181,17 @@ export async function run(session, emit, out, editor, workspace) {
       check('a table filled by its query is read from a module',
             await solutions('wfill(0, 300), wsum(300, 0, A), wfill(300, 900), wsum(900, 0, B).'),
             'A = 45150,\nB = 405450');
+      // A call with several rows goes on over them from the module, in a
+      // table that grew since the call before.
+      await session.consult(
+        ':- dynamic(wrow/2).\n'
+        + 'wput(N, N) :- !.\n'
+        + 'wput(I, N) :- I1 is I + 1, K is I1 mod 10, assertz(wrow(K, I1)), wput(I1, N).\n'
+        + 'wtop(K, Min, V) :- wrow(K, V), V > Min, !.');
+      await session.exports().JitCompileAllTick();
+      check('the rows of a key are followed from a module',
+            await solutions('wput(0, 300), wtop(3, 250, A), wtop(4, 250, B), wput(300, 900), wtop(7, 880, C).'),
+            'A = 253,\nB = 254,\nC = 887');
       const status = await session.exports().JitCompileControl('status');
       check('jit_compile status shows a promotion',
             /promoted \([1-9]/.test(status), true);
