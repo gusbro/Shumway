@@ -934,6 +934,8 @@ public sealed class WasmTierDelegate
             }
             CountHops(cx.ReadSlot(WasmAbi.HopCount));
             CountTransfers(cx.ReadSlot(WasmAbi.DispatchCount), cx.ReadSlot(WasmAbi.TransferCount));
+            long answered = cx.ReadSlot(WasmAbi.FactAnswered), failed = cx.ReadSlot(WasmAbi.FactFailed);
+            if ((answered | failed) != 0) engine.WasmFactAnswersNoted?.Invoke(answered, failed);
         }
         // The chain owns the memory-side choice-point stack and lowered _b
         // over it (cut, trust, backtracking between members) without touching

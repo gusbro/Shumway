@@ -39,7 +39,7 @@ public sealed class PartitionBudgetTests(ITestOutputHelper o)
                 // (ground, acyclic), the standard-order comparator, the
                 // extra trail's unwind, the binding of an attributed
                 // variable and the verdict epilogue are not partitions.
-                return (int)ReadLeb(module, ref p) - 11;
+                return (int)ReadLeb(module, ref p) - 12;
             }
             at += (int)size;
         }

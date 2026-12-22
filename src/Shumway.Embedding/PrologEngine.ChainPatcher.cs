@@ -26,6 +26,7 @@ public sealed partial class PrologEngine
         set => ChainPatcher.FactTables = value;
     }
     internal long FactCallsAnswered => ChainPatcher.FactCallsAnswered;
+    internal long FactCallsInModule => ChainPatcher.FactCallsInModule;
     internal long FactCallsFailed => ChainPatcher.FactCallsFailed;
     internal long FactCallsDeclined => ChainPatcher.FactCallsDeclined;
     internal long FactDispatchEntries => ChainPatcher.FactDispatchEntries;

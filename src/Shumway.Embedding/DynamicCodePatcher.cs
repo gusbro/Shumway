@@ -49,6 +49,7 @@ internal sealed partial class DynamicCodePatcher
         }
         _dynChainTable.Attached++;
         engine.HostChainTable = _dynChainTable;
+        engine.WasmFactTables = _dynChainTable.FactImage;
     }
 
     // ----- the literals and atoms a buffer's code names -----
@@ -888,6 +889,7 @@ internal sealed partial class DynamicCodePatcher
         if (engine.HostChainTable is DynChainTable table) return table;
         var fresh = new DynChainTable { Current = false, Attached = 1 };
         engine.HostChainTable = fresh;
+        engine.WasmFactTables = fresh.FactImage;
         return fresh;
     }
 
@@ -959,6 +961,7 @@ internal sealed partial class DynamicCodePatcher
         if (engine.HostChainTable is DynChainTable table)
         {
             engine.HostChainTable = null;
+            engine.WasmFactTables = null;
             Detach(table);
         }
         E._literalPools.SweepIfDue();
@@ -1115,6 +1118,12 @@ internal sealed class DynChainState
     /// <summary>The chain's clauses as rows a call is answered from
     /// (<see cref="FactRowTable"/>); null while it has none.</summary>
     public FactRowTable? Rows;
+    /// <summary>The image the chain's table is read through, once it has
+    /// had one, the chain's place in it, and whether the image knows the
+    /// table changed since it last read it.</summary>
+    public FactTableImage? FactImage;
+    public int FactImageSlot;
+    public bool FactImageChanged;
     // Calls since the chain last had no table: one is built when they are
     // worth its rows.
     public int CallsWithoutTable;
@@ -1667,6 +1676,10 @@ internal sealed class DynChainState
 internal sealed class DynChainTable
 {
     public readonly Dictionary<int, DynChainState> Chains = new();
+
+    /// <summary>ADR-054, fact tables amendment: the tables of these chains
+    /// as a WebAssembly module reads them.</summary>
+    public readonly FactTableImage FactImage = new();
 
     /// <summary>ADR-049 (point 17): the copies of dynamic predicates' snapshots
     /// in this table's buffer, a wasm tier's shadow region or one a load laid

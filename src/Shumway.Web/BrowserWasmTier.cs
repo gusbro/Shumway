@@ -395,7 +395,9 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
                 FunctorReverseMask: funRevMask,
                 GlobalVarBase: GlobalVarImageAddress(out int globalPairs),
                 GlobalVarCount: globalPairs,
-                AttrImageShared: true);
+                AttrImageShared: true,
+                FactDirBase: FactDirectoryAddress(out int factMask),
+                FactDirMask: factMask);
             if (!_engine.TryFillWasmMailbox(_mailbox, bases))
                 throw new InvalidOperationException(
                     "a mode-incompatible activation reached the wasm world");
@@ -614,6 +616,15 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
         private GCHandle _globalWritePin;
         private long _globalWritePinAddr;
         private long[]? _globalWritePinned;
+
+        // The fact tables' directory, the tables pinned where they are. The
+        // pins are the image's, not this chain's: they stay for the next entry.
+        private long FactDirectoryAddress(out int mask)
+        {
+            if (_engine.WasmFactTables is not { } facts) { mask = 0; return 0; }
+            facts.PinImage(out long directory, out mask);
+            return directory;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private long GlobalWriteRingAddress()

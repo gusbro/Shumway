@@ -241,6 +241,8 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
 
         var (bare, _) = TieredEngine.Build(Corpus);
         bare.IlPromotion.Wasm!.ShadowRetired = null;
+        // With the fact tables on, a module answers d/1 from its table and no call leaves.
+        bare.FactTables = false;
         Assert.True(bare.Query("run(3).").Success);
         WasmTierDelegate.ResetDiag();
         Assert.True(bare.Query("run(300).").Success);

@@ -1169,6 +1169,18 @@ export async function run(session, emit, out, editor, workspace) {
       // Batch mode compiles at the boundary the page ticks after a consult.
       await session.exports().JitCompileAllTick();
       check('promoted code still answers', await solutions('wloop(50000).'), 'true');
+      // A table filled by the query that reads it has no snapshot: the module
+      // reads the engine's own fact table, where it is and after it grew.
+      await session.consult(
+        ':- dynamic(wfact/2).\n'
+        + 'wfill(N, N) :- !.\n'
+        + 'wfill(I, N) :- I1 is I + 1, assertz(wfact(I1, I1)), wfill(I1, N).\n'
+        + 'wsum(0, S, S) :- !.\n'
+        + 'wsum(N, S0, S) :- wfact(N, V), S1 is S0 + V, N1 is N - 1, wsum(N1, S1, S).');
+      await session.exports().JitCompileAllTick();
+      check('a table filled by its query is read from a module',
+            await solutions('wfill(0, 300), wsum(300, 0, A), wfill(300, 900), wsum(900, 0, B).'),
+            'A = 45150,\nB = 405450');
       const status = await session.exports().JitCompileControl('status');
       check('jit_compile status shows a promotion',
             /promoted \([1-9]/.test(status), true);

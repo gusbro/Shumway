@@ -339,8 +339,17 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
             _globalWriteAt = _findallAt + findall.Length * 8;
             _funRevAt = _globalWriteAt + globalWrites.Length * 8;
             _globalAt = _funRevAt + funRev.Length * 8;
-            if (_globalAt + (long)_globalRows.Length * 8 > (long)Pages * 65536)
+            int factAt = _globalAt + _globalRows.Length * 8;
+            // Read before the image is: a table the engine no longer offers is not staged.
+            IWasmFactTables? facts = _engine.WasmFactTables;
+            if (factAt + (long)(facts?.ImageBytes ?? 0) > (long)Pages * 65536)
                 throw new InvalidOperationException("engine areas outgrew the desktop image");
+            if (facts is not null && (factAt != _w._space.FactAt || facts.Version != _w._space.FactCopied))
+            {
+                facts.CopyImage((IntPtr)((byte*)_w._memory.Start + factAt), factAt, out _w._space.FactDirBase, out _w._space.FactDirMask);
+                _w._space.FactAt = factAt;
+                _w._space.FactCopied = facts.Version;
+            }
             // The global-variable image, per staging: the store is a handful
             // of keys, and a b_setval inside a builtin has to be visible on
             // re-entry. An empty image is published too (base set, count 0):
@@ -394,7 +403,9 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
                 FunctorReverseBase: _funRevAt,
                 FunctorReverseMask: funRevMask,
                 GlobalVarBase: globalPairs >= 0 ? _globalAt : 0,
-                GlobalVarCount: globalPairs);
+                GlobalVarCount: globalPairs,
+                FactDirBase: facts is null ? 0 : _w._space.FactDirBase,
+                FactDirMask: facts is null ? 0 : _w._space.FactDirMask);
             if (!_engine.TryFillWasmMailbox(_mailbox, bases))
                 throw new InvalidOperationException(
                     "a mode-incompatible activation reached the wasm world");

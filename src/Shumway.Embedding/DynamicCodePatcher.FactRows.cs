@@ -28,6 +28,15 @@ internal sealed partial class DynamicCodePatcher
     /// caller's site.</summary>
     internal long FactDispatchEntries;
 
+    // The calls a chain of WebAssembly modules answered or failed from tables itself.
+    internal long FactCallsInModule;
+    internal void NoteWasmFactAnswers(long answered, long failed)
+    {
+        FactCallsAnswered += answered;
+        FactCallsFailed += failed;
+        FactCallsInModule += answered + failed;
+    }
+
     /// <summary>The <c>Activation.DynFactCall</c> hook: the call of
     /// <paramref name="fid"/> in the registers, answered from its table. 1
     /// answered, 0 no clause matches, -1 not taken.</summary>
@@ -120,7 +129,9 @@ internal sealed partial class DynamicCodePatcher
         state.CallsWithoutTable = 0;
         // The clause compiler specialises the clauses of a predicate with
         // deterministic modes declared: those run as their code.
-        return state.Rows = E.Modes.AllModesDeterministic(fid) ? FactRowTable.NotATable() : FactRowTable.Build(state, fid);
+        var built = state.Rows = E.Modes.AllModesDeterministic(fid) ? FactRowTable.NotATable() : FactRowTable.Build(state, fid);
+        if (engine.HostChainTable is DynChainTable host) host.FactImage.Add(fid, state);
+        return built;
     }
 
     // The call at an enter_dynamic answered from the chain's table: the
@@ -217,6 +228,12 @@ internal sealed class FactRowTable
     // or matched alone.
     private bool[] _whole = Array.Empty<bool>();
     private bool[] _code = Array.Empty<bool>();         // answered by its clause
+
+    /// <summary>The image a WebAssembly module reads the table through and
+    /// the chain it is the table of, told of every change to it; null while
+    /// it has none.</summary>
+    internal FactTableImage? Image;
+    internal DynChainState? ImageState;
     // Per row and argument: the key of the whole term, and of its functor.
     private long[] _deep = Array.Empty<long>();
     private long[] _shallow = Array.Empty<long>();
@@ -542,6 +559,7 @@ internal sealed class FactRowTable
         e.RowIndex = row;
         e.RowOwner = this;
         _count = row + 1;
+        Image?.Touch(ImageState!);
         if (_entered != row) return true;
         switch (Lay(row, null))
         {
@@ -761,6 +779,7 @@ internal sealed class FactRowTable
     /// built again. The calls in flight go on in this one.</summary>
     public bool Retire(DynChainEntry e, long died)
     {
+        Image?.Touch(ImageState!);
         if (!_usable) return false;
         if (!ReferenceEquals(e.RowOwner, this) || died == long.MaxValue) return false;
         int row = e.RowIndex;
@@ -804,7 +823,32 @@ internal sealed class FactRowTable
             h.Add(key, row, _code[row], first: false);
             if (_died[row] != long.MaxValue) h.Drop(key, _code[row]);
         }
+        Image?.Touch(ImageState!);
         return into[arg] = h;
+    }
+
+    /// <summary>Whether a module answers the table's calls itself: a table
+    /// of atoms and integers, with no row waiting for its place (ADR-054,
+    /// fact tables amendment).</summary>
+    internal bool InModule => _usable && _atomic && _entered == _count;
+
+    internal int Arity => _arity;
+    internal int RowCount => _count;
+    internal int FirstRow => _all.Head;
+    internal long[] Cells => _deep;
+    internal long[] Died => _died;
+    internal int[] NextRows => _all.Next;
+
+    /// <summary>The hash of the rows by an argument, when it is built.</summary>
+    internal bool HashOfArgument(int arg, out long[] keys, out int[] head, out int[] rows, out int[] next, out int shift)
+    {
+        if (_byDeep[arg] is { } h)
+        {
+            (keys, head, rows, next, shift) = (h.Keys, h.Head, h.Rows, h.Next, h.Shift);
+            return true;
+        }
+        (keys, head, rows, next, shift) = (Array.Empty<long>(), Array.Empty<int>(), Array.Empty<int>(), Array.Empty<int>(), 0);
+        return false;
     }
 
     // What a call asks of the rows: the arguments keyed by the whole term,

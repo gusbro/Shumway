@@ -267,3 +267,60 @@ alternatives (ADR-049, point 13). For a snapshot that bytecode is its
 shadow region, which the load patches as it patches any code a frame runs
 (ADR-049, point 17). `ResolveRetiredResume` tells the two retirements apart,
 and a load's wins when both retired the code.
+
+## Amendment (2026-12): a module reads the host's fact table
+
+A dynamic predicate has no snapshot while a query mutates it, or when its
+snapshot is past the size limit. A call of it left the module for the host:
+about 15 us in a browser, against 0.2 us for a call inside a module. The
+host answers such a call from a table of the predicate's facts (ADR-041). A
+module now reads that table.
+
+1. **What the host publishes.** Its tables of atoms and integers, as a
+   directory by call marker and a descriptor a table with the addresses of
+   the table's arrays (`WasmAbi.FactArity` and on): the cells of the rows,
+   the generation each row died at, the rows in clause order, and the hash
+   of each argument the host has built. In a browser the arrays are the
+   engine's own, pinned by the image for as long as its tables live. A world
+   with a memory of its own takes a copy. The host writes them only while no
+   module runs, and a module sees a change at the staging after it.
+2. **The call.** A call whose callee has no module calls a function of its
+   own module (`fact_call`) with the callee's marker. The function finds the
+   table, takes the rows under the key of the bound argument with the
+   fewest, skips the rows dead at the generation the staging gave, and, when
+   one row may match, unifies it with the arguments left unbound. The call
+   then returns as a call of a module does.
+3. **Not taken**, and the call leaves for the host as before: no table, or
+   one with a structure, a variable, a float or a string in a row; a row
+   waiting for its place; an attributed variable among the arguments; a
+   bound argument whose hash the host has not built, which the host builds
+   answering that call; no room on the trail for the bindings; and two rows
+   the call may match. The choice point of such a call, and its rows after
+   the first, are the host's: taken from inside, each solution after the
+   first was a crossing.
+4. **Every call site asks.** The function is called wherever a callee has no
+   module, with no knowledge of the callee when the caller is compiled. The
+   baked modules of the libraries grew 0.3% for it.
+5. **The snapshot.** A call the module answers is not dispatched, so it is
+   not counted toward a snapshot. A predicate whose calls the table takes
+   has none compiled, as in Tier-1 IL (ADR-023). The calls the table does
+   not take are counted as before, and a snapshot, once installed, is
+   called ahead of the table.
+
+Measured on the page, the processor capped at 99%, back to back with the
+build before it: 200,000 calls of a table of 200 facts filled by the goal
+that reads it, the fill included (about 0.22 s of each figure).
+
+| | Tier-0 | The tier before | The tier now |
+|---|---|---|---|
+| by one key | 0.95 s | 3.2 s | 0.25 s |
+| by two keys | 1.08 s | 3.3 s | 0.31 s |
+| 20 solutions a call | 0.58 s | 3.1 s | 3.1 s |
+
+The calls that left for the host went from 200,001 to 101. The same calls
+by one key of a table with a snapshot take 0.10 s, the fill apart, in both
+builds. A call that enumerates is unchanged: each solution after the first
+is a crossing, as before.
+
+Tests: `FactTableModuleTests`. The tests whose subject is the snapshot of a
+predicate of facts turn the tables off.

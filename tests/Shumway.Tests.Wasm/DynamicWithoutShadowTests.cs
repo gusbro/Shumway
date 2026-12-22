@@ -23,6 +23,9 @@ public sealed class DynamicWithoutShadowTests
     public void ADynamicMutatedInTheQueryPromotesAsAShadowInTheNext()
     {
         var (tiered, _) = TieredEngine.Build(Corpus);
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, a module answers its calls from the table and none is counted.
+        tiered.FactTables = false;
         int fid = Fid("pushback", 1);
         // The assertz makes it stale for the rest of this query.
         Assert.True(tiered.Query("assertz(pushback(a)), scan(5000).").Success);

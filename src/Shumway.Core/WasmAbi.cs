@@ -625,7 +625,47 @@ public static class WasmAbi
     /// <summary>The external trail log's length as staged.</summary>
     public const int ExternalTrailLogLength = 95;
 
-    public const int SlotCount = 96;
+    /// <summary>Base and mask of the fact-table directory (ADR-054, fact
+    /// tables amendment): an open-addressed table of rows of two i32, the
+    /// call marker of a dynamic predicate and the address of its table's
+    /// descriptor, a zero marker an empty row. The host is its only writer,
+    /// and writes while no module runs. A zero base means a call of a
+    /// dynamic predicate with no module leaves for the host.</summary>
+    public const int FactDirBase = 96;
+    public const int FactDirMask = 97;
+    /// <summary>The generation of the dynamic database as staged, which a
+    /// call that begins in the module sees (ADR-015).</summary>
+    public const int DbGeneration = 98;
+    /// <summary>The calls the chain's modules answered from a fact table,
+    /// and the ones they failed from one.</summary>
+    public const int FactAnswered = 99;
+    public const int FactFailed = 100;
+
+    // A fact table's descriptor, i32 fields at these byte offsets: its
+    // arity, the first row in clause order, and the addresses of its
+    // arrays: each row's argument cells (i64, arity a row), the generation
+    // each row died at (i64) and the next row in clause order (i32).
+    public const int FactArity = 0;
+    public const int FactAllHead = 4;
+    public const int FactCells = 8;
+    public const int FactDied = 12;
+    public const int FactAllNext = 16;
+    /// <summary>Then, an argument each, the hash of the rows by that
+    /// argument: the addresses of its keys (i64), of each key's first row
+    /// (i32, -1 an empty slot), of how many live rows it has (i32) and of
+    /// each row's next under its key (i32), its shift and its mask. Zero
+    /// keys: the host has not built that hash, and a call bound in the
+    /// argument leaves for it.</summary>
+    public const int FactArgs = 20;
+    public const int FactArgBytes = 24;
+    public const int FactArgKeys = 0;
+    public const int FactArgHead = 4;
+    public const int FactArgRows = 8;
+    public const int FactArgNext = 12;
+    public const int FactArgShift = 16;
+    public const int FactArgMask = 20;
+
+    public const int SlotCount = 101;
     public const int SlotSize = 8;
     public const int ByteSize = SlotCount * SlotSize;
 

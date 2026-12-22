@@ -2172,6 +2172,7 @@ public sealed partial class PrologEngine
         engine.DynChainNext = ChainPatcher.NextDynChainCandidate;
         // A call of a dynamic predicate answered from its table of facts.
         engine.DynFactCall = ChainPatcher.FactCallByFid;
+        engine.WasmFactAnswersNoted = ChainPatcher.NoteWasmFactAnswers;
         // ISO number_chars/number_codes fall back to the full term reader for the
         // operator/quoting cases the token parser can't cover (`'-'1` → -1).
         MetaBuiltins.WireNumberFromChars(engine);
