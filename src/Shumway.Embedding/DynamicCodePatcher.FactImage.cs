@@ -89,9 +89,9 @@ internal sealed class FactTableImage : IWasmFactTables
         int Of(int[] array, int count, int which);
     }
 
-    // The arrays of one table, numbered: seven of its own, then four an argument.
+    // The arrays of one table, numbered: seven of its own, then four a hash, two hashes an argument.
     private const int OwnArrays = 7;
-    private static int ArrayCount(int arity) => OwnArrays + 4 * arity;
+    private static int ArrayCount(int arity) => OwnArrays + 8 * arity;
 
     private static void Describe<TPlace>(FactRowTable t, int[] d, ref TPlace place) where TPlace : IPlace
     {
@@ -110,18 +110,22 @@ internal sealed class FactTableImage : IWasmFactTables
         d[WasmAbi.FactTerms / 4] = structured ? place.Of(t.Terms, t.TermCells, 6) : 0;
         for (int i = 0; i < arity; i++)
         {
-            int arg = (WasmAbi.FactArgs + i * WasmAbi.FactArgBytes) / 4, which = OwnArrays + 4 * i;
-            if (!t.HashOfArgument(i, out long[] keys, out int[] head, out int[] live, out int[] chain, out int shift))
+            for (int f = 0; f < 2; f++)
             {
-                d[arg + WasmAbi.FactArgKeys / 4] = 0;
-                continue;
+                int arg = (WasmAbi.FactArgs + i * WasmAbi.FactArgBytes + f * WasmAbi.FactArgFunctors) / 4;
+                int which = OwnArrays + 8 * i + 4 * f;
+                if (!t.HashOfArgument(i, f == 1, out long[] keys, out int[] head, out int[] live, out int[] chain, out int shift))
+                {
+                    d[arg + WasmAbi.FactArgKeys / 4] = 0;
+                    continue;
+                }
+                d[arg + WasmAbi.FactArgKeys / 4] = place.Of(keys, keys.Length, which);
+                d[arg + WasmAbi.FactArgHead / 4] = place.Of(head, head.Length, which + 1);
+                d[arg + WasmAbi.FactArgRows / 4] = place.Of(live, live.Length, which + 2);
+                d[arg + WasmAbi.FactArgNext / 4] = place.Of(chain, rows, which + 3);
+                d[arg + WasmAbi.FactArgShift / 4] = shift;
+                d[arg + WasmAbi.FactArgMask / 4] = keys.Length - 1;
             }
-            d[arg + WasmAbi.FactArgKeys / 4] = place.Of(keys, keys.Length, which);
-            d[arg + WasmAbi.FactArgHead / 4] = place.Of(head, head.Length, which + 1);
-            d[arg + WasmAbi.FactArgRows / 4] = place.Of(live, live.Length, which + 2);
-            d[arg + WasmAbi.FactArgNext / 4] = place.Of(chain, rows, which + 3);
-            d[arg + WasmAbi.FactArgShift / 4] = shift;
-            d[arg + WasmAbi.FactArgMask / 4] = keys.Length - 1;
         }
     }
 
@@ -160,8 +164,8 @@ internal sealed class FactTableImage : IWasmFactTables
                 int rows = t.RowCount, arity = t.Arity;
                 bytes += DescriptorInts(arity) * 4 + rows * arity * 8 + rows * 8 + 2 * Aligned(rows * 4);
                 if (t.Structured) bytes += rows * arity * 8 + Aligned(rows * arity * 4) + t.TermCells * 8;
-                for (int i = 0; i < arity; i++)
-                    if (t.HashOfArgument(i, out long[] keys, out _, out _, out _, out _))
+                for (int i = 0; i < 2 * arity; i++)
+                    if (t.HashOfArgument(i / 2, i % 2 == 1, out long[] keys, out _, out _, out _, out _))
                         bytes += keys.Length * 8 + 2 * Aligned(keys.Length * 4) + Aligned(rows * 4);
             }
             return bytes + DirectoryRows(tables) * 8;

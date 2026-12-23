@@ -1,3 +1,4 @@
+using Shumway.Compiler.Wasm;
 using Shumway.Core;
 using Shumway.Embedding;
 using Xunit;
@@ -97,6 +98,28 @@ public sealed class FactTableModuleTests
         with_term(N, T) :- s(N, T, _).
         with_float(N, W) :- s(N, _, W).
         same_s(N, X) :- s(N, X, X).
+        by_term(T, N) :- s(N, T, _).
+        two_terms(N, X) :- s(N, k(X), k(X)).
+        frozen_in(N, K, W) :- freeze(K, W = woken), s(N, p(K, _), _).
+        nested(0, p) :- !.
+        nested(D, p(T)) :- D1 is D - 1, nested(D1, T).
+        by_nested(D, N) :- nested(D, T), s(N, T, _).
+        last_of_p(0) :- !.
+        last_of_p(I) :- s(N, p(7, q(X)), _), X =< 7, N == 7, I1 is I - 1, last_of_p(I1).
+        nested_list(0, []) :- !.
+        nested_list(D, [T]) :- D1 is D - 1, nested_list(D1, T).
+        by_nested_list(D, N) :- nested_list(D, T), s(N, T, _).
+        ground_loop(0) :- !.
+        ground_loop(I) :- K is I mod 50, s(I, p(K, q(I)), _), I1 is I - 1, ground_loop(I1).
+        heap_kept(D) :- statistics(global_stack, [A|_]), ground_loop(200), statistics(global_stack, [B|_]), D is B - A.
+        terms_of(T, L) :- findall(N, s(N, T, _), L).
+        by_float(W, L) :- findall(N, s(N, _, W), L).
+        pairs_of(K, L) :- findall(N-X, s(N, p(K, q(X)), _), L).
+        :- dynamic(wide/2).
+        fill_wide :- ints(1500, L), assertz(wide(1, L)), assertz(wide(2, [a])).
+        open_wide(K, L) :- length(L, 1500), wide(K, L).
+        open_old(K, L) :- length(L, 1500), ( wide(K, L) ; true ).
+        trail_kept(D) :- statistics(trail_stack, [A|_]), look_u(1000), statistics(trail_stack, [B|_]), D is B - A.
         :- dynamic(s2/3).
         fill_s2(0) :- !.
         fill_s2(N) :- K is N mod 50, assertz(s2(N, K, k(N))), N1 is N - 1, fill_s2(N1).
@@ -425,14 +448,25 @@ public sealed class FactTableModuleTests
         }
     }
 
+    // A call bound to a structure with a variable in it, a thousand times
+    // in a loop that leaves no choice point: the variable is bound by the
+    // module's unifier, and no entry of the trail is left for it.
     [Fact]
-    public void ATableWithStructures_IsTheHosts()
+    public void ATermWithAVariable_IsUnifiedInsideTheModule()
     {
         var (plain, tiered) = Both();
-        long before = tiered.FactCallsInModule;
         foreach (var engine in new[] { plain, tiered })
             Assert.True(engine.Query("fill_u(1000), look_u(1000), look_u(1000).").Success);
-        Assert.Equal(before, tiered.FactCallsInModule);
+        long before = tiered.FactCallsInModule;
+        Assert.True(tiered.Query("look_u(1000).").Success);
+        long first = tiered.FactCallsInModule - before;
+        Assert.True(tiered.Query("look_u(1000).").Success);
+        // The host lays a chain that grew this much out again, and its table
+        // with it, at the calls of the query after: the one after that has it.
+        Assert.True(first >= 400, $"{first} calls answered inside the modules, of 1000");
+        Assert.Equal(1000L, tiered.FactCallsInModule - before - first);
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("trail_kept(D), D =:= 0.").Success, "the trail grew");
     }
 
     // s/3 holds structures and floats: s(N, p(N mod 50, q(N)), N / 2).
@@ -565,19 +599,129 @@ public sealed class FactTableModuleTests
         Assert.Equal(2, tiered.FactCallsInModule - before);
     }
 
-    // An argument bound to a structure or to a float, and one variable in
-    // two arguments, are the host's calls.
+    // Arguments bound to terms, after a key that has one row: a structure
+    // with variables, a ground one, ones that differ in a functor, an
+    // argument or a kind; a float, one that differs, an integer; a list
+    // with a variable; a float inside a term; one variable in two
+    // arguments.
     [Theory]
-    [InlineData("with_term(57, p(K, _)), K == 7.")]
-    [InlineData("with_float(57, 28.5).")]
-    [InlineData(@"\+ same_s(57, _), same_s(303, X), X == k(1).")]
-    public void ACallBoundToATerm_IsTheHosts(string goal)
+    [InlineData("with_term(57, p(K, _)), K == 7.", 1)]
+    [InlineData("with_term(57, p(7, q(57))).", 1)]
+    [InlineData(@"\+ with_term(57, p(8, _)), \+ with_term(57, q(_)), \+ with_term(57, [a]), \+ with_term(57, p(7, q(57), _)).", 4)]
+    [InlineData(@"with_float(57, 28.5), \+ with_float(57, 28.25), \+ with_float(57, 28), \+ with_float(57, p(_, _)).", 4)]
+    [InlineData("with_term(302, [a, [B|_], 7]), B == b.", 1)]
+    [InlineData(@"with_term(301, w(1.5, [a, 2.5], [])), \+ with_term(301, w(1.5, [a, 2.25], [])), with_term(301, w(X, [_, Y], _)), X + Y =:= 4.0.", 3)]
+    [InlineData(@"\+ same_s(57, _), same_s(303, X), X == k(1), \+ same_s(304, _).", 3)]
+    // One variable in two terms of the call, and a float that differs in its sign.
+    [InlineData(@"two_terms(303, X), X == 1, \+ two_terms(304, _).", 2)]
+    [InlineData(@"with_float(308, -28.5), \+ with_float(57, -28.5), \+ with_float(308, 28.5).", 3)]
+    // A float against a list, and a list against a structure.
+    [InlineData(@"with_float(309, 0.0), \+ with_float(309, [0|_]), \+ with_term(302, p(_)).", 3)]
+    public void ACallBoundToATerm_IsAnsweredInsideTheModule(string goal, int calls)
     {
         var (plain, tiered) = BothWithTerms();
         foreach (var engine in new[] { plain, tiered })
-            Assert.True(engine.Query("assertz(s(303, k(1), k(1))).").Success);
+            Assert.True(engine.Query("assertz(s(301, w(1.5, [a, 2.5], []), 3.25)), assertz(s(302, [a, [b, c], 7], done)), "
+                + "assertz(s(303, k(1), k(1))), assertz(s(304, k(1), k(2))), assertz(s(308, neg, -28.5)), assertz(s(309, zero, 0.0)).").Success);
+        TermsTakenInModule(plain, tiered, goal, calls);
+    }
+
+    // A term is the call's only key: a ground one is looked up by its
+    // hash, one with a variable by its functor, and a float keys nothing,
+    // so every row is compared. The host builds each hash in a goal that
+    // changes the table, whose calls are not counted toward a snapshot.
+    [Theory]
+    [InlineData("by_term(p(7, q(57)), N), N == 57.", 1, 0)]
+    [InlineData(@"\+ by_term(p(7, q(58)), _), \+ by_term(p(7), _).", 2, 0)]
+    [InlineData("terms_of(p(7, _), L), L == [157, 107, 57, 7].", 1, 3)]
+    [InlineData("pairs_of(7, L), L == [157-157, 107-107, 57-57, 7-7].", 1, 3)]
+    [InlineData("terms_of([a|_], L), L == [302].", 1, 0)]
+    [InlineData("by_term([a, [b, c], 7], N), N == 302.", 1, 0)]
+    // A term deeper than the host hashes keys by its functor.
+    [InlineData(@"\+ by_nested(70, _).", 1, 0)]
+    [InlineData(@"\+ by_nested_list(70, _).", 1, 0)]
+    [InlineData("by_float(28.5, L), L == [57].", 1, 0)]
+    public void ATermAsTheOnlyKey_IsLookedUpInsideTheModule(string goal, int calls, int rows)
+    {
+        var (plain, tiered) = BothWithTerms();
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("assertz(s(302, [a, [b, c], 7], done)), " + goal).Success, goal);
+        Assert.False(tiered.IlPromotion.Wasm!.HasShadow(Fid("s", 3)), "s/3 runs as a snapshot: the table is not asked");
+        long before = tiered.FactCallsInModule, resumed = tiered.FactRowsResumedInModule;
+        Assert.True(tiered.Query(goal).Success, goal + " on the tier");
+        Assert.Equal((calls, rows), ((int)(tiered.FactCallsInModule - before), (int)(tiered.FactRowsResumedInModule - resumed)));
+    }
+
+    // A ground term of the call that a row's term is: nothing is copied,
+    // and the heap grows by what the caller builds, as in Tier-0.
+    [Fact]
+    public void AGroundTermOfTheCall_CopiesNothing()
+    {
+        var (plain, tiered) = BothWithTerms();
+        const string goal = "assertz(s(0, x, y)), retract(s(0, x, y)), heap_kept(D).";
+        Assert.True(tiered.Query(goal).Success, "the tier");
+        long before = tiered.FactCallsInModule;
+        var grown = tiered.Query(goal);
+        Assert.Equal(200, tiered.FactCallsInModule - before);
+        Assert.Equal(plain.Query(goal).Bindings["D"].ToString(), grown.Bindings["D"].ToString());
+    }
+
+    // An attributed variable inside a term of the call: its binding wakes
+    // a goal, which is the host's.
+    [Fact]
+    public void ATermWithAnAttributedVariable_IsTheHosts()
+    {
+        var (plain, tiered) = BothWithTerms();
         TermsTakenInModule(plain, tiered, "term_of(57, T, _), T == p(7, q(57)).", 1);
-        TermsLeftToTheHost(plain, tiered, goal);
+        const string goal = "assertz(s(0, x, y)), retract(s(0, x, y)), frozen_in(57, K, W), K == 7, W == woken.";
+        Assert.True(plain.Query(goal).Success, "Tier-0");
+        long before = tiered.FactCallsInModule;
+        Assert.True(tiered.Query(goal).Success, "the tier");
+        Assert.Equal(before, tiered.FactCallsInModule);
+    }
+
+    // The last row of a call bound to a term with a variable, in a loop
+    // that leaves no choice point: the variable is bound under the mark
+    // the choice point saved, and no entry of the trail is left for it.
+    // Three thousand of them would fill the trail, and a row with no room
+    // there is the host's.
+    [Fact]
+    public void AVariableBoundAtTheLastRow_LeavesNoTrailEntry()
+    {
+        var (plain, tiered) = BothWithTerms();
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("assertz(s(0, x, y)), retract(s(0, x, y)), last_of_p(3).").Success);
+        long before = tiered.FactCallsInModule, resumed = tiered.FactRowsResumedInModule;
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("assertz(s(0, x, y)), retract(s(0, x, y)), last_of_p(3000).").Success);
+        Assert.Equal((3000L, 9000L), (tiered.FactCallsInModule - before, tiered.FactRowsResumedInModule - resumed));
+    }
+
+    // A term of the call with fifteen hundred variables, more than the
+    // trail has room for. Younger than every choice point, none is
+    // trailed and the module binds them. Older than one, each is: with no
+    // room the call is the host's, nothing bound, which grows the trail,
+    // and the same call after it in the query has the room. Each goal
+    // changes the table first, so the call the host takes is not counted
+    // toward a snapshot.
+    [Fact]
+    public void VariablesWithNoRoomOnTheTrail_AreTheHosts()
+    {
+        var (plain, tiered) = Both();
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("fill_wide, wide(2, [a]).").Success);
+        const string young = "assertz(wide(0, [])), retract(wide(0, [])), open_wide(1, L), sum_list(L, S), S =:= 1125750.";
+        Assert.True(plain.Query(young).Success, "Tier-0");
+        long before = tiered.FactCallsInModule;
+        Assert.True(tiered.Query(young).Success, "the tier");
+        Assert.Equal(before + 1, tiered.FactCallsInModule);
+
+        const string once = @"\+ \+ ( open_old(1, L), sum_list(L, S), S =:= 1125750 )";
+        const string old = "assertz(wide(0, [])), retract(wide(0, [])), " + once + ", " + once + ".";
+        Assert.True(plain.Query(old).Success, "Tier-0");
+        before = tiered.FactCallsInModule;
+        Assert.True(tiered.Query(old).Success, "the tier");
+        Assert.Equal(before + 1, tiered.FactCallsInModule);
     }
 
     // A row no module reads makes the table the host's: a string, a
@@ -632,6 +776,67 @@ public sealed class FactTableModuleTests
         Assert.True(tiered.Query("fills_the_trail(1000).").Success, "the tier");
         long inModule = tiered.FactCallsInModule - before;
         Assert.True(inModule >= 900, $"{inModule} calls answered inside the modules, of 1000");
+    }
+
+    // One module of the world holds the code that reads a table, and the
+    // mailbox says where it sits in the function table: here, past entries
+    // of another's, where no slot left at zero names it.
+    [Fact]
+    public void TheFactModule_IsReachedWhereTheTableHasIt()
+    {
+        using var space = new DesktopWasmSpace();
+        space.Functions.Grow(3);
+        var (tiered, _, _) = TieredEngine.BuildWithWorld(Corpus, wasmThreshold: 1, new DesktopWasmWorld(space));
+        Assert.True(tiered.Query("fill(1000), look(1000, 0, S), S =:= 24500.").Success);
+        Assert.True(tiered.Query("first_of(7, _), first_of(8, _).").Success);
+        TakenOnce(tiered, "in_last(57, K), K == 7.", 1, 0);
+        TakenOnce(tiered, "by_second(7, L), length(L, 20).", 1, 19);
+    }
+
+    // A module baked into a bundle holds none of that code either: it
+    // reaches the fact module of the world it is installed in.
+    [Fact]
+    public void ABakedModule_ReadsATableThroughTheWorldsFactModule()
+    {
+        const string library = """
+            :- module(stock, [stock_fill/1, stock_look/3, stock_each/2]).
+            :- dynamic(item/2).
+            stock_fill(0) :- !.
+            stock_fill(N) :- K is N mod 50, assertz(item(N, K)), N1 is N - 1, stock_fill(N1).
+            stock_look(0, S, S) :- !.
+            stock_look(N, S0, S) :- item(N, K), S1 is S0 + K, N1 is N - 1, stock_look(N1, S1, S).
+            stock_each(K, L) :- findall(N, item(N, K), L).
+            """;
+        var link = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { ShmoCompiler.CompileSource(library, "stock") },
+            Library = true,
+            WasmBaker = b => WasmBundleTier.Bake(b, stdlib: false),
+        });
+        Assert.True(link.Success, string.Join(", ", link.Diagnostics.Select(d => d.Message)));
+        var bundle = BundleReader.FromBytes(link.Bytes!);
+        Assert.NotEmpty(bundle.WasmModules);
+
+        // No promotion of its own: the bundle's modules are the only wasm it gets.
+        var engine = new PrologEngine();
+        var store = engine.IlPromotion;
+        store.Threshold = 0;
+        using var world = new DesktopWasmWorld();
+        store.Wasm = new WasmPromotionStore(store)
+        {
+            Threshold = int.MaxValue,
+            BundleInstaller = (eng, bytes, linked) => WasmBundleTier.Install(eng, world, bytes, linked),
+            StaleEvicted = world.Evict,
+        };
+        engine.LoadBundle(bundle);
+
+        Assert.True(engine.Query("stock:stock_fill(1000), stock:stock_look(1000, 0, S), S =:= 24500.").Success);
+        Assert.True(engine.FactCallsInModule >= 400, $"{engine.FactCallsInModule} calls answered inside the modules, of 1000");
+        const string each = "stock:stock_each(7, L), length(L, 20).";
+        Assert.True(engine.Query(each).Success);
+        long resumed = engine.FactRowsResumedInModule;
+        Assert.True(engine.Query(each).Success);
+        Assert.Equal(19, engine.FactRowsResumedInModule - resumed);
     }
 
     private static int Fid(string name, int arity)

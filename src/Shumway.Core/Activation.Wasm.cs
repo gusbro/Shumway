@@ -101,7 +101,10 @@ public sealed partial class Activation
         /// <summary>Base and mask of the fact-table directory. A zero base
         /// means a call of a dynamic predicate leaves the module.</summary>
         long FactDirBase = 0,
-        int FactDirMask = 0);
+        int FactDirMask = 0,
+        /// <summary>The fact module's index in this thread's function table
+        /// (WasmAbi.FactsModule).</summary>
+        int FactsModule = 0);
 
     /// <summary>The host's fact tables as a module reads them (ADR-054, fact
     /// tables amendment); null with none to offer.</summary>
@@ -617,6 +620,7 @@ public sealed partial class Activation
         m[WasmAbi.ExternalTrailLogLength] = _externalTrailLog?.Count ?? 0;
         m[WasmAbi.FactDirBase] = bases.FactDirBase;
         m[WasmAbi.FactDirMask] = bases.FactDirMask;
+        m[WasmAbi.FactsModule] = bases.FactsModule;
         m[WasmAbi.DbGeneration] = DbGenerationBox is { } generation ? generation.Value : long.MaxValue - 1;
         m[WasmAbi.ArithTableBase] = bases.ArithTableBase;
         m[WasmAbi.ArithTableLength] = bases.ArithTableLength;

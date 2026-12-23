@@ -50,6 +50,10 @@ public sealed class DesktopWasmSpace : IDisposable
     internal int MetaCacheAt = -1;
     internal int MetaCacheCopied = -1;
 
+    // Where the fact module's run sits in Functions (WasmAbi.FactsModule),
+    // -1 until a world registers it.
+    internal int FactsIndex = -1;
+
     public DesktopWasmSpace()
     {
         Modules = new(ResumeTable);

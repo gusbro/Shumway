@@ -643,6 +643,17 @@ public static class WasmAbi
     /// <summary>The solutions past a call's first that the chain's modules
     /// took from a fact table.</summary>
     public const int FactResumed = 101;
+    /// <summary>What a module's match and hash functions are handed
+    /// besides their arguments: the address of the terms of the table a
+    /// match is asked of; and the hash a hashing answers with.</summary>
+    public const int FactTermsAt = 102;
+    public const int FactScratch = 103;
+    /// <summary>For the match function: zero to compare; to bind, how far
+    /// the row's block was moved to its copy, shifted left once, with the
+    /// low bit set. And the variables a comparison met whose binding is
+    /// trailed under the heap's backtrack mark in the mailbox.</summary>
+    public const int FactBind = 104;
+    public const int FactOpen = 105;
 
     // A fact table's descriptor, i32 fields at these byte offsets: its
     // arity, the first row in clause order, and the addresses of its
@@ -677,13 +688,29 @@ public static class WasmAbi
     /// keys: the host has not built that hash, and a call bound in the
     /// argument leaves for it.</summary>
     public const int FactArgs = 44;
-    public const int FactArgBytes = 24;
+    public const int FactArgBytes = 48;
     public const int FactArgKeys = 0;
     public const int FactArgHead = 4;
     public const int FactArgRows = 8;
     public const int FactArgNext = 12;
     public const int FactArgShift = 16;
     public const int FactArgMask = 20;
+    /// <summary>And after them the same six of the argument's hash by the
+    /// functor alone, which a term with a variable is looked up in.</summary>
+    public const int FactArgFunctors = 24;
+
+    /// <summary>How deep a term is hashed and compared; past it a term
+    /// keys nothing and may match (FactRowTable).</summary>
+    public const int FactMaxDepth = 64;
+
+    /// <summary>What a module's match function answers of a row's term
+    /// and the call's: they cannot unify; they are the same term; they
+    /// may unify, the call's holding a variable; the call's holds what
+    /// only the host compares.</summary>
+    public const int FactMatchNo = 0;
+    public const int FactMatchSame = 1;
+    public const int FactMatchOpen = 2;
+    public const int FactMatchHosts = 3;
 
     /// <summary>The choice point of a call with more than one row left is
     /// the chain's own, at the chain instruction of the call's next row,
@@ -701,8 +728,28 @@ public static class WasmAbi
     public const int FactCursorLimit = 3;
     public const int FactCursorBound = 4;
     public const int FactCursorArgument = 5;
+    /// <summary>Set in the argument's cell when the hash followed is the
+    /// one by the functor.</summary>
+    public const int FactCursorByFunctor = 0x100;
 
-    public const int SlotCount = 102;
+    /// <summary>Where the world's fact module sits in this thread's function
+    /// table: one module for every module of the world, with the code that
+    /// reads a fact table. Its run is at the index and takes the fail
+    /// pseudo-cursor <see cref="FactsFailCursor"/>, for a choice point no
+    /// module pushed, which may be a table call's; the function a call site
+    /// calls is <see cref="FactsCallFunction"/> after it. A world registers
+    /// it before any module of its own.</summary>
+    public const int FactsModule = 106;
+    public const int FactsFailCursor = 0;
+    public const int FactsCallFunction = 1;
+    /// <summary>The module id the fact module is compiled with, which no
+    /// row of the resume table names: -1 is a row with no module.</summary>
+    public const int FactsModuleId = -2;
+    /// <summary>The export of the fact module's call function, which a
+    /// world registers right after run.</summary>
+    public const string FactsCallExport = "f1";
+
+    public const int SlotCount = 107;
     public const int SlotSize = 8;
     public const int ByteSize = SlotCount * SlotSize;
 

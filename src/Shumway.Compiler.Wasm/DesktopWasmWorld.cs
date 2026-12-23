@@ -103,6 +103,7 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
         int registerDemand,
         IEnumerable<(int Caller, int Callee)> callEdges)
     {
+        if (_space.FactsIndex < 0) _space.FactsIndex = RegisterFacts(Functions, _memory);
         using var stream = new MemoryStream(module);
         // From the bytes, not through a Module object: the object has no
         // data count section, and a module with images (ADR-063) carries one.
@@ -127,6 +128,39 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
         _space.TableIndex.Add(at);
         _space.Instances.Add(instance);
         return displaced;
+    }
+
+    // The fact module is the same for every space: compiled to IL once.
+    private static InstanceCreator<WasmRunExports>? _factsCreator;
+    private static readonly object FactsGate = new();
+
+    /// <summary>Registers the fact module (WasmAbi.FactsModule) in a table,
+    /// over the memory its modules run against: run, then the function a
+    /// call site calls. Before the first module that runs there. Returns
+    /// where run sits, for the mailbox.</summary>
+    public static int RegisterFacts(FunctionTable functions, UnmanagedMemory memory)
+    {
+        InstanceCreator<WasmRunExports> creator;
+        lock (FactsGate)
+        {
+            if (_factsCreator is null)
+            {
+                using var stream = new MemoryStream(WasmPredicateCompiler.CompileFactsModule());
+                _factsCreator = Compile.FromBinary<WasmRunExports>(stream);
+            }
+            creator = _factsCreator;
+        }
+        var instance = creator(new ImportDictionary
+        {
+            { WasmAbi.MemoryModule, WasmAbi.MemoryField, new MemoryImport(() => memory) },
+            { WasmAbi.TableModule, WasmAbi.TableField, functions },
+        });
+        int at = (int)functions.Length;
+        functions.Grow(1 + WasmAbi.FactsCallFunction);
+        functions[at] = TailEntry(instance.Exports);
+        functions[at + WasmAbi.FactsCallFunction] =
+            CpsTailEntry(instance.Exports, WasmPredicateCompiler.FactsCallIndex);
+        return at;
     }
 
     /// <summary>The table entry for a module: a stub that TAIL-calls the
@@ -405,7 +439,8 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
                 GlobalVarBase: globalPairs >= 0 ? _globalAt : 0,
                 GlobalVarCount: globalPairs,
                 FactDirBase: facts is null ? 0 : _w._space.FactDirBase,
-                FactDirMask: facts is null ? 0 : _w._space.FactDirMask);
+                FactDirMask: facts is null ? 0 : _w._space.FactDirMask,
+                FactsModule: _w._space.FactsIndex);
             if (!_engine.TryFillWasmMailbox(_mailbox, bases))
                 throw new InvalidOperationException(
                     "a mode-incompatible activation reached the wasm world");

@@ -1192,6 +1192,20 @@ export async function run(session, emit, out, editor, workspace) {
       check('the rows of a key are followed from a module',
             await solutions('wput(0, 300), wtop(3, 250, A), wtop(4, 250, B), wput(300, 900), wtop(7, 880, C).'),
             'A = 253,\nB = 254,\nC = 887');
+      // Rows with structures, lists and floats: a term of the call with
+      // variables is unified with the row's, and a call keyed by its functor
+      // goes over the rows.
+      await session.consult(
+        ':- dynamic(wterm/2).\n'
+        + 'wtfill(N, N) :- !.\n'
+        + 'wtfill(I, N) :- I1 is I + 1, W is I1 * 0.5, assertz(wterm(I1, p(I1, [a, W]))), wtfill(I1, N).\n'
+        + 'wtsum(0, S, S) :- !.\n'
+        + 'wtsum(N, S0, S) :- wterm(N, p(K, [_, W])), S1 is S0 + K + W, N1 is N - 1, wtsum(N1, S1, S).\n'
+        + 'wtall(K, L) :- findall(N, wterm(N, p(K, _)), L).');
+      await session.exports().JitCompileAllTick();
+      check('rows with terms are read from a module',
+            await solutions('wtfill(0, 300), wtsum(300, 0, A), wtfill(300, 900), wtsum(900, 0, B), wtall(7, L), wtall(7, M).'),
+            'A = 67725.0,\nB = 608175.0,\nL = M,\nM = [7]');
       const status = await session.exports().JitCompileControl('status');
       check('jit_compile status shows a promotion',
             /promoted \([1-9]/.test(status), true);

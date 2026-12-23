@@ -30,7 +30,7 @@ public sealed class LargeMemberCutTests(ITestOutputHelper o) : IDisposable
             if (id == 3)
             {
                 int p = at;
-                return (int)ReadLeb(module, ref p) - 12;
+                return (int)ReadLeb(module, ref p) - 11;
             }
             at += (int)size;
         }

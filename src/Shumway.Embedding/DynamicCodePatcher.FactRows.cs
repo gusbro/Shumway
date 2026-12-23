@@ -256,7 +256,7 @@ internal sealed class FactRowTable
 
     private static readonly long ListKey = Cell.Lis(0).Data;
     private const long NoKey = 0;
-    private const int MaxDepth = 64;
+    private const int MaxDepth = WasmAbi.FactMaxDepth;
     private const int Unhashable = 1, HasVariable = 2, Scattered = 4;
 
     // The heads of facts read from source, which the store keeps as terms.
@@ -926,10 +926,11 @@ internal sealed class FactRowTable
         return _entryAddr;
     }
 
-    /// <summary>The hash of the rows by an argument, when it is built.</summary>
-    internal bool HashOfArgument(int arg, out long[] keys, out int[] head, out int[] rows, out int[] next, out int shift)
+    /// <summary>The hash of the rows by an argument, by the whole term or
+    /// by its functor, when it is built.</summary>
+    internal bool HashOfArgument(int arg, bool byFunctor, out long[] keys, out int[] head, out int[] rows, out int[] next, out int shift)
     {
-        if (_byDeep[arg] is { } h)
+        if ((byFunctor ? _byShallow : _byDeep)[arg] is { } h)
         {
             (keys, head, rows, next, shift) = (h.Keys, h.Head, h.Rows, h.Next, h.Shift);
             return true;
