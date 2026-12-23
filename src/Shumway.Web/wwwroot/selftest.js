@@ -1206,6 +1206,19 @@ export async function run(session, emit, out, editor, workspace) {
       check('rows with terms are read from a module',
             await solutions('wtfill(0, 300), wtsum(300, 0, A), wtfill(300, 900), wtsum(900, 0, B), wtall(7, L), wtall(7, M).'),
             'A = 67725.0,\nB = 608175.0,\nL = M,\nM = [7]');
+      // Facts beside a rule: a call whose first clause is a fact is answered
+      // from the table, and the rule is tried in its place in clause order.
+      await session.consult(
+        ':- dynamic(wrule/2).\n'
+        + 'wrfill(N, N) :- !.\n'
+        + 'wrfill(I, N) :- I1 is I + 1, assertz(wrule(I1, I1)), wrfill(I1, N).\n'
+        + 'wrsum(0, S, S) :- !.\n'
+        + 'wrsum(N, S0, S) :- wrule(N, V), !, S1 is S0 + V, N1 is N - 1, wrsum(N1, S1, S).\n'
+        + 'wrall(K, L) :- findall(V, wrule(K, V), L).');
+      await session.exports().JitCompileAllTick();
+      check('facts beside a rule are read from a module',
+            await solutions('wrfill(0, 300), assertz((wrule(K, big) :- K > 250)), wrsum(300, 0, A), wrall(7, L), wrall(260, M).'),
+            'A = 45150,\nL = [7],\nM = [260, big]');
       const status = await session.exports().JitCompileControl('status');
       check('jit_compile status shows a promotion',
             /promoted \([1-9]/.test(status), true);

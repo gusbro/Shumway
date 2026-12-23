@@ -834,10 +834,19 @@ internal sealed class FactRowTable
         return into[arg] = h;
     }
 
-    /// <summary>Whether a module answers the table's calls itself: no row
-    /// waits for its place, and every row is of atoms and integers or one
-    /// a module reads (ADR-054, fact tables amendment).</summary>
-    internal bool InModule => _usable && _entered == _count && (_atomic || ReadByModules());
+    /// <summary>Whether a module answers calls of the table itself: no row
+    /// waits for its place. In a table with other rows than of atoms and
+    /// integers a module reads the rows it can, and leaves a call that
+    /// comes to another to the host (ADR-054, fact tables amendment).</summary>
+    internal bool InModule
+    {
+        get
+        {
+            if (!_usable || _entered != _count) return false;
+            if (!_atomic) ReadByModules();
+            return true;
+        }
+    }
 
     // What a module reads of a table with structures or floats, for the
     // image alone and filled when it is asked for: the cells of each such
@@ -847,38 +856,50 @@ internal sealed class FactRowTable
     private long[] _terms = Array.Empty<long>();
     private long[] _values = Array.Empty<long>();
     private int[] _ends = Array.Empty<int>();
-    private int _termCells, _valued;
+    private int[] _reads = Array.Empty<int>();          // by row: a module reads it
+    private int _termCells, _valued, _unread;
 
     internal bool Structured => !_atomic;
     internal long[] Values => _values;
     internal int[] Ends => _ends;
     internal long[] Terms => _terms;
     internal int TermCells => _termCells;
+    internal int[] Reads => _reads;
+    /// <summary>Whether some row is one no module reads: a call's rows
+    /// are then taken one at a time in clause order, those with no key in
+    /// its argument among them.</summary>
+    internal bool Mixed => _unread != 0;
+    internal long[] Sequence => _seq;
 
     // A row is read by a module when its terms are ground, of atoms,
     // integers and floats, and each argument's is in one block: the rows
     // the host unifies from the block (not a clause's, not a whole head's).
-    // A row is looked at once, but for one no module reads, where the
-    // looking stops for good.
-    private bool ReadByModules()
+    // A row is looked at once.
+    private void ReadByModules()
     {
         int arity = _arity;
         if (_values.Length != _deep.Length)
         {
             Array.Resize(ref _values, _deep.Length);
             Array.Resize(ref _ends, _deep.Length);
+            Array.Resize(ref _reads, _died.Length);
         }
         for (; _valued < _count; _valued++)
         {
             int row = _valued, at = row * arity;
-            if (_code[row] || _whole[row]) return false;
+            _reads[row] = 0;
             var image = _images[row];
+            if (_code[row] || _whole[row] || (image is not null && !IsGround(image)))
+            {
+                _unread++;
+                continue;
+            }
+            _reads[row] = 1;
             if (image is null)
             {
                 Array.Copy(_deep, at, _values, at, arity);
                 continue;
             }
-            if (!IsGround(image)) return false;
             int length = image.Length, home = _termCells;
             if (home + length > _terms.Length)
                 Array.Resize(ref _terms, Math.Max(256, Math.Max(_terms.Length * 2, home + length)));
@@ -897,7 +918,15 @@ internal sealed class FactRowTable
                 };
             }
         }
-        return true;
+    }
+
+    /// <summary>The rows with no key in an argument, of the whole term or
+    /// of none at all: the first in clause order, each one's next, and how
+    /// many are live.</summary>
+    internal void WildOfArgument(int arg, bool byFunctor, out int head, out int[] next, out int count)
+    {
+        var wild = (byFunctor ? _wildShallow : _wildDeep)[arg];
+        (head, next, count) = (wild.Head, wild.Next, wild.Count);
     }
 
     // No variable and no string: each is behind a REF cell, as a float is.

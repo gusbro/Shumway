@@ -146,6 +146,17 @@ public sealed class FactTableModuleTests
         terms_in :- done, !.
         terms_in :- assertz(done), assertz(t(9001, k(1), k(1))).
         same_then(L) :- findall(N, ( t(N, X, X), terms_in ), L).
+        :- dynamic(q/2).
+        fill_q(0) :- !.
+        fill_q(N) :- J is N mod 3, assertz(q(N, J)), N1 is N - 1, fill_q(N1).
+        touch_q :- assertz(q(0, 0)), retract(q(0, 0)).
+        get_q(N, J) :- q(N, J).
+        look_q(0) :- !.
+        look_q(N) :- q(N, _), N1 is N - 1, look_q(N1).
+        rule_in :- done, !.
+        rule_in :- assertz(done), assertz((q(N, late) :- N < 100)).
+        every_then(L) :- findall(N-J, ( q(N, J), rule_in ), L).
+        all_q(N, L) :- findall(J, q(N, J), L).
         """;
 
     private static (PrologEngine Plain, PrologEngine Tiered) Both()
@@ -724,21 +735,135 @@ public sealed class FactTableModuleTests
         Assert.Equal(before + 1, tiered.FactCallsInModule);
     }
 
-    // A row no module reads makes the table the host's: a string, a
-    // variable, a term two arguments share, an integer past a cell, a rule.
+    // A row no module reads is the host's, and the table's other rows stay
+    // the modules': a string, a variable, a term two arguments share, a
+    // rule. A call that comes to that row first is the host's; one that
+    // comes to it after others goes on in the host from there, in clause
+    // order.
     [Theory]
-    [InlineData(@"assertz(s(400, ""text"", 1.0)).")]
-    [InlineData("assertz(s(400, v(_), 1.0)).")]
-    [InlineData("X = f(a, b), assertz(s(400, X, k(X))).")]
-    [InlineData("assertz(s(400, big, 100000000000000000000000)).")]
-    [InlineData("assertz((s(400, x, y) :- fail)).")]
-    public void ATableWithARowNoModuleReads_IsTheHosts(string add)
+    [InlineData(@"assertz(s(400, ""text"", 1.0)).", @"all_s(L), length(L, 201), last(L, ""text""-1.0).")]
+    [InlineData("assertz(s(400, v(_), 1.0)).", "all_s(L), length(L, 201), last(L, v(V)-1.0), var(V).")]
+    [InlineData("X = f(a, b), assertz(s(400, X, k(X))).", "all_s(L), length(L, 201), last(L, f(a, b)-k(f(a, b))).")]
+    [InlineData("assertz((s(400, x, y) :- fail)).", "all_s(L), length(L, 200).")]
+    public void ARowNoModuleReads_IsTheHostsAlone(string add, string every)
     {
         var (plain, tiered) = BothWithTerms();
         TermsTakenInModule(plain, tiered, "term_of(57, T, _), T == p(7, q(57)).", 1);
         foreach (var engine in new[] { plain, tiered })
             Assert.True(engine.Query(add).Success, add);
+
+        void Once(string goal, int calls, int rows)
+        {
+            Assert.True(plain.Query(goal).Success, goal + " on Tier-0");
+            long before = tiered.FactCallsInModule, resumed = tiered.FactRowsResumedInModule;
+            Assert.True(tiered.Query(goal).Success, goal + " on the tier");
+            Assert.Equal((calls, rows), ((int)(tiered.FactCallsInModule - before), (int)(tiered.FactRowsResumedInModule - resumed)));
+        }
+        Once("term_of(57, T, _), T == p(7, q(57)).", 1, 0);
+        // The 200 rows before it inside the modules, then the host.
+        Once(every, 1, 199);
+        Assert.False(tiered.IlPromotion.Wasm!.HasShadow(Fid("s", 3)), "s/3 ran as a snapshot: the table was not asked");
+        Once(@"\+ \+ term_of(400, _, _) ; \+ term_of(400, _, _).", 0, 0);
+    }
+
+    // A fact with an integer past a cell is a row of no table: the host
+    // keeps none of its predicate, and no module asks.
+    [Fact]
+    public void ATableTheHostDoesNotKeep_IsNotRead()
+    {
+        var (plain, tiered) = BothWithTerms();
+        TermsTakenInModule(plain, tiered, "term_of(57, T, _), T == p(7, q(57)).", 1);
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("assertz(s(400, big, 100000000000000000000000)).").Success);
         TermsLeftToTheHost(plain, tiered, "term_of(57, T, _), T == p(7, q(57)).");
+    }
+
+    // q/2 holds twenty facts q(N, N mod 3), the largest N first, and what
+    // each test adds; look_q/1 calls it past what the host waits for before
+    // it builds the table. Every goal mutates q/2 first, so no snapshot of
+    // it is made and its table is asked.
+    private static (PrologEngine Plain, PrologEngine Tiered) BothWithRules(string add)
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(Corpus);
+        var (tiered, _) = TieredEngine.Build(Corpus);
+        foreach (var engine in new[] { plain, tiered })
+        {
+            Assert.True(engine.Query("fill_q(20), look_q(20), look_q(20), get_q(5, J), J == 2.").Success);
+            Assert.True(engine.Query(add).Success, add);
+        }
+        return (plain, tiered);
+    }
+
+    private static void RulesTaken(PrologEngine plain, PrologEngine tiered, string goal, int calls, int rows)
+    {
+        goal = "touch_q, " + goal;
+        Assert.True(plain.Query(goal).Success, goal + " on Tier-0");
+        Assert.True(tiered.Query(goal).Success, goal + " on the tier");
+        long before = tiered.FactCallsInModule, resumed = tiered.FactRowsResumedInModule;
+        Assert.True(tiered.Query(goal).Success, goal + " on the tier");
+        Assert.Equal((calls, rows), ((int)(tiered.FactCallsInModule - before), (int)(tiered.FactRowsResumedInModule - resumed)));
+        Assert.False(tiered.IlPromotion.Wasm!.HasShadow(Fid("q", 2)), "q/2 ran as a snapshot: the table was not asked");
+    }
+
+    // Facts beside a rule: a call whose first clause is a fact is answered
+    // inside the module, and the rule is the host's when the call comes to
+    // it. A call whose first clause is the rule is the host's.
+    [Fact]
+    public void AFactBeforeARule_IsAnsweredInsideTheModule()
+    {
+        var (plain, tiered) = BothWithRules("assertz((q(N, J) :- N > 100, J is N * 2)).");
+        RulesTaken(plain, tiered, "get_q(5, J), J == 2.", 1, 0);
+        RulesTaken(plain, tiered, "all_q(5, L), L == [2].", 1, 0);
+        RulesTaken(plain, tiered, "all_q(200, L), L == [400].", 0, 0);
+    }
+
+    // The rule is the predicate's first clause, and may match any call: no
+    // call has a fact before it.
+    [Fact]
+    public void ARuleBeforeEveryFact_LeavesTheTableToTheHost()
+    {
+        var (plain, tiered) = BothWithRules("asserta((q(N, J) :- N > 100, J is N * 2)).");
+        RulesTaken(plain, tiered, "get_q(5, J), J == 2.", 0, 0);
+        RulesTaken(plain, tiered, "all_q(200, L), L == [400].", 0, 0);
+    }
+
+    // The rule has no key in the argument the call is keyed by, so it is a
+    // candidate of every key, in its place in clause order: the facts
+    // before it are the module's, and the host goes on from the rule.
+    [Fact]
+    public void ARuleBetweenFacts_KeepsItsPlace()
+    {
+        var (plain, tiered) = BothWithRules("assertz(q(5, first)), assertz((q(N, mid) :- N < 10)), assertz(q(5, last)).");
+        RulesTaken(plain, tiered, "all_q(5, L), L == [2, first, mid, last].", 1, 1);
+        RulesTaken(plain, tiered, "all_q(7, L), L == [1, mid].", 1, 0);
+    }
+
+    // The table takes its first rule while a call is open over its rows:
+    // the call goes on over the rows it began with, inside the module, and
+    // does not see the rule.
+    [Fact]
+    public void ACallOpenWhenTheTableTookARule_GoesOnOverItsRows()
+    {
+        var (plain, tiered) = BothWithRules("true.");
+        const string goal = "touch_q, every_then(L), length(L, 20).";
+        Assert.True(plain.Query(goal).Success, "Tier-0");
+        long before = tiered.FactCallsInModule, resumed = tiered.FactRowsResumedInModule;
+        Assert.True(tiered.Query(goal).Success, "the tier");
+        Assert.Equal((1, 19), ((int)(tiered.FactCallsInModule - before), (int)(tiered.FactRowsResumedInModule - resumed)));
+        RulesTaken(plain, tiered, "all_q(5, L), L == [2, late].", 1, 0);
+    }
+
+    // A rule whose head has another atom than the call's in a bound
+    // argument is no candidate, though it is the first clause and has no
+    // key in the argument the call is keyed by.
+    [Fact]
+    public void ARuleOfAnotherKey_IsNoCandidate()
+    {
+        var (plain, tiered) = BothWithRules("asserta((q(X, 9) :- X > 100)).");
+        RulesTaken(plain, tiered, "get_q(5, 2).", 1, 0);
+        RulesTaken(plain, tiered, "get_q(200, 9).", 0, 0);
     }
 
     [Fact]

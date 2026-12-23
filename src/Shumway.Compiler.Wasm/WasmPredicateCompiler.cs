@@ -389,18 +389,21 @@ public static class WasmPredicateCompiler
         // The world's fact module alone (WasmAbi.FactsModule): K+10 a call
         // answered from a fact table, K+11 a fact table's term against the
         // call's, K+12 the hash a fact table keys a term by, K+13 the call
-        // answered from a table with terms.
+        // answered from a table with terms, K+14 from one with a row no
+        // module reads.
         private int FactIndex => _parts.Count + FactsCallIndex;
         private int MatchIndex => _parts.Count + 11;
         private int HashIndex => _parts.Count + 12;
         private int TermsIndex => _parts.Count + 13;
-        private const int FactHelpers = 4;
-        private int HelperCount => _facts ? 8 + FactHelpers : 8;    // K+2 .. K+9, or .. K+13
+        private int MixedIndex => _parts.Count + 14;
+        private const int FactHelpers = 5;
+        private int HelperCount => _facts ? 8 + FactHelpers : 8;    // K+2 .. K+9, or .. K+14
 
-        // What the fact code being emitted reads: a table with terms, or one
-        // of atoms and integers. Each has code of its own, so a table of
-        // atoms and integers is read by code that knows no term.
-        private bool _factTerms;
+        // What the fact code being emitted reads: a table of atoms and
+        // integers, one with terms, or one with a row no module reads
+        // (which has terms as far as this code goes). Each has code of its
+        // own, so a table pays for nothing it has none of.
+        private bool _factTerms, _factMixed;
 
         // The module being compiled is the world's fact module: no member,
         // the resolver and the helpers alone.
@@ -1495,6 +1498,7 @@ public static class WasmPredicateCompiler
                 module.Functions.Add(new Function { Type = 1 });
                 module.Functions.Add(new Function { Type = 1 });
                 module.Functions.Add(new Function { Type = 3 });
+                module.Functions.Add(new Function { Type = 3 });
                 module.Exports.Add(new Export
                 {
                     Kind = ExternalKind.Function, Index = UseHelper(FactIndex), Name = WasmAbi.FactsCallExport,
@@ -1770,7 +1774,7 @@ public static class WasmPredicateCompiler
                 Code = BuildUnwindExtraBody(),
             },
             7 => BuildParkAttvarBody(),
-            8 => BuildFactCallBody(terms: false),
+            8 => BuildFactCallBody(terms: false, mixed: false),
             9 => new FunctionBody
             {
                 Locals =
@@ -1789,7 +1793,8 @@ public static class WasmPredicateCompiler
                 ],
                 Code = BuildFactHashBody(),
             },
-            _ => BuildFactCallBody(terms: true),
+            11 => BuildFactCallBody(terms: true, mixed: false),
+            _ => BuildFactCallBody(terms: true, mixed: true),
         };
 
         /// <summary>ADR-063: a module with passive data segments carries a
@@ -2012,7 +2017,7 @@ public static class WasmPredicateCompiler
             names.Add("resolver"); names.Add("unifier"); names.Add("identity");
             names.Add("arith"); names.Add("ground"); names.Add("acyclic");
             names.Add("compare"); names.Add("unwind"); names.Add("park");
-            if (_facts) { names.Add("facts"); names.Add("match"); names.Add("hash"); names.Add("terms"); }
+            if (_facts) { names.Add("facts"); names.Add("match"); names.Add("hash"); names.Add("terms"); names.Add("mixed"); }
             if (_cps) names.Add("router");
             else if (_epilogueUsed) names.Add("epilogue");
 
@@ -5787,6 +5792,9 @@ public static class WasmPredicateCompiler
                            LFRow = LKT, LFCells = LKH, LFSlot = LKBar, LFMask = LKEB, LFDied = LKFloor,
                            LFArg = LKER, LFLimit = LKEW, LFFrame = LKBR, LFMarker = LKBW, LFResult = LKETop;
         private const uint LFView = LAtKey;                 // i64
+        // The call's next row among those with no key in the argument its
+        // rows are followed by, and where each of them names its next.
+        private const uint LFWild = LKPB, LFWildNext = LKStop;
 
         private void FGet(uint l) => Op(new LocalGet(l));
         private void FSet(uint l) => Op(new LocalSet(l));
@@ -5986,12 +5994,17 @@ public static class WasmPredicateCompiler
             FGet(LC1); Op(new Int64Constant(unchecked((long)11400714819323198485UL))); Op(new Int64Multiply());
             FField(LT0, at + WasmAbi.FactArgShift); Op(new Int64ExtendInt32Unsigned());
             Op(new Int64ShiftRightUnsigned()); Op(new Int32WrapInt64()); FSet(LFSlot);
+            // In a table with a row no module reads, the rows with no key
+            // in the argument are candidates too: a key the hash has no row
+            // under is not the end of it.
+            int looked = _extraDepth;
+            if (_factMixed) OpenBlock();
             int find = _extraDepth; OpenLoop();
             {
                 FElement(() => FField(LT0, at + WasmAbi.FactArgHead), LFSlot, 2);
                 Op(new Int32Load()); FSet(LT1);
                 FGet(LT1); FConst(0); Op(new Int32LessThanSigned());
-                FBranchIf(fail);
+                FBranchIf(_factMixed ? looked : fail);
                 FElement(() => FField(LT0, at + WasmAbi.FactArgKeys), LFSlot, 3);
                 Op(new Int64Load()); FGet(LC1); Op(new Int64NotEqual());
                 OpenIf();
@@ -6000,13 +6013,33 @@ public static class WasmPredicateCompiler
                 CloseNested();
             }
             CloseNested();
-            FElement(() => FField(LT0, at + WasmAbi.FactArgRows), LFSlot, 2);
-            Op(new Int32Load()); FSet(LFRow);
+            if (_factMixed)
+            {
+                CloseNested();
+                FField(LT0, at + WasmAbi.FactArgWildCount); FSet(LFRow);
+                FGet(LT1); FConst(0); Op(new Int32GreaterThanOrEqualSigned());
+                OpenIf();
+                FElement(() => FField(LT0, at + WasmAbi.FactArgRows), LFSlot, 2);
+                Op(new Int32Load()); FGet(LFRow); Op(new Int32Add()); FSet(LFRow);
+                CloseNested();
+                FGet(LFRow); Op(new Int32EqualZero());
+                FBranchIf(fail);
+            }
+            else
+            {
+                FElement(() => FField(LT0, at + WasmAbi.FactArgRows), LFSlot, 2);
+                Op(new Int32Load()); FSet(LFRow);
+            }
             FGet(LFRow); FGet(LFBest); Op(new Int32LessThanSigned());
             OpenIf();
             FGet(LFRow); FSet(LFBest);
             FGet(LT1); FSet(LFChain);
             FField(LT0, at + WasmAbi.FactArgNext); FSet(LFNext);
+            if (_factMixed)
+            {
+                FField(LT0, at + WasmAbi.FactArgWildHead); FSet(LFWild);
+                FField(LT0, at + WasmAbi.FactArgWildNext); FSet(LFWildNext);
+            }
             FGet(LFI);
             if (byFunctor) { FConst(WasmAbi.FactCursorByFunctor); Op(new Int32Or()); }
             FSet(LFArg);
@@ -6040,10 +6073,46 @@ public static class WasmPredicateCompiler
             int found = _extraDepth; OpenBlock();
             int walk = _extraDepth; OpenLoop();
             {
-                FGet(LFChain); FSet(LFRow);
-                FGet(LFRow); FConst(0); Op(new Int32LessThanSigned());
-                FBranchIf(found);
-                FElement(() => FGet(LFNext), LFRow, 2); Op(new Int32Load()); FSet(LFChain);
+                if (!_factMixed)
+                {
+                    FGet(LFChain); FSet(LFRow);
+                    FGet(LFRow); FConst(0); Op(new Int32LessThanSigned());
+                    FBranchIf(found);
+                    FElement(() => FGet(LFNext), LFRow, 2); Op(new Int32Load()); FSet(LFChain);
+                }
+                else
+                {
+                // The earlier in clause order of the next row under the
+                // key and the next with no key (FactRowTable.NextCandidate).
+                FConst(0); FSet(LT1);
+                FGet(LFWild); FConst(0); Op(new Int32GreaterThanOrEqualSigned());
+                OpenIf();
+                {
+                    FGet(LFChain); FConst(0); Op(new Int32LessThanSigned());
+                    OpenIf();
+                    FConst(1); FSet(LT1);
+                    OpenElse();
+                    FElement(() => FField(LFDesc, WasmAbi.FactSeq), LFWild, 3); Op(new Int64Load());
+                    FElement(() => FField(LFDesc, WasmAbi.FactSeq), LFChain, 3); Op(new Int64Load());
+                    Op(new Int64LessThanSigned()); FSet(LT1);
+                    CloseNested();
+                }
+                CloseNested();
+                FGet(LT1);
+                OpenIf();
+                {
+                    FGet(LFWild); FSet(LFRow);
+                    FElement(() => FGet(LFWildNext), LFRow, 2); Op(new Int32Load()); FSet(LFWild);
+                }
+                OpenElse();
+                {
+                    FGet(LFChain); FSet(LFRow);
+                    FGet(LFRow); FConst(0); Op(new Int32LessThanSigned());
+                    FBranchIf(found);
+                    FElement(() => FGet(LFNext), LFRow, 2); Op(new Int32Load()); FSet(LFChain);
+                }
+                CloseNested();
+                }
                 FElement(() => FGet(LFDied), LFRow, 3); Op(new Int64Load()); FGet(LFView);
                 Op(new Int64LessThanOrEqualSigned());
                 FBranchIf(walk);
@@ -6051,6 +6120,43 @@ public static class WasmPredicateCompiler
                 {
                     FGet(LFRow); FGet(LFLimit); Op(new Int32GreaterThanOrEqualSigned());
                     FBranchIf(walk);
+                }
+                if (_factMixed)
+                {
+                // A row no module reads is a candidate by its keys, which
+                // the host tests the rest of: one whose atom or integer is
+                // another than the call's is none (zero is no key).
+                FElement(() => FField(LFDesc, WasmAbi.FactFlags), LFRow, 2); Op(new Int32Load());
+                Op(new Int32EqualZero());
+                OpenIf();
+                {
+                    FField(LFDesc, WasmAbi.FactCells);
+                    FGet(LFRow); FGet(LFArity); Op(new Int32Multiply()); FConst(3); Op(new Int32ShiftLeft());
+                    Op(new Int32Add()); FSet(LFCells);
+                    FConst(0); FSet(LFI);
+                    int keys = _extraDepth; OpenLoop();
+                    {
+                        FGet(LFI); FGet(LFArity); Op(new Int32GreaterThanOrEqualSigned());
+                        FBranchIf(found);
+                        FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load()); FSet(LC0);
+                        TagOfC0(); FConst((int)Tag.Atom); Op(new Int32Equal());
+                        TagOfC0(); FConst((int)Tag.Int); Op(new Int32Equal());
+                        Op(new Int32Or());
+                        OpenIf();
+                        {
+                            FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load()); FSet(LC1);
+                            FGet(LC1); FGet(LC0); Op(new Int64NotEqual());
+                            FGet(LC1); Op(new Int64Constant(0)); Op(new Int64NotEqual());
+                            Op(new Int32And());
+                            FBranchIf(walk);
+                        }
+                        CloseNested();
+                        FBump(LFI);
+                        FBranch(keys);
+                    }
+                    CloseNested();
+                }
+                CloseNested();
                 }
                 FField(LFDesc, WasmAbi.FactValues);
                 FGet(LFRow); FGet(LFArity); Op(new Int32Multiply()); FConst(3); Op(new Int32ShiftLeft());
@@ -6369,11 +6475,12 @@ public static class WasmPredicateCompiler
         /// (WasmAbi.FactCursorCells). A bound argument is left dereferenced
         /// in its register, which is the same term: the rows are compared
         /// with the registers, and the choice point saves them so.</para></summary>
-        private FunctionBody BuildFactCallBody(bool terms)
+        private FunctionBody BuildFactCallBody(bool terms, bool mixed)
         {
             _code = new List<Instruction>();
             _extraDepth = 0;
             _factTerms = terms;
+            _factMixed = mixed;
             const int cursor = WasmAbi.FactCursorCells;
             int slow = _extraDepth; OpenBlock();
             {
@@ -6387,6 +6494,16 @@ public static class WasmPredicateCompiler
                     OpenIf();
                     for (uint l = 0; l <= LCP; l++) Op(new LocalGet(l));
                     Op(new ReturnCall(UseHelper(TermsIndex)));
+                    CloseNested();
+                }
+                else if (!mixed)
+                {
+                    // A table with a row no module reads: the function that
+                    // takes its rows one at a time.
+                    FField(LFDesc, WasmAbi.FactSeq);
+                    OpenIf();
+                    for (uint l = 0; l <= LCP; l++) Op(new LocalGet(l));
+                    Op(new ReturnCall(UseHelper(MixedIndex)));
                     CloseNested();
                 }
                 FField(LFDesc, WasmAbi.FactArity); FSet(LFArity);
@@ -6406,6 +6523,7 @@ public static class WasmPredicateCompiler
                     FConst(int.MaxValue); FSet(LFBest);
                     FConst(0); FSet(LFNext);
                     FConst(-1); FSet(LFArg);
+                    FConst(-1); FSet(LFWild);
                     FConst(0); FSet(LFI);
                     int bound = _extraDepth; OpenBlock();
                     int each = _extraDepth; OpenLoop();
@@ -6506,6 +6624,13 @@ public static class WasmPredicateCompiler
                     EmitFactNext(limited: false, slow);
                     FGet(LFRow); FConst(0); Op(new Int32LessThanSigned());
                     FBranchIf(fail);
+                    if (mixed)
+                    {
+                        // The call's first row is one no module reads: the host's call.
+                        FElement(() => FField(LFDesc, WasmAbi.FactFlags), LFRow, 2); Op(new Int32Load());
+                        Op(new Int32EqualZero());
+                        FBranchIf(slow);
+                    }
                     FGet(LFRow); FSet(LFFirst);
                     EmitFactNext(limited: false, slow);
                     FGet(LFRow); FConst(0); Op(new Int32GreaterThanOrEqualSigned());
@@ -6569,6 +6694,8 @@ public static class WasmPredicateCompiler
                         FCellStore(LFFrame, WasmAbi.FactCursorLimit, () => FField(LFDesc, WasmAbi.FactCount));
                         FCellStore(LFFrame, WasmAbi.FactCursorBound, () => FGet(LFBound));
                         FCellStore(LFFrame, WasmAbi.FactCursorArgument, () => FGet(LFArg));
+                        FCellStore(LFFrame, WasmAbi.FactCursorChain, () => FGet(LFChain));
+                        FCellStore(LFFrame, WasmAbi.FactCursorWild, () => FGet(LFWild));
                         FCellStore(LFFrame, cursor + 0, () => FGet(LE));
                         FCellStore(LFFrame, cursor + 1, () => FGet(LCP));
                         FCellStore(LFFrame, cursor + 2, () => FGet(LB));
@@ -6674,28 +6801,40 @@ public static class WasmPredicateCompiler
                     FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgKeys); Op(new Int32EqualZero());
                     FBranchIf(none);
                     FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgNext); FSet(LFNext);
+                    FField(LT0, WasmAbi.FactArgs + WasmAbi.FactArgWildNext); FSet(LFWildNext);
                 }
                 CloseNested();
 
                 FField(LFDesc, WasmAbi.FactValues);
                 OpenIf();
-                EmitFactRetryRow(terms: true);
+                {
+                    FField(LFDesc, WasmAbi.FactSeq);
+                    OpenIf();
+                    // A row no module reads: the host goes on from its clause.
+                    FElement(() => FField(LFDesc, WasmAbi.FactFlags), LFFirst, 2); Op(new Int32Load());
+                    Op(new Int32EqualZero());
+                    FBranchIf(none);
+                    EmitFactRetryRow(terms: true, mixed: true);
+                    OpenElse();
+                    EmitFactRetryRow(terms: true, mixed: false);
+                    CloseNested();
+                }
                 OpenElse();
-                EmitFactRetryRow(terms: false);
+                EmitFactRetryRow(terms: false, mixed: false);
                 CloseNested();
             }
             CloseNested();
         }
 
-        /// <summary>The rest of <see cref="EmitFactRetry"/>, for a table with
-        /// terms or for one of atoms and integers: the machine restored, the
-        /// cursor's row unified and the choice point moved or dropped. It
-        /// ends in a dispatch, to the call's continuation or to the next
-        /// failure.</summary>
-        private void EmitFactRetryRow(bool terms)
+        /// <summary>The rest of <see cref="EmitFactRetry"/>, for each kind of
+        /// table: the machine restored, the cursor's row unified and the
+        /// choice point moved or dropped. It ends in a dispatch, to the
+        /// call's continuation or to the next failure.</summary>
+        private void EmitFactRetryRow(bool terms, bool mixed)
         {
             const int cursor = WasmAbi.FactCursorCells;
             _factTerms = terms;
+            _factMixed = mixed;
             // The trail goes back to where the call found room for every
             // binding. Nothing the restore writes before stepping aside is
             // other than what the host's own restore of this choice point
@@ -6717,7 +6856,8 @@ public static class WasmPredicateCompiler
             FGet(LFFrame); Op(new Int64Load { Offset = (uint)((cursor + 8) * 8) });
             Op(new Int64Constant(Cell.PayloadMask)); Op(new Int64And()); FSet(LFView);
             FField(LFDesc, WasmAbi.FactDied); FSet(LFDied);
-            FElement(() => FGet(LFNext), LFFirst, 2); Op(new Int32Load()); FSet(LFChain);
+            FCell(LFFrame, WasmAbi.FactCursorChain); FSet(LFChain);
+            if (mixed) { FCell(LFFrame, WasmAbi.FactCursorWild); FSet(LFWild); }
             if (terms)
             {
                 int searched = _extraDepth; OpenBlock();
@@ -6759,6 +6899,10 @@ public static class WasmPredicateCompiler
             OpenIf();
             {
                 FCellStore(LFFrame, WasmAbi.FactCursorRow, () => FGet(LFRow));
+                FCellStore(LFFrame, WasmAbi.FactCursorChain, () => FGet(LFChain));
+                // The place among the rows with no key stays as the call
+                // saved it: a module goes on past none of them. Those it
+                // passes over again are the ones it passed over before.
                 FCellStore(LFFrame, cursor + 3, () =>
                 {
                     FElement(() => FField(LFDesc, WasmAbi.FactEntries), LFRow, 2); Op(new Int32Load());

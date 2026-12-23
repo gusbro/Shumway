@@ -681,23 +681,35 @@ public static class WasmAbi
     public const int FactValues = 32;
     public const int FactEnds = 36;
     public const int FactTerms = 40;
+    /// <summary>For a table with a row no module reads (a clause with a
+    /// body, a fact the host unifies from its whole head), zero for
+    /// another: by row, whether a module reads it (i32), and its place in
+    /// clause order (i64), which a call's candidates are taken in.</summary>
+    public const int FactFlags = 44;
+    public const int FactSeq = 48;
     /// <summary>Then, an argument each, the hash of the rows by that
     /// argument: the addresses of its keys (i64), of each key's first row
     /// (i32, -1 an empty slot), of how many live rows it has (i32) and of
     /// each row's next under its key (i32), its shift and its mask. Zero
     /// keys: the host has not built that hash, and a call bound in the
-    /// argument leaves for it.</summary>
-    public const int FactArgs = 44;
-    public const int FactArgBytes = 48;
+    /// argument leaves for it. Then, in a table with a row no module
+    /// reads, the rows with no key in the argument, candidates under every
+    /// key: the first in clause order, the address of each one's next
+    /// (i32) and how many are live.</summary>
+    public const int FactArgs = 52;
+    public const int FactArgBytes = 72;
     public const int FactArgKeys = 0;
     public const int FactArgHead = 4;
     public const int FactArgRows = 8;
     public const int FactArgNext = 12;
     public const int FactArgShift = 16;
     public const int FactArgMask = 20;
-    /// <summary>And after them the same six of the argument's hash by the
+    public const int FactArgWildHead = 24;
+    public const int FactArgWildNext = 28;
+    public const int FactArgWildCount = 32;
+    /// <summary>And after them the same nine of the argument's hash by the
     /// functor alone, which a term with a variable is looked up in.</summary>
-    public const int FactArgFunctors = 24;
+    public const int FactArgFunctors = 36;
 
     /// <summary>How deep a term is hashed and compared; past it a term
     /// keys nothing and may match (FactRowTable).</summary>
@@ -717,17 +729,20 @@ public static class WasmAbi
     /// with these cells after the arguments it saves: the predicate's call
     /// marker, its table's identity, the next row, how many rows the table
     /// had when the call began, the arguments the call came bound in as
-    /// bits, and the argument whose hash the rows are followed by, -1 for
-    /// every row. A module that finds the row's chain instruction in the
-    /// choice point goes on from the table; the host, and a module that
-    /// does not, from the chain.</summary>
-    public const int FactCursorCells = 6;
+    /// bits, the argument whose hash the rows are followed by, -1 for
+    /// every row, and the rows after the next one, under the key and
+    /// among those with no key. A module that finds the row's chain
+    /// instruction in the choice point goes on from the table; the host,
+    /// and a module that does not, from the chain.</summary>
+    public const int FactCursorCells = 8;
     public const int FactCursorMarker = 0;
     public const int FactCursorTable = 1;
     public const int FactCursorRow = 2;
     public const int FactCursorLimit = 3;
     public const int FactCursorBound = 4;
     public const int FactCursorArgument = 5;
+    public const int FactCursorChain = 6;
+    public const int FactCursorWild = 7;
     /// <summary>Set in the argument's cell when the hash followed is the
     /// one by the functor.</summary>
     public const int FactCursorByFunctor = 0x100;

@@ -282,8 +282,10 @@ module now reads that table.
    arrays (`WasmAbi.FactArity` and on): the cells of the rows, the
    generation each row died at, the rows in clause order, the address of
    each row's chain instruction, and the hashes of each argument the host
-   has built, by the whole term and by the functor alone. A table has a
-   number no other table of the process has. In a browser the arrays are
+   has built, by the whole term and by the functor alone. For a table with
+   a row no module reads (rule 7) also, by row, whether a module reads it
+   and its place in clause order, and by argument the rows with no key in
+   it. A table has a number no other table of the process has. In a browser the arrays are
    the engine's own, pinned by the image for as long as its tables live. A
    world with a memory of its own takes a copy. The host writes them only
    while no module runs, and a module sees a change at the staging after it.
@@ -296,9 +298,10 @@ module now reads that table.
    by a module when the host unifies it from its blocks: not a rule, not a
    row with a variable or a string, not one whose arguments share a term,
    not an integer past a cell, not a term deeper than the host hashes
-   (`WasmAbi.FactMaxDepth`). One such row and the table is the host's.
+   (`WasmAbi.FactMaxDepth`). Such a row is the host's alone (rule 7), and
+   the table's other rows are read.
 3. **The call.** A call whose callee has no module calls the function of the
-   fact module (rule 9) with the callee's marker. The function finds the
+   fact module (rule 10) with the callee's marker. The function finds the
    table and takes the rows under the key of the bound argument with the
    fewest. An atom or an integer keys by its cell. A ground structure or
    list keys by its hash, computed as the host computes it; one with a
@@ -322,10 +325,11 @@ module now reads that table.
    of the machine: its alternative is the chain instruction of the second
    row's clause and its view is the call's, so the host can retry it along
    the chain with no knowledge of the table, as it does for its own
-   (ADR-041, rule 7). After the arguments it saves six cells more
+   (ADR-041, rule 7). After the arguments it saves eight cells more
    (`WasmAbi.FactCursorCells`): the call marker, the table's number, the
    next row, the rows the table had at the call, the arguments the call
-   bound, and the argument whose key the rows are followed by. A failure
+   bound, the argument whose key the rows are followed by, and the rows
+   after the next one, under the key and among those with no key. A failure
    that finds that choice point the newest goes on from the table: the fact
    module restores the machine as a retry does, unifies the row, and moves
    the choice point to the row after it, or pops it at the last. The rows
@@ -334,7 +338,7 @@ module now reads that table.
 6. **When the host goes on instead.** The fact module goes on only where it
    can tell that nothing changed under the call: the directory has a table
    under the marker with the number saved (a table built again has
-   another), the choice point saves the table's arity and six cells, its
+   another), the choice point saves the table's arity and eight cells, its
    alternative is still the chain instruction of the row saved, and the
    hash the rows are followed by is still built. The host moves the
    alternative on when it retries the choice point itself, so a call the
@@ -343,20 +347,32 @@ module now reads that table.
    other trail that is no cell put back. So is a row whose terms the heap
    has no room for, or whose bindings the trail has none for. In each case
    the failure returns to the host with nothing moved.
-7. **Not taken**, and the call leaves for the host as before: no table, or
-   one with a row no module reads; a row waiting for its place; a clause
-   with no chain instruction of its own; an attributed variable among the
-   arguments, or in a term of them; a string or an integer past a cell in a
+7. **A row no module reads**: a clause with a body, or a fact the host
+   unifies from its whole head. In a table with one, a call's candidates
+   are taken one at a time in clause order, as the host takes them: the
+   rows under the key and the rows with no key in that argument, which a
+   clause whose head has a variable there is. Such a row is a candidate by
+   its keys alone: an atom or an integer of its head that is another than
+   the call's rules it out, and the host tests the rest. A call whose first
+   candidate is one is the host's. One met after other rows is where the
+   module stops: the choice point rests on that row's chain instruction
+   already, so the failure returns to the host, which runs the clause and
+   goes on along the chain. A predicate of facts with a rule among them is
+   so answered from its facts inside the module, in clause order.
+8. **Not taken**, and the call leaves for the host as before: no table; a
+   row waiting for its place; a clause with no chain instruction of its
+   own; a call whose first candidate is a row no module reads; an
+   attributed variable among the arguments, or in a term of them; a string or an integer past a cell in a
    term of the call; a bound argument whose hash the host has not built,
    which the host builds answering that call; no room on the trail for the
    bindings, on the stack for the choice point or on the heap for the row's
    terms.
-8. **The snapshot.** A call the module answers is not dispatched, so it is
+9. **The snapshot.** A call the module answers is not dispatched, so it is
    not counted toward a snapshot. A predicate whose calls the table takes
    has none compiled, as in Tier-1 IL (ADR-023). The calls the table does
    not take are counted as before, and a snapshot, once installed, is
    called ahead of the table.
-9. **One module holds the code.** The functions that read a table are in a
+10. **One module holds the code.** The functions that read a table are in a
    module of their own, the fact module, which holds no predicate and names
    nothing of an engine: one compile serves every world of a process. A
    world registers it in each thread's function table before any module of
@@ -368,17 +384,19 @@ module now reads that table.
    another: the fact module goes on from the table (rule 5) or answers the
    host. A module's own resolver is handed no failure. A module baked into
    a bundle reaches the fact module the same way, so a bundle holds none of
-   that code. It has code for a table of atoms and integers and code for a
-   table with terms, neither with the other's tests.
+   that code. It has code for each kind of table, none with another's
+   tests: of atoms and integers, with terms, and with a row no module
+   reads.
 
    Why it is so, measured. Held in every module, that code was 8 KB of
    each: a program compiled a predicate at a time carried 11 KB a module,
    against 3.4 KB before the tables, and carries 3.9 KB now; the fact
-   module is 11 KB, once. The baked modules of the libraries are
+   module is 18 KB, once. The baked modules of the libraries are
    0.16% larger than before the tables, for the call sites. One code for
-   both kinds of table cost 5 to 8% on a table of atoms and integers. A
-   failure handed through the module's own resolver first cost 6 to 7% on
-   a call that goes on over its rows.
+   the tables of atoms and integers and those with terms cost 5 to 8% on
+   the first, and the tests of a table with a row no module reads 3 to 8%
+   on a table with terms. A failure handed through the module's own
+   resolver first cost 6 to 7% on a call that goes on over its rows.
 
 Measured on the page, the processor capped at 99%, back to back: a table of
 200 facts filled by the goal that reads it, the fill included (about 0.2 s
@@ -394,10 +412,15 @@ of each figure). A million calls, but for the rows that say 50,000.
 | a term of the call with variables, by one key | 4.8 s | 0.66 s |
 | a ground term as the only key | 5.0 s | 0.64 s |
 | a term with a variable as the only key, 50,000 calls | 1.6 s | 0.54 s |
+| by one key, a rule after the facts | 5.6 s | 0.49 s |
+| 20 solutions a call and a rule after them, 50,000 calls | 2.4 s | 2.0 s |
 
 About a hundred of those calls leave for the host, the ones before it has
 built the table and its hash. With every call leaving for the host the rows
-with terms took 15.3 to 15.8 s, and 200,000 calls by one key of atoms 3.2 s.
+with terms took 15.3 to 15.8 s, a million calls by one key with a rule
+after the facts 15.6 s, and 200,000 calls by one key of atoms 3.2 s. In the
+last row the rule is a candidate of every call, and the host tries it each
+time.
 
 A case that runs for tens of milliseconds does not compare two builds on
 the page: the modules are compiled again for each pass, and the time the
