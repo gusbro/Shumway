@@ -156,6 +156,7 @@ public sealed class FactTableModuleTests
         rule_in :- done, !.
         rule_in :- assertz(done), assertz((q(N, late) :- N < 100)).
         every_then(L) :- findall(N-J, ( q(N, J), rule_in ), L).
+        same_q(L) :- findall(A, q(A, A), L).
         all_q(N, L) :- findall(J, q(N, J), L).
         """;
 
@@ -736,13 +737,11 @@ public sealed class FactTableModuleTests
     }
 
     // A row no module reads is the host's, and the table's other rows stay
-    // the modules': a string, a variable, a term two arguments share, a
-    // rule. A call that comes to that row first is the host's; one that
-    // comes to it after others goes on in the host from there, in clause
-    // order.
+    // the modules': a string, a term two arguments share, a rule. A call
+    // that comes to that row first is the host's; one that comes to it
+    // after others goes on in the host from there, in clause order.
     [Theory]
     [InlineData(@"assertz(s(400, ""text"", 1.0)).", @"all_s(L), length(L, 201), last(L, ""text""-1.0).")]
-    [InlineData("assertz(s(400, v(_), 1.0)).", "all_s(L), length(L, 201), last(L, v(V)-1.0), var(V).")]
     [InlineData("X = f(a, b), assertz(s(400, X, k(X))).", "all_s(L), length(L, 201), last(L, f(a, b)-k(f(a, b))).")]
     [InlineData("assertz((s(400, x, y) :- fail)).", "all_s(L), length(L, 200).")]
     public void ARowNoModuleReads_IsTheHostsAlone(string add, string every)
@@ -764,6 +763,17 @@ public sealed class FactTableModuleTests
         Once(every, 1, 199);
         Assert.False(tiered.IlPromotion.Wasm!.HasShadow(Fid("s", 3)), "s/3 ran as a snapshot: the table was not asked");
         Once(@"\+ \+ term_of(400, _, _) ; \+ term_of(400, _, _).", 0, 0);
+    }
+
+    // A row with a variable in a term, among rows with terms: read with them.
+    [Fact]
+    public void ARowWithAVariableAmongRowsWithTerms_IsReadToo()
+    {
+        var (plain, tiered) = BothWithTerms();
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("assertz(s(400, v(_), 1.0)).").Success);
+        TermsTakenInModule(plain, tiered, "all_s(L), length(L, 201), last(L, v(V)-1.0), var(V).", 1, 200);
+        TermsTakenInModule(plain, tiered, "term_of(400, T, W), T = v(V), var(V), W =:= 1.0.", 1);
     }
 
     // A fact with an integer past a cell is a row of no table: the host
@@ -853,6 +863,65 @@ public sealed class FactTableModuleTests
         Assert.True(tiered.Query(goal).Success, "the tier");
         Assert.Equal((1, 19), ((int)(tiered.FactCallsInModule - before), (int)(tiered.FactRowsResumedInModule - resumed)));
         RulesTaken(plain, tiered, "all_q(5, L), L == [2, late].", 1, 0);
+    }
+
+    // A row with a variable is read inside the module: it has no key in
+    // that argument, so it is a candidate of every key there, in its place
+    // in clause order, and its variable takes the call's term.
+    [Fact]
+    public void ARowWithAVariable_IsReadInsideTheModule()
+    {
+        var (plain, tiered) = BothWithRules("assertz(q(_, any)), assertz(q(5, last)).");
+        RulesTaken(plain, tiered, "all_q(5, L), L == [2, any, last].", 1, 2);
+        RulesTaken(plain, tiered, "all_q(77, L), L == [any].", 1, 0);
+        // Keyed by its second argument alone, which the row has: the first
+        // is the row's variable.
+        RulesTaken(plain, tiered, "get_q(77, any).", 1, 0);
+        // The call's own variable there stays unbound and its own, and a
+        // term of the call there binds nothing.
+        RulesTaken(plain, tiered, @"get_q(N, any), get_q(M, any), var(N), N \== M.", 2, 0);
+        RulesTaken(plain, tiered, "all_q(k(9), L), L == [any].", 1, 0);
+    }
+
+    // Two rows with no key between the rows of the key: a call goes on
+    // past each once, the choice point keeping its place among them.
+    [Fact]
+    public void RowsWithNoKey_AreEachTakenOnce()
+    {
+        var (plain, tiered) = BothWithRules("assertz(q(_, w1)), assertz(q(5, b)), assertz(q(_, w2)).");
+        RulesTaken(plain, tiered, "all_q(5, L), L == [2, w1, b, w2].", 1, 3);
+    }
+
+    // A variable inside a term of the row: a variable of the call's term
+    // takes it as a new variable, a ground term of the call binds nothing,
+    // and a call that leaves the argument unbound takes a copy of the term.
+    [Fact]
+    public void ATermOfARowWithAVariable_IsUnifiedInsideTheModule()
+    {
+        var (plain, tiered) = BothWithRules("assertz(q(k(_), in(_))), assertz(q(k(1), one)).");
+        RulesTaken(plain, tiered, "get_q(k(Z), V), var(Z), V = in(W), var(W).", 1, 0);
+        RulesTaken(plain, tiered, "all_q(k(1), L), L = [in(A), one], var(A).", 1, 1);
+        RulesTaken(plain, tiered, "all_q(k(2), L), L = [in(A)], var(A).", 1, 0);
+    }
+
+    // One variable of the call in two arguments, and a row whose first
+    // term has a variable where the second has an integer: what the
+    // call's variable took from the first is unified with the second.
+    [Fact]
+    public void AVariableOfTheCallTwice_UnifiesTwoTermsOfARow()
+    {
+        var (plain, tiered) = BothWithRules("assertz(q(p(_), p(1))), assertz(q(p(_, 2), p(3, 4))).");
+        RulesTaken(plain, tiered, "same_q(L), L == [2, 1, p(1)].", 1, 21);
+    }
+
+    // A variable twice in a row is the host's: the two terms a call has
+    // there are unified with each other, which no module does.
+    [Fact]
+    public void ARowWithAVariableTwice_IsTheHosts()
+    {
+        var (plain, tiered) = BothWithRules("assertz(q(x(S), y(S))).");
+        RulesTaken(plain, tiered, "all_q(x(1), L), L == [y(1)].", 0, 0);
+        RulesTaken(plain, tiered, "get_q(5, J), J == 2.", 1, 0);
     }
 
     // A rule whose head has another atom than the call's in a bound

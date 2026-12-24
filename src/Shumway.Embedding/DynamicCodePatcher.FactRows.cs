@@ -857,7 +857,7 @@ internal sealed class FactRowTable
     private long[] _values = Array.Empty<long>();
     private int[] _ends = Array.Empty<int>();
     private int[] _reads = Array.Empty<int>();          // by row: a module reads it
-    private int _termCells, _valued, _unread;
+    private int _termCells, _valued, _unread, _openRead;
 
     internal bool Structured => !_atomic;
     internal long[] Values => _values;
@@ -865,16 +865,16 @@ internal sealed class FactRowTable
     internal long[] Terms => _terms;
     internal int TermCells => _termCells;
     internal int[] Reads => _reads;
-    /// <summary>Whether some row is one no module reads: a call's rows
-    /// are then taken one at a time in clause order, those with no key in
-    /// its argument among them.</summary>
-    internal bool Mixed => _unread != 0;
+    /// <summary>Whether some row is one no module reads, or one with a
+    /// variable: a call's rows are then taken one at a time in clause
+    /// order, those with no key in its argument among them.</summary>
+    internal bool Mixed => _unread != 0 || _openRead != 0;
     internal long[] Sequence => _seq;
 
-    // A row is read by a module when its terms are ground, of atoms,
-    // integers and floats, and each argument's is in one block: the rows
-    // the host unifies from the block (not a clause's, not a whole head's).
-    // A row is looked at once.
+    // A row is read by a module when its terms are of atoms, integers,
+    // floats and variables, each variable once in the head, and each
+    // argument's is in one block: not a clause's, not a whole head's. A
+    // row is looked at once.
     private void ReadByModules()
     {
         int arity = _arity;
@@ -889,12 +889,14 @@ internal sealed class FactRowTable
             int row = _valued, at = row * arity;
             _reads[row] = 0;
             var image = _images[row];
-            if (_code[row] || _whole[row] || (image is not null && !IsGround(image)))
+            bool open = false;
+            if (_code[row] || _whole[row] || (image is not null && !ReadsHead(image, arity, out open)))
             {
                 _unread++;
                 continue;
             }
             _reads[row] = 1;
+            if (open) _openRead++;
             if (image is null)
             {
                 Array.Copy(_deep, at, _values, at, arity);
@@ -909,6 +911,13 @@ internal sealed class FactRowTable
             for (int i = 0; i < arity; i++)
             {
                 Cell ic = cells[i + 1];
+                // A variable: no value, which takes any term of a call.
+                if (ic.Tag == Tag.Ref && cells[ic.AsHeapIndex].Tag != Tag.Float)
+                {
+                    _values[at + i] = 0;
+                    _ends[at + i] = 0;
+                    continue;
+                }
                 _values[at + i] = _terms[home + i + 1];
                 _ends[at + i] = ic.Tag switch
                 {
@@ -929,13 +938,59 @@ internal sealed class FactRowTable
         (head, next, count) = (wild.Head, wild.Next, wild.Count);
     }
 
-    // No variable and no string: each is behind a REF cell, as a float is.
-    private static bool IsGround(TermImage image)
+    // Whether a module reads a head: no string, and no variable twice. A
+    // variable and a string are behind a REF cell, as a float is. `open`
+    // when it has a variable.
+    private static bool ReadsHead(TermImage image, int arity, out bool open)
     {
         var cells = image.Cells;
-        for (int i = 0; i < cells.Length; i++)
-            if (cells[i].Tag == Tag.Ref && cells[cells[i].AsHeapIndex].Tag != Tag.Float) return false;
+        var arities = image.BlockArities;
+        open = false;
+        int[] walk = new int[16], seen = new int[4];
+        int top = 0, variables = 0;
+        for (int i = arity; i >= 1; i--) Push(ref walk, ref top, i);
+        while (top > 0)
+        {
+            Cell x = cells[walk[--top]];
+            switch (x.Tag)
+            {
+                case Tag.Atom:
+                case Tag.Int:
+                    break;
+                case Tag.Str:
+                {
+                    int q = x.AsHeapIndex;
+                    for (int k = arities[q]; k >= 1; k--) Push(ref walk, ref top, q + k);
+                    break;
+                }
+                case Tag.Lis:
+                    Push(ref walk, ref top, x.AsHeapIndex + 1);
+                    Push(ref walk, ref top, x.AsHeapIndex);
+                    break;
+                case Tag.Ref:
+                {
+                    int p = x.AsHeapIndex;
+                    Tag named = cells[p].Tag;
+                    if (named == Tag.Float) break;
+                    if (named != Tag.Ref) return false;
+                    for (int k = 0; k < variables; k++)
+                        if (seen[k] == p) return false;
+                    if (variables == seen.Length) Array.Resize(ref seen, variables * 2);
+                    seen[variables++] = p;
+                    open = true;
+                    break;
+                }
+                default:
+                    return false;
+            }
+        }
         return true;
+
+        static void Push(ref int[] stack, ref int top, int at)
+        {
+            if (top == stack.Length) Array.Resize(ref stack, top * 2);
+            stack[top++] = at;
+        }
     }
 
     internal int Arity => _arity;

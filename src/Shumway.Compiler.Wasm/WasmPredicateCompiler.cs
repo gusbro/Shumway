@@ -6169,6 +6169,7 @@ public static class WasmPredicateCompiler
                     FBranchIf(found);
                     FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load()); FSet(LC0);
                     TagOfC0();
+                    if (_factMixed) EmitFactAndValued();
                     OpenIf();
                     {
                         TagOfC0(); FConst((int)Tag.Atom); Op(new Int32Equal());
@@ -6204,6 +6205,17 @@ public static class WasmPredicateCompiler
             }
             CloseNested();
             CloseNested();
+        }
+
+        // On the stack a condition; under it, and the row having a value in
+        // argument LFI at LFCells. A row's variable has none (zero), and
+        // takes any term of the call with nothing bound.
+        private void EmitFactAndValued()
+        {
+            FConst(0); Op(new Int32NotEqual());
+            FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load());
+            Op(new Int64Constant(0)); Op(new Int64NotEqual());
+            Op(new Int32And());
         }
 
         /// <summary>LT0 = the cells the terms of row LFFirst take on the heap
@@ -6390,6 +6402,7 @@ public static class WasmPredicateCompiler
                 FBranchIf(unified);
                 FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load()); FSet(LC0);
                 TagOfC0(); Op(new Int32EqualZero());
+                if (_factMixed) EmitFactAndValued();
                 OpenIf();
                 {
                     FElement(() => FGet(LFSlot), LFI, 2); Op(new Int32Load()); FSet(LFMask);
@@ -6399,6 +6412,43 @@ public static class WasmPredicateCompiler
                     {
                         FGet(LFMask);
                         OpenIf();
+                        if (_factMixed)
+                        {
+                            // What the variable took earlier in this row is
+                            // a part of the row's copy, and may hold a
+                            // variable of the row: this term is then copied
+                            // too and that variable takes its part. No
+                            // binding of a row's copy is trailed: every copy
+                            // is above the mark the row is unified under.
+                            FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load());
+                            FGet(LC0);
+                            EmitFactMatch();
+                            FSet(LFBest);
+                            FGet(LFBest); FConst(WasmAbi.FactMatchOpen); Op(new Int32Equal());
+                            OpenIf();
+                            {
+                                EmitFactCopyBlock();
+                                StoreSlot64(WasmAbi.FactBind, () =>
+                                {
+                                    FGet(LT0); Op(new Int64ExtendInt32Signed());
+                                    Op(new Int64Constant(1)); Op(new Int64ShiftLeft());
+                                    Op(new Int64Constant(1)); Op(new Int64Or());
+                                });
+                                FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load());
+                                FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load());
+                                EmitFactMatch();
+                                FSet(LFBest);
+                                StoreSlot64(WasmAbi.FactBind, () => Op(new Int64Constant(0)));
+                            }
+                            CloseNested();
+                            // What it took holds nothing the host alone compares.
+                            FGet(LFBest); Op(new Int32EqualZero());
+                            OpenIf();
+                            FConst(2); FSet(LFResult);
+                            FBranch(unified);
+                            CloseNested();
+                        }
+                        else
                         {
                             FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load());
                             FGet(LC0);
@@ -6900,9 +6950,7 @@ public static class WasmPredicateCompiler
             {
                 FCellStore(LFFrame, WasmAbi.FactCursorRow, () => FGet(LFRow));
                 FCellStore(LFFrame, WasmAbi.FactCursorChain, () => FGet(LFChain));
-                // The place among the rows with no key stays as the call
-                // saved it: a module goes on past none of them. Those it
-                // passes over again are the ones it passed over before.
+                if (mixed) FCellStore(LFFrame, WasmAbi.FactCursorWild, () => FGet(LFWild));
                 FCellStore(LFFrame, cursor + 3, () =>
                 {
                     FElement(() => FField(LFDesc, WasmAbi.FactEntries), LFRow, 2); Op(new Int32Load());
@@ -7127,14 +7175,18 @@ public static class WasmPredicateCompiler
                 }
                 OEnd();
 
-                // A float of the row, behind a REF as in an image.
+                // Behind a REF, as in an image: a variable of the row,
+                // which is the cell that names itself and takes the call's
+                // term with nothing bound; or a float.
                 TagIs(A, Tag.Ref);
                 OIf();
                 {
-                    TagIs(C, Tag.Float); O(new Int32EqualZero());
-                    OIf(); Ret(WasmAbi.FactMatchNo); OEnd();
                     Index(A, P);
                     Load(TERMS, P); LSet(TMP);
+                    LG(TMP); LG(A); O(new Int64Equal());
+                    OIf(); LG(ACC); O(new Return()); OEnd();
+                    TagIs(C, Tag.Float); O(new Int32EqualZero());
+                    OIf(); Ret(WasmAbi.FactMatchNo); OEnd();
                     FloatBits(TMP, TERMS, FA);
                     FloatBits(C, HEAPB, FB);
                     LG(FA); LG(FB); O(new Int64Equal());

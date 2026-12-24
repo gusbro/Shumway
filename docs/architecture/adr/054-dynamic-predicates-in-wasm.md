@@ -276,8 +276,7 @@ about 15 us in a browser, against 0.2 us for a call inside a module. The
 host answers such a call from a table of the predicate's facts (ADR-041). A
 module now reads that table.
 
-1. **What the host publishes.** Its tables whose rows are ground, of atoms,
-   integers, floats, and structures and lists of them, as a directory by
+1. **What the host publishes.** Its tables of facts, as a directory by
    call marker and a descriptor a table with the addresses of the table's
    arrays (`WasmAbi.FactArity` and on): the cells of the rows, the
    generation each row died at, the rows in clause order, the address of
@@ -295,11 +294,14 @@ module now reads that table.
    cells of each such row's image, relocated into one array, and by row and
    argument the cell a variable takes (the argument's own, or the root of
    its term in that array) and where the term's block ends. A row is read
-   by a module when the host unifies it from its blocks: not a rule, not a
-   row with a variable or a string, not one whose arguments share a term,
+   by a module when its terms are of atoms, integers, floats and variables
+   and the host unifies it from its blocks: not a rule, not a row with a
+   string or with one variable twice, not one whose arguments share a term,
    not an integer past a cell, not a term deeper than the host hashes
    (`WasmAbi.FactMaxDepth`). Such a row is the host's alone (rule 7), and
-   the table's other rows are read.
+   the table's other rows are read. A variable the row has once is read: an
+   argument that is one has no value in the arrays, and inside a term it is
+   the cell that names itself.
 3. **The call.** A call whose callee has no module calls the function of the
    fact module (rule 10) with the callee's marker. The function finds the
    table and takes the rows under the key of the bound argument with the
@@ -311,7 +313,8 @@ module now reads that table.
    ones dead at the generation the staging gave, and the ones with a term
    that cannot unify with the call's in an argument the call came bound in:
    the comparison is the host's (`FactRowTable.MayMatch`), in a function of
-   the fact module. The call then returns as a call of a module does.
+   the fact module. A variable of the row takes any term of the call there.
+   The call then returns as a call of a module does.
 4. **The bindings.** A variable among the arguments takes the row's cell, or
    a copy of its term's block at the heap top, relocated as a block of an
    image is (ADR-063). An argument bound to a term with variables takes the
@@ -319,7 +322,12 @@ module now reads that table.
    those variables its part of the copy. The comparison counts the
    variables a binding would trail, and the room for them is asked before
    any is bound: there is no stepping aside after. A ground term of the
-   call copies nothing.
+   call copies nothing. A variable of the row binds nothing in the call: a
+   variable of the call that meets it takes it, a new variable of the copy.
+   One variable of the call in two arguments takes the row's term in the
+   first and is unified with the row's term in the second, which is copied
+   too when what it took has a variable of the row. No binding of a row's
+   copy is trailed: every copy is above the mark the row is unified under.
 5. **The rows after the first.** When a second row may match, the function
    pushes a choice point before it unifies the first. It is a choice point
    of the machine: its alternative is the chain instruction of the second
@@ -348,10 +356,11 @@ module now reads that table.
    has no room for, or whose bindings the trail has none for. In each case
    the failure returns to the host with nothing moved.
 7. **A row no module reads**: a clause with a body, or a fact the host
-   unifies from its whole head. In a table with one, a call's candidates
-   are taken one at a time in clause order, as the host takes them: the
-   rows under the key and the rows with no key in that argument, which a
-   clause whose head has a variable there is. Such a row is a candidate by
+   unifies from its whole head. In a table with one, or with a row that
+   has a variable, a call's candidates are taken one at a time in clause
+   order, as the host takes them: the rows under the key and the rows with
+   no key in that argument, which a row with a variable there is. The
+   choice point keeps the call's place among both. Such a row is a candidate by
    its keys alone: an atom or an integer of its head that is another than
    the call's rules it out, and the host tests the rest. A call whose first
    candidate is one is the host's. One met after other rows is where the
@@ -413,6 +422,7 @@ of each figure). A million calls, but for the rows that say 50,000.
 | a ground term as the only key | 5.0 s | 0.64 s |
 | a term with a variable as the only key, 50,000 calls | 1.6 s | 0.54 s |
 | by one key, a rule after the facts | 5.6 s | 0.49 s |
+| by one key, rows with a variable after the facts | 4.6 s | 0.46 s |
 | 20 solutions a call and a rule after them, 50,000 calls | 2.4 s | 2.0 s |
 
 About a hundred of those calls leave for the host, the ones before it has
