@@ -431,7 +431,7 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
                 AttrModuleBase: _attrModAt,
                 AttrModuleCount: attrModuleCount,
                 FindallRingBase: _findallAt,
-                FindallRingLimit: findall.Length,
+                FindallRingLimit: WasmAbi.FindallRingEntries,
                 GlobalWriteBase: _globalWriteAt,
                 GlobalWriteLimit: globalWrites.Length / WasmAbi.GlobalWriteEntryLongs,
                 FunctorReverseBase: _funRevAt,
@@ -638,8 +638,16 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
             long[] findall = _engine.WasmFindallRingView;
             if (parked > 0)
                 fixed (long* p = findall)
+                {
                     Buffer.MemoryCopy(mem + _findallAt, p, findall.Length * 8L,
-                                      System.Math.Min(parked, findall.Length) * 8L);
+                                      System.Math.Min(parked, WasmAbi.FindallRingEntries) * 8L);
+                    // The terms the entries name, in the cells after the ring.
+                    int laid = System.Math.Min((int)_mailbox[WasmAbi.FindallImageTop], WasmAbi.FindallImageCells);
+                    if (laid > 0)
+                        Buffer.MemoryCopy(mem + _findallAt + WasmAbi.FindallRingEntries * 8,
+                                          p + WasmAbi.FindallRingEntries,
+                                          WasmAbi.FindallImageCells * 8L, laid * 8L);
+                }
             int woke = (int)_mailbox[WasmAbi.WakeRingTop];
             int[] wakes = _engine.WasmWakeRingView;
             if (woke > 0)

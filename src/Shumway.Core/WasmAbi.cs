@@ -600,14 +600,27 @@ public static class WasmAbi
     public const int AttrHookNone = -2;
 
     /// <summary>Where a module parks what findall's collect loop hands the
-    /// solution buffers, one i64 each: zero opens a buffer
-    /// ('$findall_push'), an atom or integer cell is a solution
+    /// solution buffers, one i64 each: a functor cell opens a buffer
+    /// ('$findall_push'), its payload how many of the cells after the ring
+    /// held terms then (<see cref="FindallImageTop"/>); an atom or integer
+    /// cell, or the cell that names a term laid there, is a solution
     /// ('$findall_record_s'). The buffers are the host's, so the host takes
     /// the entries in order when the chain returns, before any builtin runs.
     /// A zero base means both are requested.</summary>
     public const int FindallRingBase = 89;
     public const int FindallRingTop = 90;
     public const int FindallRingLimit = 91;
+    /// <summary>The ring's entries, and the cells after them in the same
+    /// area where a module lays the solutions that are terms. A solution
+    /// of structures, lists, atoms, integers and floats with no variable
+    /// is copied there with its heap indexes counted from the cells'
+    /// start, and its entry in the ring is the cell that names the copy:
+    /// a structure, a list or a float cell. The collect loop copies a
+    /// call's terms back to the heap. Any other solution is requested. The
+    /// area has one cell more than these, where the first cell of a term
+    /// lands when the cells are full.</summary>
+    public const int FindallRingEntries = 256;
+    public const int FindallImageCells = 2048;
 
     /// <summary>Where a module parks the backtrackable global writes it made
     /// in the global-variable image (b_setval/2, Scryer's bb_b_put/2),
@@ -772,7 +785,11 @@ public static class WasmAbi
     /// world registers right after run.</summary>
     public const string FactsCallExport = "f1";
 
-    public const int SlotCount = 107;
+    /// <summary>How many of the cells after findall's ring hold terms
+    /// (<see cref="FindallImageCells"/>).</summary>
+    public const int FindallImageTop = 107;
+
+    public const int SlotCount = 108;
     public const int SlotSize = 8;
     public const int ByteSize = SlotCount * SlotSize;
 

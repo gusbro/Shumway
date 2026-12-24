@@ -6,12 +6,13 @@ namespace Shumway.Tests.Wasm;
 
 /// <summary>findall/3's collect loop in the module. The buffer it opens and
 /// each solution that is an atom or an integer are parked for the host in
-/// order, and a collect whose whole call is still parked builds the list
-/// itself, so a findall over a generator that runs in the module (clp(Z)'s
-/// numlist/3, 3,011 calls in one sudoku solve) does not cross at all. A
-/// compound solution is still the host's to copy, and every request drains
-/// what was parked before it, so the order holds. Tier-0 is the oracle.
-/// </summary>
+/// order, a solution that is a term with no variable is laid beside them
+/// (<see cref="FindallTermsInModuleTests"/>), and a collect whose whole call
+/// is still parked builds the list itself, so a findall over a generator
+/// that runs in the module (clp(Z)'s numlist/3, 3,011 calls in one sudoku
+/// solve) does not cross at all. A solution with a variable is still the
+/// host's to copy, and every request drains what was parked before it, so
+/// the order holds. Tier-0 is the oracle.</summary>
 public sealed class FindallInTheModuleTests(ITestOutputHelper o)
 {
     // btw/3 and not between/3: the engine's between/3 is a builtin the
@@ -24,6 +25,7 @@ public sealed class FindallInTheModuleTests(ITestOutputHelper o)
         nums_loop(K) :- nums(5, L), L = [1|_], K1 is K - 1, nums_loop(K1).
         shapes(L) :- findall(X, member(X, [1, f(a), b, g(c, d), 2]), L).
         compounds(L) :- findall(p(X), btw(1, 3, X), L).
+        loose(N) :- findall(p(X, _), btw(1, 3, X), L), length(L, N).
         nested(L) :- findall(Y-L1, (member(Y, [1, 2]), findall(Z, btw(Y, 3, Z), L1)), L).
         none(L) :- findall(X, fail, L).
         given(R) :-
@@ -88,14 +90,23 @@ public sealed class FindallInTheModuleTests(ITestOutputHelper o)
             Assert.False(run.Builtins.ContainsKey(name), $"{name} left the module");
     }
 
-    /// <summary>A compound solution is copied by the host: the anti-vacuity
-    /// check that the request is still there, and that the order across the
-    /// two ways holds (shapes/1 interleaves them).</summary>
+    /// <summary>A term with no variable is laid in the module, and does not
+    /// cross either.</summary>
     [DiagFact]
-    public void ACompoundSolutionIsStillTheHosts()
+    public void AFindallOfTermsDoesNotCross()
     {
         var run = Run("compounds(L).");
         Assert.Equal("L=.(p(1), .(p(2), .(p(3), [])))", run.Answer);
+        Assert.False(run.Builtins.ContainsKey("$findall_record_s/1"), "a term left the module");
+    }
+
+    /// <summary>A solution with a variable is copied by the host: the
+    /// anti-vacuity check that the request is still there.</summary>
+    [DiagFact]
+    public void ASolutionWithAVariableIsStillTheHosts()
+    {
+        var run = Run("loose(N).");
+        Assert.Equal("N=3", run.Answer);
         Assert.True(run.Builtins.ContainsKey("$findall_record_s/1"));
     }
 }

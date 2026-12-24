@@ -178,6 +178,18 @@ The first write of a key stays the host's, since the image has no row for
 it. A findall collect runs in the module only when the whole call is still
 parked and the list goes to a free variable.
 
+A findall solution that is an atom or an integer is its own entry in the
+ring. One that is a term of structures, lists, atoms, integers and floats
+with no variable is laid in the cells after the ring
+(`WasmAbi.FindallImageCells`), every heap index in it counted from their
+start, and its entry is the cell that names the copy. The copy is taken a
+block at a time behind a scan of the cells already laid, with no stack, so
+a part two places share is copied twice. The collect copies the call's
+terms back onto the heap after the list's pairs and gives the cells back.
+A solution with an unbound or an attributed variable, a string or an
+integer past a cell, or one the cells have no room for, is requested, and
+the host takes the terms laid so far with the entries.
+
 No invariant changes. The trails keep their formats and rules (an entry the
 module writes is the one the host would have written), and the managed side
 tables are written only by managed code.

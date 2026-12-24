@@ -175,8 +175,13 @@ public sealed partial class Activation
 
     public int SolutionsInProgress => _allSolutions?.Count ?? 0;
 
+    /// <summary>How many solution buffers were opened on the host. A call
+    /// a WebAssembly module collects by itself opens none.</summary>
+    public static long SolutionBuffersPushed;
+
     public void PushSolutions(SolutionBuffer buffer)
     {
+        SolutionBuffersPushed++;
         (_allSolutions ??= new List<SolutionBuffer>()).Add(buffer);
         _topSolutions = buffer;
     }

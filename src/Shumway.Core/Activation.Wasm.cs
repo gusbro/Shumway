@@ -187,7 +187,8 @@ public sealed partial class Activation
 
     /// <summary>Where a module parks findall's collect loop
     /// (<see cref="WasmAbi.FindallRingBase"/>).</summary>
-    public long[] WasmFindallRingView => _wasmFindall ??= new long[256];
+    public long[] WasmFindallRingView
+        => _wasmFindall ??= new long[WasmAbi.FindallRingEntries + WasmAbi.FindallImageCells + 1];
 
     private long[]? _wasmFindall;
 
@@ -232,17 +233,28 @@ public sealed partial class Activation
     /// <summary>The buffers a module opened and the solutions it recorded,
     /// in the order it did. A collect, or any other builtin, runs after this:
     /// every exit drains first.</summary>
-    private void DrainParkedFindall(int count)
+    private void DrainParkedFindall(int count, int laid)
     {
         if (_wasmFindall is null || count <= 0) return;
-        int n = System.Math.Min(count, _wasmFindall.Length);
+        int n = System.Math.Min(count, WasmAbi.FindallRingEntries);
+        // The terms a module laid beside the ring, put past the heap's top
+        // for the buffers to copy from. Nothing is allocated: the copies
+        // are the buffers' own.
+        int at = _heapTop;
+        if (laid > 0)
+        {
+            if (at + laid > _heap.Length) EnsureHeapCapacity(laid);
+            for (int i = 0; i < laid; i++)
+                _heap[at + i] = TermImage.Relocate(new Cell(_wasmFindall[WasmAbi.FindallRingEntries + i]), at);
+        }
         for (int i = 0; i < n; i++)
         {
-            long v = _wasmFindall[i];
-            if (v == 0) PushSolutions(NewSolutions());
-            else (_topSolutions ?? throw new InvalidOperationException(
+            var c = new Cell(_wasmFindall[i]);
+            if (c.Tag == Tag.Functor) { PushSolutions(NewSolutions()); continue; }
+            if (c.Tag is Tag.Str or Tag.Lis or Tag.Float) c = TermImage.Relocate(c, at);
+            (_topSolutions ?? throw new InvalidOperationException(
                     "a parked findall solution with no call collecting"))
-                .AddToList(this, new Cell(v));
+                .AddToList(this, c);
         }
     }
 
@@ -614,6 +626,7 @@ public sealed partial class Activation
         m[WasmAbi.FindallRingBase] = bases.FindallRingBase;
         m[WasmAbi.FindallRingTop] = 0;
         m[WasmAbi.FindallRingLimit] = bases.FindallRingLimit;
+        m[WasmAbi.FindallImageTop] = 0;
         m[WasmAbi.GlobalWriteBase] = WasmGlobalStore is null ? 0 : bases.GlobalWriteBase;
         m[WasmAbi.GlobalWriteTop] = 0;
         m[WasmAbi.GlobalWriteLimit] = bases.GlobalWriteLimit;
@@ -721,7 +734,7 @@ public sealed partial class Activation
         DrainOrphanedAttrRecords((int)m[WasmAbi.AttrOrphanTop]);
         DrainDroppedAttrRecords((int)m[WasmAbi.AttrDropTop]);
         DrainParkedWakes((int)m[WasmAbi.WakeRingTop]);
-        DrainParkedFindall((int)m[WasmAbi.FindallRingTop]);
+        DrainParkedFindall((int)m[WasmAbi.FindallRingTop], (int)m[WasmAbi.FindallImageTop]);
         DrainParkedGlobalWrites((int)m[WasmAbi.GlobalWriteTop]);
         // The compaction watermark, which a module's walk moves.
         _compactBarrier = (int)m[WasmAbi.CompactBarrier];
