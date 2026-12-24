@@ -14,6 +14,10 @@ namespace Shumway.Embedding;
 internal sealed class FactTableImage : IWasmFactTables
 {
     private readonly List<(int Fid, DynChainState State)> _states = new();
+    // The places of chains that left their chain table, each the next
+    // chain's: a consult gives every chain another, so places are reused.
+    private readonly List<int> _free = new();
+    private static readonly DynChainState Gone = new();
     // The chains changed since the pinned image was last brought up to date.
     private readonly List<int> _changed = new();
 
@@ -36,9 +40,18 @@ internal sealed class FactTableImage : IWasmFactTables
         if (!ReferenceEquals(state.FactImage, this))
         {
             state.FactImage = this;
-            state.FactImageSlot = _states.Count;
             state.FactImageChanged = false;
-            _states.Add((fid, state));
+            if (_free.Count == 0)
+            {
+                state.FactImageSlot = _states.Count;
+                _states.Add((fid, state));
+            }
+            else
+            {
+                state.FactImageSlot = _free[^1];
+                _free.RemoveAt(_free.Count - 1);
+                _states[state.FactImageSlot] = (fid, state);
+            }
         }
         if (state.Rows is { } rows)
         {
@@ -47,6 +60,18 @@ internal sealed class FactTableImage : IWasmFactTables
         }
         Touch(state);
     }
+
+    /// <summary>The chain left its chain table, which has another in its
+    /// place or none: its table is no module's to read.</summary>
+    internal void Forget(DynChainState state)
+    {
+        Touch(state);
+        _states[state.FactImageSlot] = (0, Gone);
+        _free.Add(state.FactImageSlot);
+    }
+
+    /// <summary>How many places the image has had chains in at once.</summary>
+    internal int Places => _states.Count;
 
     // The table a module answers the chain's calls from, if it has one. Every
     // clause has a chain instruction of its own, as for the host's table: a

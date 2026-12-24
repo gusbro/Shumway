@@ -1231,6 +1231,7 @@ internal sealed class DynChainState
     {
         ChainChanged();
         if (_entryAt is not { } map) return;
+        FactImage?.Forget(this);
         foreach (var e in Entries) Forget(map, e);
         foreach (var e in _retiredInGroups) Forget(map, e);
         _entryAt = null;
@@ -1559,6 +1560,7 @@ internal sealed class DynChainState
     {
         ChainChanged();
         Rows = null;
+        FactImage?.Touch(this);
         CallsWithoutTable = 0;
         if (_entryAt is { } map)
         {

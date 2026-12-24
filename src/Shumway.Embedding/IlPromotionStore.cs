@@ -1054,6 +1054,11 @@ public sealed partial class IlPromotionStore
     /// code space for the wasm tier (<see cref="WasmPromotionStore"/>).</summary>
     internal Func<Activation, int, DynamicShadow>? ShadowSnapshotProvider { get; set; }
 
+    /// <summary>ADR-054, fact tables amendment: whether a dynamic predicate's
+    /// calls from a module are its fact table's, so that the wasm tier
+    /// compiles no snapshot of it.</summary>
+    internal Func<Activation, int, bool>? FactTableAnswersProvider { get; set; }
+
     /// <summary>The shadow region of a snapshot already taken
     /// (<see cref="DynamicSnapshotProvider"/>), while the predicate has the
     /// clauses it was taken from.</summary>

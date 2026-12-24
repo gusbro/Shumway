@@ -1298,6 +1298,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         IlPromotion.DynamicSnapshotProvider = BuildDynamicSnapshot;
         IlPromotion.SnapshotInstructionsAtLeastProvider = SnapshotInstructionsAtLeast;
         IlPromotion.ShadowSnapshotProvider = BuildShadowSnapshot;
+        IlPromotion.FactTableAnswersProvider = ChainPatcher.FactTableAnswers;
         IlPromotion.ShadowOfSnapshotProvider = BuildShadowSnapshot;
         IlPromotion.DynamicDigestProvider = DynamicClauseDigest;
         IlPromotion.FloatPoolProvider = FloatPoolForFid;

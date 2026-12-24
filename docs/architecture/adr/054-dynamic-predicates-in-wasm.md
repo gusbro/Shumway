@@ -384,11 +384,16 @@ module now reads that table.
    which the host builds answering that call; no room on the trail for the
    bindings, on the stack for the choice point or on the heap for the row's
    terms.
-9. **The snapshot.** A call the module answers is not dispatched, so it is
-   not counted toward a snapshot. A predicate whose calls the table takes
-   has none compiled, as in Tier-1 IL (ADR-023). The calls the table does
-   not take are counted as before, and a snapshot, once installed, is
-   called ahead of the table.
+9. **The snapshot.** A predicate of facts alone whose table a module
+   reads every row of has no snapshot compiled, as in Tier-1 IL (ADR-023):
+   a call by one key is answered from the table in 0.15 s a million,
+   against 0.55 s through a snapshot, which is another module to enter.
+   The calls the host answers meanwhile are not counted toward one: those
+   before the host builds the table, and the first by an argument whose
+   hash it has not built. A table with a row that is the host's alone
+   (rule 7) leaves the predicate its snapshot, counted as before, and so
+   does a rule among the facts; a snapshot, once installed, is called
+   ahead of the table.
 10. **One module holds the code.** The functions that read a table are in a
    module of their own, the fact module, which holds no predicate and names
    nothing of an engine: one compile serves every world of a process. A

@@ -48,6 +48,9 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
         plain.IlPromotion.Threshold = 0;
         plain.ConsultString(Corpus);
         var (tiered, _) = TieredEngine.Build(Corpus);
+        // The snapshot is the subject: with the fact tables on, a predicate
+        // of facts whose table the modules read has none (ADR-054).
+        tiered.FactTables = false;
         return (plain, tiered);
     }
 
@@ -68,13 +71,14 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
         Assert.True(tiered.IlPromotion.IsPromoted(fid));
     }
 
-    // ADR-041, fact tables: with the tier on, a predicate of facts alone is
-    // counted and promoted as any dynamic predicate is, at a threshold past
-    // its first call too. A module calls the snapshot from inside.
+    // With no fact table to answer it, a predicate of facts alone is counted
+    // and promoted as any dynamic predicate is, at a threshold past its
+    // first call too.
     [Fact]
     public void APredicateOfFactsAloneIsCountedTowardItsSnapshot()
     {
         var (tiered, _, _) = TieredEngine.BuildWithWorld(Corpus, wasmThreshold: 5);
+        tiered.FactTables = false;
         int fid = Fid("d", 1);
         Assert.True(tiered.Query("d(2), d(2), d(2).").Success);
         Assert.False(tiered.IlPromotion.Wasm!.HasShadow(fid), "d/1 was promoted before its threshold");

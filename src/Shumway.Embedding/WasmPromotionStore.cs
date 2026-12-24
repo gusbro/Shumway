@@ -623,6 +623,10 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
             && StaleEvicted is not null && ilStore.ShadowSnapshotProvider is not null
             && OpensDynamic(predicate);
         if (shadow && ilStore.DynamicChurnPinned(functorId)) return null;
+        // A predicate of facts whose table the modules read runs as no
+        // snapshot: a module answers its calls from the table, which a call
+        // by key reads faster than it enters another module.
+        if (shadow && ilStore.FactTableAnswersProvider?.Invoke(engine!, functorId) == true) return null;
         // A snapshot the bundle brought runs from the first call, as the IL
         // tier's does (ADR-023 priming).
         if (shadow && _pendingSnapshots.Count > 0 && !_compiledSnapshots.IsEmpty)

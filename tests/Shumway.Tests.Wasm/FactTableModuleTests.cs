@@ -159,6 +159,7 @@ public sealed class FactTableModuleTests
         every_then(L) :- findall(N-J, ( q(N, J), rule_in ), L).
         same_q(L) :- findall(A, q(A, A), L).
         pairs_q(L) :- findall(A-B, q(A, B), L).
+        by_j(J, L) :- findall(N, q(N, J), L).
         tie(X, X).
         tied_q(L) :- findall(A, ( tie(A, B), q(A, B) ), L).
         all_q(N, L) :- findall(J, q(N, J), L).
@@ -1015,6 +1016,152 @@ public sealed class FactTableModuleTests
         RulesTaken(plain, tiered, @"same_q(L), L == [2, 1, ""dup"", bar].", 1, 19);
         // The same variable reached through another: one variable still.
         RulesTaken(plain, tiered, @"tied_q(L), L == [2, 1, ""dup"", bar].", 1, 19);
+    }
+
+    // A predicate of facts whose table the modules read has no snapshot. A
+    // call the modules leave to the host in a query that changes nothing
+    // (here the first by the second argument, whose hash the host builds
+    // answering it) is not counted toward one, and the calls after it are
+    // answered from the table.
+    [Fact]
+    public void APredicateOfFactsTheModulesRead_HasNoSnapshot()
+    {
+        var (plain, tiered) = BothWithRules("true.");
+        const string goal = "by_j(2, L), length(L, 7).";
+        Assert.True(plain.Query(goal).Success, "Tier-0");
+        Assert.True(tiered.Query(goal).Success, "the tier");
+        long before = tiered.FactCallsInModule, resumed = tiered.FactRowsResumedInModule;
+        Assert.True(tiered.Query(goal).Success, "the tier");
+        Assert.Equal((1, 6), ((int)(tiered.FactCallsInModule - before), (int)(tiered.FactRowsResumedInModule - resumed)));
+        Assert.False(tiered.IlPromotion.Wasm!.HasShadow(Fid("q", 2)), "q/2 has a snapshot");
+    }
+
+    // The host has not built the table yet: the calls it answers meanwhile
+    // are not counted toward a snapshot either, and the table takes the
+    // calls after them.
+    [Fact]
+    public void ATableTheHostHasNotBuiltYet_IsWaitedFor()
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(Corpus);
+        var (tiered, _) = TieredEngine.Build(Corpus);
+        foreach (var engine in new[] { plain, tiered })
+        {
+            Assert.True(engine.Query("fill_q(20).").Success);
+            Assert.True(engine.Query("look_q(20), look_q(20).").Success);
+        }
+        long before = tiered.FactCallsInModule;
+        Assert.True(tiered.Query("look_q(20).").Success);
+        Assert.Equal(20, tiered.FactCallsInModule - before);
+        Assert.False(tiered.IlPromotion.Wasm!.HasShadow(Fid("q", 2)), "q/2 has a snapshot");
+    }
+
+    // A goal that consults clauses for another module's dynamic predicate
+    // gives the predicate another chain, and another table with it. A
+    // module reads that one, in the goal and after it; over the tables' own
+    // arrays, as the page reads them, the old chain leaves the directory at
+    // once and the new one takes the place it had in the image.
+    [Fact]
+    public void AfterALoadThatReplacesAChain_AModuleReadsThePredicatesNewTable()
+    {
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+            "shumway-facts-" + System.Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(dir);
+        string At(string file) => System.IO.Path.Combine(dir, file).Replace('\\', '/');
+        System.IO.File.WriteAllText(At("kept.pl"),
+            ":- module(kept, [held/1, hold/1]).\n:- dynamic item/1.\nitem(1).\nitem(2).\n"
+            + "held(X) :- item(X).\nhold(0) :- !.\nhold(N) :- item(2), N1 is N - 1, hold(N1).\n");
+        System.IO.File.WriteAllText(At("more.pl"), "kept:item(3).\n");
+        try
+        {
+            var plain = new PrologEngine();
+            plain.IlPromotion.Threshold = 0;
+            var (tiered, _) = TieredEngine.Build("");
+            foreach (var engine in new[] { plain, tiered })
+            {
+                engine.ConsultFile(At("kept.pl"));
+                Assert.True(engine.Query("hold(20), hold(20).").Success);
+            }
+            Assert.True(Pinned(tiered, "kept$item", 1), "kept:item/1 had no table in the image: the test proves nothing");
+            int places = tiered.DynChains.FactImage.Places;
+            string goal = $"consult('{At("more.pl")}'), findall(X, held(X), L).";
+            for (int round = 0; round < 3; round++)
+            {
+                string expected = plain.Query(goal).Bindings["L"].ToString()!;
+                Assert.Equal(expected, tiered.Query(goal).Bindings["L"].ToString());
+                Assert.False(Pinned(tiered, "kept$item", 1), "the image kept the table of the chain the load replaced");
+                Assert.True(tiered.Query("hold(20), hold(20).").Success);
+                Assert.True(Pinned(tiered, "kept$item", 1), "the new chain's table did not enter the image");
+                Assert.Equal(expected, tiered.Query("findall(X, held(X), L).").Bindings["L"].ToString());
+            }
+            Assert.Equal(places, tiered.DynChains.FactImage.Places);
+        }
+        finally { System.IO.Directory.Delete(dir, recursive: true); }
+    }
+
+    // Whether a predicate's table is in the directory of the image a world
+    // that shares the engine's memory reads. The addresses in it are that
+    // world's, of 32 bits: nothing past the directory is read here.
+    private static bool Pinned(PrologEngine engine, string name, int arity)
+    {
+        engine.DynChains.FactImage.PinImage(out long directory, out int mask);
+        if (directory == 0) return false;
+        int marker = Activation.EncodeResumeMarker(Fid(name, arity), 0);
+        for (int row = 0; row <= mask; row++)
+            if (System.Runtime.InteropServices.Marshal.ReadInt32((System.IntPtr)(directory + row * 8)) == marker)
+                return true;
+        return false;
+    }
+
+    // A predicate of facts alone has its table read by the modules or its
+    // snapshot, whatever its shape: never neither, which would send every
+    // call to the host.
+    [Theory]
+    [InlineData("one(1).", "one(1)", 0)]
+    [InlineData("flag.", "flag", 0)]
+    [InlineData("wide(1, a). wide(2, b). wide(3, c).", "wide(2, _)", 0)]
+    [InlineData("big(1, 123456789012345678901234567890). big(2, 5).", "big(2, _)", 0)]
+    [InlineData("twice(1, X, X). twice(2, a, b).", "twice(2, _, _)", 0)]
+    [InlineData("later(0).", "later(3)", 3)]
+    public void APredicateOfFacts_HasItsTableOrItsSnapshot(string facts, string call, int asserted)
+    {
+        string name = call.Split('(')[0];
+        int arity = call.Contains('(') ? call.Split(',').Length : 0;
+        string corpus = $":- dynamic({name}/{arity}).\n{facts}\n"
+            + $"loop(0) :- !.\nloop(N) :- {call}, N1 is N - 1, loop(N1).\n"
+            + $"grow(0) :- !.\ngrow(N) :- assertz({name}(N)), N1 is N - 1, grow(N1).\n";
+        var (tiered, _) = TieredEngine.Build(corpus);
+        if (asserted > 0) Assert.True(tiered.Query($"grow({asserted}).").Success);
+        for (int i = 0; i < 3; i++)
+            Assert.True(tiered.Query("loop(30).").Success);
+        long before = tiered.FactCallsInModule;
+        Assert.True(tiered.Query("loop(30).").Success);
+        bool table = tiered.FactCallsInModule - before == 30;
+        bool snapshot = tiered.IlPromotion.Wasm!.HasShadow(Fid(name, arity));
+        Assert.True(table != snapshot, $"{name}/{arity}: table {table}, snapshot {snapshot}");
+    }
+
+    // A table with a row that is the host's alone leaves the predicate its
+    // snapshot, once the host has built it and seen the row. A rule among
+    // the facts does from the first call the host answers in a query that
+    // changes nothing, with no table to wait for.
+    [Theory]
+    [InlineData("look_q(20), look_q(20), assertz(q(x(S), y(S))).", "all_q(x(1), L), L == [y(1)].")]
+    [InlineData("assertz((q(N, J) :- N > 100, J is N * 2)).", "all_q(200, L), L == [400].")]
+    public void ATableWithARowOfTheHosts_LeavesThePredicateItsSnapshot(string add, string goal)
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(Corpus);
+        var (tiered, _) = TieredEngine.Build(Corpus);
+        foreach (var engine in new[] { plain, tiered })
+        {
+            Assert.True(engine.Query("fill_q(20), " + add).Success);
+            Assert.True(engine.Query(goal).Success, goal);
+            Assert.True(engine.Query(goal).Success, goal);
+        }
+        Assert.True(tiered.IlPromotion.Wasm!.HasShadow(Fid("q", 2)), "q/2 has no snapshot");
     }
 
     // A rule whose head has another atom than the call's in a bound

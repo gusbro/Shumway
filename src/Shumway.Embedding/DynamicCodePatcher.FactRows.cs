@@ -76,6 +76,21 @@ internal sealed partial class DynamicCodePatcher
         return answered;
     }
 
+    /// <summary>Whether the calls of a dynamic predicate from a WebAssembly
+    /// module are its fact table's to answer, so that no snapshot of it is
+    /// compiled (ADR-054, fact tables amendment): a predicate of facts
+    /// alone whose table a module reads every row of, or whose table the
+    /// host has not built yet. A table with a row that is the host's alone
+    /// leaves the predicate its snapshot, which answers every call.</summary>
+    internal bool FactTableAnswers(Activation engine, int fid)
+    {
+        if (!FactTables) return false;
+        if (engine.HostChainTable is not DynChainTable table || !table.Chains.TryGetValue(fid, out var state))
+            return false;
+        if (state.LiveRules != 0) return false;
+        return state.Rows is not { } rows || rows.EveryRowInModule;
+    }
+
     /// <summary>What the dispatch of a predicate of facts alone runs where
     /// another predicate has compiled code: the call answered from its
     /// table, as the site of a compiled caller asks it. Null for a
@@ -869,6 +884,9 @@ internal sealed class FactRowTable
     /// variable: a call's rows are then taken one at a time in clause
     /// order, those with no key in its argument among them.</summary>
     internal bool Mixed => _unread != 0 || _openRead != 0;
+    /// <summary>Whether a module reads every row of the table: none is the
+    /// host's alone.</summary>
+    internal bool EveryRowInModule => InModule && _unread == 0;
     internal long[] Sequence => _seq;
 
     // A row is read by a module when its terms are of atoms, integers,
