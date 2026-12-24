@@ -62,7 +62,16 @@ internal sealed partial class DynamicCodePatcher
             cache ??= (DynEntryCache)(engine.HostDynCache = new DynEntryCache());
             cache.ByFid[fid & DynEntryCache.Mask] = new DynEntryCache.Slot(0, fid, state, table);
         }
-        if (state.LiveCount == 0 || !state.SelectsByKey) return -1;
+        if (!state.SelectsByKey) return -1;
+        if (state.LiveCount == 0)
+        {
+            // A declared predicate with no clause fails where it is called.
+            // One abolished, or known by the scan of a clause body alone, is
+            // undefined: its call goes on to where the unknown flag decides.
+            if (E._dynStore.Abolished.Contains(fid) || E._dynStore.IsImplicitOnly(fid)) return -1;
+            FactCallsFailed++;
+            return 0;
+        }
         // Not taken: the chain's own selection does not ask again.
         if (TableFor(engine, state, fid) is not { TakesCalls: true } rows)
         {

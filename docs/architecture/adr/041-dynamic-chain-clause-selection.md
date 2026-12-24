@@ -250,7 +250,10 @@ no clause code run for a fact.
    selection does not ask the table again for a call it did not take.
 9. **Where calls enter.** In Tier-1 IL, a call site whose callee is a
    dynamic predicate asks the table before it makes the call
-   (`Activation.FactCall`). The site is no goal boundary (ADR-049): with a
+   (`Activation.FactCall`). A predicate declared and with no clause fails
+   there, with no call made; one abolished, or known only by the scan of a
+   clause body that asserts it, is undefined, and its call is made for the
+   `unknown` flag to decide. The site is no goal boundary (ADR-049): with a
    woken goal pending it does not ask, and the call is asked where it is
    dispatched, after the goal ran. A call from bytecode is asked at its
    dispatch when the predicate is of facts alone (no clause with a body, no

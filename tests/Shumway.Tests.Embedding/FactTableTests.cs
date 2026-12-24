@@ -860,6 +860,60 @@ public sealed class FactTableTests
         finally { Shumway.Compiler.Il.IlPredicateCompiler.RegionCompileOverride = regions; }
     }
 
+    private const string Empty = """
+        :- dynamic(pending/1).
+        :- dynamic(gone/1).
+        gone(1).
+        next(C) :- ( pending(C) -> true ; C = none ).
+        read_all(0) :- !.
+        read_all(N) :- next(none), M is N - 1, read_all(M).
+        ask_gone(X) :- gone(X).
+        store :- assertz(later(1)).
+        ask_later(X) :- later(X).
+        """;
+
+    // A declared predicate with no clause fails where a compiled caller
+    // calls it: the call never reaches the predicate's code.
+    [Fact]
+    public void ACompiledCallersCallOfAnEmptyPredicate_FailsAtItsSite()
+    {
+        var chain = Engine(Empty, tables: false);
+        var e = Engine(Empty, tables: true);
+        e.IlPromotion.BackgroundCompilation = false;
+        e.IlPromotion.Threshold = 2;
+        for (int i = 0; i < 3; i++) Assert.True(e.Query("read_all(5).").Success);
+        Assert.True(Compiled(e, "next/1"), "next/1 was not compiled");
+        long failed = e.FactCallsFailed;
+        Assert.True(e.Query("read_all(50).").Success);
+        Assert.Equal(50, e.FactCallsFailed - failed);
+        // Given a clause and emptied again, it answers as its chain does.
+        foreach (string goal in new[] { "assertz(pending(x)), next(C).", "next(C).", "retract(pending(x)), next(C).", "next(C)." })
+            Assert.Equal(Solutions(chain, goal), Solutions(e, goal));
+    }
+
+    // An abolished predicate, and one only the scan of a clause body that
+    // asserts it knows, are undefined: the call of either goes on to where
+    // the unknown flag decides, from a compiled caller too.
+    [Theory]
+    [InlineData("abolish(gone/1)", "ask_gone")]
+    [InlineData("true", "ask_later")]
+    public void ACompiledCallersCallOfAnUndefinedPredicate_IsNotFailedAtItsSite(string first, string caller)
+    {
+        var answers = new List<string>();
+        foreach (bool tables in new[] { false, true })
+        {
+            var e = Engine(Empty, tables);
+            e.IlPromotion.BackgroundCompilation = false;
+            e.IlPromotion.Threshold = 2;
+            for (int i = 0; i < 4; i++) Assert.True(e.Query($"catch({caller}(_), _, true).").Success);
+            Assert.True(Compiled(e, $"{caller}/1"), $"{caller}/1 was not compiled");
+            // In one query: the abolish leaves the chain where it is, with no clause.
+            answers.Add(Solutions(e, $"{first}, catch({caller}(X), error(E, _), true)."));
+        }
+        Assert.Contains("existence_error", answers[0]);
+        Assert.Equal(answers[0], answers[1]);
+    }
+
     [Fact]
     public void ATracedCall_ShowsThePortsOfItsClauses()
     {
