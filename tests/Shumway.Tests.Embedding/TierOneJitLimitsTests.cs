@@ -65,19 +65,49 @@ public sealed class TierOneJitLimitsTests
         Answers(e, "parted", 300);
     }
 
-    [Fact]
-    public void WithThePartsOff_APredicatePastTheLimitsStaysOnTheInterpreter_AndAnswersTheSame()
+    // A compile the engine's thread waits for ends as one a worker ran in
+    // the background does.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WithThePartsOff_APredicatePastTheLimitsStaysOnTheInterpreter_AndAnswersTheSame(bool background)
     {
         bool before = IlPredicateCompiler.CompileInParts;
         IlPredicateCompiler.CompileInParts = false;
         try
         {
             var e = Promoting(Guarded("big", 300));
+            e.IlPromotion.BackgroundCompilation = background;
+            // The compile is the subject: a caller that waits takes predicates of a size it would not.
+            e.IlPromotion.MaxIlPromotionBytecodeBytes = e.IlPromotion.MaxIlPromotionBytecodeBytesBackground;
             Answers(e, "big", 300);
             Answers(e, "big", 300);
             Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
 
             int big = Fid("big", 2);
+            Assert.False(e.IlPromotion.IsPromoted(big));
+            Assert.Contains(e.IlPromotion.UnpromotableEntries(),
+                u => u.FunctorId == big && u.Reason.Contains("past the JIT's limits"));
+            Answers(e, "big", 300);
+        }
+        finally { IlPredicateCompiler.CompileInParts = before; }
+    }
+
+    [Fact]
+    public void WithThePartsOff_APredicatePastTheLimitsIsNotWarmedUp_AndAnswersTheSame()
+    {
+        bool before = IlPredicateCompiler.CompileInParts;
+        IlPredicateCompiler.CompileInParts = false;
+        try
+        {
+            var e = Promoting(Guarded("big", 300) + Guarded("small", 40));
+            // Hot at no count of calls: the warm-up is what compiles.
+            e.IlPromotion.Threshold = 1_000_000;
+            Answers(e, "big", 300);
+            Assert.True(e.WarmAllCompilable() > 0, "nothing was warmed up");
+
+            int big = Fid("big", 2);
+            Assert.True(e.IlPromotion.IsPromoted(Fid("small", 2)));
             Assert.False(e.IlPromotion.IsPromoted(big));
             Assert.Contains(e.IlPromotion.UnpromotableEntries(),
                 u => u.FunctorId == big && u.Reason.Contains("past the JIT's limits"));

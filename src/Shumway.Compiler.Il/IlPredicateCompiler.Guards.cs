@@ -205,7 +205,7 @@ public sealed partial class IlPredicateCompiler
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap,
         bool headFacts = false)
     {
-        if (!CpFreeIndexedBuckets || !CpFreeGuardCommit) return null;
+        if (!CpFreeIndexedBuckets || !CpFreeGuardCommit || _guardsPushFirst) return null;
         int N = info.Clauses.Count;
         // Only clauses referenced by at least one CP-pushing node profit —
         // a clause reached solely through chain tails has no push to skip.

@@ -142,14 +142,42 @@ internal static class IlCompileWorker
     /// it may be holding).</summary>
     public static T RunSync<T>(Func<T> work)
     {
-        if (_onWorker) return work();
-        var item = new Item { Work = () => work(), Done = new ManualResetEventSlim(false) };
-        Enqueue(_syncQueue, item);
-        item.Done.Wait();
-        item.Done.Dispose();
-        if (item.Error is not null)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(item.Error).Throw();
-        return (T)item.Result!;
+        var result = TryRunSync(work, out var error);
+        if (error is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        return result!;
+    }
+
+    /// <summary>As <see cref="RunSync{T}"/>, with what the work threw handed
+    /// to the caller as a background item's completion gets it: a compile
+    /// fails one way, whichever mode asked for it.</summary>
+    public static T? TryRunSync<T>(Func<T> work, out Exception? error)
+    {
+        object? result;
+        if (_onWorker) result = Run(() => work(), out error);
+        else
+        {
+            var item = new Item { Work = () => work(), Done = new ManualResetEventSlim(false) };
+            Enqueue(_syncQueue, item);
+            item.Done.Wait();
+            item.Done.Dispose();
+            result = item.Result;
+            error = item.Error;
+        }
+        return error is null ? (T)result! : default;
+    }
+
+    // The one place a compile's exception is caught, whatever it is: its
+    // caller decides what a failed compile means.
+    private static object? Run(Func<object?> work, out Exception? error)
+    {
+        error = null;
+        try { return work(); }
+        catch (Exception ex)
+        {
+            error = ex;
+            return null;
+        }
     }
 
     /// <summary>Queues <paramref name="work"/>; <paramref name="onCompleted"/>
@@ -304,8 +332,7 @@ internal static class IlCompileWorker
             for (int peak = Volatile.Read(ref _peakBusy); busy > peak; peak = Volatile.Read(ref _peakBusy))
                 if (Interlocked.CompareExchange(ref _peakBusy, busy, peak) == peak) break;
         }
-        try { item.Result = item.Work!(); }
-        catch (Exception ex) { item.Error = ex; }
+        item.Result = Run(item.Work!, out item.Error);
         if (!item.Holds) Interlocked.Decrement(ref _busy);
         Interlocked.Increment(ref _processed);
         if (item.Done is not null) item.Done.Set();

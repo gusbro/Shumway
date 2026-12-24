@@ -239,10 +239,10 @@ public sealed class CompiledWakePointTests : IDisposable
 
     // d/2: a dynamic predicate whose rule calls a builtin after a binding.
     // e/2: the same in the first of two clauses. f/2: in a branch of an
-    // if-then-else. g/2: in a guard, which no snapshot compiles (it stays on
-    // Tier-0). A dynamic predicate's compiled form is a snapshot of its
-    // clauses (ADR-023), and its functor's bytecode is the live clause chain:
-    // a wake there has no bytecode to hand the activation to.
+    // if-then-else. g/2: in a guard. A dynamic predicate's compiled form is a
+    // snapshot of its clauses (ADR-023), and its functor's bytecode is the
+    // live clause chain: a wake there has no bytecode to hand the activation
+    // to, so the snapshot of g/2 is compiled with no CP-free guard.
     private const string DynamicCorpus = """
         :- dynamic d/2, e/2, f/2, g/2.
         d(X, L) :- X = a, atom_length(hello, L).
@@ -292,8 +292,9 @@ public sealed class CompiledWakePointTests : IDisposable
             foreach (string g in DynamicGoals) tiered.Query(g);
             Assert.True(tiered.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
         }
-        // ANTI-VACUITY: the snapshot whose wake point is outside any guard runs compiled.
+        // ANTI-VACUITY: the snapshots run compiled, the one with a wake point in its guard too.
         Assert.True(tiered.IlPromotion.IsPromoted(DynamicFid("d", 2)), "d/2 not promoted");
+        Assert.True(tiered.IlPromotion.IsPromoted(DynamicFid("g", 2)), "g/2 not promoted");
 
         foreach (string g in DynamicGoals)
             Assert.Equal(Answer(plain, g), Answer(tiered, g));
@@ -403,6 +404,13 @@ public sealed class CompiledWakePointTests : IDisposable
         var bundled = PrologEngine.FromBundle(BundleReader.FromBytes(bytes));
         bundled.UseCoroutining();
         bundled.IlPromotion.PersistedCallsPerByte = 0;
+        // The bundle carries each snapshot compiled, the one with a wake point in its guard too.
+        foreach (string name in new[] { "d", "e", "g" })
+        {
+            int fid = DynamicFid(name, 2);
+            Assert.True(bundled.IlPromotion.HasOffer(fid) || bundled.IlPromotion.IsPromoted(fid),
+                $"the bundle does not carry {name}/2 compiled");
+        }
         for (int round = 0; round < 3; round++)
         {
             foreach (string g in DynamicGoals) bundled.Query(g);
