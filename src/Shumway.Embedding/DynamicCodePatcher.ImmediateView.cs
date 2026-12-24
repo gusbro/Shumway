@@ -46,86 +46,6 @@ internal sealed partial class DynamicCodePatcher
         return moved;
     }
 
-    /// <summary>After the code of <paramref name="fid"/> was built again from
-    /// the store: moves the choice points of the calls in its old code, which
-    /// began at <paramref name="oldAddr"/> and <paramref name="old"/>
-    /// describes, onto the new chain, in each open activation under
-    /// arity_compat on the buffer of <paramref name="target"/>. The old code
-    /// stays in the buffer with the clauses it had, so the walk runs now, over
-    /// the whole stack.</summary>
-    internal void MoveCallsOutOfOldCode(Activation target, int fid, DynChainState old, int oldAddr)
-    {
-        // Only the indexed layout is built again under a call: a plain chain
-        // takes a change in place.
-        if (!old.Indexed || target.CurrentProgram is not { } prog) return;
-        // The bodies of the old code in clause order, a removed clause's
-        // included: the chain of every clause still links its entry. Read
-        // before the old entry point is overwritten.
-        var bodies = new List<int>();
-        int link = FindFinalVarChainHead(prog, oldAddr);
-        for (int steps = 0; steps < 1_000_000; steps++)
-        {
-            int body = EntryBody(prog, link);
-            if (body < 0) break;
-            bodies.Add(body);
-            link = BytecodeIO.ReadInt32(prog, link + 1);
-        }
-        if (bodies.Count == 0) return;
-        var table = GetChainTable(target);
-        foreach (var engine in LiveActivations())
-            if (engine.ImmediateView && ReferenceEquals(GetChainTable(engine), table))
-                MoveCallsOutOf(engine, fid, old, bodies);
-    }
-
-    private void MoveCallsOutOf(Activation engine, int fid, DynChainState old, List<int> bodies)
-    {
-        // Built again as a plain chain: its entries are the clauses in order.
-        if (engine.CurrentProgram is not { } prog || GetChainTable(engine) is not { } table
-            || !table.Chains.TryGetValue(fid, out var chain) || chain.Indexed)
-            return;
-        var positions = new Dictionary<Clause, int>(ReferenceEqualityComparer.Instance);
-        for (int i = 0; i < chain.Entries.Count; i++) positions[chain.Entries[i].Clause] = i;
-        var clauseOf = new Dictionary<int, Clause>();
-        foreach (var (clause, died) in old.IndexedVarEntries)
-            if (died + 13 <= prog.Length && (Opcode)prog[died + 8] == Opcode.Jump)
-                clauseOf[BytecodeIO.ReadInt32(prog, died + 9)] = clause;
-        // Where a choice point about to try each body goes on: at its clause's
-        // entry; for a removed clause, past the last clause before it still
-        // there, as from its own entry on a chain.
-        var goesOn = new Dictionary<int, int>(bodies.Count);
-        int next = 0;
-        foreach (int body in bodies)
-            if (clauseOf.TryGetValue(body, out var c) && positions.TryGetValue(c, out int at))
-            {
-                goesOn[body] = at;
-                next = at + 1;
-            }
-            else goesOn[body] = next;
-        // Every entry of the old code, in a bucket as in the chain of every
-        // clause, jumps to its clause's body.
-        engine.RetargetChoicePoints((_, bp, del, _) =>
-        {
-            if (del is not null || Activation.IsResumeMarker(bp)) return (-1, -1);
-            int body = EntryBody(prog, bp);
-            return body >= 0 && goesOn.TryGetValue(body, out int at)
-                ? (LiveEntryFrom(engine, prog, chain, at), -1)
-                : (-1, -1);
-        }, tierZero: true, viewGen: Cell.PayloadMask);
-    }
-
-    // The body the entry of the indexed layout at link jumps to, past its
-    // check_visible; -1 for any other code.
-    private static int EntryBody(byte[] prog, int link)
-    {
-        if (link <= 0 || link + 31 > prog.Length) return -1;
-        var op = (Opcode)prog[link];
-        if (op != Opcode.TryMeElse && op != Opcode.RetryMeElse) return -1;
-        int check = link + ChainEntryHeaderSize(prog, link);
-        return (Opcode)prog[check] == Opcode.CheckVisible && (Opcode)prog[check + 17] == Opcode.Jump
-            ? BytecodeIO.ReadInt32(prog, check + 18)
-            : -1;
-    }
-
     /// <summary>Called as a call enters the index snapshot at
     /// <paramref name="entry"/>: under arity_compat its choice points lie above
     /// the stack's top now.</summary>
@@ -139,8 +59,6 @@ internal sealed partial class DynamicCodePatcher
     // those retired whose code is not released; null with none.
     private static List<DynChainSnapshot>? IndexesOf(Activation engine, DynChainState chain)
     {
-        // The index of ADR-041 is over the flat chain only.
-        if (chain.Indexed) return null;
         List<DynChainSnapshot>? indexes = null;
         if (chain.Snapshot is { } current && current.UsableBy(engine)) (indexes ??= new()).Add(current);
         if (chain.Retired is { } retired)
@@ -213,10 +131,7 @@ internal sealed partial class DynamicCodePatcher
         IReadOnlyList<Clause> clauses, int k, int b, ref Dictionary<Clause, int>? positions)
     {
         var callKey = CallKey(engine, b, fid);
-        return chain.Indexed
-            ? IndexedAlternativeEntry(engine, prog, chain, E.PhysicalClausesFor(fid), clauses, k, callKey,
-                ref positions)
-            : SnapshotAlternativeEntry(engine, prog, chain, clauses, k, callKey, ref positions);
+        return SnapshotAlternativeEntry(engine, prog, chain, clauses, k, callKey, ref positions);
     }
 
     // The alternative of the index snapshot at bp, a bucket's `retry L` or
@@ -256,55 +171,6 @@ internal sealed partial class DynamicCodePatcher
         }
         int at = NextPosition(clauses, k, callKey, positions);
         return at < 0 ? -1 : LiveEntryFrom(engine, prog, chain, at);
-    }
-
-    // The same over the indexed layout, in its chain of every clause; the
-    // positions are the store's.
-    private static int IndexedAlternativeEntry(Activation engine, byte[] prog, DynChainState chain,
-        List<Clause> store, IReadOnlyList<Clause> clauses, int k, DynFirstArgKey? callKey,
-        ref Dictionary<Clause, int>? positions)
-    {
-        if (positions is null)
-        {
-            positions = new Dictionary<Clause, int>(ReferenceEqualityComparer.Instance);
-            for (int i = 0; i < store.Count; i++)
-                if (!ReferenceEquals(store[i], DynamicClauseStore.Tombstone)) positions[store[i]] = i;
-        }
-        // The clause a retract removes now, when the call tries it next: its
-        // entry stays linked and leads to what follows it, as it does for a
-        // call already in the chain.
-        if (chain.Removing is { Clause: { } removing, Died: var removingDied })
-            for (int j = k; j < clauses.Count; j++)
-            {
-                if (callKey is { } key && DynFirstArgKey.Of(clauses[j]) is var clauseKey
-                    && !clauseKey.MatchesEverything && clauseKey != key)
-                    continue;
-                if (ReferenceEquals(clauses[j], removing)) return VarChainLink(prog, removingDied);
-                if (positions.ContainsKey(clauses[j])) break;
-            }
-        int at = NextPosition(clauses, k, callKey, positions);
-        if (at < 0) return -1;
-        for (; at < store.Count; at++)
-        {
-            if (ReferenceEquals(store[at], DynamicClauseStore.Tombstone)) continue;
-            if (!chain.IndexedVarEntries.TryGetValue(store[at], out int died)) return -1;
-            return VarChainLink(prog, died);
-        }
-        int stub = engine.DynamicFailStubAddr;
-        return stub > 0 && stub < prog.Length && (Opcode)prog[stub] == Opcode.TrustMe ? stub : -1;
-    }
-
-    // The link of the entry in the chain of every clause whose died slot is
-    // died: before its check_visible's opcode and born slot, in a slot of 5
-    // bytes or of 9 (a demoted head). -1 when the code is not of that shape.
-    private static int VarChainLink(byte[] prog, int died)
-    {
-        int check = died - 9;
-        if (check < 9 || check >= prog.Length || (Opcode)prog[check] != Opcode.CheckVisible) return -1;
-        for (int link = check - 5; link >= check - 9; link -= 4)
-            if ((Opcode)prog[link] == Opcode.RetryMeElse && link + ChainEntryHeaderSize(prog, link) == check)
-                return link;
-        return -1;
     }
 
     // The position the call goes on at: that of the first clause of the

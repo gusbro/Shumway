@@ -63,8 +63,10 @@ public sealed class LoadInAGoalWasmTests : IDisposable
             yield return new object[] { name };
     }
 
+    // warm/1: 100 rounds. The tier promotes at the first call; RearmChurn
+    // keeps what more rounds reached past ADR-023's churn pin.
     private const string Probe = @"
-warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ; true), _, true))).
+warm(Gs) :- forall(between(1, 100, _), forall(member(G, Gs), catch((G -> true ; true), _, true))).
 ";
 
     /// <summary>ADR-015 (clause selection amendment): the query after a goal
@@ -90,6 +92,7 @@ warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ;
         List<string> expected = AfterTheGoal(cold, c);
 
         var (e, _, _) = TieredEngine.BuildWithWorld("");
+        RearmChurn(e);
         e.ConsultString(Probe);
         foreach (string f in c.Start) e.ConsultFile(Path.Combine(_dir, f));
         Assert.True(e.Query("true.").Success);
@@ -151,6 +154,7 @@ warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ;
         List<string> expected = AfterTheGoal(cold, c);
 
         var (e, _, _) = TieredEngine.BuildWithWorld("");
+        RearmChurn(e);
         e.ConsultString(Probe);
         foreach (string f in c.Start) e.ConsultFile(Path.Combine(_dir, f));
         Assert.True(e.Query("true.").Success);
@@ -174,6 +178,11 @@ warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ;
             Assert.True(after[i] == expected[i],
                 $"query {i} after the load: expected {expected[i]}, answered {after[i]}");
     }
+
+    // A snapshot evicted three times stays on Tier-0 until ChurnRearmCalls
+    // quiet calls (ADR-023). 4096 by default, which the warm-up crossed when
+    // it ran 3000 rounds: 128 keeps the re-armed snapshot in these cases.
+    private static void RearmChurn(PrologEngine e) => e.IlPromotion.ChurnRearmCalls = 128;
 
     private static List<string> AfterTheGoal(PrologEngine e, LoadInAGoalAdoptionCases.Adoption c)
     {

@@ -64,6 +64,16 @@ public sealed class LoadInAGoalRunningTests : LoadInAGoalBase
         }
     }
 
+    // The cases of APredicateCompiledInParts_WaitingInTheLoad_GoesOnWithTheProgramAsItIs that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "dynamic")]
+    [Trait("Area", "il")]
+    [InlineData(true, 0)]
+    [InlineData(true, 850)]
+    public void APredicateCompiledInParts_WaitingInTheLoad_GoesOnWithTheProgramAsItIs_Slow(bool choicePoint, int loadAt)
+        => APredicateCompiledInParts_WaitingInTheLoad_GoesOnWithTheProgramAsItIs(choicePoint, loadAt);
+
     /// <summary>A predicate too large for one method is compiled as a head and
     /// parts, and a resume marker of a part carries the head's form of the
     /// part's cursor. One of its clauses waits in the load, which changes a
@@ -75,9 +85,7 @@ public sealed class LoadInAGoalRunningTests : LoadInAGoalBase
     /// clause's in the predicate as one method.</summary>
     [Theory]
     [InlineData(false, 0)]
-    [InlineData(true, 0)]
     [InlineData(false, 850)]
-    [InlineData(true, 850)]
     public void APredicateCompiledInParts_WaitingInTheLoad_GoesOnWithTheProgramAsItIs(bool choicePoint, int loadAt)
     {
         const int clauses = 900;

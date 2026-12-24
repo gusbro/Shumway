@@ -249,15 +249,12 @@ the expected path.
 
 ### 7. Incremental indexing
 
-Indexing for a dynamic predicate is maintained **incrementally** on
-`assert` / `retract`, so indexing survives across queries (ADR-007). As
-built this went further than the first-argument sketch: the dynamic
-dispatch is **multi-argument extensible-indexed**
-(`PredicateCompiler.CompileIndexedDynamic` — every bucket chain at every
-level is extensible and patched in place), and there is a **JIT-indexing**
-path (`JitIndexProfile`) where a cold predicate runs a plain
-`try_me_else` chain and the first query after a mutation recompiles it
-with full multi-arg indexing.
+A dynamic predicate has one layout, the chain of section 4. What selects
+its clauses is data beside the chain, kept by the operations that change it
+(ADR-041): the candidates of a call by key, an index over the chain of a
+predicate that stopped changing, and a table of its facts keyed on every
+argument. None of them is code laid out for the predicate, so an `assert`
+or a `retract` recompiles nothing.
 
 ### 8. Code-space compaction — not needed (superseded framing)
 
@@ -324,52 +321,11 @@ buffer, not only the one that retracts: a query nested in another (a
 foreign predicate that runs a query, a consult) starts on the buffer the
 suspended one is on.
 
-**The two layouts.**
-
-- A plain chain records one link to re-make per retirement and replays
-  them (`GarbageCollectClauses`), from four dead entries on. An attempt
-  walks every choice point, so the next one waits for as many more dead
-  entries as it walked choice points over 256: under a deep stack the dead
-  entries stay linked a little longer, and the walks cost in proportion to
-  the retracts.
-- The indexed layout has a chain per key and one of all clauses, and a
-  retract kills the clause's entry in each. They are unlinked in one walk
-  of every chain (`DynamicCodePatcher.SweepIndexedDead`) once the retracts
-  since the last sweep are as many as the live clauses: at that count they
-  pay for the walk. Each chain's head stays, since the switch points at
-  it. Before this the indexed layout was never swept.
-
-Blint linting itself, interpreter only, dead entries walked:
-
-| | before | after |
-|---|---:|---:|
-| the first query, one pass | 219,310 | 219,310 |
-| each later query, one pass | 577,892 | 234,143 |
-| a later query of three passes | 2,939,494 | 717,472 |
-
-In the first query every predicate starts empty and grows as a plain
-chain. A later one starts with the hot ones indexed (`pred_used_i/2`, 1,044
-clauses), empties them and fills them again: each call then walked the
-1,044 dead entries, and in a query of several passes 1,044 more per pass.
-
-**What the indexed layout takes in place.** Two paths gave wrong answers
-and were fixed with the sweep:
-
-- The chain of a key first seen gets the clauses whose first argument is a
-  variable. They are found by walking the chain of all clauses beside the
-  store's list, and the walk counted dead entries as clauses: after a
-  retract it took the wrong bodies, and after an `asserta`, whose clause is
-  already first in the store, it was off by one. It now pairs the live
-  entries with the stored clauses, the new one apart, and rebuilds the
-  predicate from the store when the two do not line up.
-- A clause the layout cannot take (a key of a kind it has no switch for,
-  such as an integer among atoms) fell back to the plain chain's extension,
-  which patches the tail the table recorded at setup. That unlinked the
-  entries appended since, and it linked a chunk with its body inline, which
-  the indexed retract does not find: the clause stayed visible after its
-  retract. The predicate is now rebuilt as a plain chain from the store
-  (`RebuildEngineFidChainView`), and compiled indexed again at the next
-  query's setup.
+**How.** A chain records one link to re-make per retirement and replays
+them (`GarbageCollectClauses`), from four dead entries on. An attempt walks
+every choice point, so the next one waits for as many more dead entries as
+it walked choice points over 256: under a deep stack the dead entries stay
+linked a little longer, and the walks cost in proportion to the retracts.
 
 ## Addendum: the literal pools are released with the code
 
@@ -423,8 +379,8 @@ grew. A freed id is reused only once no live code names it, so a copy is
 stale only at ids nothing reads.
 
 **What stays.** A clause of the dynamic region retracted inside a query
-keeps its literals until the buffer dies, as the indexed layout's chunks
-do (neither is reclaimed in place); the helper registry pins the literals
+keeps its literals until the buffer dies (it is not reclaimed in place);
+the helper registry pins the literals
 of an asserted clause's control constructs, as it keeps their code.
 
 ## Consequences
@@ -648,8 +604,7 @@ When the goal runs on the host's buffer, what it linked stays.
 - The queries that follow find the program as it is. Their address maps are
   the ones the adoption left. Their switch-table list has the adopted tables
   at their slots and the query's own after them. The adopted tables take
-  their slots past a gap of 1,024 after the dynamic region's, which grow in
-  place when a predicate turns hot.
+  their slots past a gap of 1,024 after the dynamic region's.
 - The maps are replaced, not changed. An activation suspended on the buffer
   keeps the ones it has: it has no slots for these tables, and it finds the
   module by the undefined-predicate path, as before.
@@ -1170,7 +1125,7 @@ program linked. Built so far:
 
   The static region's link lists the calls it left unresolved, by place, and
   what defines a callee later writes its address at each: an adoption, a
-  goal's trampoline, a predicate laid out indexed in place. A predicate a
+  goal's trampoline. A predicate a
   load replaced, withdrew or turned dynamic has no call at its places any
   more: its entry is a jump, and the bytes of a replaced version are free
   for other code. The host keeps the ranges that left until the region is
@@ -1210,9 +1165,7 @@ program linked. Built so far:
     again from the last walk while the compiled code and the program stand.
 - **What is not**, and lays the program out at the next setup: a library
   that comes from a bundle, meta-predicate declarations, expansion hooks,
-  attached libraries; a reconsult that gives a dynamic predicate laid out
-  indexed a clause under a first-argument key it did not have (the append
-  lays the predicate out again); what a goal changes
+  attached libraries; what a goal changes
   outside a load, after one (an import into user); a withdrawn predicate
   that a load of a goal had put at its entry;
   a load after which a module's cached transform would resolve a name

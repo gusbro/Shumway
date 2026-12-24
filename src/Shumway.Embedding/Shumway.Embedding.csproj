@@ -24,6 +24,9 @@
     <!-- The library bake points LibraryBundles at the bundles it has already
          baked: a library that imports another loads it at bake time. -->
     <InternalsVisibleTo Include="shumway-librarybake" />
+    <!-- The web host gives a session's engine the clock of its CPU series
+         (PrologEngine.WorkClock): the browser keeps no CPU time. -->
+    <InternalsVisibleTo Include="Shumway.WebHost" />
   </ItemGroup>
 
   <ItemGroup>

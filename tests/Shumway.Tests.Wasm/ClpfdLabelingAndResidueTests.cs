@@ -8,9 +8,10 @@ namespace Shumway.Tests.Wasm;
 /// and the corner product (clpfd_bxmul) are builtins a module exits to; the
 /// orders and the residue are the library's, and must not depend on which
 /// tier ran the propagators.</summary>
-public sealed class ClpfdLabelingAndResidueTests
+public sealed class ClpfdLabelingAndResidueTests(ClpfdLabelingEngines shared)
+    : IClassFixture<ClpfdLabelingEngines>
 {
-    private const string Corpus = """
+    internal const string Corpus = """
         :- use_module(library(clpfd)).
         wide_up(X) :- X in 0..3000000000, label([X]).
         wide_down(X) :- X in 0..3000000000, labeling([down], [X]).
@@ -35,13 +36,29 @@ public sealed class ClpfdLabelingAndResidueTests
     [InlineData("product(D), D == 1..sup")]
     public void TheAnswerIsTheEnginesEitherWay(string goal)
     {
-        var plain = new PrologEngine();
-        plain.IlPromotion.Threshold = 0;
-        plain.ConsultString(Corpus);
+        var (plain, tier) = (shared.Plain.Value, shared.Tier.Value);
         Assert.True(plain.Query($"{goal}.").Success, $"Tier-0: {goal}");
-        var (tier, _, _) = TieredEngine.BuildWithWorld(Corpus, wasmThreshold: 1);
         // Twice: the second call runs the modules the first one promoted.
         Assert.True(tier.Query($"{goal}.").Success, $"tier, first call: {goal}");
         Assert.True(tier.Query($"{goal}.").Success, $"tier: {goal}");
     }
+}
+
+/// <summary>The corpus on Tier-0 and on the tier, built once for the class:
+/// loading clpfd into both, and compiling what the goals reach, is what a
+/// case cost. Safe to share because the cases only ask. Each case's own
+/// predicates still promote on its first call; the library ones, on the
+/// first call of whichever case reaches them first.</summary>
+public sealed class ClpfdLabelingEngines
+{
+    internal Lazy<PrologEngine> Plain { get; } = new(() =>
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(ClpfdLabelingAndResidueTests.Corpus);
+        return plain;
+    });
+
+    internal Lazy<PrologEngine> Tier { get; } = new(() =>
+        TieredEngine.BuildWithWorld(ClpfdLabelingAndResidueTests.Corpus, wasmThreshold: 1).Engine);
 }

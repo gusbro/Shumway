@@ -109,6 +109,8 @@ public class PePatchEndToEnd
         => RunInProcess(AtomKeyedFactInlineSource);
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "bundle")]
     public void AtomKeyedFactInline_CrossProcess()
         => RunCrossProcess(AtomKeyedFactInlineSource);
 

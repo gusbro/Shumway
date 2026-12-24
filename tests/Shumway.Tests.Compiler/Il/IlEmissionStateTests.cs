@@ -7,8 +7,11 @@ using Xunit;
 namespace Shumway.Tests.Compiler.Il;
 
 /// <summary>What one emission leaves in its thread's state stays out of the
-/// next: a compile refused inside a guard does not make the next compile on the
-/// same thread see a guard that is not there.</summary>
+/// next: an emission refused inside a guard does not make the next one on the
+/// same thread see a guard that is not there. The next one is the same
+/// predicate's when the refusal was a wake point with no bytecode to hand the
+/// activation to (ADR-049, point 10): it is emitted again with no CP-free
+/// guard.</summary>
 public class IlEmissionStateTests
 {
     // A guard (head, comparison, cut) with a wake point in front of the
@@ -24,15 +27,14 @@ public class IlEmissionStateTests
     }
 
     [Fact]
-    public void ACompileRefusedInAGuardLeavesTheNextOneClean()
+    public void ASnapshotRefusedInAGuardIsEmittedAgain_AndLeavesTheNextOneClean()
     {
         var compiler = new IlPredicateCompiler();
         var (snapshot, snapshotMap) = Esg();
         snapshot.IsDynamicSnapshot = true;
         // A snapshot has no bytecode: the wake point in its guard is refused,
-        // from inside the guard.
-        var refused = Assert.Throws<NotSupportedException>(() => compiler.Compile(snapshot, snapshotMap));
-        Assert.Contains("no bytecode", refused.Message);
+        // from inside the guard, and the snapshot is emitted again.
+        Assert.NotNull(compiler.Compile(snapshot, snapshotMap));
         // The same predicate with its bytecode compiles, on the same thread.
         var (esg, map) = Esg();
         Assert.NotNull(compiler.Compile(esg, map));
@@ -51,24 +53,28 @@ public class IlEmissionStateTests
         esf(2, 2).
         """;
 
+    // A bundle's bake emits the helper again as another method, and the
+    // predicates after it as if no guard had been open.
     [Fact]
-    public void APersistedCompileRefusedInAnInlinedGuardLeavesTheNextOneClean()
+    public void APersistedMethodRefusedInAnInlinedGuardIsEmittedAgain_AndLeavesTheNextOneClean()
     {
         int Fid(string name, int arity) => FunctorTable.Intern(AtomTable.Intern(name).Id, arity);
         var module = new ModuleCompiler().Compile(new ClauseReader(LinkSource).ReadAll().ToList());
         var map = module.Predicates.ToDictionary(p => p.FunctorId);
         var shipped = new HashSet<int>(map.Keys);
         shipped.Remove(Fid("esh", 2));
-        var compiler = new IlPredicateCompiler();
-        compiler.BeginPersistEmit(shipped);
-        try
-        {
-            var refused = Assert.Throws<NotSupportedException>(() => compiler.Compile(map[Fid("esh", 2)], map));
-            Assert.Contains("no bytecode", refused.Message);
-        }
-        finally { compiler.EndPersistEmit(); }
-        // Refused as inside the helper's guard, which it is not in.
-        Assert.NotNull(compiler.Compile(map[Fid("esz", 3)], map));
+        var (dll, entries, _) = PersistedIlBuilder.Build("EmissionStateAsm", map, bytecodeShipped: shipped);
+        Assert.True(dll.Length > 0);
+        var methods = entries.ToDictionary(e => e.FunctorId, e => e.MethodName);
+        foreach (string name in new[] { "esh", "esc", "esz", "esf" })
+            Assert.True(methods.ContainsKey(Fid(name, name == "esz" ? 3 : 2)), $"{name} is not in the bundle's code");
+        // The refused method stays in the type, a body that ends in a throw:
+        // the loader binds a method by its name, and each entry's is of one.
+        var built = System.Reflection.Assembly.Load(dll).GetType(PersistedIlBuilder.TypeName)!
+            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        Assert.Contains(built, m => m.Name != methods[Fid("esh", 2)] && methods[Fid("esh", 2)].StartsWith(m.Name));
+        foreach (var entry in entries)
+            Assert.Single(built, m => m.Name == entry.MethodName);
     }
 
     // Indexed predicates that read a literal pool: an image in a body, a

@@ -476,35 +476,6 @@ public sealed class DynamicLibraryBundleTests : IDisposable
         Assert.True(e.Query("caller(a, V), V == 100, findall(K, sw2(K, _), [p, q, r, s, t, u, v, w]).").Success);
     }
 
-    // A dynamic predicate that turns hot is laid out indexed in place, with
-    // its tables after the dynamic region's: the adopted code keeps its own.
-    [Fact]
-    public void APredicateThatTurnsHotBesideAdoptedCode_IsIndexedInPlace()
-    {
-        Indexed();
-        var e = Engine();
-        e.JitIndexing.Threshold = 2;
-        e.ConsultString(@"
-            :- dynamic(hot/2).
-            hot(k1, 1). hot(k2, 2). hot(k3, 3). hot(k4, 4). hot(k5, 5). hot(k6, 6).
-            ");
-        Assert.True(e.Query("ensure_loaded(bundle(indexed)).").Success);
-        Assert.True(e.Query("true.").Success);
-        Assert.True(e.Query("sw1(c, 3), via2(s, 14).").Success);
-        Assert.NotEmpty(e._adoptedTables);
-        long layouts = e.PersistentInvalidations;
-        long flips = e.HotnessFlipsInPlace;
-
-        // Hot at its second call: the setup of the third lays it out.
-        for (int i = 0; i < 3; i++)
-            Assert.True(e.Query("hot(k4, V), V == 4.").Success);
-
-        Assert.Equal(flips + 1, e.HotnessFlipsInPlace);
-        Assert.Equal(layouts, e.PersistentInvalidations);
-        Assert.True(e.Query("hot(k6, 6), sw1(h, 8), via2(w, 18), findall(K, sw1(K, _), [a, b, c, d, e, f, g, h]).").Success);
-        Assert.True(e.Query("assertz(hot(k7, 7)), hot(k7, V), V == 7, sw2(p, 11).").Success);
-    }
-
     // The query that attached keeps the program it was set up with, so the
     // module it brings in stays linked too.
     [Fact]
@@ -651,28 +622,6 @@ public sealed class DynamicLibraryBundleTests : IDisposable
         Assert.Equal(layouts, e.PersistentInvalidations);
     }
 
-    // A table the program made hot, and so laid out indexed, takes the
-    // library's clauses: the stub that installs them cuts, and each clause
-    // answers once.
-    [Fact]
-    public void AnIndexedTableThatTakesTheLibrarysClauses_AnswersEachOnce()
-    {
-        Tables();
-        var e = Engine();
-        e.JitIndexing.Threshold = 2;
-        e.ConsultString(@"
-            :- dynamic(tbl/2).
-            tbl(z, 0).
-            tbl(y, 1).
-            ");
-        for (int i = 0; i < 3; i++) Assert.True(e.Query("tbl(y, V), V == 1.").Success);
-        Assert.True(e.Query("true.").Success);
-        int at = e._persistentAddressesCache![Fid("tbl", 2)];
-        Assert.Equal(Shumway.Core.Opcode.SwitchOnTerm, (Shumway.Core.Opcode)e._persistentProgram![at + 1]);
-        Assert.True(e.Query("ensure_loaded(bundle(tables)).").Success);
-        Assert.True(e.Query("findall(K-V, tbl(K, V), L), L == [z-0, y-1, a-1, b-2, c-3].").Success);
-    }
-
     // Two modules without a module directive, the second coming in first: the
     // aliases the links use, kept up as modules come in, are the ones built
     // whole from the modules that are in.
@@ -706,30 +655,6 @@ public sealed class DynamicLibraryBundleTests : IDisposable
         Assert.Equal(whole.Count, kept.Count);
         foreach (var (fid, to) in whole) Assert.Equal(to, kept[fid]);
         Assert.True(e.Query("one(X), X == 1, two(Y), Y == 2.").Success);
-    }
-
-    // A table only the library declares turns hot: it is laid out indexed in
-    // place, and the product holds it from then on.
-    [Fact]
-    public void ATableTheAttachDeclared_TurnsHot_AndIsIndexedInPlace()
-    {
-        BuildLibrary("fresh", ("f1", @"
-            :- dynamic(fr/2).
-            fr(a, 1).
-            fr(b, 2).
-            fr(c, 3).
-            fr(d, 4).
-            "));
-        var e = Engine();
-        e.JitIndexing.Threshold = 2;
-        Assert.True(e.Query("true.").Success);
-        Assert.True(e.Query("ensure_loaded(bundle(fresh)).").Success);
-        long layouts = e.PersistentInvalidations, flips = e.HotnessFlipsInPlace;
-        for (int i = 0; i < 4; i++)
-            Assert.True(e.Query("fr(c, V), V == 3.").Success);
-        Assert.Equal(flips + 1, e.HotnessFlipsInPlace);
-        Assert.Equal(layouts, e.PersistentInvalidations);
-        Assert.True(e.Query(@"findall(K, fr(K, _), [a, b, c, d]), \+ fr(z, _), assertz(fr(e, 5)), fr(e, 5).").Success);
     }
 
     // ---- from code promoted to Tier-1 ----

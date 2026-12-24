@@ -530,6 +530,11 @@ public static class BundleWriter
             // form the IL compiler already declines (so it is never baked), and
             // removing it would shrink the calleeMap other predicates compile
             // against.
+            // ADR-041, fact tables: a predicate of facts alone is answered
+            // from its table where the bundle loads, by the callers compiled
+            // here too: it keeps its enter_dynamic form, which they ask at
+            // their sites.
+            if (engine.IsOfFactsAlone(fid)) continue;
             var snap = engine.BuildPersistableDynamicSnapshot(fid);
             if (snap is not null)
             {

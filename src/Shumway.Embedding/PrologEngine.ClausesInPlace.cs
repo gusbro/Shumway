@@ -104,7 +104,6 @@ public sealed partial class PrologEngine
     private void RebuildDynamicView(Activation engine, int fid)
     {
         ClausesInsertedByRebuild++;
-        if (_jitIndexProfile.IsHot(fid)) InvalidatePersistent();
         RebuildEngineFidChainView(engine, fid);
     }
 
@@ -123,7 +122,6 @@ public sealed partial class PrologEngine
     private bool TryInsertBeforeInPlace(Activation engine, int fid, Clause clause, Clause anchor)
     {
         if (engine.CurrentProgram is null || engine.DynamicFailStubAddr <= 0) return false;
-        if (IsExtensibleIndexedLayout(engine, fid)) return false;
         if (GetChainTable(engine) is not { } table || !table.Chains.TryGetValue(fid, out var chain))
             return false;
         if (chain.TailNextAddr < 0

@@ -48,6 +48,30 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
     // library's): they register from one pinned copy of each.
     private static readonly SharedByteArrays PinnedModules = new();
 
+    // The fact module (WasmAbi.FactsModule): one pinned copy for the page,
+    // registered once in each thread's table, whatever the world.
+    private static readonly Lazy<byte[]> FactsModule = new(() =>
+    {
+        byte[] module = WasmPredicateCompiler.CompileFactsModule(shared: true);
+        byte[] p = GC.AllocateArray<byte>(module.Length, pinned: true);
+        module.CopyTo(p, 0);
+        return p;
+    });
+
+    private static readonly ThreadLocal<int> FactsIndex = new(() =>
+    {
+        byte[] pinned = FactsModule.Value;
+        int at = (int)(nint)Marshal.UnsafeAddrOfPinnedArrayElement(pinned, 0);
+        long t0 = Stopwatch.GetTimestamp();
+        int i = WebShumwayApp.WasmRegister(at, pinned.Length);
+        DiagRegisterTicks += Stopwatch.GetTimestamp() - t0;
+        if (i < 0)
+            throw new WasmRegisterException(
+                "the module that reads fact tables did not register."
+                + " See the browser console for the reason.");
+        return i;
+    });
+
     // The rows the modules read, pinned where the table keeps them; repinned
     // when the table grows (an install, never mid-call).
     private long[]? _pinnedRows;
@@ -65,6 +89,8 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
         public int[] Map = null!;
         public long Address;
         public int Covered;
+        // This thread's table index of the fact module, -1 until asked.
+        public int Facts = -1;
     }
 
     private readonly ThreadLocal<ThreadIndex> _moduleIndex = new(() =>
@@ -311,6 +337,7 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
         private void Open()
         {
             _index = _w._moduleIndex.Value!;
+            if (_index.Facts < 0) _index.Facts = FactsIndex.Value;
             _open = true;
             try { Stage(); }
             catch { _open = false; throw; }
@@ -388,14 +415,17 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
                 AttrModuleBase: AttrModuleAddress(),
                 AttrModuleCount: _engine.WasmAttrModuleCount,
                 FindallRingBase: FindallRingAddress(),
-                FindallRingLimit: _engine.WasmFindallRingView.Length,
+                FindallRingLimit: WasmAbi.FindallRingEntries,
                 GlobalWriteBase: GlobalWriteRingAddress(),
                 GlobalWriteLimit: _engine.WasmGlobalWriteRingView.Length / WasmAbi.GlobalWriteEntryLongs,
                 FunctorReverseBase: FunctorReverseAddress(out int funRevMask),
                 FunctorReverseMask: funRevMask,
                 GlobalVarBase: GlobalVarImageAddress(out int globalPairs),
                 GlobalVarCount: globalPairs,
-                AttrImageShared: true);
+                AttrImageShared: true,
+                FactDirBase: FactDirectoryAddress(out int factMask),
+                FactDirMask: factMask,
+                FactsModule: _index.Facts);
             if (!_engine.TryFillWasmMailbox(_mailbox, bases))
                 throw new InvalidOperationException(
                     "a mode-incompatible activation reached the wasm world");
@@ -614,6 +644,15 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
         private GCHandle _globalWritePin;
         private long _globalWritePinAddr;
         private long[]? _globalWritePinned;
+
+        // The fact tables' directory, the tables pinned where they are. The
+        // pins are the image's, not this chain's: they stay for the next entry.
+        private long FactDirectoryAddress(out int mask)
+        {
+            if (_engine.WasmFactTables is not { } facts) { mask = 0; return 0; }
+            facts.PinImage(out long directory, out mask);
+            return directory;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private long GlobalWriteRingAddress()

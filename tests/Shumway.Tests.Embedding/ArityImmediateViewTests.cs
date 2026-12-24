@@ -148,6 +148,9 @@ public sealed class ArityImmediateViewTests
         {
             e.IlPromotion.Threshold = 1;
             e.IlPromotion.BackgroundCompilation = false;
+            // The compiled snapshot is the subject: with the fact tables on,
+            // a predicate of facts alone has none (ADR-023).
+            e.FactTables = false;
         }
         if (arity) Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
         e.ConsultString(Program);
@@ -177,29 +180,35 @@ public sealed class ArityImmediateViewTests
     }
 
     // The program linked into a bundle with its code compiled: the snapshot
-    // of a dynamic predicate comes compiled in the bundle, and a call runs in
-    // it from the first.
+    // of a dynamic predicate with a rule comes compiled in the bundle, and a
+    // call runs in it from the first. Each predicate's rule is last and
+    // answers no call made here.
     private const string BundledProgram = @"
         :- dynamic(s/1).
         s(1). s(2).
+        s(X) :- X == never.
         grow :- s(X), write(X), write(' '), X < 4, Y is X + 2, assertz(s(Y)), fail.
         grow.
         :- dynamic(h/1).
         h(1). h(2).
+        h(X) :- X == never.
         front :- h(X), write(X), write(' '), X == 1, asserta(h(0)), fail.
         front.
         :- dynamic(d/1).
         d(1). d(2). d(3).
+        d(X) :- X == never.
         removed :- d(X), write(X), write(' '), X == 1, retract(d(2)), fail.
         removed.
         :- dynamic(t/2).
         t(go, 0). t(go, 1). t(go, 2).
+        t(K, _) :- K == never.
         lvl(I) :- I < 3, !, t(go, J), write(I-J), write(' '), J == I, I1 is I + 1, lvl(I1).
         lvl(_) :- assertz(t(go, 9)), fail.
         nested :- lvl(0).
         nested.
         :- dynamic(w/2).
         w(k0, r(0, f(a, b, c, d, e, g))). w(k1, r(1, f(a, b, c, d, e, g))). w(k2, r(2, f(a, b, c, d, e, g))).
+        w(K, _) :- K == never.
         wl(I) :- I < 3, !, w(_, r(J, _)), write(I-J), write(' '), J == I, I1 is I + 1, wl(I1).
         wl(_) :- assertz(w(k9, r(9, x))), fail.
         wide :- wl(0).
@@ -233,16 +242,16 @@ public sealed class ArityImmediateViewTests
             Assert.True(e.IlPromotion.IsPromoted(Fid(name, 1)), $"{name}/1 has no compiled code");
         Assert.True(e.IlPromotion.IsPromoted(Fid("t", 2)), "t/2 has no compiled code");
         Assert.True(e.IlPromotion.IsPromoted(Fid("w", 2)), "w/2 has no compiled code");
-        // w/2 has an image in each clause, and an index: a choice point of
-        // its code names a node of one of the two chains of its bytecode
-        // (the first argument's and the second's), three nodes each.
+        // w/2 has an image in each fact, and an index: a choice point of
+        // its code names a node of one of the chains of its bytecode, twenty
+        // nodes in all with its rule.
         Shumway.Compiler.Il.IlPersistedEntry? w = null;
         foreach (var entry in bundle.Entries)
             if (entry.CompiledIlEntries is { Length: > 0 } table)
                 foreach (var pe in Shumway.Compiler.Il.IlPersistedEntryCodec.Decode(table))
                     if (pe.Name == "w") w = pe;
         Assert.True(w is { IndexGraph: not null, Parts: null }, "w/2 is not indexed in the bundle");
-        Assert.Equal(6, w!.SnapshotAlternatives!.Length / 2);
+        Assert.Equal(20, w!.SnapshotAlternatives!.Length / 2);
         return (e, output);
     }
 
@@ -255,8 +264,8 @@ public sealed class ArityImmediateViewTests
         Assert.Equal("1 2 3 4 5 ", Printed(a, aOut, "grow"));
         Assert.Equal("1 2 ", Printed(a, aOut, "front"));
         Assert.Equal("1 3 ", Printed(a, aOut, "removed"));
-        Assert.Equal(NestedArity, Printed(a, aOut, "nested"));
-        Assert.Equal(NestedArity, Printed(a, aOut, "wide"));
+        Assert.Equal(NestedArityBeforeARule, Printed(a, aOut, "nested"));
+        Assert.Equal(NestedArityBeforeARule, Printed(a, aOut, "wide"));
         var (s, sOut) = Bundled(arity: false, stripWam);
         Assert.Equal("1 2 ", Printed(s, sOut, "grow"));
         Assert.Equal("1 2 ", Printed(s, sOut, "front"));
@@ -268,6 +277,10 @@ public sealed class ArityImmediateViewTests
     // Three calls of t/2 open, one in another; the innermost adds a clause.
     // Each call that has a clause left to try goes on to it.
     private const string NestedArity = "0-0 1-0 1-1 2-0 2-1 2-2 1-2 1-9 0-1 0-2 0-9 ";
+    // With a rule after the facts the innermost call is not in the last
+    // clause when it takes its last fact, so it goes on to the clause added.
+    // Arity/Prolog32 prints both.
+    private const string NestedArityBeforeARule = "0-0 1-0 1-1 2-0 2-1 2-2 2-9 1-2 1-9 0-1 0-2 0-9 ";
     private const string NestedStandard = "0-0 1-0 1-1 2-0 2-1 2-2 1-2 0-1 0-2 ";
 
     [Theory]
@@ -470,15 +483,15 @@ public sealed class ArityImmediateViewTests
         Assert.Equal("1 2 3 ", Printed(e, output, "right_after"));
     }
 
-    // j/2 laid out indexed by its calls on Tier-0, at the next query; then
-    // compiled when asked.
+    // j/2 called enough on Tier-0 for its calls to be answered from its
+    // fact table; then its callers compiled when asked.
     private static (PrologEngine Engine, StringWriter Out) Laid(string tier, bool arity)
     {
         var (e, output) = Engine("interpreted", arity);
         Assert.True(e.Query("hot(40).").Success);
-        Assert.True(e.JitIndexing.IsHot(Fid("j", 2)), "j/2 is not laid out indexed");
         if (tier == "compiled")
         {
+            e.FactTables = false;
             e.IlPromotion.Threshold = 1;
             e.IlPromotion.BackgroundCompilation = false;
             Assert.True(e.Query("j(_, _), !.").Success);
@@ -503,15 +516,14 @@ public sealed class ArityImmediateViewTests
     [Theory]
     [InlineData("interpreted")]
     [InlineData("compiled")]
-    public void ACall_OverAPredicateLaidOutIndexed_SeesAClauseAddedAtTheEnd(string tier)
+    public void ACall_OverAPredicateCalledOften_SeesAClauseAddedAtTheEnd(string tier)
     {
         var (e, output) = Laid(tier, arity: true);
         Assert.Equal("1 2 3 4 5 6 7 8 9 10 5 11 ", Printed(e, output, "laid"));
     }
 
-    // A first argument of a kind the indexed layout has no switch for, and a
-    // clause put between two others, have the predicate built again while
-    // the call is in its old code.
+    // A clause with a first argument of another kind added, and a clause put
+    // between two others, while a call is over the predicate.
     [Theory]
     [InlineData("interpreted", "rebuilt", "1 2 3 4 5 6 7 8 9 10 5 foo 11 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
     [InlineData("interpreted", "rebuilt_keyed", "a b c ", "a b ")]
@@ -527,13 +539,11 @@ public sealed class ArityImmediateViewTests
     [InlineData("compiled", "rebuilt_keyed_removed", "a c ", "a b ")]
     [InlineData("compiled", "placed", "1 2 12 3 4 5 6 7 8 9 10 5 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
     [InlineData("compiled", "replaced_next_laid", "1 77 3 4 5 6 7 8 9 10 5 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
-    public void ACallInAPredicateBuiltAgain_GoesOnInTheNewCode(string tier, string goal, string arity,
+    public void ACallOverAPredicateChangedInItsMiddle_SeesEachClauseAsItIs(string tier, string goal, string arity,
         string standard)
     {
         var (a, aOut) = Laid(tier, arity: true);
-        long rebuilds = a.ChainViewRebuilds;
         Assert.Equal(arity, Printed(a, aOut, goal));
-        Assert.True(a.ChainViewRebuilds > rebuilds, "j/2 was not built again");
         var (s, sOut) = Laid(tier, arity: false);
         Assert.Equal(standard, Printed(s, sOut, goal));
     }

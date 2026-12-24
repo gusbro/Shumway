@@ -18,6 +18,8 @@ namespace Shumway.Tests.Wasm;
 public sealed class ModuleGrainTests(ITestOutputHelper o)
 {
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheFixedCostOfAModuleIsMeasured()
     {
         var e = new PrologEngine();

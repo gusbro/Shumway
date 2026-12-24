@@ -18,11 +18,13 @@ public abstract class LoadInAGoalBase : IDisposable
         try { Directory.Delete(CaseDir, recursive: true); } catch (IOException) { }
     }
 
+    // warm/1: 100 rounds, past IlPromotionStore.DefaultThreshold with room;
+    // more rounds only repeat the work.
     protected const string Probe = @"
 outcome(G, R) :- catch(findall(G, G, R), error(E, _), R = err(E)).
 outcomes([], []).
 outcomes([G|Gs], [R|Rs]) :- outcome(G, R), outcomes(Gs, Rs).
-warm(Gs) :- forall(between(1, 3000, _), forall(member(G, Gs), catch((G -> true ; true), _, true))).
+warm(Gs) :- forall(between(1, 100, _), forall(member(G, Gs), catch((G -> true ; true), _, true))).
 ";
 
     protected string Dir => CaseDir.Replace(Path.DirectorySeparatorChar, '/');

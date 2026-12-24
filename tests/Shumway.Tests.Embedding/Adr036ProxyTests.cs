@@ -154,6 +154,8 @@ public class Adr036ProxyTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "debugger")]
     public void Launch_RunInTerminalHandshake_ThenDebugs()
     {
         // The launch flow, with the test playing both ends: VS Code (answer the

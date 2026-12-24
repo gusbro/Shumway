@@ -123,9 +123,9 @@ dotnet build
 # Run all tests
 dotnet test
 
-# Routine gate: skip the handful of Category=Slow pins (Donald leftmost labeling,
-# the 2500-round tabled fixpoint — ~1 min). Run the FULL suite (no filter) before
-# closing a phase.
+# Routine gate: skip the Category=Slow tests, each 4 s or more on its own
+# (CONTRIBUTING.md, "Slow tests"). Run them all before a merge:
+# tests/gate.ps1 -Level full.
 dotnet test tests/Shumway.Tests.Embedding/ --filter "Category!=Slow"
 
 # FASTER Embedding gate (~2.5 min vs ~13): one build + 4 concurrent test
@@ -134,7 +134,8 @@ dotnet test tests/Shumway.Tests.Embedding/ --filter "Category!=Slow"
 # statics — the reason in-process xUnit parallelism is disabled). This script
 # is the sanctioned exception to the one-`dotnet test`-at-a-time rule.
 powershell -File tests/test-embedding-parallel.ps1          # routine (Category!=Slow)
-powershell -File tests/test-embedding-parallel.ps1 -Full    # pre-phase-close
+powershell -File tests/test-embedding-parallel.ps1 -Areas il,bundle   # + the Slow tests of those areas
+powershell -File tests/test-embedding-parallel.ps1 -Full    # every Slow test: before a merge
 
 # Run ISO conformance suite specifically
 dotnet test tests/Shumway.Tests.IsoConformance/

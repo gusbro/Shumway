@@ -64,6 +64,8 @@ public sealed class WasmConformanceTests(ITestOutputHelper o)
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void NoneJitAllAgreeAndAllPass()
     {
         string corpus = Corpus();

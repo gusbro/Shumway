@@ -209,10 +209,15 @@ loop over engine state (P/CP/E/B), so the mapping is direct.
     (`p(X, L) :- member(X, L), !.`). With ADR-033's shared copies the levels
     outside a copy are known at run time only: the continuation stack names
     the call site of each active copy, down to the guard's. The handover
-    needs the predicate's bytecode: a dynamic predicate's snapshot (ADR-023)
-    with such a point stays on Tier-0, and a guard that inlines a dynamic
-    snapshot (ADR-034) is not CP-free, since the woken goal could change
-    what it inlined. A bundle's persisted IL has these points too, into the
+    needs the predicate's bytecode. A dynamic predicate's snapshot (ADR-023)
+    has none: one whose guard would take such a point is compiled with no
+    CP-free guard, each clause pushing its choice point at its entry, where
+    a wake point is of the first form of point 9
+    (`DynamicSnapshotGuardTests`), and so is a bundle's predicate whose
+    bytecode the bundle does not carry; the bundle's own compiled code of
+    either is emitted the same way. A guard that inlines a dynamic snapshot
+    (ADR-034) is not CP-free, since the woken goal could change what it
+    inlined. A bundle's persisted IL has these points too, into the
     bytecode the bundle carries: each module's code is compiled from the
     bytecode that module ships (the baked prelude's from the baked prelude,
     whose helper predicates are numbered by the compile that made them), and

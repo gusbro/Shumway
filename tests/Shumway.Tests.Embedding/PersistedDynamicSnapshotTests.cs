@@ -8,7 +8,8 @@ namespace Shumway.Tests.Embedding;
 /// clauses that bundle seeds. When another bundle seeds the same predicate,
 /// neither snapshot is the predicate: the engine library bundles both seed
 /// attribute_goals/4, and either snapshot alone drops the other library's
-/// residual goals.</summary>
+/// residual goals. The predicate has a rule, as those do: one of facts alone
+/// has no snapshot, in a bundle either (ADR-041, fact tables).</summary>
 [Collection("exclusive")]
 [Trait("Concurrency", "exclusive")]
 public sealed class PersistedDynamicSnapshotTests : IDisposable
@@ -26,7 +27,7 @@ public sealed class PersistedDynamicSnapshotTests : IDisposable
             {
                 ShmoCompiler.CompileSource($"""
                     :- dynamic shared_hook/1.
-                    shared_hook({value}).
+                    shared_hook(X) :- X = {value}.
                     """, module, ShmoBuildMode.Release),
             },
             EntryPoints = new PredicateRef[] { new("shared_hook", 1) },

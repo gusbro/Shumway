@@ -132,6 +132,9 @@ public sealed class ProgramProductReuseTests
     public void APredicateLeftAsItWasIsPromotedWithAllItsFacts()
     {
         var e = Engine(1);
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, its dispatch answers from the table and compiles none.
+        e.FactTables = false;
         e.IlPromotion.BackgroundCompilation = false;
         int fid = Fid("g", 2);
         long builds = e.ProgramProductBuilds;

@@ -180,6 +180,9 @@ public sealed class RuntimePromotionPolicyTests
     public void AWaitingDynamicPredicate_IsMeasuredOnce()
     {
         var e = new PrologEngine { Out = new StringWriter() };
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, its dispatch answers from the table and compiles none.
+        e.FactTables = false;
         e.IlPromotion.Threshold = 32;
         e.IlPromotion.BackgroundCompilation = false;
         e.IlPromotion.PersistedFreeBytes = 0;

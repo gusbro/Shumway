@@ -36,6 +36,9 @@ public sealed class ArityImmediateViewWasmTests
         var (e, _, _) = TieredEngine.BuildWithWorld(Corpus, wasmThreshold: 1);
         var output = new StringWriter();
         e.Out = output;
+        // The module of a snapshot is the subject: with the fact tables on, a
+        // predicate of facts a module reads has none (ADR-054).
+        e.FactTables = false;
         if (arity) Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
         Assert.True(e.Query("warm.").Success);
         var (name, ar) = held == "ix" ? ("ix", 2) : (held, 1);

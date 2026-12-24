@@ -97,7 +97,22 @@ public sealed partial class Activation
         /// <summary>Base and capacity of the parked global writes. A zero
         /// base means b_setval/2 is requested.</summary>
         long GlobalWriteBase = 0,
-        int GlobalWriteLimit = 0);
+        int GlobalWriteLimit = 0,
+        /// <summary>Base and mask of the fact-table directory. A zero base
+        /// means a call of a dynamic predicate leaves the module.</summary>
+        long FactDirBase = 0,
+        int FactDirMask = 0,
+        /// <summary>The fact module's index in this thread's function table
+        /// (WasmAbi.FactsModule).</summary>
+        int FactsModule = 0);
+
+    /// <summary>The host's fact tables as a module reads them (ADR-054, fact
+    /// tables amendment); null with none to offer.</summary>
+    public IWasmFactTables? WasmFactTables { get; set; }
+
+    /// <summary>Told, when a chain of modules ends, how many calls it
+    /// answered from fact tables and how many it failed from them.</summary>
+    public Action<long, long, long>? WasmFactAnswersNoted { get; set; }
 
     /// <summary>Grows the register bank to at least
     /// <paramref name="count"/> registers, before the runner takes its view:
@@ -172,7 +187,8 @@ public sealed partial class Activation
 
     /// <summary>Where a module parks findall's collect loop
     /// (<see cref="WasmAbi.FindallRingBase"/>).</summary>
-    public long[] WasmFindallRingView => _wasmFindall ??= new long[256];
+    public long[] WasmFindallRingView
+        => _wasmFindall ??= new long[WasmAbi.FindallRingEntries + WasmAbi.FindallImageCells + 1];
 
     private long[]? _wasmFindall;
 
@@ -217,17 +233,28 @@ public sealed partial class Activation
     /// <summary>The buffers a module opened and the solutions it recorded,
     /// in the order it did. A collect, or any other builtin, runs after this:
     /// every exit drains first.</summary>
-    private void DrainParkedFindall(int count)
+    private void DrainParkedFindall(int count, int laid)
     {
         if (_wasmFindall is null || count <= 0) return;
-        int n = System.Math.Min(count, _wasmFindall.Length);
+        int n = System.Math.Min(count, WasmAbi.FindallRingEntries);
+        // The terms a module laid beside the ring, put past the heap's top
+        // for the buffers to copy from. Nothing is allocated: the copies
+        // are the buffers' own.
+        int at = _heapTop;
+        if (laid > 0)
+        {
+            if (at + laid > _heap.Length) EnsureHeapCapacity(laid);
+            for (int i = 0; i < laid; i++)
+                _heap[at + i] = TermImage.Relocate(new Cell(_wasmFindall[WasmAbi.FindallRingEntries + i]), at);
+        }
         for (int i = 0; i < n; i++)
         {
-            long v = _wasmFindall[i];
-            if (v == 0) PushSolutions(NewSolutions());
-            else (_topSolutions ?? throw new InvalidOperationException(
+            var c = new Cell(_wasmFindall[i]);
+            if (c.Tag == Tag.Functor) { PushSolutions(NewSolutions()); continue; }
+            if (c.Tag is Tag.Str or Tag.Lis or Tag.Float) c = TermImage.Relocate(c, at);
+            (_topSolutions ?? throw new InvalidOperationException(
                     "a parked findall solution with no call collecting"))
-                .AddToList(this, new Cell(v));
+                .AddToList(this, c);
         }
     }
 
@@ -601,10 +628,16 @@ public sealed partial class Activation
         m[WasmAbi.FindallRingBase] = bases.FindallRingBase;
         m[WasmAbi.FindallRingTop] = 0;
         m[WasmAbi.FindallRingLimit] = bases.FindallRingLimit;
+        m[WasmAbi.FindallImageTop] = 0;
         m[WasmAbi.GlobalWriteBase] = WasmGlobalStore is null ? 0 : bases.GlobalWriteBase;
         m[WasmAbi.GlobalWriteTop] = 0;
         m[WasmAbi.GlobalWriteLimit] = bases.GlobalWriteLimit;
         m[WasmAbi.ExternalTrailLogLength] = _externalTrailLog?.Count ?? 0;
+        // ADR-015: under arity_compat no module reads a fact table.
+        m[WasmAbi.FactDirBase] = ImmediateView ? 0 : bases.FactDirBase;
+        m[WasmAbi.FactDirMask] = bases.FactDirMask;
+        m[WasmAbi.FactsModule] = bases.FactsModule;
+        m[WasmAbi.DbGeneration] = DbGenerationBox is { } generation ? generation.Value : long.MaxValue - 1;
         m[WasmAbi.ArithTableBase] = bases.ArithTableBase;
         m[WasmAbi.ArithTableLength] = bases.ArithTableLength;
         m[WasmAbi.ArithValue] = 0;
@@ -704,7 +737,7 @@ public sealed partial class Activation
         DrainOrphanedAttrRecords((int)m[WasmAbi.AttrOrphanTop]);
         DrainDroppedAttrRecords((int)m[WasmAbi.AttrDropTop]);
         DrainParkedWakes((int)m[WasmAbi.WakeRingTop]);
-        DrainParkedFindall((int)m[WasmAbi.FindallRingTop]);
+        DrainParkedFindall((int)m[WasmAbi.FindallRingTop], (int)m[WasmAbi.FindallImageTop]);
         DrainParkedGlobalWrites((int)m[WasmAbi.GlobalWriteTop]);
         // The compaction watermark, which a module's walk moves.
         _compactBarrier = (int)m[WasmAbi.CompactBarrier];

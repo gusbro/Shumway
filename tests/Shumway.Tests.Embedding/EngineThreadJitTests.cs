@@ -163,11 +163,19 @@ public sealed class EngineThreadJitTests : IDisposable
             StripWam = stripWam,
         }).Bytes!;
 
+    // The cases of ABundlesCode_CompilesOnTheWorker that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
+    [Trait("Area", "bundle")]
+    [InlineData(true)]
+    public void ABundlesCode_CompilesOnTheWorker_Slow(bool continuationMethods)
+        => ABundlesCode_CompilesOnTheWorker(continuationMethods);
+
     // The bundle's code is offered at load, and bound and compiled by the
     // worker once its predicate is hot: the engine runs the bytecode until then.
     [Theory]
     [InlineData(false)]
-    [InlineData(true)]
     public void ABundlesCode_CompilesOnTheWorker(bool continuationMethods)
     {
         IlPredicateCompiler.CpsMode = continuationMethods;
@@ -197,6 +205,9 @@ public sealed class EngineThreadJitTests : IDisposable
     // and compiles at its first call. Its continuation methods still wait for
     // the worker.
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
+    [Trait("Area", "bundle")]
     public void AStrippedBundlesContinuationMethods_CompileOnTheWorker()
     {
         IlPredicateCompiler.CpsMode = true;

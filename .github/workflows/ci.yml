@@ -83,10 +83,13 @@ jobs:
       # (only hops and no host switches, the exact spend of a goal, every
       # deopt accounted for). Without the flag those 21 tests SKIP, and a
       # gate that skips its instruments is not a gate.
+      # The Slow tests run in this lane, as they do before a merge; only a
+      # wall-clock ratio (Category=WallClock), which a shared runner does not
+      # hold, stays for the local full gate. The net48 lanes leave Slow out.
       - name: Wasm (parallel)
-        run: powershell -File tests/test-wasm-parallel.ps1 -Configuration Release -Diag -Filter "Category!=Slow"
+        run: powershell -File tests/test-wasm-parallel.ps1 -Configuration Release -Diag -Filter "Category!=WallClock"
       - name: Embedding (parallel)
-        run: powershell -File tests/test-embedding-parallel.ps1 -Configuration Release
+        run: powershell -File tests/test-embedding-parallel.ps1 -Configuration Release -Full
         env:
           # Debug-family flake forensics: the in-process DAP server and
           # session log attach/detach/read-loop-end lines to stderr, so a

@@ -133,38 +133,66 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         (System.Diagnostics.Stopwatch.GetTimestamp() - _statsWallStart) * 1000L
             / System.Diagnostics.Stopwatch.Frequency;
 
-    /// <summary>Process CPU milliseconds (user + kernel) so far — the
-    /// <c>runtime</c> series. Process-wide, but for a single-threaded
-    /// benchmark loop it tracks the engine's own compute.</summary>
-    internal static long StatsRuntimeMs() =>
+    /// <summary>The clock of the CPU series when the host keeps one: the
+    /// time the engine works. The web host sets it (ADR-068). Null: the
+    /// process's CPU time.</summary>
+    internal WorkMeter? WorkClock { get; set; }
+
+    // The browser keeps no CPU time: its getrusage answers 1 s user and 2 s
+    // system, always. Without a host clock there, the time since the first
+    // engine stands for it.
+    private static readonly long s_firstEngineStart = System.Diagnostics.Stopwatch.GetTimestamp();
+
+    private static long ElapsedSinceFirstEngineMs() =>
+        (System.Diagnostics.Stopwatch.GetTimestamp() - s_firstEngineStart) * 1000L
+            / System.Diagnostics.Stopwatch.Frequency;
+
+    /// <summary>CPU milliseconds (user + kernel) so far: the <c>runtime</c>
+    /// series. Process-wide, but for a single-threaded benchmark loop it
+    /// tracks the engine's own compute.</summary>
+    internal long StatsRuntimeMs()
+    {
+        if (WorkClock is { } clock) return clock.TotalMs();
 #if NETFRAMEWORK
         // Environment.CpuUsage is .NET 8+; the Process property is the same
         // number fetched the pre-8 way.
-        (long)System.Diagnostics.Process.GetCurrentProcess()
+        return (long)System.Diagnostics.Process.GetCurrentProcess()
             .TotalProcessorTime.TotalMilliseconds;
 #else
-        (long)System.Environment.CpuUsage.TotalTime.TotalMilliseconds;
+        if (OperatingSystem.IsBrowser()) return ElapsedSinceFirstEngineMs();
+        return (long)System.Environment.CpuUsage.TotalTime.TotalMilliseconds;
 #endif
+    }
 
-    /// <summary>Process CPU milliseconds spent in user code — the GNU
-    /// <c>user_time</c> series, which is the same clock split.</summary>
-    internal static long StatsUserTimeMs() =>
+    /// <summary>CPU milliseconds spent in user code: the GNU
+    /// <c>user_time</c> series, which is the same clock split. A host clock
+    /// and the browser count it all as user time.</summary>
+    internal long StatsUserTimeMs()
+    {
+        if (WorkClock is { } clock) return clock.TotalMs();
 #if NETFRAMEWORK
-        (long)System.Diagnostics.Process.GetCurrentProcess()
+        return (long)System.Diagnostics.Process.GetCurrentProcess()
             .UserProcessorTime.TotalMilliseconds;
 #else
-        (long)System.Environment.CpuUsage.UserTime.TotalMilliseconds;
+        if (OperatingSystem.IsBrowser()) return ElapsedSinceFirstEngineMs();
+        return (long)System.Environment.CpuUsage.UserTime.TotalMilliseconds;
 #endif
+    }
 
-    /// <summary>Process CPU milliseconds spent in the kernel on this
-    /// process's behalf — the GNU <c>system_time</c> series.</summary>
-    internal static long StatsSystemTimeMs() =>
+    /// <summary>CPU milliseconds spent in the kernel on this process's
+    /// behalf: the GNU <c>system_time</c> series. Zero under a host clock
+    /// and in the browser.</summary>
+    internal long StatsSystemTimeMs()
+    {
+        if (WorkClock is not null) return 0;
 #if NETFRAMEWORK
-        (long)System.Diagnostics.Process.GetCurrentProcess()
+        return (long)System.Diagnostics.Process.GetCurrentProcess()
             .PrivilegedProcessorTime.TotalMilliseconds;
 #else
-        (long)System.Environment.CpuUsage.PrivilegedTime.TotalMilliseconds;
+        if (OperatingSystem.IsBrowser()) return 0;
+        return (long)System.Environment.CpuUsage.PrivilegedTime.TotalMilliseconds;
 #endif
+    }
 
     /// <summary>The delta for one statistics key since the previous call with
     /// that key, updating the reference.</summary>
@@ -1153,14 +1181,6 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// <c>engine.IlPromotion.Threshold = 0</c> keeps the engine on Tier-0.</summary>
     public IlPromotionStore IlPromotion { get; } = new();
 
-    /// <summary>JIT indexing profile. Tracks per-predicate
-    /// runtime call counts so the engine can defer building switch
-    /// tables for a dynamic predicate until it proves hot. Set
-    /// <c>engine.JitIndexing.Threshold</c> to tune (or, in tests, to
-    /// force) the cold→hot transition.</summary>
-    public JitIndexProfile JitIndexing => _jitIndexProfile;
-    private readonly JitIndexProfile _jitIndexProfile = new();
-
     /// <summary>Pre-decoded compiled modules from any bundle loaded
     /// with a <see cref="BundleEntry.CompiledBytecode"/> blob
     ///. Future runtime paths
@@ -1424,8 +1444,17 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         MetaBuiltins.EnsureRegistered();
         SeedControlMetaTemplates();
         // An image's atoms live while code names its pool entry (ADR-003).
-        _literalPools.Images.OnNamed = image => RetainCode(ImageAtomIds(image));
-        _literalPools.Images.OnUnnamed = image => DropCode(ImageAtomIds(image));
+        // Weakly: the process's cache of static links keeps the pools of the
+        // engine that linked, and must not keep the engine with them.
+        var self = new WeakReference<PrologEngine>(this);
+        _literalPools.Images.OnNamed = image =>
+        {
+            if (self.TryGetTarget(out var engine)) engine.RetainCode(ImageAtomIds(image));
+        };
+        _literalPools.Images.OnUnnamed = image =>
+        {
+            if (self.TryGetTarget(out var engine)) engine.DropCode(ImageAtomIds(image));
+        };
         // A fact kept as the image of its head claims its atoms while the store holds it.
         _dynStore.ClaimAtoms = RetainCode;
         _dynStore.ReleaseAtoms = DropCode;
@@ -1457,6 +1486,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         IlPromotion.DynamicSnapshotProvider = BuildDynamicSnapshot;
         IlPromotion.SnapshotInstructionsAtLeastProvider = SnapshotInstructionsAtLeast;
         IlPromotion.ShadowSnapshotProvider = BuildShadowSnapshot;
+        IlPromotion.FactTableAnswersProvider = ChainPatcher.FactTableAnswers;
         IlPromotion.ShadowOfSnapshotProvider = BuildShadowSnapshot;
         IlPromotion.HeldFloorProvider = HeldFloorOf;
         IlPromotion.DynamicDigestProvider = DynamicClauseDigest;
@@ -1667,7 +1697,6 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         // doesn't recompile the whole program from scratch.
         foreach (var (fid, pred) in _staticPredicateCache)
             sub._staticPredicateCache[fid] = pred;
-        _jitIndexProfile.CopyInto(sub._jitIndexProfile);
         return sub;
     }
 

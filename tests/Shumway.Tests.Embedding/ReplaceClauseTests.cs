@@ -90,25 +90,6 @@ public sealed class ReplaceClauseTests
         Holds(engine, "all(L), L == [1,2,3,66,7,10].");
     }
 
-    // The indexed layout is not a chain the insertion can follow: the
-    // predicate's code is rebuilt from the store once.
-    [Fact]
-    public void AnIndexedPredicate_IsRebuilt()
-    {
-        var engine = new PrologEngine();
-        engine.JitIndexing.Threshold = 1;
-        engine.ConsultString(":- dynamic kv/2.\n");
-        foreach (var (k, v) in new[] { ("a", 1), ("b", 2), ("c", 3), ("d", 4) })
-            Holds(engine, $"assertz(kv({k}, {v})).");
-        Holds(engine, "kv(b, _).");
-        Holds(engine, "kv(c, _).");
-        long rebuilds = engine.ClausesInsertedByRebuild;
-        Holds(engine, @"clause(kv(b, _), true, R), replace(R, kv(b, 20)),
-            kv(b, V), V == 20, findall(K-W, kv(K, W), L), L == [a-1,b-20,c-3,d-4].");
-        Assert.True(engine.ClausesInsertedByRebuild > rebuilds, "the indexed layout took the clause in place");
-        Holds(engine, "kv(b, V), V == 20, \\+ kv(b, 2), kv(c, 3).");
-    }
-
     // clause/3 reads a qualified head as clause/2 does: the module names the
     // predicate, and the clause's head is unified without it.
     [Theory]

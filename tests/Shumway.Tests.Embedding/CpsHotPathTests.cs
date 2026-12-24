@@ -246,6 +246,9 @@ public sealed class CpsHotPathTests : IDisposable
     public void AroundACalleeOnItsBytecode_TheMethodsAreTheHotOnes()
     {
         var e = Compiled();
+        // A table of facts would answer the callees at the call site, and
+        // no call would return through the dispatch loop.
+        e.FactTables = false;
         for (int round = 0; round < 4; round++)
         {
             Assert.True(e.Query("mixed(40).").Success);

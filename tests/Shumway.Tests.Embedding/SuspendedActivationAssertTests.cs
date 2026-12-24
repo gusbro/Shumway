@@ -49,9 +49,8 @@ public class SuspendedActivationAssertTests
     [Fact]
     public void SuspendedEnumeration_ManyInterleavedAsserts_ChainStaysSound()
     {
-        // The Chunk117 shape (static predicate calling a growing dynamic)
-        // under deliberate interleaving, driven well past the JIT-indexing
-        // threshold so the extensible-indexed layout is exercised too.
+        // A static predicate calling a growing dynamic one, under deliberate
+        // interleaving.
         var e = new PrologEngine();
         e.ConsultString("""
             :- dynamic d/1.

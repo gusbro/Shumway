@@ -198,6 +198,8 @@ public sealed class DeepTermEngineWalksTests
     /// to the rest of the text, a packed list that runs out first binds its
     /// tail to the rest of the cons list.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "terms")]
     public void AnOpenTailOnEitherSideTakesTheRest()
     {
         var e = Engine();
@@ -230,6 +232,8 @@ public sealed class DeepTermEngineWalksTests
     /// continues into the next segment in place, against a cons list and
     /// against a flat packed list alike; it used to recurse once per link.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "terms")]
     public void ALongLazyConcatenationChain_UnifiesWithEitherShape()
     {
         var e = Engine();

@@ -273,10 +273,10 @@ public sealed class WasmContinuationFunctionsTests(ITestOutputHelper o) : IDispo
             if (ar != 4 || !(Shumway.Core.AtomTable.GetById(aid)?.Name ?? "").EndsWith("tak"))
                 continue;
             var m = new[] { new WasmGroupMember(pred, addr, null) };
-            int budget = FunctionsOf(WasmPredicateCompiler.CompileGroup(m, env, cps: false).Module) - 11;
+            int budget = FunctionsOf(WasmPredicateCompiler.CompileGroup(m, env, cps: false).Module) - 13;
             byte[] module = WasmPredicateCompiler.CompileGroup(m, env, cps: true,
                 grain: WasmCpsGrain.EntryPoint).Module;
-            int cps = FunctionsOf(module) - 11;
+            int cps = FunctionsOf(module) - 13;
             // tak/4 alone fits the budget; under CPS its entry and the returns
             // of its three non-tail calls each start one.
             Assert.Equal(1, budget);
@@ -301,11 +301,17 @@ public sealed class WasmContinuationFunctionsTests(ITestOutputHelper o) : IDispo
         uint router = imported + (uint)module.Functions.Count - 1;
         int calls = 0, tails = 0, indirect = 0, tailIndirect = 0;
         foreach (var body in module.Codes)
-            foreach (var ins in body.Code)
+            for (int i = 0; i < body.Code.Count; i++)
             {
+                var ins = body.Code[i];
                 if (ins is WebAssembly.Instructions.Call c && IsTransfer(c.Index)) calls++;
                 if (ins is WebAssembly.Instructions.ReturnCall rc && IsTransfer(rc.Index)) tails++;
-                if (ins is WebAssembly.Instructions.CallIndirect) indirect++;
+                // A call of the fact module's function is no transfer: it returns here.
+                if (ins is WebAssembly.Instructions.CallIndirect
+                    && !(body.Code[i - 1] is WebAssembly.Instructions.Int32Add
+                         && body.Code[i - 2] is WebAssembly.Instructions.Int32Constant
+                            { Value: Shumway.Core.WasmAbi.FactsCallFunction }))
+                    indirect++;
                 if (ins is WebAssembly.Instructions.ReturnCallIndirect) tailIndirect++;
             }
         Assert.Equal(0, calls);
@@ -323,6 +329,8 @@ public sealed class WasmContinuationFunctionsTests(ITestOutputHelper o) : IDispo
     // the other form does: the whole corpus as one group is cut the same way
     // in both forms, and its transfers are tail calls all the same.
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheBudgetGrainCutsAsThePartitionsDo()
     {
         var engine = new PrologEngine();
@@ -338,12 +346,12 @@ public sealed class WasmContinuationFunctionsTests(ITestOutputHelper o) : IDispo
             members.Add(m);
         }
         Assert.True(members.Count >= 20, $"only {members.Count} compilable");
-        int partitions = FunctionsOf(WasmPredicateCompiler.CompileGroup(members, env, cps: false).Module) - 11;
+        int partitions = FunctionsOf(WasmPredicateCompiler.CompileGroup(members, env, cps: false).Module) - 13;
         byte[] module = WasmPredicateCompiler.CompileGroup(members, env, cps: true,
             grain: WasmCpsGrain.Budget).Module;
-        int functions = FunctionsOf(module) - 11;
+        int functions = FunctionsOf(module) - 13;
         int perEntry = FunctionsOf(WasmPredicateCompiler.CompileGroup(members, env, cps: true,
-            grain: WasmCpsGrain.EntryPoint).Module) - 11;
+            grain: WasmCpsGrain.EntryPoint).Module) - 13;
         Assert.Equal(partitions, functions);
         Assert.True(perEntry > functions, $"{perEntry} entry functions, {functions} budget ones");
         AssertTransfersAreTailCalls(module, functions, mustTransfer: false);

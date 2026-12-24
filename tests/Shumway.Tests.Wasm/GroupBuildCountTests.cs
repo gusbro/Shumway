@@ -121,6 +121,8 @@ public sealed class GroupBuildCountTests(ITestOutputHelper o)
         => Tier(batch: true, threshold: 1);
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheBatchPathBuildsTheGroupOnce()
     {
         var (e, builds, w) = Tier(batch: true, threshold: 1);
@@ -135,6 +137,8 @@ public sealed class GroupBuildCountTests(ITestOutputHelper o)
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void AGoalThatChangesNothingDoesNoWork()
     {
         // The tick runs after every query, not only after a consult, and its
@@ -197,6 +201,8 @@ public sealed class GroupBuildCountTests(ITestOutputHelper o)
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void AStragglerDoesNotRebuildTheGroupInsideTheQuery()
     {
         // The group is one module, so promoting a single latecomer re-emits

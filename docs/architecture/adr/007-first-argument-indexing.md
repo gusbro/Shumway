@@ -9,7 +9,9 @@ dynamic-predicate index caching shipped in [Phase 2](../../history/phase-2-closu
 JIT indexing in [Phase 3](../../history/phase-3-closure.md), in-place
 extensible indexed layouts for dynamics in Phases
 [10](../../history/phase-10-closure.md)–[11](../../history/phase-11-closure.md),
-and second-level / bucket indexing in ADR-027/028. What follows is the
+and second-level / bucket indexing in ADR-027/028. The indexed layouts of
+dynamic predicates are gone since: a dynamic predicate is one chain, and its
+clauses are selected when it is called (ADR-041). What follows is the
 Phase-1 decision as made.
 
 ## Context
@@ -250,7 +252,7 @@ Implementation strategy: when a predicate is declared `:- dynamic`, the compiler
 
 The bytecode encoding leaves room for this: the dynamic predicate.s Phase-1 bytecode is just `try_me_else` chains; in later work a separate code path or runtime decision can dispatch to an indexed version.
 
-ADR-041 (clause selection amendment) gives this intent its run-time form on Tier 0: once a predicate's calls have gone through many of its clauses since it last changed, an index over its chain is built at a call, and its calls go through it until an `assertz`, an `asserta` or the sweep changes the chain.
+ADR-041 gives this intent its run-time form: a dynamic predicate keeps the plain chain, and what selects its clauses is data beside the chain. A call of a predicate of facts is answered from a table of its clauses, keyed on every argument (fact tables amendment). For the others, once a predicate's calls have gone through many of its clauses since it last changed, an index over its chain is built at a call (clause selection amendment).
 
 ### Auto-declaration of dynamic predicates
 
@@ -270,7 +272,7 @@ A configuration flag `strict_dynamic_declarations` (default: false) can disable 
 
 ### Indexing for dynamic predicates
 
-**Deferred (delivered in Phase 2 as a cross-query cache, later the in-place indexed layouts).** The complexity of maintaining index consistency under `assertz`/`retract` is significant. Phase 1 shipped without it; the Phase-2 cache delivered the roadmap.
+**Deferred (delivered in Phase 2 as a cross-query cache, now the selection of ADR-041).** The complexity of maintaining index consistency under `assertz`/`retract` is significant. Phase 1 shipped without it; the Phase-2 cache delivered the roadmap.
 
 ### Indexing on every argument (not just first)
 

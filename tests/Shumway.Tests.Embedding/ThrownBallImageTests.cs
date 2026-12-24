@@ -53,6 +53,14 @@ public sealed class ThrownBallImageTests
             X == 1.
         """;
 
+    // The cases of TheCatcherMeetsACopyOfTheBallAsThrown that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "terms")]
+    [InlineData("keeps_a_long_list")]
+    public void TheCatcherMeetsACopyOfTheBallAsThrown_Slow(string check)
+        => TheCatcherMeetsACopyOfTheBallAsThrown(check);
+
     [Theory]
     [InlineData("shares")]
     [InlineData("undoes")]
@@ -61,7 +69,6 @@ public sealed class ThrownBallImageTests
     [InlineData("keeps_a_cycle")]
     [InlineData("keeps_big_numbers")]
     [InlineData("keeps_a_list_ball")]
-    [InlineData("keeps_a_long_list")]
     [InlineData("keeps_a_resource_error")]
     [InlineData("passes_a_catcher_that_does_not_match")]
     public void TheCatcherMeetsACopyOfTheBallAsThrown(string check)

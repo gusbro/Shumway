@@ -29,6 +29,8 @@ public sealed class ModuleLocalHookTests(ITestOutputHelper o)
     /// re-adding the multifile directive turns this red with that exact
     /// signature.</summary>
     [DiagFact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void WakingTheHookNoLongerDeclinesForWantOfAMarker()
     {
         var (engine, _, _) = TieredEngine.BuildWithWorld(Corpus);
@@ -54,6 +56,8 @@ public sealed class ModuleLocalHookTests(ITestOutputHelper o)
     /// on a query whose value checks (=:=) fail if the hook stopped running
     /// or ran with different bindings.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheHookStillRunsAndAgreesWithTheInterpreter()
     {
         var plain = new PrologEngine();

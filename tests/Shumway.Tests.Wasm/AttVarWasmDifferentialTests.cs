@@ -12,7 +12,8 @@ namespace Shumway.Tests.Wasm;
 /// only at its home — Deref does not follow AttVar — so a tier that copies
 /// one leaves an orphan the attribute machinery cannot see; the probe scans
 /// for exactly that after every shape.</summary>
-public sealed class AttVarWasmDifferentialTests(ITestOutputHelper o)
+public sealed class AttVarWasmDifferentialTests(ITestOutputHelper o, ClpfdEnginePair clpfd)
+    : IClassFixture<ClpfdEnginePair>
 {
     private static readonly object _regLock = new();
     private static bool _registered;
@@ -336,9 +337,7 @@ public sealed class AttVarWasmDifferentialTests(ITestOutputHelper o)
           "@A #= @B as same_length/2, and labeling the length" },
     };
 
-    [Theory]
-    [MemberData(nameof(ClpfdShapes))]
-    public void Tier0AndWasmAgreeOnClpfd(string goal, string what)
+    internal static (PrologEngine Tier0, PrologEngine Wasm, List<WasmGroupMember> Members) ClpfdEngines()
     {
         const string prog = ":- use_module(library(clpfd)).\n:- use_module(library(reif)).";
         EnsureProbe();
@@ -348,6 +347,14 @@ public sealed class AttVarWasmDifferentialTests(ITestOutputHelper o)
 
         var (w, members) = Wasm();
         w.ConsultString(prog);
+        return (t0, w, members);
+    }
+
+    [Theory]
+    [MemberData(nameof(ClpfdShapes))]
+    public void Tier0AndWasmAgreeOnClpfd(string goal, string what)
+    {
+        var (t0, w, members) = clpfd.Engines;
 
         WasmTierDelegate.DiagOrphanScan = true;
         try
@@ -385,4 +392,19 @@ public sealed class AttVarWasmDifferentialTests(ITestOutputHelper o)
         }
         return names;
     }
+}
+
+/// <summary>The two engines of the clpfd shapes, built once for the class.
+/// Building them is what a case cost: both load clpfd and reif, and the
+/// tiered one compiles every library predicate a goal reaches to a module of
+/// its own. Safe to share because the shapes only ask: none asserts,
+/// retracts or consults, and the compared run of each comes after a run
+/// that promoted what it calls, as it did with engines of its own. Built on
+/// first use, so the other theories of the class do not pay for it.</summary>
+public sealed class ClpfdEnginePair
+{
+    private readonly Lazy<(PrologEngine Tier0, PrologEngine Wasm, List<WasmGroupMember> Members)> _engines =
+        new(AttVarWasmDifferentialTests.ClpfdEngines);
+
+    internal (PrologEngine Tier0, PrologEngine Wasm, List<WasmGroupMember> Members) Engines => _engines.Value;
 }

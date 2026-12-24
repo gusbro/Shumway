@@ -36,6 +36,9 @@ public sealed class DynamicDispatchIndexTests
     {
         var e = new PrologEngine { Out = new StringWriter() };
         e.IlPromotion.Threshold = 0;
+        // The selector's verdicts are what is counted: a table of facts
+        // would answer these calls and the selector not be asked.
+        e.FactTables = false;
         e.ConsultString("""
             :- dynamic(cp/2).
             mk(0) :- !.

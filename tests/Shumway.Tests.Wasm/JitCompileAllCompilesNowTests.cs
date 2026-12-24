@@ -101,6 +101,8 @@ public sealed class JitCompileAllCompilesNowTests(ITestOutputHelper o)
     /// changed since the tick last looked, so only the mode change can ask
     /// for this build.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TurningTheBatchOnCompilesWithoutWaitingForTheNextBoundary()
     {
         var (engine, wasm, _) = Tiered(out var builds);
@@ -139,6 +141,8 @@ public sealed class JitCompileAllCompilesNowTests(ITestOutputHelper o)
     /// still costs a reference compare, or the fix would trade a missed
     /// compile for a build on every query.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheForceIsOneShot()
     {
         var (engine, wasm, _) = Tiered(out _);
@@ -152,6 +156,8 @@ public sealed class JitCompileAllCompilesNowTests(ITestOutputHelper o)
 
     /// <summary>The answers are the same on both sides of the switch.</summary>
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void TheProgramStillAnswersTheSame()
     {
         var (engine, wasm, _) = Tiered(out _);

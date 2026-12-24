@@ -195,6 +195,8 @@ public sealed partial class IlPredicateCompiler
     {
         public IlRegion Region = null!;
         public int RegionFid;
+        // Fact tables: the callees of the member being emitted.
+        public IReadOnlyDictionary<int, CompiledPredicate>? CalleeMap;
         public IlLabel RetLabel = null!;
         // The return of the member being emitted: its compare chain over the
         // sites that call it, or RetLabel.
@@ -1701,6 +1703,14 @@ public sealed partial class IlPredicateCompiler
                     }
                     else
                     {
+                        // Fact tables: answered, on at the continuation.
+                        if (IsDynamicCallee(ctx.CalleeMap, fid))
+                        {
+                            emit.LoadArgument(0);
+                            EmitResumeMarker(emit, ctx.RegionFid, cursor);
+                            EmitHelperCall(emit, EngineBuiltinReturnPcSetter);
+                            EmitFactCall(emit, fid, ctx.FailLabel, ctx.CursorLabels[cursor]);
+                        }
                         // Cross-region: the callee runs by a tail call, or by the
                         // Phase-16 trampoline — set Pc = callee entry marker,
                         // return to the dispatch loop; when the callee proceeds
@@ -1741,6 +1751,16 @@ public sealed partial class IlPredicateCompiler
                     {
                         EmitRegionWakeBoundary(emit, ctx.FailLabel, fid);   // ADR-049
                         WakeTested();
+                    }
+                    // Fact tables: answered, the member returns as at
+                    // a proceed; a row's choice point comes back to its caller.
+                    if (IsDynamicCallee(ctx.CalleeMap, fid))
+                    {
+                        emit.LoadArgument(0);
+                        emit.LoadArgument(0);
+                        EmitHelperCall(emit, EngineCpGetter);
+                        EmitHelperCall(emit, EngineBuiltinReturnPcSetter);
+                        EmitFactCall(emit, fid, ctx.FailLabel, ctx.MemberRetLabel);
                     }
                     EmitContinuationTailCall(emit, ctx.TailCalls, ctx.CursorLocal!,
                         () => EmitResumeMarker(emit, fid, 0));

@@ -24,9 +24,10 @@ namespace Shumway.Tests.Wasm;
 /// <para>Asked here without fd_dom, which this engine's own clpfd need not
 /// have: if the narrowing survived, the variable could no longer take a
 /// value the original domain allowed.</para></summary>
-public sealed class CutThenBacktrackRestoresAttributesTests(ITestOutputHelper o)
+public sealed class CutThenBacktrackRestoresAttributesTests(ITestOutputHelper o, CutThenBacktrackEngines shared)
+    : IClassFixture<CutThenBacktrackEngines>
 {
-    private const string Corpus = """
+    internal const string Corpus = """
         :- use_module(library(clpfd)).
         narrow(X) :- X #< 5, !.
         narrow2(X) :- X #< 5, !, true.
@@ -54,16 +55,12 @@ public sealed class CutThenBacktrackRestoresAttributesTests(ITestOutputHelper o)
     [InlineData("kept", "kept")]
     public void ABacktrackUndoesANarrowingTakenUnderACut(string goal, string expected)
     {
-        var plain = new PrologEngine();
-        plain.IlPromotion.Threshold = 0;
-        plain.ConsultString(Corpus);
-        string p0 = Answer(plain, goal);
+        string p0 = Answer(shared.Plain.Value, goal);
         // Scryer answers "restored" for the first three, and the fourth is
         // the check that this probe can report the other outcome at all.
         Assert.Equal(expected, p0);
 
-        var (tiered, _) = TieredEngine.Build(Corpus);
-        string t = Answer(tiered, goal);
+        string t = Answer(shared.Tier.Value, goal);
         o.WriteLine($"{goal}: tier0={p0} tier={t}");
         Assert.Equal(p0, t);
     }
@@ -79,4 +76,23 @@ public sealed class CutThenBacktrackRestoresAttributesTests(ITestOutputHelper o)
         }
         catch (System.Exception ex) { return ex.Message; }
     }
+}
+
+/// <summary>The corpus on Tier-0 and on the tier, built once for the class:
+/// loading clpfd into both, and compiling what the goals reach, is what a
+/// case cost. Safe to share because the cases only ask, and each asks its
+/// own predicate, which promotes on its first call as it did in an engine of
+/// its own.</summary>
+public sealed class CutThenBacktrackEngines
+{
+    internal Lazy<PrologEngine> Plain { get; } = new(() =>
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(CutThenBacktrackRestoresAttributesTests.Corpus);
+        return plain;
+    });
+
+    internal Lazy<PrologEngine> Tier { get; } = new(() =>
+        TieredEngine.Build(CutThenBacktrackRestoresAttributesTests.Corpus).Engine);
 }

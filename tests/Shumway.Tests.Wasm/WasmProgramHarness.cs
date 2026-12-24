@@ -43,6 +43,8 @@ public sealed class WasmProgramHarness : IDisposable, IWasmCompileEnv
 
     private readonly FunctionTable _functions = new(16, null);
     private readonly UnmanagedMemory _memory;
+    // Where the fact module sits in the table: a call with no module here asks it.
+    private readonly int _facts;
     private readonly List<(int FunctorId, Instance<WasmPredicateExports> Instance,
         IReadOnlyDictionary<int, int> CursorByAddress)> _preds = new();
     private readonly Dictionary<int, int> _predIndexByFunctor = new();
@@ -58,6 +60,7 @@ public sealed class WasmProgramHarness : IDisposable, IWasmCompileEnv
         // Sixteen pages hold the whole image (heap 480 KB, stack 240 KB,
         // trail 80 KB, the functor mirror, mailbox and registers).
         _memory = new UnmanagedMemory(16, 16);
+        _facts = DesktopWasmWorld.RegisterFacts(_functions, _memory);
         var clauses = new ClauseReader(source).ReadAll().ToList();
         var module = new ModuleCompiler().Compile(clauses);
 
@@ -193,6 +196,7 @@ public sealed class WasmProgramHarness : IDisposable, IWasmCompileEnv
         SetSlot(WasmAbi.WriteMode, 0);
         SetSlot(WasmAbi.UnifyPointer, 0);
         SetSlot(WasmAbi.FunctorTableBase, FunctorTableAt);
+        SetSlot(WasmAbi.FactsModule, _facts);
         SyncFunctorTable();
     }
 

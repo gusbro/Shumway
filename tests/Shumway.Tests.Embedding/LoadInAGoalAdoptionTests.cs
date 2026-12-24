@@ -203,34 +203,6 @@ public sealed class LoadInAGoalAdoptionTests : LoadInAGoalBase
         }
     }
 
-    /// <summary>The switch tables of code the host adopts go past a gap after
-    /// the dynamic region's: a dynamic predicate that turns hot after the
-    /// adoption is laid out indexed in place, its tables after the region's.</summary>
-    [Fact]
-    public void ADynamicPredicateTurningHotAfterTheAdoption_IsLaidOutInPlace()
-    {
-        Directory.CreateDirectory(CaseDir);
-        WriteFiles(new[] { "base.pl", @":- dynamic(d/1).
-p(X) :- d(X).", "extra.pl", @"k(a, 1).
-k(b, 2).
-k(c, 3).
-k(d, 4)." });
-        var e = new PrologEngine();
-        e.IlPromotion.Threshold = 0;
-        e.JitIndexing.Threshold = 3;
-        e.ConsultFile(Path.Combine(CaseDir, "base.pl"));
-        Assert.True(e.Query("assertz(d(a)), assertz(d(b)), assertz(d(c)).").Success);
-        Assert.True(e.Query($"consult('{Dir}/extra.pl'), k(c, 3).").Success);
-        Assert.True(e.Query("k(b, V), V == 2.").Success);
-        Assert.Equal(1, e.LoadsAdopted);
-        for (int i = 0; i < 3; i++) Assert.True(e.Query("d(a).").Success);
-        long layouts = e.PersistentInvalidations, builds = e.ProgramProductBuilds;
-        Assert.True(e.Query("d(c), k(d, 4).").Success);
-        Assert.Equal(1, e.HotnessFlipsInPlace);
-        Assert.Equal(layouts, e.PersistentInvalidations);
-        Assert.Equal(builds, e.ProgramProductBuilds);
-    }
-
     /// <summary>A build of the product after the adoption transforms the
     /// loaded file again and links the static region with its code: the
     /// program is laid out with it, both links. A dynamic region kept would
@@ -246,12 +218,9 @@ k(c, 3).
 k(d, 4)." });
         var e = new PrologEngine();
         e.IlPromotion.Threshold = 0;
-        e.JitIndexing.Threshold = 3;
         e.ConsultFile(Path.Combine(CaseDir, "base.pl"));
         Assert.True(e.Query("assertz(d(a)), assertz(d(b)), assertz(d(c)).").Success);
-        for (int i = 0; i < 3; i++) Assert.True(e.Query("d(a).").Success);
         Assert.True(e.Query("d(c).").Success);
-        Assert.Equal(1, e.HotnessFlipsInPlace);
         Assert.True(e.Query($"consult('{Dir}/extra.pl'), k(c, 3).").Success);
         Assert.True(e.Query("k(b, V), V == 2.").Success);
         Assert.Equal(1, e.LoadsAdopted);

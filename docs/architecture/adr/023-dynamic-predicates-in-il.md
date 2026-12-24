@@ -203,3 +203,12 @@ call.
 
 Tests: `DynamicIlPromotionTests`, `PersistedDynamicSnapshotTests`,
 `SnapshotSelfTailWasmTests`.
+
+## Amendment (2026-12): a predicate of facts alone has no snapshot
+
+A dynamic predicate of facts alone is not compiled as a snapshot, at run
+time or in a bundle's bake: its calls go to its fact table (ADR-041, fact
+tables amendment, rule 9), which is built from the clauses and follows every
+change, so a mutation drops nothing compiled. The snapshot is the compiled
+form of a dynamic predicate with a rule among its clauses, and of any
+dynamic predicate under the wasm tier (ADR-054).

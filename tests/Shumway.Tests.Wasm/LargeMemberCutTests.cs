@@ -30,7 +30,7 @@ public sealed class LargeMemberCutTests(ITestOutputHelper o) : IDisposable
             if (id == 3)
             {
                 int p = at;
-                return (int)ReadLeb(module, ref p) - 11;
+                return (int)ReadLeb(module, ref p) - 13;
             }
             at += (int)size;
         }
@@ -145,6 +145,8 @@ public sealed class LargeMemberCutTests(ITestOutputHelper o) : IDisposable
     [Theory]
     [InlineData(300)]
     [InlineData(0)]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void CutInFunctions_ItAnswersAsTheInterpreterDoes(int limit)
     {
         var plain = new PrologEngine();
@@ -178,6 +180,8 @@ public sealed class LargeMemberCutTests(ITestOutputHelper o) : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void ALargeTable_RunsInTheModule()
     {
         var sb = new StringBuilder();

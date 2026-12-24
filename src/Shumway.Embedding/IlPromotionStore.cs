@@ -17,6 +17,9 @@ namespace Shumway.Embedding;
 /// </summary>
 public sealed partial class IlPromotionStore
 {
+    // The background compiles this engine has queued: the workers skip them
+    // once the engine is dropped (IlCompileWorker.Keeper).
+    private readonly IlCompileWorker.Keeper _keeper = new();
     private readonly Dictionary<int, int> _counters = new();
     private readonly Dictionary<int, PredicateDelegate> _delegates = new();
     private readonly HashSet<int> _unpromotable = new();
@@ -423,7 +426,7 @@ public sealed partial class IlPromotionStore
         _pendingCompiles.Add(offer.FunctorId);
         NoteCode(offer.FunctorId, CodePending);
         int functorId = offer.FunctorId;
-        IlCompileWorker.RunAsync(
+        IlCompileWorker.RunAsync(_keeper,
             () => (object?)Prepare(offer),
             (result, error) => _completedCompiles.Enqueue(new CompletedCompile(
                 functorId, (IlPredicateCompiler.PgoCompileResult?)result, stamp, error?.Message, offer.IsDynamic)));
@@ -467,7 +470,7 @@ public sealed partial class IlPromotionStore
         _pendingCps.Add(functorId);
         var del = waiting.Delegate;
         var bind = waiting.Bind;
-        IlCompileWorker.RunAsync(
+        IlCompileWorker.RunAsync(_keeper,
             () => (object?)new IlPredicateCompiler.PgoCompileResult(del, -1, bind()),
             (result, _) => _completedCompiles.Enqueue(new CompletedCompile(
                 functorId, (IlPredicateCompiler.PgoCompileResult?)result, stamp, null, false, CpsOnly: true)),
@@ -962,6 +965,9 @@ public sealed partial class IlPromotionStore
     /// while it lasts (ADR-011, clause selection amendment).</summary>
     internal long SuspendedRecords;
 
+    /// <summary>Dispatches that found no answer held for their site.</summary>
+    internal long WholeDispatches;
+
     /// <summary>True while a tracer is attached (ADR-035): a call is
     /// dispatched to its bytecode whatever compiled code the predicate has,
     /// and counts toward no promotion. Nothing is dropped, so the compiled
@@ -1081,6 +1087,11 @@ public sealed partial class IlPromotionStore
     /// code space for the wasm tier (<see cref="WasmPromotionStore"/>).</summary>
     internal Func<Activation, int, DynamicShadow>? ShadowSnapshotProvider { get; set; }
 
+    /// <summary>ADR-054, fact tables amendment: whether a dynamic predicate's
+    /// calls from a module are its fact table's, so that the wasm tier
+    /// compiles no snapshot of it.</summary>
+    internal Func<Activation, int, bool>? FactTableAnswersProvider { get; set; }
+
     /// <summary>The shadow region of a snapshot already taken
     /// (<see cref="DynamicSnapshotProvider"/>), while the predicate has the
     /// clauses it was taken from.</summary>
@@ -1110,6 +1121,15 @@ public sealed partial class IlPromotionStore
     /// <summary>Runs a compile on the shared large-stack worker (see
     /// <see cref="IlCompileWorker"/>).</summary>
     private static T RunOnLargeStack<T>(Func<T> work) => IlCompileWorker.RunSync(work);
+
+    // A compile the engine's thread waits for: what it threw is its error,
+    // as a background compile's is (CompletedCompile.Error).
+    private static bool CompiledOnLargeStack<T>(Func<T> compile, out T? result, out string? error)
+    {
+        result = IlCompileWorker.TryRunSync(compile, out var thrown);
+        error = thrown?.Message;
+        return thrown is null;
+    }
 
     /// <summary>When true (default), a threshold-crossing compile is queued to the
     /// worker and the predicate stays on Tier-0 until the delegate drains in — the
@@ -1732,7 +1752,7 @@ public sealed partial class IlPromotionStore
             long turn = _emitTicketNext++;
             try
             {
-                IlCompileWorker.RunAsync(
+                IlCompileWorker.RunAsync(_keeper,
                     () =>
                     {
                         // The emission takes its turn, in queue order, as with one
@@ -1776,7 +1796,7 @@ public sealed partial class IlPromotionStore
                             return;
                         }
                         var cpsCallees = Recording(capturedCallees);
-                        IlCompileWorker.RunAsync(
+                        IlCompileWorker.RunAsync(_keeper,
                             () => WithContexts(() => (object?)(plain with
                             {
                                 Cps = TryCompileCps(capturedTarget, cpsCallees, plain.Delegate),
@@ -1799,20 +1819,15 @@ public sealed partial class IlPromotionStore
 
         var syncRoots = RootsFor(functorId);
         var syncCallees = Recording(calleeMap);
-        IlPredicateCompiler.PgoCompileResult syncResult;
-        try
+        if (!CompiledOnLargeStack(() =>
+            WithPools(targetPools, () =>
+                WithNativeInline(() => WithRoots(syncRoots, () =>
+                {
+                    using var wam = IlPredicateCompiler.WamChoicePoints(!isDynamic && IlPredicateCompiler.CpsMode);
+                    return Compiled(Compiler.CompileInstrumented(target, syncCallees));
+                }))), out var syncResult, out string? syncError))
         {
-            syncResult = RunOnLargeStack(() =>
-                WithPools(targetPools, () =>
-                    WithNativeInline(() => WithRoots(syncRoots, () =>
-                    {
-                        using var wam = IlPredicateCompiler.WamChoicePoints(!isDynamic && IlPredicateCompiler.CpsMode);
-                        return Compiled(Compiler.CompileInstrumented(target, syncCallees));
-                    }))));
-        }
-        catch (IlJitLimitsException ex)
-        {
-            MarkUnpromotable(functorId, "compile-failed:" + ex.Message);
+            MarkUnpromotable(functorId, "compile-failed:" + syncError);
             settled = true;
             return null;
         }
@@ -1944,7 +1959,7 @@ public sealed partial class IlPromotionStore
                 _mutationStamp.TryGetValue(functorId, out int stamp);
                 _pgoProfileKeys.Remove(functorId);
                 var pgoCallees = Recording(calleeMap);
-                IlCompileWorker.RunAsync(
+                IlCompileWorker.RunAsync(_keeper,
                     () =>
                     {
                         var prevPools = EnterPools(pgoPools);
@@ -1962,25 +1977,24 @@ public sealed partial class IlPromotionStore
                     },
                     (result, _) => _pgoReady.Enqueue(
                         (functorId, result as PredicateDelegate, stamp, predicate, pgoCallees)),
-                    lowPriority: true);
+                    lowPriority: true,
+                    // The compile releases the profile's counters, which are the process's.
+                    dropped: ReleaseProfile(profileKey));
                 continue;
             }
             var syncPgoRoots = RootsFor(functorId);
             var syncPgoCallees = Recording(calleeMap);
-            PredicateDelegate optimized;
-            try
-            {
-                optimized = RunOnLargeStack(
-                    () => WithFloatPool(functorId, () => WithNativeInline(() => WithRoots(syncPgoRoots,
-                        () => Compiled(Compiler.CompileOptimized(predicate, profileKey, syncPgoCallees))))));
-            }
-            catch (IlJitLimitsException)
+            if (!CompiledOnLargeStack(
+                () => WithFloatPool(functorId, () => WithNativeInline(() => WithRoots(syncPgoRoots,
+                    () => Compiled(Compiler.CompileOptimized(predicate, profileKey, syncPgoCallees))))),
+                out var compiled, out _))
             {
                 // The instrumented form stays: the optimized one inlines more.
                 Shumway.Compiler.Il.IlProfileCounters.Release(profileKey);
                 _pgoProfileKeys.Remove(functorId);
                 continue;
             }
+            var optimized = compiled!;
             InstallDelegate(functorId, optimized, ArtifactFor(functorId, optimized, predicate, syncPgoCallees, null));
             _pgoProfileKeys.Remove(functorId);
             _pgoOptimized.Add(functorId);
@@ -1991,6 +2005,14 @@ public sealed partial class IlPromotionStore
     public bool IsPgoOptimized(int functorId) => _pgoOptimized.Contains(functorId);
 
     public bool IsPgoInstrumented(int functorId) => _pgoProfileKeys.ContainsKey(functorId);
+
+    // Not a lambda where the compile is queued: it would share the closure
+    // that holds the engine.
+    private static Action ReleaseProfile(int profileKey)
+        => () => Shumway.Compiler.Il.IlProfileCounters.Release(profileKey);
+
+    /// <summary>The key of the functor's profile while it is instrumented, else -1.</summary>
+    internal int ProfileKeyOf(int functorId) => _pgoProfileKeys.TryGetValue(functorId, out int key) ? key : -1;
 
     // The synthetic __query__/N wrappers have a different body per query under the
     // same functor id — caching one query's IL would replay it for every later query
@@ -2064,21 +2086,17 @@ public sealed partial class IlPromotionStore
         }
         var warmRoots = RootsFor(functorId);
         var warmCallees = Recording(calleeMap);
-        PredicateDelegate del;
-        try
+        if (!CompiledOnLargeStack(() =>
+            WithFloatPool(functorId, () => WithNativeInline(() => WithRoots(warmRoots, () =>
+            {
+                using var wam = IlPredicateCompiler.WamChoicePoints(IlPredicateCompiler.CpsMode);
+                return Compiled(Compiler.Compile(predicate, warmCallees));
+            }))), out var warmed, out string? warmError))
         {
-            del = RunOnLargeStack(() =>
-                WithFloatPool(functorId, () => WithNativeInline(() => WithRoots(warmRoots, () =>
-                {
-                    using var wam = IlPredicateCompiler.WamChoicePoints(IlPredicateCompiler.CpsMode);
-                    return Compiled(Compiler.Compile(predicate, warmCallees));
-                }))));
-        }
-        catch (IlJitLimitsException ex)
-        {
-            MarkUnpromotable(functorId, "compile-failed:" + ex.Message);
+            MarkUnpromotable(functorId, "compile-failed:" + warmError);
             return null;
         }
+        var del = warmed!;
         _mutationStamp.TryGetValue(functorId, out int warmStamp);
         if (!InstallCompiled(functorId, new IlPredicateCompiler.PgoCompileResult(del, -1), predicate, warmCallees,
                 isDynamic: false, _staticEpoch, warmStamp))

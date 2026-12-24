@@ -207,17 +207,24 @@ public sealed class DynamicChainCandidateTests(ITestOutputHelper o)
         Assert.Equal(expected, answer);
     }
 
+    // The cases of AgainstTheChainRunFromItsHead_EveryAnswerIsTheSame that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "dynamic")]
+    [InlineData(11)]
+    [InlineData(77003)]
+    [InlineData(90210)]
+    public void AgainstTheChainRunFromItsHead_EveryAnswerIsTheSame_Slow(int seed)
+        => AgainstTheChainRunFromItsHead_EveryAnswerIsTheSame(seed);
+
     // One query of assertz, asserta, retract, calls and calls that change the
     // predicate from among their own solutions, with keys of every kind and
     // clauses that match anything: with the iteration and without it the
     // answers are the same. Not whether a call left a choice point, which
     // the iteration settles by design where the chain could not.
     [Theory]
-    [InlineData(11)]
     [InlineData(2026)]
-    [InlineData(77003)]
     [InlineData(5)]
-    [InlineData(90210)]
     public void AgainstTheChainRunFromItsHead_EveryAnswerIsTheSame(int seed)
     {
         string program = RandomProgram(seed);

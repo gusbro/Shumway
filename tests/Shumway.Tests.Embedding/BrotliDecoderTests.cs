@@ -338,6 +338,8 @@ public sealed class BrotliDecoderTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "compression")]
     public void LargeInputs_RoundTrip()
     {
         byte[][] inputs = { Text(600_000, 3), Noise(300_000, 4), FarRepeats(1_500_000, 5) };

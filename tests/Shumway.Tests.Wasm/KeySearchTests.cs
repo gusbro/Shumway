@@ -114,6 +114,8 @@ public sealed class KeySearchTests(ITestOutputHelper o) : IDisposable
     [InlineData(8)]
     [InlineData(1)]
     [InlineData(int.MaxValue)]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void SearchedByHalving_ItAnswersAsTheInterpreterDoes(int scanLimit)
     {
         var expected = Interpreted("");

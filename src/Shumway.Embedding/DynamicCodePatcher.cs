@@ -11,9 +11,8 @@ namespace Shumway.Embedding;
 /// <summary>
 /// The dynamic-code patcher (extracted component): the per-buffer chain
 /// tables, the live-engine registry, buffer-ownership / sync-after-mutation
-/// logic, the corruption tripwire, and the in-place mutation of
-/// extensible-indexed dynamic predicates (append / prepend / retract across
-/// every chain level, sub-switch extension, free-chunk reuse). First-stage
+/// logic, the corruption tripwire, the clause selection of ADR-041 and the
+/// fact tables, and free-chunk reuse. First-stage
 /// extraction: still back-references the owning engine (E) for the linked
 /// buffers, generation clock, flags, clause store and the incremental-assert
 /// helpers — the seam narrows in a later pass.
@@ -50,6 +49,7 @@ internal sealed partial class DynamicCodePatcher
         }
         _dynChainTable.Attached++;
         engine.HostChainTable = _dynChainTable;
+        engine.WasmFactTables = _dynChainTable.FactImage;
     }
 
     // ----- the literals and atoms a buffer's code names -----
@@ -454,177 +454,6 @@ internal sealed partial class DynamicCodePatcher
     }
     public DynamicCodePatcher(PrologEngine engine) => E = engine;
 
-    // ====================================================================
-    // runtime in-place extension of extensible-indexed
-    // dynamic predicates.
-    // ====================================================================
-
-    /// <summary>returns <c>true</c> iff the predicate
-    /// <paramref name="functorId"/>'s live dispatch is the
-    /// extensible-indexed layout (<c>enter_dynamic</c> +
-    /// <c>switch_on_term</c> + <c>try_me_else</c>-headed bucket
-    /// chains). Walks the predicate's entry to distinguish:
-    /// chains begin with <c>try_me_else</c> (patchable
-    /// <c>&lt;next&gt;</c> operand) whereas contiguous
-    /// indexed layout begins with <c>try</c>.</summary>
-    /// <summary>walks through the multi-level cascade
-    /// from the predicate's <c>switch_on_term</c> var label,
-    /// descending through any number of <c>switch_on_arg</c> level
-    /// switches, until it reaches the final chain head (the chain
-    /// that enumerates every clause regardless of indexable args).
-    /// Returns -1 if the layout doesn't match.</summary>
-    internal int FindFinalVarChainHead(Activation engine, int predAddr)
-        => FindFinalVarChainHead(engine.CurrentProgram, predAddr);
-
-    internal static int FindFinalVarChainHead(byte[]? prog, int predAddr)
-    {
-        if (prog is null || predAddr + 18 > prog.Length) return -1;
-        int p = Shumway.Core.BytecodeIO.ReadInt32(prog, predAddr + 2);
-        while (p > 0 && p + 1 <= prog.Length)
-        {
-            var op = (Shumway.Core.Opcode)prog[p];
-            if (op == Shumway.Core.Opcode.TryMeElse) return p;
-            if (op == Shumway.Core.Opcode.RetryMeElse
-                && p + 6 <= prog.Length
-                && prog[p + 5] == (byte)Shumway.Core.Opcode.Nop) return p;
-            if (op != Shumway.Core.Opcode.SwitchOnArg) return -1;
-            if (p + 9 > prog.Length) return -1;
-            p = Shumway.Core.BytecodeIO.ReadInt32(prog, p + 5);
-        }
-        return -1;
-    }
-
-    /// <summary>Records, for each clause of a predicate just laid out
-    /// indexed, the died slot of its entry in the chain of every clause: the
-    /// chain lists the clauses in store order, all alive at this point. Stops
-    /// at the first entry that is not of the chain's shape; a clause left out
-    /// takes the walk by index when retracted.</summary>
-    internal static void CollectIndexedVarEntries(
-        byte[] prog, int predAddr, IReadOnlyList<Clause> clauses, Dictionary<Clause, int> into)
-    {
-        into.Clear();
-        int cur = FindFinalVarChainHead(prog, predAddr);
-        for (int i = 0; i < clauses.Count && cur > 0 && cur + 27 <= prog.Length; i++)
-        {
-            if (prog[cur] != (byte)Shumway.Core.Opcode.TryMeElse
-                && prog[cur] != (byte)Shumway.Core.Opcode.RetryMeElse) return;
-            int header = ChainEntryHeaderSize(prog, cur);
-            if (cur + header + 22 > prog.Length
-                || prog[cur + header] != (byte)Shumway.Core.Opcode.CheckVisible
-                || prog[cur + header + 17] != (byte)Shumway.Core.Opcode.Jump) return;
-            into[clauses[i]] = cur + header + 9;
-            cur = Shumway.Core.BytecodeIO.ReadInt32(prog, cur + 1);
-        }
-    }
-
-    /// <summary>After an in-place assert added <paramref name="clause"/> to the
-    /// indexed layout: the died slot of its entry in the chain of every
-    /// clause, for the retract.</summary>
-    private void NoteIndexedVarEntry(Activation engine, int functorId, Clause clause, int diedAddr)
-    {
-        if (diedAddr <= 0 || IndexedVarRecordOff) return;
-        if (GetChainTable(engine) is { } table && table.Chains.TryGetValue(functorId, out var chain))
-            chain.IndexedVarEntries[clause] = diedAddr;
-    }
-
-    /// <summary>Places <paramref name="bytes"/> in a free chunk of the buffer
-    /// when one fits, else at its end; the address.</summary>
-    private static int PlaceChunk(Activation engine, DynChainTable table, byte[] bytes)
-    {
-        int at = TryReuseFreeChunk(table.FreeChunks, bytes.Length);
-        if (at < 0) return engine.AppendCode(bytes);
-        System.Array.Copy(bytes, 0, engine.CurrentProgram!, at, bytes.Length);
-        return at;
-    }
-
-    // A body chunk of the indexed layout placed in the buffer: its literals and
-    // atoms are the chunk's (NoteClauseChunk), released with it when the sweep
-    // finds no entry naming it.
-    private void NoteIndexedBody(DynChainTable table, int functorId, int bodyAddr, int length,
-        Shumway.Compiler.Wam.CompiledClause compiledClause)
-    {
-        NoteClauseChunk(table, bodyAddr, length, compiledClause.Bytecode,
-            Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
-        if (table.Chains.TryGetValue(functorId, out var chain))
-            (chain.IndexedBodies ??= new())[bodyAddr] = length;
-    }
-
-    // A chain entry of the indexed layout placed in the buffer, for the sweep
-    // that unlinks it to drop.
-    private static void NoteIndexedEntry(DynChainTable table, int functorId, int addr, int length)
-    {
-        if (table.Chains.TryGetValue(functorId, out var chain))
-            (chain.IndexedEntries ??= new())[addr] = length;
-    }
-
-    internal bool IsExtensibleIndexedLayout(Activation engine, int functorId)
-    {
-        var addrMap = engine.CurrentFunctorAddresses;
-        if (addrMap is null) return false;
-        if (!addrMap.TryGetValue(functorId, out int predAddr)) return false;
-        var prog = engine.CurrentProgram;
-        if (prog is null || predAddr + 18 > prog.Length) return false;
-        if (prog[predAddr] != (byte)Shumway.Core.Opcode.EnterDynamic) return false;
-        if (prog[predAddr + 1] != (byte)Shumway.Core.Opcode.SwitchOnTerm) return false;
-        // for single-arg the var label points at a
-        // try_me_else chain head; for multi-arg it points at the
-        // next level's switch_on_arg (or, after layers of cascade,
-        // eventually at a chain head). Walk through switch_on_arg
-        // nodes until we reach a try_me_else chain head; that's
-        // the signature of every indexed layout.
-        int varLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, predAddr + 2);
-        while (varLbl > 0 && varLbl + 1 <= prog.Length)
-        {
-            var op = (Shumway.Core.Opcode)prog[varLbl];
-            if (op == Shumway.Core.Opcode.TryMeElse) return true;
-            if (op == Shumway.Core.Opcode.RetryMeElse
-                && varLbl + 6 <= prog.Length
-                && prog[varLbl + 5] == (byte)Shumway.Core.Opcode.Nop) return true;
-            if (op != Shumway.Core.Opcode.SwitchOnArg) return false;
-            // switch_on_arg's var label is at +5 (skip the opcode
-            // byte and the 4-byte arg_idx).
-            if (varLbl + 9 > prog.Length) return false;
-            varLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, varLbl + 5);
-        }
-        return false;
-    }
-
-    /// <summary>walks the chain starting at
-    /// <paramref name="chainHead"/>, following <c>&lt;next&gt;</c>
-    /// operands until the entry whose <c>&lt;next&gt;</c> is the
-    /// absolute <see cref="Activation.DynamicFailStubAddr"/>. Returns the
-    /// absolute byte offset of that tail entry's <c>&lt;next&gt;</c>
-    /// operand (where the assertz extension patches), or <c>-1</c>
-    /// on any malformed chain.</summary>
-    private static int WalkChainToTailNextOperand(
-        byte[] prog, int chainHead, int failStubAddr)
-    {
-        int cur = chainHead;
-        bool isHead = true;
-        // A chain instruction is ≥5 bytes, so a well-formed chain has at
-        // most prog.Length/5 distinct entries — more steps than that means
-        // the <next> operands form a cycle (corrupted buffer). Returning -1
-        // sends the caller to the rebuild fallback instead of spinning.
-        int stepsLeft = prog.Length / 5 + 1;
-        while (true)
-        {
-            if (cur < 0 || cur + 5 > prog.Length || --stepsLeft < 0) return -1;
-            var op = (Shumway.Core.Opcode)prog[cur];
-            if (isHead)
-            {
-                if (op != Shumway.Core.Opcode.TryMeElse) return -1;
-            }
-            else
-            {
-                if (op != Shumway.Core.Opcode.RetryMeElse) return -1;
-            }
-            int next = Shumway.Core.BytecodeIO.ReadInt32(prog, cur + 1);
-            if (next == failStubAddr) return cur + 1;
-            cur = next;
-            isHead = false;
-        }
-    }
-
     /// <summary>returns <c>true</c> when the chain
     /// entry at <paramref name="entryAddr"/> sits in a 9-byte
     /// chain-instruction slot (the original try_me_else footprint,
@@ -660,1173 +489,6 @@ internal sealed partial class DynamicCodePatcher
         }
     }
 
-    /// <summary>given the predicate entry and the new
-    /// clause's arg-0 classification, locate the bucket chain head
-    /// the new clause should be appended to. Returns <c>-1</c> when
-    /// no bucket exists (new key) or the arg is var (every bucket
-    /// would need to extend). Both cases are deferred to the
-    /// persistent-rebuild fallback by the caller.</summary>
-    private static int FindBucketChainHead(
-        Activation engine, int predAddr, Shumway.Compiler.Ast.Clause newClause)
-    {
-        var prog = engine.CurrentProgram!;
-        // The switch_on_term sits at predAddr + 1; its operands at
-        // +2 (var), +6 (const), +10 (list), +14 (struct).
-        int constLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, predAddr + 6);
-        int listLbl  = Shumway.Core.BytecodeIO.ReadInt32(prog, predAddr + 10);
-        int structLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, predAddr + 14);
-        int varLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, predAddr + 2);
-
-        var kind = Arg0Of(newClause, out int key);
-        if (kind == Arg0Kind.None) return -1;
-
-        // Walk the const-label cascade for level 0 only. The cascade
-        // is atom → integer → structure within one level; on multi-
-        // arg the cascade's last default points at the
-        // next LEVEL's switch_on_arg, which marks the level boundary
-        // and stops the walk — arg-0's bucket is in level 0 only,
-        // higher-level buckets are routed through different chain
-        // extensions.
-        int CascadeLookup(int startAddr, int key, Shumway.Core.Opcode wantedOpcode)
-        {
-            int p = startAddr;
-            while (p > 0 && p + 5 <= prog.Length)
-            {
-                var op = (Shumway.Core.Opcode)prog[p];
-                // SwitchOnArg marks the boundary between level 0 and
-                // the next indexable level — stop here.
-                if (op == Shumway.Core.Opcode.SwitchOnArg) return -1;
-                if (op != Shumway.Core.Opcode.SwitchOnAtom
-                    && op != Shumway.Core.Opcode.SwitchOnInteger
-                    && op != Shumway.Core.Opcode.SwitchOnStructure) return -1;
-                int tableId = Shumway.Core.BytecodeIO.ReadInt32(prog, p + 1);
-                var table = engine.GetSwitchTable(tableId);
-                if (table is null) return -1;
-                if (op == wantedOpcode)
-                {
-                    int target = table.Lookup(key);
-                    return target == table.DefaultAddress ? -1 : target;
-                }
-                p = table.DefaultAddress;
-                if (p == varLbl) return -1;
-            }
-            return -1;
-        }
-
-        switch (kind)
-        {
-            case Arg0Kind.Atom:
-                return CascadeLookup(constLbl, key, Shumway.Core.Opcode.SwitchOnAtom);
-            case Arg0Kind.Int:
-                return CascadeLookup(constLbl, key, Shumway.Core.Opcode.SwitchOnInteger);
-            case Arg0Kind.List:
-                return listLbl == varLbl ? -1 : listLbl;
-            case Arg0Kind.Struct:
-                // struct cascade: structLbl points at switch_on_structure.
-                if (structLbl <= 0 || structLbl == varLbl) return -1;
-                if (prog[structLbl] != (byte)Shumway.Core.Opcode.SwitchOnStructure) return -1;
-                int sTableId = Shumway.Core.BytecodeIO.ReadInt32(prog, structLbl + 1);
-                var sTable = engine.GetSwitchTable(sTableId);
-                if (sTable is null) return -1;
-                int sTarget = sTable.Lookup(key);
-                return sTarget == sTable.DefaultAddress ? -1 : sTarget;
-            default:
-                return -1;
-        }
-    }
-
-    /// <summary>In-place extension of an extensible-
-    /// indexed dynamic predicate's chains for an <c>assertz</c>.
-    /// Compiles the new clause body, appends it to the buffer, then
-    /// either (155b) extends the bucket chain for the new clause's
-    /// arg-0 key when that key has an existing bucket, or (155c)
-    /// creates a brand-new bucket chain at the end of the buffer
-    /// and adds the new (key → chain-head) entry to the appropriate
-    /// sub-switch table when the key is new. The var-fallthrough
-    /// chain is always extended.
-    ///
-    /// Returns <c>false</c> if the predicate isn't using the chunk-
-    /// 155a layout, the new clause is var-arg-at-0 (would need to
-    /// extend every bucket — a concern), or the new key
-    /// needs a sub-switch that doesn't exist yet (e.g. first int
-    /// assertz to an atom-only predicate). In any of those cases
-    /// the caller falls back to rebuild.</summary>
-    internal bool TryAppendToIndexedDynamic(
-        Activation engine, int functorId, Shumway.Compiler.Ast.Clause newClause)
-    {
-        if (!IsExtensibleIndexedLayout(engine, functorId)) return false;
-        // capture buffer ownership before any AppendCode.
-        bool ownsHost = EngineOwnsHostBuffer(engine);
-        var addrMap = engine.CurrentFunctorAddresses!;
-        var prog = engine.CurrentProgram!;
-        int predAddr = addrMap[functorId];
-        int failStub = engine.DynamicFailStubAddr;
-        if (failStub <= 0) return false;
-
-        // The new clause's first argument decides the path: the same key,
-        // a new key, or a variable that extends every chain.
-        var arg0Kind = Arg0Of(newClause, out int arg0Key);
-        if (arg0Kind == Arg0Kind.None) return false;
-        bool isVarArg = arg0Kind == Arg0Kind.Var;
-
-        // Plan which chain tails the new clause's body will be
-        // linked into. var-arg-at-0 extends every
-        // chain — var fallthrough, list bucket if present, and
-        // every bucket chain reachable through the atom / integer /
-        // structure sub-switch tables. Concrete arg-0 (chunks
-        // 155b / 155c) extends just (var chain + the specific
-        // bucket chain, creating it for new-key).
-        int bucketChainHead = -1;
-        bool isNewKey = false;
-        // for multi-arg layouts, the var slot at
-        // predAddr+2 points at the next level's switch_on_arg, not
-        // at the final var chain. Walk through the level cascade to
-        // reach the actual chain head.
-        int varChainHead = FindFinalVarChainHead(engine, predAddr);
-        if (varChainHead < 0) return false;
-        var chainTailNexts = new List<int>();
-        int newKeyValue = 0;
-        int subSwitchTableId = -1;
-
-        int varTailNext = WalkChainToTailNextOperand(prog, varChainHead, failStub);
-        if (varTailNext < 0) return false;
-        if (isVarArg)
-        {
-            // Collect every chain's tail-next operand. Includes the
-            // var chain itself so we don't double-extend below.
-            if (!CollectAllChainTailNextOperands(engine, predAddr, chainTailNexts))
-                return false;
-        }
-        else
-        {
-            chainTailNexts.Add(varTailNext);
-            bucketChainHead = FindBucketChainHead(engine, predAddr, newClause);
-            isNewKey = bucketChainHead < 0;
-            if (!isNewKey)
-            {
-                int bucketTailNext = WalkChainToTailNextOperand(prog, bucketChainHead, failStub);
-                if (bucketTailNext < 0) return false;
-                chainTailNexts.Add(bucketTailNext);
-            }
-            else
-            {
-                // Locate the sub-switch matching the new key's type;
-                // bail to rebuild if the type's sub-switch doesn't
-                // exist yet (would be a layout change).
-                if (!TryLocateSubSwitchForArg(
-                        engine, predAddr, arg0Kind, arg0Key, out newKeyValue, out subSwitchTableId))
-                    return false;
-            }
-        }
-
-        // Corruption tripwire — every tail slot we're about to patch must
-        // lie inside this activation's believed content length. A slot at
-        // or beyond ProgramLength means the chain in the shared buffer
-        // extends past this activation's append position (a stale
-        // ProgramLength): AppendCode would overwrite those live entries and
-        // the tail patch would then write the new entry's own address into
-        // its own <next> operand — the self-pointing retry_me_else cycle.
-        // Rebuild from the store instead of writing the corruption.
-        foreach (int tn in chainTailNexts)
-            if (tn + sizeof(int) > engine.ProgramLength)
-            {
-                ChainCorruptionRecover(
-                    "assertz-indexed", engine, functorId,
-                    $"tail slot {tn} beyond content length {engine.ProgramLength}");
-                return true;   // the rebuild absorbed the store (new clause included)
-            }
-
-        // Compile the new clause (transforms identical to the chain
-        // path; shared helper with a fact fast path).
-        var compiledClause = E.CompileRuntimeAssertClause(engine, functorId, newClause);
-        if (compiledClause is null) return false;
-
-        // Body chunk: [meta(dbg, 0)] + body bytes. Clause-source-position
-        // index is irrelevant for runtime-asserted clauses; the dbg marker is
-        // gated on the compile_mode flag (release omits it — the interpreter
-        // never dispatches a no-op on entry).
-        var bodyEmitter = new Shumway.Compiler.Wam.BytecodeEmitter();
-        if (E.Flags.EmitDebugInfo) bodyEmitter.EmitMetaDbgInfo(0);
-        int bodyContentLocalStart = bodyEmitter.Position;
-        bodyEmitter.AppendBytes(compiledClause.Bytecode);
-        byte[] bodyChunk = bodyEmitter.ToBytes();
-        var chainTable = GetOrCreateChainTable(engine);
-        int bodyAddr = PlaceChunk(engine, chainTable, bodyChunk);
-        NoteIndexedBody(chainTable, functorId, bodyAddr, bodyChunk.Length, compiledClause);
-        prog = engine.CurrentProgram!;
-
-        // Patch call sites inside the body to absolute targets.
-        foreach (var site in compiledClause.CallSites)
-        {
-            int operandPos = bodyAddr + bodyContentLocalStart + site.OpcodeOffset + 1;
-            int target = E.OutlivingCallTarget(engine, site.CalleeFunctorId);
-            prog = engine.CurrentProgram!;
-            Shumway.Core.BytecodeIO.WriteInt32(prog, operandPos, target);
-        }
-        RelocateDispatchSites(prog, compiledClause, bodyAddr + bodyContentLocalStart);
-
-        // Helper: append a non-head chain entry (retry_me_else
-        // <fail_stub>; check_visible; jump <targetBody>).
-        int AppendNonHeadEntry(int targetBody)
-        {
-            var em = new Shumway.Compiler.Wam.BytecodeEmitter();
-            em.EmitRetryMeElse(failStub);
-            em.EmitCheckVisible(born: E._dbGeneration.Value, died: long.MaxValue);
-            em.EmitJump(targetBody);
-            byte[] entry = em.ToBytes();
-            int at = PlaceChunk(engine, chainTable, entry);
-            NoteIndexedEntry(chainTable, functorId, at, entry.Length);
-            return at;
-        }
-
-        // For the new-key concrete case, the new bucket itself is
-        // built (and added to the sub-switch table) before we walk
-        // the chain-tail list — the new bucket isn't in
-        // chainTailNexts because it didn't exist when we planned.
-        if (!isVarArg && isNewKey)
-        {
-            // Build a fresh bucket chain containing every var-arg
-            // clause's body (they match every concrete key) plus the
-            // new clause's body, then add (new_key → new_chain_head)
-            // to the sub-switch table.
-            var varArgBodies = CollectVarArgBodies(engine, varChainHead, functorId, newClause, prepended: false);
-            if (varArgBodies is null)
-            {
-                E.InvalidatePersistent();
-                E.RebuildEngineFidChainView(engine, functorId);
-                return true;   // the rebuild took the store, the new clause included
-            }
-            int newBucketHead = BuildAndAppendNewBucketChain(
-                engine, functorId, failStub, headArity: FunctorTable.Lookup(functorId).Arity,
-                varArgBodies, bodyAddr);
-            prog = engine.CurrentProgram!;
-            var oldTable = engine.GetSwitchTable(subSwitchTableId);
-            if (oldTable is null) return false;
-            var newTable = oldTable.WithAdditionalEntry(newKeyValue, newBucketHead);
-            engine.ReplaceSwitchTable(subSwitchTableId, newTable);
-            MirrorSwitchTableIntoDynamicLink(subSwitchTableId, newTable);
-        }
-
-        // For every chain in the plan, append a new chain entry
-        // pointing at the new body and patch the chain's prior tail.
-        // This covers (depending on path):
-        //   - bucket + var (2 entries).
-        //   - var only (the new bucket already includes
-        //     the new clause as its tail).
-        //   - every chain (var + list + every bucket
-        //     across all sub-switches).
-        int varEntryDied = -1;
-        foreach (int tailNext in chainTailNexts)
-        {
-            int newEntry = AppendNonHeadEntry(bodyAddr);
-            prog = engine.CurrentProgram!;
-            if (tailNext == varTailNext)
-                varEntryDied = newEntry + ChainEntryHeaderSize(prog, newEntry) + 9;
-            // Tripwire: the new entry, in a hole or at the end, must not hold
-            // the slot being patched: the write below would splice the chain
-            // into itself. (The ProgramLength check above makes a stale append
-            // position unreachable; this is the last line of defense.)
-            if (tailNext >= newEntry && tailNext < newEntry + 27)
-            {
-                ChainCorruptionRecover(
-                    "assertz-indexed-patch", engine, functorId,
-                    $"new entry {newEntry} holds the tail slot {tailNext}");
-                return true;
-            }
-            Shumway.Core.BytecodeIO.WriteInt32(prog, tailNext, newEntry);
-        }
-
-        NoteIndexedVarEntry(engine, functorId, newClause, varEntryDied);
-
-        // The new chunks may have grown the persistent buffer (chunk
-        // 151b) — keep PrologEngine's cached reference current (owner),
-        // or mark the host buffer for rebuild (non-owner engine: its
-        // in-place extension is invisible to the newer buffer).
-        SyncOrInvalidateAfterMutation(engine, ownsHost);
-
-        // Refresh interpreter pools — the clause may have interned new
-        // literals (skipped when the pools didn't grow).
-        E.RefreshLiteralPoolsIfChanged(engine);
-        return true;
-    }
-
-    /// <summary>locates the sub-switch
-    /// (<c>switch_on_atom</c> / <c>switch_on_integer</c> /
-    /// <c>switch_on_structure</c>) that handles the new clause's
-    /// arg-0 type and returns its table id and the key value for the
-    /// new arg. Returns <c>false</c> if the predicate doesn't yet
-    /// have a sub-switch of that type — adding one would be a layout
-    /// change beyond scope.</summary>
-    private static bool TryLocateSubSwitchForArg(
-        Activation engine, int predAddr, Arg0Kind arg0Kind, int arg0Key,
-        out int keyValue, out int tableId)
-    {
-        keyValue = arg0Key; tableId = -1;
-        var prog = engine.CurrentProgram!;
-        int constLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, predAddr + 6);
-        int varLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, predAddr + 2);
-
-        Shumway.Core.Opcode wantedOp;
-        switch (arg0Kind)
-        {
-            case Arg0Kind.Atom: wantedOp = Shumway.Core.Opcode.SwitchOnAtom; break;
-            case Arg0Kind.Int: wantedOp = Shumway.Core.Opcode.SwitchOnInteger; break;
-            case Arg0Kind.Struct: wantedOp = Shumway.Core.Opcode.SwitchOnStructure; break;
-            default:
-                return false;  // list (handled by listLbl, not a sub-switch) or unsupported
-        }
-
-        // Walk the cascade from constLbl looking for the wanted
-        // sub-switch opcode. Stop at SwitchOnArg — multi-
-        // arg layouts put a level boundary there, and the new key's
-        // sub-switch must live within level 0.
-        int p = constLbl;
-        while (p > 0 && p + 5 <= prog.Length && p != varLbl)
-        {
-            var op = (Shumway.Core.Opcode)prog[p];
-            if (op == Shumway.Core.Opcode.SwitchOnArg) return false;
-            if (op != Shumway.Core.Opcode.SwitchOnAtom
-                && op != Shumway.Core.Opcode.SwitchOnInteger
-                && op != Shumway.Core.Opcode.SwitchOnStructure)
-                return false;
-            if (op == wantedOp)
-            {
-                tableId = Shumway.Core.BytecodeIO.ReadInt32(prog, p + 1);
-                return true;
-            }
-            int tid = Shumway.Core.BytecodeIO.ReadInt32(prog, p + 1);
-            var table = engine.GetSwitchTable(tid);
-            if (table is null) return false;
-            p = table.DefaultAddress;
-        }
-        return false;
-    }
-
-    /// <summary>The bodies of the clauses whose first argument is a
-    /// variable, in order: each goes into the chain of a key first seen now.
-    /// The live entries of the chain of all clauses are the store's clauses
-    /// in order, the new one apart: it is in the store already, last after an
-    /// assertz and first after an asserta, and has no entry yet. A retracted
-    /// clause's entry stays linked until the sweep and stands for no stored
-    /// clause. Null when the two do not line up: the caller rebuilds the
-    /// predicate from the store.</summary>
-    private List<int>? CollectVarArgBodies(Activation engine, int varChainHead, int functorId,
-        Shumway.Compiler.Ast.Clause newClause, bool prepended)
-    {
-        var result = new List<int>();
-        if (!E._dynStore.TryGetClauses(functorId, out var clauses) || clauses.Count == 0)
-            return null;
-        if (!ReferenceEquals(clauses[prepended ? 0 : clauses.Count - 1], newClause)) return null;
-        var prog = engine.CurrentProgram!;
-        int failStub = engine.DynamicFailStubAddr;
-        int cur = varChainHead;
-        int idx = prepended ? 1 : 0, end = prepended ? clauses.Count : clauses.Count - 1;
-        // Cycle guard — same bound as WalkChainToTailNextOperand: a
-        // corrupted <next> cycle must terminate the walk, not hang it.
-        int stepsLeft = prog.Length / 5 + 1;
-        while (true)
-        {
-            if (cur < 0 || cur + 27 > prog.Length || --stepsLeft < 0) return null;
-            int chainHeaderSize = ChainEntryHeaderSize(prog, cur);
-            int execOpPos = cur + chainHeaderSize + 17;
-            if (execOpPos + 5 > prog.Length) return null;
-            if (prog[execOpPos] != (byte)Shumway.Core.Opcode.Jump) return null;
-            if (Shumway.Core.BytecodeIO.ReadInt64(prog, cur + chainHeaderSize + 9) == long.MaxValue)
-            {
-                if (idx >= end) return null;
-                if (IsVarArgAt0(clauses[idx]))
-                    result.Add(Shumway.Core.BytecodeIO.ReadInt32(prog, execOpPos + 1));
-                idx++;
-            }
-            int next = Shumway.Core.BytecodeIO.ReadInt32(prog, cur + 1);
-            if (next == failStub) break;
-            cur = next;
-        }
-        return idx == end ? result : null;
-    }
-
-    private static bool IsVarArgAt0(Shumway.Compiler.Ast.Clause c)
-        => Arg0Of(c, out _) == Arg0Kind.Var;
-
-    /// <summary>What the layout keys a clause's first argument by: the cases
-    /// of the compiler's indexing (PredicateCompiler.ClassifyTerm), with
-    /// <see cref="Other"/> for what it keys as a variable (a float, packed
-    /// text, an integer past the operand) and <see cref="None"/> for a head
-    /// without arguments.</summary>
-    private enum Arg0Kind : byte { None, Var, Atom, Int, List, Struct, Other }
-
-    /// <summary>The kind of a clause's first argument and its key: an atom id,
-    /// an integer, a functor id. Read off the image of a fact kept as one
-    /// (ADR-063), so the in-place paths never build its term; off the term
-    /// otherwise.</summary>
-    private static Arg0Kind Arg0Of(Shumway.Compiler.Ast.Clause c, out int key)
-    {
-        key = 0;
-        if (c.HeadImage is { } image)
-        {
-            var cells = image.Cells;
-            if (cells.Length < 2 || FunctorTable.Lookup(cells[0].AsFunctorId).Arity == 0)
-                return Arg0Kind.None;
-            Cell a = cells[1];
-            switch (a.Tag)
-            {
-                case Tag.Atom:
-                    key = a.AsAtomId;
-                    return Arg0Kind.Atom;
-                case Tag.Int when a.AsInt >= int.MinValue && a.AsInt <= int.MaxValue:
-                    key = (int)a.AsInt;
-                    return Arg0Kind.Int;
-                case Tag.Lis:
-                    return Arg0Kind.List;
-                case Tag.Str:
-                    key = cells[a.AsHeapIndex].AsFunctorId;
-                    return Arg0Kind.Struct;
-                case Tag.Ref:
-                    // A variable is a reference to a reference (its own cell,
-                    // or that of its first occurrence); a float or packed text
-                    // is reached through a reference to its cells.
-                    return cells[a.AsHeapIndex].Tag == Tag.Ref ? Arg0Kind.Var : Arg0Kind.Other;
-                default:
-                    return Arg0Kind.Other;
-            }
-        }
-        Shumway.Compiler.Ast.Term head = c.Kind == Shumway.Compiler.Ast.ClauseKind.Rule
-            ? ((Shumway.Compiler.Ast.CompoundTerm)c.Term).Args[0]
-            : c.Term;
-        if (head is not Shumway.Compiler.Ast.CompoundTerm hc || hc.Args.Length == 0)
-            return Arg0Kind.None;
-        switch (hc.Args[0])
-        {
-            case VarTerm:
-                return Arg0Kind.Var;
-            case AtomTerm atom:
-                key = AtomTable.Intern(atom.Name).Id;
-                return Arg0Kind.Atom;
-            case IntTerm n when n.Value >= int.MinValue && n.Value <= int.MaxValue:
-                key = (int)n.Value;
-                return Arg0Kind.Int;
-            case CompoundTerm { Functor: ".", Args.Length: 2 }:
-                return Arg0Kind.List;
-            case CompoundTerm cc:
-                key = FunctorTable.Intern(AtomTable.Intern(cc.Functor).Id, cc.Args.Length);
-                return Arg0Kind.Struct;
-            default:
-                return Arg0Kind.Other;
-        }
-    }
-
-    /// <summary>recursively enumerates every chain head
-    /// reachable from a switch address. Walks both single- and
-    /// multi-level layouts: switch_on_term and switch_on_arg cascade
-    /// through 4 child labels; switch_on_atom / _integer /
-    /// _structure (and their _arg variants) recurse through every
-    /// table value plus the default. Chain heads — try_me_else, or
-    /// a demoted retry_me_else + Nop at +5 — are added to
-    /// <paramref name="heads"/>. Recursion stops at fail-stub
-    /// addresses or unrecognised opcodes.</summary>
-    private void EnumerateChainHeadsRecursive(
-        Activation engine, int addr, HashSet<int> heads, HashSet<int> visited)
-    {
-        if (addr <= 0) return;
-        var prog = engine.CurrentProgram;
-        if (prog is null || addr + 1 > prog.Length) return;
-        if (!visited.Add(addr)) return;
-        var op = (Shumway.Core.Opcode)prog[addr];
-        switch (op)
-        {
-            case Shumway.Core.Opcode.SwitchOnTerm:
-            {
-                int varLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 1);
-                int constLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 5);
-                int listLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 9);
-                int structLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 13);
-                EnumerateChainHeadsRecursive(engine, varLbl, heads, visited);
-                EnumerateChainHeadsRecursive(engine, constLbl, heads, visited);
-                EnumerateChainHeadsRecursive(engine, listLbl, heads, visited);
-                EnumerateChainHeadsRecursive(engine, structLbl, heads, visited);
-                break;
-            }
-            case Shumway.Core.Opcode.SwitchOnArg:
-            {
-                int varLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 5);
-                int constLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 9);
-                int listLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 13);
-                int structLbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 17);
-                EnumerateChainHeadsRecursive(engine, varLbl, heads, visited);
-                EnumerateChainHeadsRecursive(engine, constLbl, heads, visited);
-                EnumerateChainHeadsRecursive(engine, listLbl, heads, visited);
-                EnumerateChainHeadsRecursive(engine, structLbl, heads, visited);
-                break;
-            }
-            case Shumway.Core.Opcode.SwitchOnAtom:
-            case Shumway.Core.Opcode.SwitchOnInteger:
-            case Shumway.Core.Opcode.SwitchOnStructure:
-            {
-                int tid = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 1);
-                var table = engine.GetSwitchTable(tid);
-                if (table is null) break;
-                foreach (int v in table.Values)
-                    EnumerateChainHeadsRecursive(engine, v, heads, visited);
-                EnumerateChainHeadsRecursive(engine, table.DefaultAddress, heads, visited);
-                break;
-            }
-            case Shumway.Core.Opcode.SwitchOnAtomArg:
-            case Shumway.Core.Opcode.SwitchOnIntegerArg:
-            case Shumway.Core.Opcode.SwitchOnStructureArg:
-            {
-                // arg_idx at +1, table_id at +5.
-                int tid = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 5);
-                var table = engine.GetSwitchTable(tid);
-                if (table is null) break;
-                foreach (int v in table.Values)
-                    EnumerateChainHeadsRecursive(engine, v, heads, visited);
-                EnumerateChainHeadsRecursive(engine, table.DefaultAddress, heads, visited);
-                break;
-            }
-            case Shumway.Core.Opcode.TryMeElse:
-                heads.Add(addr);
-                break;
-            case Shumway.Core.Opcode.RetryMeElse:
-                // Demoted chain head (after asserta) — has Nop at +5.
-                if (addr + 6 <= prog.Length
-                    && prog[addr + 5] == (byte)Shumway.Core.Opcode.Nop)
-                    heads.Add(addr);
-                break;
-            // fail_stub or anything else: stop.
-        }
-    }
-
-    /// <summary>Collects every chain's tail-next
-    /// operand, used by the var-arg-at-0 / multi-arg extension paths
-    /// that need to append a new entry to every chain. Builds on
-    /// <see cref="EnumerateChainHeadsRecursive"/> so multi-level
-    /// layouts are fully covered.</summary>
-    private bool CollectAllChainTailNextOperands(
-        Activation engine, int predAddr, List<int> tailNextOperands)
-    {
-        var prog = engine.CurrentProgram;
-        if (prog is null) return false;
-        int failStub = engine.DynamicFailStubAddr;
-        if (failStub <= 0) return false;
-        var heads = new HashSet<int>();
-        var visited = new HashSet<int>();
-        // predAddr+1 is the top-level switch_on_term / switch_on_arg.
-        EnumerateChainHeadsRecursive(engine, predAddr + 1, heads, visited);
-        foreach (int head in heads)
-        {
-            int tailNext = WalkChainToTailNextOperand(prog, head, failStub);
-            if (tailNext < 0) return false;
-            tailNextOperands.Add(tailNext);
-        }
-        return true;
-    }
-
-    // ====================================================================
-    // in-place asserta for extensible-indexed dynamic
-    // predicates.
-    // ====================================================================
-
-    /// <summary>Prepends a clause to an extensible-
-    /// indexed predicate in place. Asserta is harder than assertz
-    /// because the chain head's address changes (the new entry
-    /// becomes the head, the old head gets demoted to a non-head),
-    /// and the old head was referenced from external pointer slots
-    /// — switch_on_term operands, switch_on_atom/integer/structure
-    /// table values, sub-switch default-cascade addresses. Each of
-    /// those slots that pointed at an old head gets redirected to
-    /// the new head; the demoted old head's <c>&lt;next&gt;</c>
-    /// operand is unchanged (still references the second entry in
-    /// the chain or fail_stub).
-    ///
-    /// Returns <c>false</c> when the predicate isn't using the
-    /// layout, the new key has no existing sub-switch
-    /// (would be a layout change), or any chain to demote isn't
-    /// currently a <c>try_me_else</c> head (a chain whose only
-    /// remaining live entry has died — unusual but a possibility
-    /// after a retract).</summary>
-    internal bool TryPrependToIndexedDynamic(
-        Activation engine, int functorId, Shumway.Compiler.Ast.Clause newClause)
-    {
-        if (!IsExtensibleIndexedLayout(engine, functorId)) return false;
-        // capture buffer ownership before any AppendCode.
-        bool ownsHost = EngineOwnsHostBuffer(engine);
-        var addrMap = engine.CurrentFunctorAddresses!;
-        var prog = engine.CurrentProgram!;
-        int predAddr = addrMap[functorId];
-        int failStub = engine.DynamicFailStubAddr;
-        if (failStub <= 0) return false;
-
-        var arg0Kind = Arg0Of(newClause, out int arg0Key);
-        if (arg0Kind == Arg0Kind.None) return false;
-        int arity = FunctorTable.Lookup(functorId).Arity;
-        bool isVarArg = arg0Kind == Arg0Kind.Var;
-
-        // for multi-arg, the var slot at predAddr+2
-        // cascades through switch_on_arg before reaching a chain
-        // head. Walk the cascade to find the final var chain.
-        int varChainHead = FindFinalVarChainHead(engine, predAddr);
-        if (varChainHead < 0) return false;
-
-        // Plan: which chain heads need demotion? var-arg touches
-        // every chain; same-key touches (bucket + var); new-key
-        // touches (var) and creates a brand-new bucket without
-        // demotion.
-        var chainsToDemote = new List<int>();
-        bool isNewKey = false;
-        int newKeyValue = 0;
-        int subSwitchTableId = -1;
-
-        if (isVarArg)
-        {
-            var heads = new HashSet<int>();
-            if (!CollectAllChainHeadsForRedirect(engine, predAddr, heads))
-                return false;
-            chainsToDemote.AddRange(heads);
-        }
-        else
-        {
-            chainsToDemote.Add(varChainHead);
-            int bucketChainHead = FindBucketChainHead(engine, predAddr, newClause);
-            isNewKey = bucketChainHead < 0;
-            if (!isNewKey)
-            {
-                chainsToDemote.Add(bucketChainHead);
-            }
-            else
-            {
-                if (!TryLocateSubSwitchForArg(
-                        engine, predAddr, arg0Kind, arg0Key, out newKeyValue, out subSwitchTableId))
-                    return false;
-            }
-        }
-
-        // Validate every chain head we plan to demote currently has
-        // try_me_else as its first opcode. A chain whose head was
-        // demoted by a prior asserta or whose head was retracted
-        // (died != MaxValue) but never compacted would fail this
-        // check — let the rebuild handle those rarities.
-        foreach (int h in chainsToDemote)
-        {
-            if (h < 0 || h + 9 > prog.Length) return false;
-            if (prog[h] != (byte)Shumway.Core.Opcode.TryMeElse) return false;
-        }
-        // Also dedupe — a chain referenced by multiple keys (e.g.
-        // every bucket reachable from a shared sub-switch default)
-        // would otherwise be demoted twice. CollectAllChainHeadsForRedirect
-        // dedupes, but the same-key path adds bucket + var manually.
-        chainsToDemote = chainsToDemote.Distinct().ToList();
-
-        // Compile the new clause's body (shared helper with
-        // a fact fast path).
-        var compiledClause = E.CompileRuntimeAssertClause(engine, functorId, newClause);
-        if (compiledClause is null) return false;
-
-        var bodyEmitter = new Shumway.Compiler.Wam.BytecodeEmitter();
-        if (E.Flags.EmitDebugInfo) bodyEmitter.EmitMetaDbgInfo(0);
-        int bodyContentLocalStart = bodyEmitter.Position;
-        bodyEmitter.AppendBytes(compiledClause.Bytecode);
-        byte[] bodyChunk = bodyEmitter.ToBytes();
-        var chainTable = GetOrCreateChainTable(engine);
-        int bodyAddr = PlaceChunk(engine, chainTable, bodyChunk);
-        NoteIndexedBody(chainTable, functorId, bodyAddr, bodyChunk.Length, compiledClause);
-        prog = engine.CurrentProgram!;
-
-        // Patch call sites in the body to absolute targets.
-        foreach (var site in compiledClause.CallSites)
-        {
-            int operandPos = bodyAddr + bodyContentLocalStart + site.OpcodeOffset + 1;
-            int target = E.OutlivingCallTarget(engine, site.CalleeFunctorId);
-            prog = engine.CurrentProgram!;
-            Shumway.Core.BytecodeIO.WriteInt32(prog, operandPos, target);
-        }
-        RelocateDispatchSites(prog, compiledClause, bodyAddr + bodyContentLocalStart);
-
-        // For new-key concrete: build a brand-new bucket chain
-        // (new body first, then var-args), add to switch table.
-        // No demotion needed for the new bucket.
-        if (isNewKey)
-        {
-            var varArgBodies = CollectVarArgBodies(engine, varChainHead, functorId, newClause, prepended: true);
-            if (varArgBodies is null)
-            {
-                E.InvalidatePersistent();
-                E.RebuildEngineFidChainView(engine, functorId);
-                return true;   // the rebuild took the store, the new clause included
-            }
-            // Asserta-flavoured layout: new body first, var-args after.
-            int newBucketHead = BuildAndAppendBucketChainAsserta(
-                engine, functorId, failStub, arity, bodyAddr, varArgBodies);
-            prog = engine.CurrentProgram!;
-            var oldTable = engine.GetSwitchTable(subSwitchTableId);
-            if (oldTable is null) return false;
-            var newTable = oldTable.WithAdditionalEntry(newKeyValue, newBucketHead);
-            engine.ReplaceSwitchTable(subSwitchTableId, newTable);
-            MirrorSwitchTableIntoDynamicLink(subSwitchTableId, newTable);
-        }
-
-        // Demote each chain to demote, build new head chunk, record
-        // the old → new redirect.
-        var redirectMap = new Dictionary<int, int>();
-        int varEntryDied = -1;
-        foreach (int oldHead in chainsToDemote)
-        {
-            // Demote try_me_else (9 bytes) to retry_me_else (5
-            // bytes) + 4 nops (4 bytes). The <next> operand at
-            // +1..+4 stays — retry_me_else uses it identically.
-            prog[oldHead] = (byte)Shumway.Core.Opcode.RetryMeElse;
-            prog[oldHead + 5] = (byte)Shumway.Core.Opcode.Nop;
-            prog[oldHead + 6] = (byte)Shumway.Core.Opcode.Nop;
-            prog[oldHead + 7] = (byte)Shumway.Core.Opcode.Nop;
-            prog[oldHead + 8] = (byte)Shumway.Core.Opcode.Nop;
-
-            // New head: try_me_else <oldHead> arity + check_visible
-            // + jump <bodyAddr>.
-            var em = new Shumway.Compiler.Wam.BytecodeEmitter();
-            em.EmitTryMeElse(oldHead, arity);
-            em.EmitCheckVisible(born: E._dbGeneration.Value, died: long.MaxValue);
-            em.EmitJump(bodyAddr);
-            byte[] head = em.ToBytes();
-            int newHead = PlaceChunk(engine, chainTable, head);
-            NoteIndexedEntry(chainTable, functorId, newHead, head.Length);
-            prog = engine.CurrentProgram!;
-            redirectMap[oldHead] = newHead;
-            if (oldHead == varChainHead)
-                varEntryDied = newHead + ChainEntryHeaderSize(prog, newHead) + 9;
-        }
-        NoteIndexedVarEntry(engine, functorId, newClause, varEntryDied);
-
-        // Walk every pointer slot that could reference a chain head
-        // and redirect any that match.
-        RedirectChainHeads(engine, predAddr, redirectMap);
-
-        SyncOrInvalidateAfterMutation(engine, ownsHost);
-        // refresh skipped when the pools didn't grow.
-        E.RefreshLiteralPoolsIfChanged(engine);
-        return true;
-    }
-
-    /// <summary>like
-    /// <see cref="BuildAndAppendNewBucketChain"/> but with the new
-    /// clause's body first (the asserta order) followed by the var-
-    /// arg bodies in source order. Returns the new bucket chain
-    /// head address.</summary>
-    private int BuildAndAppendBucketChainAsserta(
-        Activation engine, int functorId, int failStub, int headArity,
-        int newBodyAddr, IReadOnlyList<int> varArgBodies)
-    {
-        var bodies = new List<int> { newBodyAddr };
-        bodies.AddRange(varArgBodies);
-        return PlaceBucketChain(engine, functorId, failStub, headArity, bodies);
-    }
-
-    /// <summary>Collects every chain head reachable
-    /// from the predicate's entry into <paramref name="heads"/>,
-    /// across every level of multi-arg switch dispatch.
-    /// Delegates to <see cref="EnumerateChainHeadsRecursive"/>.</summary>
-    private bool CollectAllChainHeadsForRedirect(
-        Activation engine, int predAddr, HashSet<int> heads)
-    {
-        if (engine.CurrentProgram is null) return false;
-        var visited = new HashSet<int>();
-        EnumerateChainHeadsRecursive(engine, predAddr + 1, heads, visited);
-        return true;
-    }
-
-    /// <summary>walks every pointer slot that can
-    /// reference a chain head and replaces any value present in
-    /// <paramref name="redirect"/> with the new address. Touches:
-    /// <c>switch_on_term</c>'s var / list / struct operands at
-    /// <c>predAddr + 2 / 10 / 14</c> (const_lbl is excluded —
-    /// it points at a sub-switch, never a chain head directly);
-    /// every sub-switch table's keys-and-values plus its default
-    /// address. Each modified switch table is replaced with a new
-    /// instance and mirrored into the cached <c>E._dynamicLink</c>.</summary>
-    private void RedirectChainHeads(
-        Activation engine, int predAddr, IReadOnlyDictionary<int, int> redirect)
-    {
-        if (redirect.Count == 0) return;
-        // walk the predicate's dispatch graph recursively,
-        // patching every switch operand and switch-table value/default
-        // that matches an entry in redirect.
-        var visitedSwitches = new HashSet<int>();
-        RedirectChainHeadsRecursive(engine, predAddr + 1, redirect, visitedSwitches);
-    }
-
-    private void RedirectChainHeadsRecursive(
-        Activation engine, int addr, IReadOnlyDictionary<int, int> redirect,
-        HashSet<int> visited)
-    {
-        if (addr <= 0) return;
-        var prog = engine.CurrentProgram!;
-        if (addr + 1 > prog.Length) return;
-        if (!visited.Add(addr)) return;
-        var op = (Shumway.Core.Opcode)prog[addr];
-
-        void PatchOperand(int operandPos)
-        {
-            int cur = Shumway.Core.BytecodeIO.ReadInt32(prog, operandPos);
-            if (redirect.TryGetValue(cur, out int repl))
-                Shumway.Core.BytecodeIO.WriteInt32(prog, operandPos, repl);
-        }
-
-        switch (op)
-        {
-            case Shumway.Core.Opcode.SwitchOnTerm:
-                // 4 address operands at +1, +5, +9, +13.
-                for (int j = 0; j < 4; j++) PatchOperand(addr + 1 + 4 * j);
-                // Recurse into each label.
-                for (int j = 0; j < 4; j++)
-                {
-                    int lbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 1 + 4 * j);
-                    RedirectChainHeadsRecursive(engine, lbl, redirect, visited);
-                }
-                break;
-            case Shumway.Core.Opcode.SwitchOnArg:
-                // arg_idx at +1; 4 address operands at +5, +9, +13, +17.
-                for (int j = 0; j < 4; j++) PatchOperand(addr + 5 + 4 * j);
-                for (int j = 0; j < 4; j++)
-                {
-                    int lbl = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 5 + 4 * j);
-                    RedirectChainHeadsRecursive(engine, lbl, redirect, visited);
-                }
-                break;
-            case Shumway.Core.Opcode.SwitchOnAtom:
-            case Shumway.Core.Opcode.SwitchOnInteger:
-            case Shumway.Core.Opcode.SwitchOnStructure:
-            {
-                int tid = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 1);
-                var table = engine.GetSwitchTable(tid);
-                if (table is null) break;
-                var newTable = RedirectSwitchTable(table, redirect);
-                var live = newTable ?? table;
-                if (newTable is not null)
-                {
-                    engine.ReplaceSwitchTable(tid, newTable);
-                    MirrorSwitchTableIntoDynamicLink(tid, newTable);
-                }
-                foreach (int v in live.Values)
-                    RedirectChainHeadsRecursive(engine, v, redirect, visited);
-                RedirectChainHeadsRecursive(engine, live.DefaultAddress, redirect, visited);
-                break;
-            }
-            case Shumway.Core.Opcode.SwitchOnAtomArg:
-            case Shumway.Core.Opcode.SwitchOnIntegerArg:
-            case Shumway.Core.Opcode.SwitchOnStructureArg:
-            {
-                int tid = Shumway.Core.BytecodeIO.ReadInt32(prog, addr + 5);
-                var table = engine.GetSwitchTable(tid);
-                if (table is null) break;
-                var newTable = RedirectSwitchTable(table, redirect);
-                var live = newTable ?? table;
-                if (newTable is not null)
-                {
-                    engine.ReplaceSwitchTable(tid, newTable);
-                    MirrorSwitchTableIntoDynamicLink(tid, newTable);
-                }
-                foreach (int v in live.Values)
-                    RedirectChainHeadsRecursive(engine, v, redirect, visited);
-                RedirectChainHeadsRecursive(engine, live.DefaultAddress, redirect, visited);
-                break;
-            }
-            // Other opcodes (chain heads, fail_stub, anything else):
-            // stop. Chain heads aren't switch nodes — they don't have
-            // outgoing pointers that need redirecting beyond their
-            // <next>, which is internal to the chain.
-        }
-    }
-
-    /// <summary>returns a new
-    /// <see cref="Shumway.Core.SwitchTable"/> with every value
-    /// (including the default address) replaced if present in
-    /// <paramref name="redirect"/>. Returns <c>null</c> when no
-    /// entry was redirected — caller skips the replacement.</summary>
-    private static Shumway.Core.SwitchTable? RedirectSwitchTable(
-        Shumway.Core.SwitchTable old, IReadOnlyDictionary<int, int> redirect)
-    {
-        bool changed = false;
-        int[] keys = old.Keys.ToArray();
-        int[] values = old.Values.ToArray();
-        for (int i = 0; i < values.Length; i++)
-        {
-            if (redirect.TryGetValue(values[i], out int repl))
-            {
-                values[i] = repl;
-                changed = true;
-            }
-        }
-        int newDefault = old.DefaultAddress;
-        if (redirect.TryGetValue(newDefault, out int defRepl))
-        {
-            newDefault = defRepl;
-            changed = true;
-        }
-        return changed ? new Shumway.Core.SwitchTable(keys, values, newDefault) : null;
-    }
-
-    // ====================================================================
-    // in-place retract for extensible-indexed dynamic
-    // predicates.
-    // ====================================================================
-
-    /// <summary>returns the body address of the
-    /// <paramref name="clauseIndex"/>'th still-alive clause in the
-    /// var-fallthrough chain, where "alive" is defined as
-    /// <c>died == long.MaxValue</c> in the entry's
-    /// <c>check_visible</c>. Previously-retracted entries (died set
-    /// to some generation by a prior retract) are
-    /// skipped, so the index aligns with the post-removal
-    /// <c>_dynamicClauses</c> ordering — except that this lookup
-    /// runs before the current <c>RemoveAt</c>, so
-    /// <paramref name="clauseIndex"/> is the position in the
-    /// pre-removal list. Returns <c>-1</c> on layout mismatch or
-    /// when the index runs off the chain.</summary>
-    internal int FindBodyAddrForClauseIndex(
-        Activation engine, int functorId, int clauseIndex, out int varEntryDiedAddr)
-    {
-        varEntryDiedAddr = -1;
-        if (!IsExtensibleIndexedLayout(engine, functorId)) return -1;
-        var addrMap = engine.CurrentFunctorAddresses;
-        if (addrMap is null || !addrMap.TryGetValue(functorId, out int predAddr)) return -1;
-        var prog = engine.CurrentProgram!;
-        int failStub = engine.DynamicFailStubAddr;
-        int varChainHead = FindFinalVarChainHead(engine, predAddr);
-        if (varChainHead < 0) return -1;
-        int cur = varChainHead;
-        int aliveIdx = 0;
-        while (true)
-        {
-            if (cur < 0 || cur + 27 > prog.Length) return -1;
-            int chainHeaderSize = ChainEntryHeaderSize(prog, cur);
-            int diedAddr = cur + chainHeaderSize + 9;
-            int execOpPos = cur + chainHeaderSize + 17;
-            if (execOpPos + 5 > prog.Length) return -1;
-            if (prog[execOpPos] != (byte)Shumway.Core.Opcode.Jump) return -1;
-            long died = Shumway.Core.BytecodeIO.ReadInt64(prog, diedAddr);
-            if (died == long.MaxValue)
-            {
-                if (aliveIdx == clauseIndex)
-                {
-                    // The entry itself, so the retract need not find it again.
-                    varEntryDiedAddr = diedAddr;
-                    return Shumway.Core.BytecodeIO.ReadInt32(prog, execOpPos + 1);
-                }
-                aliveIdx++;
-            }
-            int next = Shumway.Core.BytecodeIO.ReadInt32(prog, cur + 1);
-            if (next == failStub) return -1;
-            cur = next;
-        }
-    }
-
-    /// <summary>Patches the died slot of every entry of the extensible-indexed
-    /// predicate whose <c>jump</c> targets <paramref name="bodyAddr"/>, the
-    /// retired clause's body. The died slot is the second 8-byte field of the
-    /// entry's <c>check_visible</c>, at chain-header-size + 1 + 8 from the
-    /// entry's start. A clause with a concrete first argument is in two chains,
-    /// the one of every clause (its entry is <paramref name="varEntryDiedAddr"/>,
-    /// found by the index walk) and its key's, reached through the switch
-    /// table: those two are patched without enumerating the heads, which made a
-    /// drain O(clauses) per retract. A clause with a variable first argument is
-    /// in every chain, and a layout the bucket lookup does not know (a cascade
-    /// over several arguments) is walked whole. Returns <c>true</c> when at
-    /// least one entry was patched; <c>false</c> when the predicate isn't using
-    /// the layout or no chain referenced the retired body.</summary>
-    internal bool TryPatchDiedInAllIndexedChains(
-        Activation engine, int functorId, int bodyAddr, Clause clause, int varEntryDiedAddr)
-    {
-        if (!IsExtensibleIndexedLayout(engine, functorId)) return false;
-        var addrMap = engine.CurrentFunctorAddresses!;
-        var prog = engine.CurrentProgram!;
-        int predAddr = addrMap[functorId];
-        int failStub = engine.DynamicFailStubAddr;
-        long gen = E._dbGeneration.Value;
-
-        if (varEntryDiedAddr > 0)
-        {
-            int bucketHead = FindBucketChainHead(engine, predAddr, clause);
-            if (bucketHead > 0 && PatchDiedInChain(prog, bucketHead, failStub, bodyAddr, gen))
-            {
-                Shumway.Core.BytecodeIO.WriteInt64(prog, varEntryDiedAddr, gen);
-                return true;
-            }
-        }
-
-        // enumerate every chain head reachable from the
-        // top-level switch, including multi-level cascades through
-        // switch_on_arg.
-        var heads = new HashSet<int>();
-        var visited = new HashSet<int>();
-        EnumerateChainHeadsRecursive(engine, predAddr + 1, heads, visited);
-
-        bool anyPatched = false;
-        foreach (int head in heads)
-            if (PatchDiedInChain(prog, head, failStub, bodyAddr, gen)) anyPatched = true;
-        return anyPatched;
-    }
-
-    /// <summary>Walks one chain and patches the died slot of the entry whose
-    /// <c>jump</c> targets <paramref name="bodyAddr"/>; a chain holds a
-    /// clause at most once, so the walk ends there. False when the chain has no
-    /// such entry.</summary>
-    private bool PatchDiedInChain(byte[] prog, int head, int failStub, int bodyAddr, long gen)
-    {
-        int cur = head;
-        while (cur > 0 && cur + 27 <= prog.Length)
-        {
-            IndexedPatchSteps++;
-            int chainHeaderSize = ChainEntryHeaderSize(prog, cur);
-            int execOpPos = cur + chainHeaderSize + 17;
-            if (execOpPos + 5 > prog.Length) break;
-            if (prog[execOpPos] != (byte)Shumway.Core.Opcode.Jump) break;
-            if (Shumway.Core.BytecodeIO.ReadInt32(prog, execOpPos + 1) == bodyAddr)
-            {
-                Shumway.Core.BytecodeIO.WriteInt64(prog, cur + chainHeaderSize + 9, gen);
-                return true;
-            }
-            int next = Shumway.Core.BytecodeIO.ReadInt32(prog, cur + 1);
-            if (next == failStub) break;
-            cur = next;
-        }
-        return false;
-    }
-
-    // A retract kills the clause's entry in each chain that holds it and
-    // unlinks none: every later call walks the dead entries of its key. Once
-    // they are as many as the live clauses they are unlinked, so that a
-    // predicate drained and filled again inside one query does not grow its
-    // chains by a generation each time. The sweep costs a walk of every
-    // chain; at that count the retracts that caused it pay for it.
-    private const int IndexedSweepThreshold = 4;
-
-    /// <summary>Retracts from a predicate in the indexed layout, and the
-    /// sweeps that unlinked entries.</summary>
-    internal long IndexedRetracts, IndexedSweeps;
-
-    /// <summary>Chain entries visited while those retracts patched their
-    /// clause's entries: a test pins that a drain visits O(clauses) of them.</summary>
-    internal long IndexedPatchSteps;
-
-    /// <summary>Retracts whose clause had no entry on record
-    /// (<see cref="DynChainState.IndexedVarEntries"/>) and walked the chain of
-    /// every clause by index instead; a test pins it at zero.</summary>
-    internal long IndexedVarEntryMisses;
-
-    /// <summary>For a test: keeps the record empty, so every retract takes the
-    /// walk by index and the test can pin what that fallback costs.</summary>
-    internal bool IndexedVarRecordOff;
-
-    /// <summary>After a retract killed a clause's entries in the indexed layout.</summary>
-    internal void NoteIndexedRetract(Activation engine, int functorId)
-    {
-        if (GetChainTable(engine) is not { } table
-            || !table.Chains.TryGetValue(functorId, out var chain)) return;
-        IndexedRetracts++;
-        int dead = ++chain.IndexedDead;
-        if (dead < IndexedSweepThreshold || dead < chain.IndexedSweepAt) return;
-        int live = E._dynStore.HasClauses(functorId)
-            ? E._dynStore.PhysicalClauses(functorId).Count - E._dynStore.TombstoneCount(functorId) : 0;
-        if (dead < live) return;
-        if (SweepIndexedDead(engine, functorId, chain))
-        {
-            chain.IndexedDead = 0;
-            chain.IndexedSweepAt = 0;
-        }
-        // A goal is still walking the predicate: not again until a quarter more.
-        else chain.IndexedSweepAt = dead + Math.Max(IndexedSweepThreshold, dead / 4);
-    }
-
-    /// <summary>Unlinks the dead entries of every chain of an indexed
-    /// predicate, each chain's head apart (the switch points at it). Their
-    /// bytes stay, and so do their own links: the sweep does not run while a
-    /// choice point of an activation on this buffer resumes at one of the
-    /// predicate's entries, since that goal may have to see a clause retracted
-    /// after it began (the logical update view). False when it did not run.</summary>
-    private bool SweepIndexedDead(Activation engine, int functorId, DynChainState chain)
-    {
-        if (!IsExtensibleIndexedLayout(engine, functorId)) return false;
-        var prog = engine.CurrentProgram!;
-        int failStub = engine.DynamicFailStubAddr;
-        if (failStub <= 0) return false;
-        var heads = new HashSet<int>();
-        EnumerateChainHeadsRecursive(
-            engine, engine.CurrentFunctorAddresses![functorId] + 1, heads, new HashSet<int>());
-
-        // Every chain is read whole before anything is written. An entry the
-        // relinked chains leave out is unlinked; a body only unlinked entries
-        // name is free once nothing runs it.
-        var entries = new HashSet<int>();
-        var links = new List<(int NextOperand, int Target)>();
-        var unlinked = new List<(int Addr, int Body)>();
-        var named = new HashSet<int>();
-        foreach (int head in heads)
-        {
-            int cur = head, keptNext = -1;
-            int stepsLeft = prog.Length / 5 + 1;
-            while (cur != failStub)
-            {
-                if (cur <= 0 || cur + 27 > prog.Length || --stepsLeft < 0) return false;
-                int header = ChainEntryHeaderSize(prog, cur);
-                if (cur + header + 22 > prog.Length
-                    || prog[cur + header] != (byte)Shumway.Core.Opcode.CheckVisible
-                    || prog[cur + header + 17] != (byte)Shumway.Core.Opcode.Jump) return false;
-                entries.Add(cur);
-                bool dead = Shumway.Core.BytecodeIO.ReadInt64(prog, cur + header + 9) != long.MaxValue;
-                int body = Shumway.Core.BytecodeIO.ReadInt32(prog, cur + header + 18);
-                if (keptNext < 0 || !dead)
-                {
-                    if (keptNext >= 0 && Shumway.Core.BytecodeIO.ReadInt32(prog, keptNext) != cur)
-                        links.Add((keptNext, cur));
-                    keptNext = cur + 1;
-                    named.Add(body);
-                }
-                else unlinked.Add((cur, body));
-                cur = Shumway.Core.BytecodeIO.ReadInt32(prog, cur + 1);
-            }
-            if (keptNext >= 0 && Shumway.Core.BytecodeIO.ReadInt32(prog, keptNext) != failStub)
-                links.Add((keptNext, failStub));
-        }
-        if (links.Count == 0) return true;
-        if (AnyChoicePointResumesAt(engine, entries)) return false;
-
-        foreach (var (nextOperand, target) in links)
-            Shumway.Core.BytecodeIO.WriteInt32(prog, nextOperand, target);
-        // The table's tail may be an entry no chain links any more: an
-        // append that falls back to it rebuilds the predicate instead.
-        chain.TailNextAddr = -1;
-        IndexedSweeps++;
-        // The entries placed in place and the bodies they alone named are
-        // dropped: their bytes go to the free list once no activation reaches
-        // them, for the asserts that follow. What the layout was built with
-        // goes with the buffer.
-        var table = GetOrCreateChainTable(engine);
-        foreach (var (addr, body) in unlinked)
-        {
-            if (chain.IndexedEntries is { } ents && ents.Remove(addr, out int length))
-                Drop(table, new DroppedCode(addr, addr + length, null, System.Array.Empty<int>(), recycle: true));
-            if (!named.Contains(body) && chain.IndexedBodies is { } bodies && bodies.Remove(body, out int bodyLength))
-                DropChunk(table, body, bodyLength, recycle: true);
-        }
-        ReleaseUnreached(table);
-        return true;
-    }
-
-    // A goal still enumerating a predicate has a choice point whose
-    // alternative is one of its chain entries. The activations that share
-    // this buffer count as much as the running one.
-    private bool AnyChoicePointResumesAt(Activation engine, HashSet<int> addresses)
-    {
-        static bool Resumes(Activation a, HashSet<int> at)
-        {
-            foreach (var (_, savedBp, _) in a.EnumerateChoicePoints())
-                if (at.Contains(savedBp)) return true;
-            return false;
-        }
-        if (Resumes(engine, addresses)) return true;
-        if (OthersOnBuffer(engine) is { } others)
-            foreach (var other in others)
-                if (Resumes(other, addresses)) return true;
-        return false;
-    }
 
     /// <summary>The other open activations that run on
     /// <paramref name="engine"/>'s buffer: a query nested in another starts
@@ -1841,111 +503,6 @@ internal sealed partial class DynamicCodePatcher
                 && ReferenceEquals(other.CurrentProgram, engine.CurrentProgram))
                 (result ??= new List<Activation>()).Add(other);
         return result;
-    }
-
-    /// <summary>For a test: the dead entries the chain of all clauses of an
-    /// indexed predicate still links, its head apart; -1 for another layout.</summary>
-    internal int IndexedDeadLinked(Activation engine, int functorId)
-    {
-        if (!IsExtensibleIndexedLayout(engine, functorId)) return -1;
-        var prog = engine.CurrentProgram!;
-        int failStub = engine.DynamicFailStubAddr;
-        int head = FindFinalVarChainHead(engine, engine.CurrentFunctorAddresses![functorId]);
-        if (head < 0) return -1;
-        int dead = 0, stepsLeft = prog.Length / 5 + 1;
-        for (int cur = Shumway.Core.BytecodeIO.ReadInt32(prog, head + 1);
-             cur != failStub && cur > 0 && cur + 27 <= prog.Length && --stepsLeft >= 0;
-             cur = Shumway.Core.BytecodeIO.ReadInt32(prog, cur + 1))
-            if (Shumway.Core.BytecodeIO.ReadInt64(prog, cur + ChainEntryHeaderSize(prog, cur) + 9) != long.MaxValue)
-                dead++;
-        return dead;
-    }
-
-    /// <summary>writes <paramref name="newTable"/> into
-    /// the dynamic region's slot of the cached <see cref="E._dynamicLink"/>
-    /// so the next query's <see cref="SetupQueryFromTerm"/> (which
-    /// rebuilds the merged engine.SwitchTables list from
-    /// staticLink + E._dynamicLink + queryLink) carries the
-    /// mutation forward. The merged-table id at runtime is
-    /// <c>staticLink.SwitchTables.Count + dynamicLocalId</c>; we
-    /// undo the offset to find the right slot in E._dynamicLink.
-    /// </summary>
-    internal void MirrorSwitchTableIntoDynamicLink(int mergedTableId, Shumway.Core.SwitchTable newTable)
-    {
-        if (E._dynamicLink is null) return;
-        int staticCount = E._staticLink?.SwitchTables.Count ?? 0;
-        int dynLocalId = mergedTableId - staticCount;
-        if (dynLocalId < 0 || dynLocalId >= E._dynamicLink.SwitchTables.Count) return;
-        if (E._dynamicLink.SwitchTables is List<Shumway.Core.SwitchTable> dynList)
-            dynList[dynLocalId] = newTable;
-        // If the link's IReadOnlyList isn't actually a List (some
-        // alternative implementation), the mutation can't be made
-        // persistent — degrades gracefully: the current
-        // query holds the update via engine.SwitchTables, the next
-        // query will rebuild from the unmutated link and miss it.
-        // That just regresses to the rebuild fallback for
-        // the affected predicate, which is correct, only slower.
-    }
-
-    /// <summary>emits a fresh bucket chain containing
-    /// every var-arg clause's body (in source order) followed by
-    /// the new clause's body, appends it to the buffer, and returns
-    /// the chain head address. The chain head uses
-    /// <c>try_me_else</c> (9 bytes); subsequent entries use
-    /// <c>retry_me_else</c> (5 bytes); the last entry's
-    /// <c>&lt;next&gt;</c> is the fail stub.</summary>
-    private int BuildAndAppendNewBucketChain(
-        Activation engine, int functorId, int failStub, int headArity,
-        IReadOnlyList<int> varArgBodies, int newBodyAddr)
-    {
-        // Chain bodies in source order: var-arg first, then new.
-        var bodies = new List<int>(varArgBodies);
-        bodies.Add(newBodyAddr);
-        return PlaceBucketChain(engine, functorId, failStub, headArity, bodies);
-    }
-
-    /// <summary>A bucket chain of <paramref name="bodies"/> in that order: the
-    /// head a <c>try_me_else</c>, the rest <c>retry_me_else</c>, the last's next
-    /// the fail stub. Placed in a free chunk when one fits, else at the end of
-    /// the buffer, its entries on record for the sweep. The head's address.</summary>
-    private int PlaceBucketChain(Activation engine, int functorId, int failStub, int headArity, List<int> bodies)
-    {
-        const int HeadEntrySize = 9 + 17 + 5;
-        const int NonHeadEntrySize = 5 + 17 + 5;
-        int count = bodies.Count;
-        int total = HeadEntrySize + (count - 1) * NonHeadEntrySize;
-        var table = GetOrCreateChainTable(engine);
-        int hole = TryReuseFreeChunk(table.FreeChunks, total);
-        int startAddr = hole >= 0 ? hole : engine.ProgramLength;
-        // Each entry's <next> is the absolute address of the next entry, or
-        // the fail stub for the last: known once the start is.
-        var em = new Shumway.Compiler.Wam.BytecodeEmitter();
-        for (int i = 0; i < count; i++)
-        {
-            int thisSize = i == 0 ? HeadEntrySize : NonHeadEntrySize;
-            int nextAddr = i == count - 1 ? failStub : startAddr + em.Position + thisSize;
-            if (i == 0) em.EmitTryMeElse(nextAddr, headArity);
-            else em.EmitRetryMeElse(nextAddr);
-            em.EmitCheckVisible(born: E._dbGeneration.Value, died: long.MaxValue);
-            em.EmitJump(bodies[i]);
-        }
-        byte[] chunk = em.ToBytes();
-        int chunkAddr;
-        if (hole >= 0)
-        {
-            System.Array.Copy(chunk, 0, engine.CurrentProgram!, hole, chunk.Length);
-            chunkAddr = hole;
-        }
-        else chunkAddr = engine.AppendCode(chunk);
-        System.Diagnostics.Debug.Assert(chunkAddr == startAddr,
-            $"in-place assert: bucket chain address mismatch (expected {startAddr}, got {chunkAddr}).");
-        for (int i = 0, at = chunkAddr; i < count; i++)
-        {
-            int size = i == 0 ? HeadEntrySize : NonHeadEntrySize;
-            NoteIndexedEntry(table, functorId, at, size);
-            at += size;
-        }
-        return chunkAddr;
     }
 
     /// <summary>Pulls the first free chunk whose
@@ -2010,7 +567,7 @@ internal sealed partial class DynamicCodePatcher
     internal DynChainTable? GetChainTable(Activation engine)
         => engine.HostChainTable as DynChainTable;
 
-    /// <summary>ADR-041 — dispatch-time clause selection for an unindexed
+    /// <summary>ADR-041 — dispatch-time clause selection for a
     /// dynamic chain (the <c>Activation.DynChainSelect</c> hook). Inspects the
     /// call's dereferenced first argument against the chain entries'
     /// first-argument keys. Returns an absolute jump address (exactly one
@@ -2087,13 +644,32 @@ internal sealed partial class DynamicCodePatcher
     {
         var table = GetChainTable(engine);
         if (table is null) return SelDiag(0, -2, "no-table");
+        // Fact tables: an entry point's chain, remembered for the
+        // activation. Its program only grows while it runs, so an address
+        // names one predicate for as long as the chain table is the same.
+        var remembered = engine.HostDynCache as DynEntryCache;
         int fid;
-        if (predsByAddr is not null
-            && predsByAddr.TryGetValue(trampolinePc, out var pred))
-            fid = pred.FunctorId;
-        else if (!table.TrampolineFids.TryGetValue(trampolinePc, out fid))
-            return SelDiag(0, -2, $"unknown-trampoline@{trampolinePc}");
-        if (!table.Chains.TryGetValue(fid, out var state) || state.LiveCount == 0)
+        DynChainState? state;
+        bool known = false;
+        if (FactTables && remembered is not null
+            && remembered.Slots[(trampolinePc >> 1) & DynEntryCache.Mask] is var slot
+            && slot.Pc == trampolinePc && ReferenceEquals(slot.Table, table)
+            && slot.State is { LiveCount: > 0 } slotState && slotState.IsAttachedTo(table))
+        {
+            fid = slot.Fid;
+            state = slotState;
+            known = true;
+        }
+        else
+        {
+            if (predsByAddr is not null
+                && predsByAddr.TryGetValue(trampolinePc, out var pred))
+                fid = pred.FunctorId;
+            else if (!table.TrampolineFids.TryGetValue(trampolinePc, out fid))
+                return SelDiag(0, -2, $"unknown-trampoline@{trampolinePc}");
+            table.Chains.TryGetValue(fid, out state);
+        }
+        if (state is null || state.LiveCount == 0)
         {
             // ISO abolish/1: once abolished the predicate is undefined — a
             // new call (this dispatch) is an undefined-procedure call, so
@@ -2126,6 +702,19 @@ internal sealed partial class DynamicCodePatcher
         // below regardless of the first argument.
         var prog = engine.CurrentProgram;
         if (prog is null) return -2;
+
+        // The call answered from the chain's table of facts, when it takes it.
+        if (FactTables)
+        {
+            if (!known)
+            {
+                remembered ??= (DynEntryCache)(engine.HostDynCache = new DynEntryCache());
+                remembered.Slots[(trampolinePc >> 1) & DynEntryCache.Mask] = new DynEntryCache.Slot(trampolinePc, fid, state, table);
+            }
+            // Asked already where the call was dispatched, and not taken.
+            if (engine.FactNotTaken == fid) engine.FactNotTaken = -1;
+            else if (TryAnswerFromTable(engine, state, fid, prog) is var fromTable and not -2) return fromTable;
+        }
 
         // ADR-041, clause selection amendment: a predicate's calls go through the index
         // built over its chain, but for a call that may match a clause added
@@ -2174,17 +763,9 @@ internal sealed partial class DynamicCodePatcher
             }
         }
 
-        // Flat-chain layouts only. An indexed promotion's buckets also start
-        // with try_me_else, so the per-entry check below cannot tell them
-        // apart — discriminate at the trampoline's `execute` target instead:
-        // a flat chain's head is a chain instruction; an indexed layout's is
-        // switch_on_term. Anything unexpected bails to the normal dispatch.
+        // A dynamic predicate's entry point is `enter_dynamic; execute <head>`,
+        // and its head a chain instruction.
         if (trampolinePc + 6 > prog.Length) return SelDiag(fid, -2, "short-prog");
-        // The flat-chain trampoline is exactly `enter_dynamic; execute <head>`
-        // — any other successor (an inline indexed switch, execute variants)
-        // is not a shape this selection understands.
-        if ((Shumway.Core.Opcode)prog[trampolinePc + 1] != Shumway.Core.Opcode.Execute)
-            return SelDiag(fid, -2, "not-execute");
         int chainHead = Shumway.Core.BytecodeIO.ReadInt32(prog, trampolinePc + 2);
         if (chainHead < 0 || chainHead >= prog.Length) return SelDiag(fid, -2, "bad-head");
         var headOp = (Shumway.Core.Opcode)prog[chainHead];
@@ -2256,7 +837,7 @@ internal sealed partial class DynamicCodePatcher
         }
         // Sole candidate. Its chunk must start with a chain instruction we
         // can skip (try_me_else / retry_me_else, incl. the 155f demoted-head
-        // form); anything else (indexed layout, single-emission shapes) bails.
+        // form); anything else (single-emission shapes) bails.
         int addr = match!.ChunkAddr >= 0 ? match.ChunkAddr : match.EntryAddr;
         if (addr < 0 || addr >= prog.Length) return SelDiag(fid, -2, "bad-addr");
         var op = (Shumway.Core.Opcode)prog[addr];
@@ -2308,6 +889,7 @@ internal sealed partial class DynamicCodePatcher
         if (engine.HostChainTable is DynChainTable table) return table;
         var fresh = new DynChainTable { Current = false, Attached = 1 };
         engine.HostChainTable = fresh;
+        engine.WasmFactTables = fresh.FactImage;
         return fresh;
     }
 
@@ -2379,6 +961,7 @@ internal sealed partial class DynamicCodePatcher
         if (engine.HostChainTable is DynChainTable table)
         {
             engine.HostChainTable = null;
+            engine.WasmFactTables = null;
             Detach(table);
         }
         E._literalPools.SweepIfDue();
@@ -2532,6 +1115,22 @@ internal sealed class DynChainState
     public long Offered;
     public bool SnapshotRefused;
 
+    /// <summary>The chain's clauses as rows a call is answered from
+    /// (<see cref="FactRowTable"/>); null while it has none.</summary>
+    public FactRowTable? Rows;
+    /// <summary>The image the chain's table is read through, once it has
+    /// had one, the chain's place in it, and whether the image knows the
+    /// table changed since it last read it.</summary>
+    public FactTableImage? FactImage;
+    public int FactImageSlot;
+    public bool FactImageChanged;
+    // Calls since the chain last had no table: one is built when they are
+    // worth its rows.
+    public int CallsWithoutTable;
+    // The address of a proceed in the chain's code, where a call answered
+    // from the rows continues; -1 when not looked for.
+    public int ProceedAddr = -1;
+
     /// <summary>The arguments calls have come bound in, one bit each, kept
     /// when the chain changes: the snapshot indexes these alone. A predicate
     /// of more than 32 arguments has every bit.</summary>
@@ -2596,12 +1195,6 @@ internal sealed class DynChainState
     public List<DynChainSnapshot>? Retired;
     public HeldFloor? Floor;
 
-    /// <summary>ADR-015, amendment of 2026-12-07: in the indexed layout, while
-    /// a retract under arity_compat moves the calls, the clause it removes and
-    /// the died slot of its entry in the chain of every clause, which it has
-    /// already taken out of <see cref="IndexedVarEntries"/>.</summary>
-    public (Clause? Clause, int Died) Removing;
-
     public void RetireSnapshot()
     {
         if (Snapshot is not { } snapshot) return;
@@ -2622,16 +1215,12 @@ internal sealed class DynChainState
     // Entries with no chain instruction of their own to resume at.
     private int _unaddressed;
 
-    /// <summary>The indexed layout: its chains are not the one
-    /// <see cref="Entries"/> describes.</summary>
-    public bool Indexed;
-
     /// <summary>For the selector's tallies only.</summary>
     public int DiagFid;
 
     /// <summary>Whether a choice point can be sent from one candidate to the
     /// next: the flat chain, every entry with an address to resume at.</summary>
-    public bool SelectsByKey => !Indexed && _unaddressed == 0;
+    public bool SelectsByKey => _unaddressed == 0;
 
     /// <summary>Whether the chain is registered in <paramref name="table"/>:
     /// then each entry still in its groups is in the table's map, at its
@@ -2651,6 +1240,7 @@ internal sealed class DynChainState
     {
         ChainChanged();
         if (_entryAt is not { } map) return;
+        FactImage?.Forget(this);
         foreach (var e in Entries) Forget(map, e);
         foreach (var e in _retiredInGroups) Forget(map, e);
         _entryAt = null;
@@ -2743,20 +1333,9 @@ internal sealed class DynChainState
     // drain. It is a count.
     public int SourceBlockEntries;
 
-    // The indexed layout: retracts since its dead entries were last
-    // unlinked, and the count the next sweep waits for after one a goal in
-    // flight blocked (DynamicCodePatcher.NoteIndexedRetract).
-    public int IndexedDead, IndexedSweepAt;
-
     // The dead clauses the next reclaim attempt waits for
     // (PrologEngine.TryReclaimDeadDynamicChain).
     public int ReclaimAt;
-
-    // The indexed layout: the body chunks and the chain entries placed in the
-    // buffer by the in-place asserts, by address, with their lengths. The sweep
-    // drops the entries it unlinks and the bodies only those named; what the
-    // layout was built with goes with the buffer.
-    public Dictionary<int, int>? IndexedBodies, IndexedEntries;
 
     public void WidenBounds(int addr)
     {
@@ -2783,6 +1362,8 @@ internal sealed class DynChainState
     // exactly that slot.
     public DynChainEntry? FirstLive, LastLive;
     public int LiveCount;
+    // The live entries whose clause has a body.
+    public int LiveRules;
 
     // The live entries change in AppendEntry, PrependEntry, InsertEntry,
     // RetireEntry and ClearEntries alone, and each counts here. With the store's stamp it
@@ -2817,13 +1398,6 @@ internal sealed class DynChainState
     public int RetiredCount;
     public readonly List<(int PrevAddr, int NextAddr)> PendingBypass = new();
 
-    /// <summary>The indexed layout: each live clause's entry in the chain of
-    /// every clause, as the address of its died slot (the execute that names
-    /// the body follows it). Filled when the predicate is laid out and by the
-    /// in-place asserts; a retract takes its clause out. The positional
-    /// <see cref="Entries"/> do not describe that layout.</summary>
-    public readonly Dictionary<Clause, int> IndexedVarEntries = new();
-
     /// <summary>The single live entry holding a clause, or nothing while the
     /// clause has none or has ever had more than one -- the walk decides
     /// those. It is what lets a retract retire its entry without scanning
@@ -2849,6 +1423,13 @@ internal sealed class DynChainState
     {
         if (e.Retired) return;
         e.Retired = true;
+        // With no table, a clause leaving takes a call back: a predicate
+        // emptied and filled again between a few calls never earns one.
+        if (Rows is { } rowsOnRetire)
+        {
+            if (!rowsOnRetire.Retire(e, died)) { Rows = null; CallsWithoutTable = 0; }
+        }
+        else if (CallsWithoutTable > 0) CallsWithoutTable--;
         LiveChanges++;
         RetiredCount++;
         CountDown(e.Clause);
@@ -2867,6 +1448,7 @@ internal sealed class DynChainState
         if (e.NextLive is { } nx) nx.PrevLive = e.PrevLive; else LastLive = e.PrevLive;
         e.PrevLive = e.NextLive = null;
         LiveCount--;
+        if (e.Clause.Kind != ClauseKind.Fact) LiveRules--;
     }
 
     /// <summary>Drops the retired entries once they reach half the list --
@@ -2931,6 +1513,7 @@ internal sealed class DynChainState
     public void AppendEntry(DynChainEntry e)
     {
         ChainGrew();
+        if (Rows is { } rowsOnAppend && !rowsOnAppend.Append(e, first: false)) Rows = null;
         Entries.Add(e); Index(e, first: false); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries++;
         if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
@@ -2938,6 +1521,7 @@ internal sealed class DynChainState
         if (LastLive is { } t) t.NextLive = e; else FirstLive = e;
         LastLive = e;
         LiveCount++;
+        if (e.Clause.Kind != ClauseKind.Fact) LiveRules++;
         LiveChanges++;
     }
 
@@ -2947,6 +1531,7 @@ internal sealed class DynChainState
     public void PrependEntry(DynChainEntry e, int oldHeadAddr)
     {
         ChainGrew();
+        if (Rows is { } rowsOnPrepend && !rowsOnPrepend.Append(e, first: true)) Rows = null;
         // A head that holds no live clause (the empty stub, or a retired
         // entry: a head retires in place, its record bypasses nothing) is
         // now behind this entry, where every dispatch would walk it. The
@@ -2970,6 +1555,7 @@ internal sealed class DynChainState
         if (FirstLive is { } h) h.PrevLive = e; else LastLive = e;
         FirstLive = e;
         LiveCount++;
+        if (e.Clause.Kind != ClauseKind.Fact) LiveRules++;
         LiveChanges++;
         // The new entry is at 0 and the validated ones are each one place up.
         if (VerifiedCount > VerifiedFrom)
@@ -3051,6 +1637,9 @@ internal sealed class DynChainState
     public void ClearEntries()
     {
         ChainChanged();
+        Rows = null;
+        FactImage?.Touch(this);
+        CallsWithoutTable = 0;
         if (_entryAt is { } map)
         {
             foreach (var e in Entries) Forget(map, e);
@@ -3065,10 +1654,10 @@ internal sealed class DynChainState
         Entries.Clear();
         _entriesPerClause.Clear();
         _byClause.Clear();
-        IndexedVarEntries.Clear();
         SourceBlockEntries = 0;
         FirstLive = LastLive = null;
         LiveCount = 0;
+        LiveRules = 0;
         LiveChanges++;
         RetiredCount = 0;
         PendingBypass.Clear();
@@ -3178,6 +1767,10 @@ internal sealed class DynChainState
 internal sealed class DynChainTable
 {
     public readonly Dictionary<int, DynChainState> Chains = new();
+
+    /// <summary>ADR-054, fact tables amendment: the tables of these chains
+    /// as a WebAssembly module reads them.</summary>
+    public readonly FactTableImage FactImage = new();
 
     /// <summary>ADR-049 (point 17): the copies of dynamic predicates' snapshots
     /// in this table's buffer, a wasm tier's shadow region or one a load laid
@@ -3672,6 +2265,10 @@ internal sealed class DynChainEntry
     /// than re-derived on every dispatch -- interning the head atom per entry
     /// per call was most of what the selection cost.</summary>
     public readonly DynFirstArgKey Key;
+
+    // The entry's row in the table of facts that holds it.
+    public int RowIndex = -1;
+    public FactRowTable? RowOwner;
 }
 
 /// <summary>A dynamic clause's first argument, reduced to what dispatch-time

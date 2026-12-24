@@ -1169,6 +1169,56 @@ export async function run(session, emit, out, editor, workspace) {
       // Batch mode compiles at the boundary the page ticks after a consult.
       await session.exports().JitCompileAllTick();
       check('promoted code still answers', await solutions('wloop(50000).'), 'true');
+      // A table filled by the query that reads it has no snapshot: the module
+      // reads the engine's own fact table, where it is and after it grew.
+      await session.consult(
+        ':- dynamic(wfact/2).\n'
+        + 'wfill(N, N) :- !.\n'
+        + 'wfill(I, N) :- I1 is I + 1, assertz(wfact(I1, I1)), wfill(I1, N).\n'
+        + 'wsum(0, S, S) :- !.\n'
+        + 'wsum(N, S0, S) :- wfact(N, V), S1 is S0 + V, N1 is N - 1, wsum(N1, S1, S).');
+      await session.exports().JitCompileAllTick();
+      check('a table filled by its query is read from a module',
+            await solutions('wfill(0, 300), wsum(300, 0, A), wfill(300, 900), wsum(900, 0, B).'),
+            'A = 45150,\nB = 405450');
+      // A call with several rows goes on over them from the module, in a
+      // table that grew since the call before.
+      await session.consult(
+        ':- dynamic(wrow/2).\n'
+        + 'wput(N, N) :- !.\n'
+        + 'wput(I, N) :- I1 is I + 1, K is I1 mod 10, assertz(wrow(K, I1)), wput(I1, N).\n'
+        + 'wtop(K, Min, V) :- wrow(K, V), V > Min, !.');
+      await session.exports().JitCompileAllTick();
+      check('the rows of a key are followed from a module',
+            await solutions('wput(0, 300), wtop(3, 250, A), wtop(4, 250, B), wput(300, 900), wtop(7, 880, C).'),
+            'A = 253,\nB = 254,\nC = 887');
+      // Rows with structures, lists and floats: a term of the call with
+      // variables is unified with the row's, and a call keyed by its functor
+      // goes over the rows.
+      await session.consult(
+        ':- dynamic(wterm/2).\n'
+        + 'wtfill(N, N) :- !.\n'
+        + 'wtfill(I, N) :- I1 is I + 1, W is I1 * 0.5, assertz(wterm(I1, p(I1, [a, W]))), wtfill(I1, N).\n'
+        + 'wtsum(0, S, S) :- !.\n'
+        + 'wtsum(N, S0, S) :- wterm(N, p(K, [_, W])), S1 is S0 + K + W, N1 is N - 1, wtsum(N1, S1, S).\n'
+        + 'wtall(K, L) :- findall(N, wterm(N, p(K, _)), L).');
+      await session.exports().JitCompileAllTick();
+      check('rows with terms are read from a module',
+            await solutions('wtfill(0, 300), wtsum(300, 0, A), wtfill(300, 900), wtsum(900, 0, B), wtall(7, L), wtall(7, M).'),
+            'A = 67725.0,\nB = 608175.0,\nL = M,\nM = [7]');
+      // Facts beside a rule: a call whose first clause is a fact is answered
+      // from the table, and the rule is tried in its place in clause order.
+      await session.consult(
+        ':- dynamic(wrule/2).\n'
+        + 'wrfill(N, N) :- !.\n'
+        + 'wrfill(I, N) :- I1 is I + 1, assertz(wrule(I1, I1)), wrfill(I1, N).\n'
+        + 'wrsum(0, S, S) :- !.\n'
+        + 'wrsum(N, S0, S) :- wrule(N, V), !, S1 is S0 + V, N1 is N - 1, wrsum(N1, S1, S).\n'
+        + 'wrall(K, L) :- findall(V, wrule(K, V), L).');
+      await session.exports().JitCompileAllTick();
+      check('facts beside a rule are read from a module',
+            await solutions('wrfill(0, 300), assertz((wrule(K, big) :- K > 250)), wrsum(300, 0, A), wrall(7, L), wrall(260, M).'),
+            'A = 45150,\nL = [7],\nM = [260, big]');
       const status = await session.exports().JitCompileControl('status');
       check('jit_compile status shows a promotion',
             /promoted \([1-9]/.test(status), true);

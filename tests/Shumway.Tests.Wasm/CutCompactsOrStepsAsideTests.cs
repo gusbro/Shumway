@@ -26,14 +26,15 @@ namespace Shumway.Tests.Wasm;
 /// attributed variables in an answer that should have had none. On
 /// send+more that was the difference between not finishing in 180 seconds
 /// and 868 ms.</para></summary>
-public sealed class CutCompactsOrStepsAsideTests(ITestOutputHelper o)
+public sealed class CutCompactsOrStepsAsideTests(ITestOutputHelper o, CutCompactsEngines shared)
+    : IClassFixture<CutCompactsEngines>
 {
     /// <summary>Every reason the cut's compaction declines: no image, a
     /// dropped attribute entry, a dropped binding whose record must go, a
     /// snapshot to clip, an index past the image.</summary>
     private static readonly int[] DeclineGuards = [28, 30, 31, 32, 33];
 
-    private const string Corpus = """
+    internal const string Corpus = """
         :- use_module(library(clpfd)).
         % Narrowing a domain writes an AttrModify entry; the cut then has
         % something on the extra trail to weigh.
@@ -57,6 +58,8 @@ public sealed class CutCompactsOrStepsAsideTests(ITestOutputHelper o)
     /// goal does walk, and the tier leaves the host nothing to walk.</para>
     /// </summary>
     [DiagFact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "wasm")]
     public void ACutWhoseDropsOweAWriteCompactsAnyway()
     {
         var plain = new PrologEngine();
@@ -102,14 +105,9 @@ public sealed class CutCompactsOrStepsAsideTests(ITestOutputHelper o)
     [InlineData(@"X in 1..9, narrow(X), \+ X #= 7.")]
     public void TheTierAnswersWhatTheInterpreterAnswers(string goal)
     {
-        var plain = new PrologEngine();
-        plain.IlPromotion.Threshold = 0;
-        plain.ConsultString(Corpus);
-        Assert.True(plain.Query(goal).Success,
+        Assert.True(shared.Plain.Value.Query(goal).Success,
             "the interpreter's own answer moved");
-
-        var (tiered, _) = TieredEngine.Build(Corpus);
-        Assert.True(tiered.Query(goal).Success, $"the tier disagrees on {goal}");
+        Assert.True(shared.Tier.Value.Query(goal).Success, $"the tier disagrees on {goal}");
     }
 
     private long DeclinesOf(string goal)
@@ -128,4 +126,23 @@ public sealed class CutCompactsOrStepsAsideTests(ITestOutputHelper o)
         o.WriteLine($"{goal} -> declines={total}");
         return total;
     }
+}
+
+/// <summary>The corpus on Tier-0 and on the tier, built once for the class:
+/// loading clpfd into both, and compiling what the goals reach, is what a
+/// case of the answers cost. Safe to share because those cases only ask.
+/// The census cases keep engines of their own: they count what one goal
+/// does.</summary>
+public sealed class CutCompactsEngines
+{
+    internal Lazy<PrologEngine> Plain { get; } = new(() =>
+    {
+        var plain = new PrologEngine();
+        plain.IlPromotion.Threshold = 0;
+        plain.ConsultString(CutCompactsOrStepsAsideTests.Corpus);
+        return plain;
+    });
+
+    internal Lazy<PrologEngine> Tier { get; } = new(() =>
+        TieredEngine.Build(CutCompactsOrStepsAsideTests.Corpus).Engine);
 }

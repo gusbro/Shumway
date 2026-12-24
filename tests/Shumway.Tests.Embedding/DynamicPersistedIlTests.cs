@@ -34,7 +34,9 @@ public class DynamicPersistedIlTests
     [Fact]
     public void DynamicWithClauses_BakedToIl_RunsWithoutPromotion_AndEvicts()
     {
-        var e = LoadWithPersistedIl(":- dynamic d/1.\nd(1).\nd(2).\nd(3).\n");
+        // A rule among the clauses: a predicate of facts alone is left to its
+        // table and has no snapshot to bake (ADR-041, fact tables).
+        var e = LoadWithPersistedIl(":- dynamic d/1.\nd(1).\nd(2).\nd(3).\nd(X) :- X == none.\n");
         int fid = Fid("d", 1);
 
         // Installed from the bundle — promoted at load, no warm-up, Threshold 0.
@@ -55,7 +57,7 @@ public class DynamicPersistedIlTests
     public void VisibleWithClauses_BakedToIl_RunsWithoutPromotion()
     {
         // `:- visible` is dynamic; with clauses it bakes the same way.
-        var e = LoadWithPersistedIl(":- visible v/2.\nv(a, 1).\nv(b, 2).\n");
+        var e = LoadWithPersistedIl(":- visible v/2.\nv(a, 1).\nv(b, 2).\nv(X, _) :- X == none.\n");
         Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
         Assert.True(e.IlPromotion.IsPromoted(Fid("v", 2)));
         Assert.True(e.Query("v(b, X), X == 2.").Success);
@@ -66,12 +68,24 @@ public class DynamicPersistedIlTests
     {
         // Float literals are now value-baked into the IL (ldc.r8), so a float-bearing
         // dynamic snapshot bakes too (the old index-addressed limitation is gone).
-        var e = LoadWithPersistedIl(":- dynamic f/1.\nf(1.5).\n");
+        var e = LoadWithPersistedIl(":- dynamic f/1.\nf(1.5).\nf(X) :- X == none.\n");
         int fid = Fid("f", 1);
         Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
         Assert.True(e.IlPromotion.IsPromoted(fid));
         Assert.True(e.Query("f(1.5).").Success);
         Assert.True(e.Query("f(X), X =:= 1.5.").Success);
+    }
+
+    // ADR-041, fact tables: a predicate of facts alone is answered from its
+    // table where the bundle loads, and the bundle bakes no snapshot of it.
+    [Fact]
+    public void ADynamicPredicateOfFactsAlone_IsNotBaked()
+    {
+        var e = LoadWithPersistedIl(":- dynamic d/1.\nd(1).\nd(2).\nd(3).\n");
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
+        Assert.False(e.IlPromotion.IsPromoted(Fid("d", 1)));
+        Assert.True(e.Query("findall(X, d(X), L), L == [1, 2, 3].").Success);
+        Assert.True(e.Query("assertz(d(4)), findall(X, d(X), L), L == [1, 2, 3, 4].").Success);
     }
 
     [Fact]

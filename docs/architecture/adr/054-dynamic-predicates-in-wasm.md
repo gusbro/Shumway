@@ -245,17 +245,12 @@ moves that wait to the install.
   clause's code there, less the link and the visibility check the chain adds
   to it, is in the snapshot too. Taking the snapshot of a large table cost a
   query 0.3 to 0.8 s in a page only to see it refused.
-- When the calls of such a predicate cross the JIT indexing threshold, it is
-  laid out indexed in place of its chain, as under the IL tier. The wasm
-  tier used to refuse this, so the whole program was laid out again, and
-  every snapshot running was dropped with the old layout.
 - A snapshot refused while it compiled in the background is not taken again
   by the call that finds the refusal.
 
 Measured on the page, with a runtime and its 967 library modules attached,
 the goals paced and the processor capped at 99%. The query in which a large
-table became hot went from 1.1 s to 0.15 s. The next query went from 0.15 s
-to 0.26 s, because it lays the table out indexed. The runtime's bundle no
+table became hot went from 1.1 s to 0.15 s. The runtime's bundle no
 longer carries its large snapshots: the `.tar.gz` of the runtime and the
 libraries went from 18.3 MB to 17.5 MB.
 
@@ -273,3 +268,200 @@ alternatives (ADR-049, point 13). For a snapshot that bytecode is its
 shadow region, which the load patches as it patches any code a frame runs
 (ADR-049, point 17). `ResolveRetiredResume` tells the two retirements apart,
 and a load's wins when both retired the code.
+
+## Amendment (2026-12): a module reads the host's fact table
+
+A dynamic predicate has no snapshot while a query mutates it, or when its
+snapshot is past the size limit. A call of it left the module for the host:
+about 15 us in a browser, against 0.2 us for a call inside a module. The
+host answers such a call from a table of the predicate's facts (ADR-041). A
+module now reads that table.
+
+1. **What the host publishes.** Its tables of facts, as a directory by
+   call marker and a descriptor a table with the addresses of the table's
+   arrays (`WasmAbi.FactArity` and on): the cells of the rows, the
+   generation each row died at, the rows in clause order, the address of
+   each row's chain instruction, and the hashes of each argument the host
+   has built: by the whole term, by the functor alone, and by the functor
+   and the first argument together (ADR-041, rule 2). For a table with
+   a row no module reads (rule 7) also, by row, whether a module reads it
+   and its place in clause order, and by argument the rows with no key in
+   it. A table has a number no other table of the process has. In a browser the arrays are
+   the engine's own, pinned by the image for as long as its tables live. A
+   world with a memory of its own takes a copy. The host writes them only
+   while no module runs, and a module sees a change at the staging after it.
+2. **Rows with terms.** A table with a structure, a list or a float in a row
+   has three arrays more, which the host fills when the image is described
+   and not before, so a program with no module pays nothing for them: the
+   cells of each such row's image, relocated into one array, and by row and
+   argument the cell a variable takes (the argument's own, or the root of
+   its term in that array) and where the term's block ends. A row is read
+   by a module when its terms are of atoms, integers, floats, strings and
+   variables: not a rule, not a row with one variable twice, not an integer
+   past a cell, not a term deeper than the host hashes
+   (`WasmAbi.FactMaxDepth`). Such a row is the host's alone (rule 7), and
+   the table's other rows are read. A row whose arguments share a term has
+   a term that is no block of its own: its image is copied whole, once, and
+   each argument is its part of that copy. A variable in a shared term is
+   one variable twice. A variable the row has once is read: an
+   argument that is one has no value in the arrays, and inside a term it is
+   the cell that names itself. A row with a string is read by a call that
+   compares no string: each of its arguments an atom, an integer, or an
+   unbound variable that no other argument is. Each variable of such a
+   call takes a copy of the row's term, strings and all, and nothing is
+   unified with a second term. Under any other call that row is the host's
+   too: no module compares a string.
+3. **The call.** A call whose callee has no module calls the function of the
+   fact module (rule 10) with the callee's marker. The function finds the
+   table and takes the rows under the key of the bound argument with the
+   fewest. An atom or an integer keys by its cell. A ground structure or
+   list keys by its hash, computed as the host computes it; one with a
+   variable keys by its functor and its first argument when that is an atom
+   or an integer, and by its functor alone when it is not, the choice the
+   host makes: a module that asked for a hash the host does not build for
+   such a call would wait for it for good. A float keys nothing. No hash is
+   asked of an argument once a key has brought the candidates down to a
+   row: the host builds none for it either. Of those rows the function
+   skips the
+   ones dead at the generation the staging gave, and the ones with a term
+   that cannot unify with the call's in an argument the call came bound in:
+   the comparison is the host's (`FactRowTable.MayMatch`), in a function of
+   the fact module. A variable of the row takes any term of the call there.
+   The call then returns as a call of a module does.
+4. **The bindings.** A variable among the arguments takes the row's cell, or
+   a copy of its term's block at the heap top, relocated as a block of an
+   image is (ADR-063). An argument bound to a term with variables takes the
+   same copy, and the comparing function, asked to bind, gives each of
+   those variables its part of the copy. The comparison counts the
+   variables a binding would trail, and the room for them is asked before
+   any is bound: there is no stepping aside after. A ground term of the
+   call copies nothing. A variable of the row binds nothing in the call: a
+   variable of the call that meets it takes it, a new variable of the copy.
+   One variable of the call in two arguments takes the row's term in the
+   first and is unified with the row's term in the second, which is copied
+   too when what it took has a variable of the row. No binding of a row's
+   copy is trailed: every copy is above the mark the row is unified under.
+5. **The rows after the first.** When a second row may match, the function
+   pushes a choice point before it unifies the first. It is a choice point
+   of the machine: its alternative is the chain instruction of the second
+   row's clause and its view is the call's, so the host can retry it along
+   the chain with no knowledge of the table, as it does for its own
+   (ADR-041, rule 7). After the arguments it saves eight cells more
+   (`WasmAbi.FactCursorCells`): the call marker, the table's number, the
+   next row, the rows the table had at the call, the arguments the call
+   bound, the argument whose key the rows are followed by, and the rows
+   after the next one, under the key and among those with no key. A failure
+   that finds that choice point the newest goes on from the table: the fact
+   module restores the machine as a retry does, unifies the row, and moves
+   the choice point to the row after it, or pops it at the last. The rows
+   are the ones the call began with: a row added since is past the count
+   saved, and a row retracted since died after the view.
+6. **When the host goes on instead.** The fact module goes on only where it
+   can tell that nothing changed under the call: the directory has a table
+   under the marker with the number saved (a table built again has
+   another), the choice point saves the table's arity and eight cells, its
+   alternative is still the chain instruction of the row saved, and the
+   hash the rows are followed by is still built. The host moves the
+   alternative on when it retries the choice point itself, so a call the
+   host took a row of stays the host's. A restore a module does not make is
+   the host's too: one with a woken goal pending, or with an entry of the
+   other trail that is no cell put back. So is a row whose terms the heap
+   has no room for, or whose bindings the trail has none for. In each case
+   the failure returns to the host with nothing moved.
+7. **A row no module reads**: a clause with a body, a fact the host
+   unifies from its whole head, or a row with a string under a call that
+   compares. In a table with one, or with a row that has a variable or a
+   string, a call's candidates are taken one at a time in clause
+   order, as the host takes them: the rows under the key and the rows with
+   no key in that argument, which a row with a variable there is. The
+   choice point keeps the call's place among both. Such a row is a candidate by
+   its keys alone: an atom or an integer of its head that is another than
+   the call's rules it out, and the host tests the rest. A call whose first
+   candidate is one is the host's. One met after other rows is where the
+   module stops: the choice point rests on that row's chain instruction
+   already, so the failure returns to the host, which runs the clause and
+   goes on along the chain. A predicate of facts with a rule among them is
+   so answered from its facts inside the module, in clause order.
+8. **Not taken**, and the call leaves for the host as before: no table; a
+   row waiting for its place; a clause with no chain instruction of its
+   own; a call whose first candidate is a row no module reads; an
+   attributed variable among the arguments, or in a term of them; a string or an integer past a cell in a
+   term of the call; a bound argument whose hash the host has not built,
+   which the host builds answering that call; no room on the trail for the
+   bindings, on the stack for the choice point or on the heap for the row's
+   terms.
+9. **The snapshot.** A predicate of facts alone whose table a module
+   reads every row of has no snapshot compiled, as in Tier-1 IL (ADR-023):
+   a call by one key is answered from the table in 0.15 s a million,
+   against 0.55 s through a snapshot, which is another module to enter.
+   The calls the host answers meanwhile are not counted toward one: those
+   before the host builds the table, and the first by an argument whose
+   hash it has not built. A table with a row that is the host's alone
+   (rule 7) leaves the predicate its snapshot, counted as before, and so
+   does a rule among the facts; a snapshot, once installed, is called
+   ahead of the table.
+10. **One module holds the code.** The functions that read a table are in a
+   module of their own, the fact module, which holds no predicate and names
+   nothing of an engine: one compile serves every world of a process. A
+   world registers it in each thread's function table before any module of
+   its own, and the mailbox says where it sits (`WasmAbi.FactsModule`). A
+   call site calls its function through the table, wherever a callee has no
+   module, with no knowledge of the callee when the caller is compiled. A
+   partition whose failure finds a choice point no module pushed hands it
+   to the fact module with a tail call, as one module hands control to
+   another: the fact module goes on from the table (rule 5) or answers the
+   host. A module's own resolver is handed no failure. A module baked into
+   a bundle reaches the fact module the same way, so a bundle holds none of
+   that code. It has code for each kind of table, none with another's
+   tests: of atoms and integers, with terms, and with a row no module
+   reads.
+
+   Why it is so, measured. Held in every module, that code was 8 KB of
+   each: a program compiled a predicate at a time carried 11 KB a module,
+   against 3.4 KB before the tables, and carries 3.9 KB now; the fact
+   module is 18 KB, once. The baked modules of the libraries are
+   0.16% larger than before the tables, for the call sites. One code for
+   the tables of atoms and integers and those with terms cost 5 to 8% on
+   the first, and the tests of a table with a row no module reads 3 to 8%
+   on a table with terms. A failure handed through the module's own
+   resolver first cost 6 to 7% on a call that goes on over its rows.
+
+Measured on the page, the processor capped at 99%, back to back: a table of
+200 facts filled by the goal that reads it, the fill included (about 0.2 s
+of each figure). A million calls, but for the rows that say 50,000.
+
+| | Tier-0 | The tier |
+|---|---|---|
+| by one key | 4.4 s | 0.36 s |
+| by two keys | 4.6 s | 0.47 s |
+| 20 solutions a call, 50,000 calls | 1.6 s | 0.40 s |
+| the last of 20 rows, then a cut, 50,000 calls | 0.9 s | 0.41 s |
+| a term taken by a variable, by one key | 4.7 s | 0.45 s |
+| a term of the call with variables, by one key | 4.8 s | 0.66 s |
+| a ground term as the only key | 5.0 s | 0.64 s |
+| a term with a variable as the only key, 50,000 calls | 1.6 s | 0.54 s |
+| by one key, a rule after the facts | 5.6 s | 0.49 s |
+| by one key, rows with a variable after the facts | 4.6 s | 0.46 s |
+| a text by one key | 4.1 s | 0.44 s |
+| a term two arguments share, by one key | 4.7 s | 0.53 s |
+| two texts and a term with a text by one key | 5.0 s | 0.54 s |
+| 20 solutions a call and a rule after them, 50,000 calls | 2.4 s | 2.0 s |
+
+About a hundred of those calls leave for the host, the ones before it has
+built the table and its hash. With every call leaving for the host the rows
+with terms took 15.3 to 15.8 s, a million calls by one key with a rule
+after the facts 15.6 s, and 200,000 calls by one key of atoms 3.2 s. In the
+last row the rule is a candidate of every call, and the host tries it each
+time.
+
+A case that runs for tens of milliseconds does not compare two builds on
+the page: the modules are compiled again for each pass, and the time the
+browser takes to optimize them changes with any change to their bytes.
+
+The key with the fewest rows is chosen because it was measured: 200,000
+calls by two keys, one with 100 rows and one with a single row, take 0.06 s
+apart from the fill, and about 0.2 s when the rows of the first bound
+argument are followed.
+
+Tests: `FactTableModuleTests`. The tests whose subject is the snapshot of a
+predicate of facts turn the tables off.

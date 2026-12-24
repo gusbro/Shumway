@@ -87,6 +87,7 @@ internal static partial class IlInlineTable
         ["Shumway.Core.Activation::DropUndoneWakes()"] = 1,   // inlined
         ["Shumway.Core.Activation::EnsureRegisters(System.Int32)"] = 1,   // inlined
         ["Shumway.Core.Activation::EnvPrev(System.Int32)"] = 1,   // inlined
+        ["Shumway.Core.Activation::FactCall(System.Int32)"] = 2,   // inlined
         ["Shumway.Core.Activation::FailIlGuard(System.Int32,System.Int32,System.Int32,System.Int32)"] = 2,   // inlined
         ["Shumway.Core.Activation::FlushWakeupsForIlCut()"] = 3,   // inlined
         ["Shumway.Core.Activation::GetHeap(System.Int32)"] = 1,   // inlined

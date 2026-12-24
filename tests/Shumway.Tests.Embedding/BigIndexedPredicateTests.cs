@@ -385,11 +385,19 @@ small(L, N) :- len(L, A), len(L, B), N is A + B.
         }
     }
 
+    // The cases of InABundle_ThePartsAreItsCode_AndAnswerTheSame that take seconds each.
+    [Theory]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
+    [Trait("Area", "bundle")]
+    [InlineData(Shape.Rules, Route.AtLoad)]
+    public void InABundle_ThePartsAreItsCode_AndAnswerTheSame_Slow(Shape shape, Route route)
+        => InABundle_ThePartsAreItsCode_AndAnswerTheSame(shape, route);
+
     [Theory]
     [InlineData(Shape.Table, Route.WhenHot)]
     [InlineData(Shape.Table, Route.AtLoad)]
     [InlineData(Shape.Table, Route.NoBytecode)]
-    [InlineData(Shape.Rules, Route.AtLoad)]
     [InlineData(Shape.ChainCut, Route.AtLoad)]
     [InlineData(Shape.ChainAll, Route.AtLoad)]
     [InlineData(Shape.Rules, Route.WhenHot)]

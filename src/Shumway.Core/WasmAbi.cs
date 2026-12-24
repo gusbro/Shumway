@@ -600,14 +600,27 @@ public static class WasmAbi
     public const int AttrHookNone = -2;
 
     /// <summary>Where a module parks what findall's collect loop hands the
-    /// solution buffers, one i64 each: zero opens a buffer
-    /// ('$findall_push'), an atom or integer cell is a solution
+    /// solution buffers, one i64 each: a functor cell opens a buffer
+    /// ('$findall_push'), its payload how many of the cells after the ring
+    /// held terms then (<see cref="FindallImageTop"/>); an atom or integer
+    /// cell, or the cell that names a term laid there, is a solution
     /// ('$findall_record_s'). The buffers are the host's, so the host takes
     /// the entries in order when the chain returns, before any builtin runs.
     /// A zero base means both are requested.</summary>
     public const int FindallRingBase = 89;
     public const int FindallRingTop = 90;
     public const int FindallRingLimit = 91;
+    /// <summary>The ring's entries, and the cells after them in the same
+    /// area where a module lays the solutions that are terms. A solution
+    /// of structures, lists, atoms, integers and floats with no variable
+    /// is copied there with its heap indexes counted from the cells'
+    /// start, and its entry in the ring is the cell that names the copy:
+    /// a structure, a list or a float cell. The collect loop copies a
+    /// call's terms back to the heap. Any other solution is requested. The
+    /// area has one cell more than these, where the first cell of a term
+    /// lands when the cells are full.</summary>
+    public const int FindallRingEntries = 256;
+    public const int FindallImageCells = 2048;
 
     /// <summary>Where a module parks the backtrackable global writes it made
     /// in the global-variable image (b_setval/2, Scryer's bb_b_put/2),
@@ -625,7 +638,164 @@ public static class WasmAbi
     /// <summary>The external trail log's length as staged.</summary>
     public const int ExternalTrailLogLength = 95;
 
-    public const int SlotCount = 96;
+    /// <summary>Base and mask of the fact-table directory (ADR-054, fact
+    /// tables amendment): an open-addressed table of rows of two i32, the
+    /// call marker of a dynamic predicate and the address of its table's
+    /// descriptor, a zero marker an empty row. The host is its only writer,
+    /// and writes while no module runs. A zero base means a call of a
+    /// dynamic predicate with no module leaves for the host.</summary>
+    public const int FactDirBase = 96;
+    public const int FactDirMask = 97;
+    /// <summary>The generation of the dynamic database as staged, which a
+    /// call that begins in the module sees (ADR-015).</summary>
+    public const int DbGeneration = 98;
+    /// <summary>The calls the chain's modules answered from a fact table,
+    /// and the ones they failed from one.</summary>
+    public const int FactAnswered = 99;
+    public const int FactFailed = 100;
+    /// <summary>The solutions past a call's first that the chain's modules
+    /// took from a fact table.</summary>
+    public const int FactResumed = 101;
+    /// <summary>What a module's match and hash functions are handed
+    /// besides their arguments: the address of the terms of the table a
+    /// match is asked of; and the hash a hashing answers with.</summary>
+    public const int FactTermsAt = 102;
+    public const int FactScratch = 103;
+    /// <summary>For the match function: zero to compare; to bind, how far
+    /// the row's block was moved to its copy, shifted left once, with the
+    /// low bit set. And the variables a comparison met whose binding is
+    /// trailed under the heap's backtrack mark in the mailbox.</summary>
+    public const int FactBind = 104;
+    public const int FactOpen = 105;
+
+    // A fact table's descriptor, i32 fields at these byte offsets: its
+    // arity, the first row in clause order, and the addresses of its
+    // arrays: each row's argument cells (i64, arity a row), the generation
+    // each row died at (i64) and the next row in clause order (i32).
+    public const int FactArity = 0;
+    public const int FactAllHead = 4;
+    public const int FactCells = 8;
+    public const int FactDied = 12;
+    public const int FactAllNext = 16;
+    /// <summary>What a call with more than one row left goes on by: the
+    /// table's identity, which no other table has, how many rows it holds,
+    /// and the address of each row's chain instruction (i32), where the
+    /// host resumes the call.</summary>
+    public const int FactId = 20;
+    public const int FactCount = 24;
+    public const int FactEntries = 28;
+    /// <summary>For a table with structures or floats in its rows, zero
+    /// for one of atoms and integers: by row and argument the cell a
+    /// variable takes (i64), the argument's own or the root of its term,
+    /// and the end of that term's block (i32, zero for a cell); and the
+    /// cells the terms are in (i64), which the roots and the ends index.
+    /// A block copied to the heap is relocated as an image is
+    /// (TermImage.CopyBlockTo).</summary>
+    public const int FactValues = 32;
+    public const int FactEnds = 36;
+    public const int FactTerms = 40;
+    /// <summary>For a table with a row no module reads (a clause with a
+    /// body), or one read another way than by its ground blocks, zero for
+    /// another table: by row, what a module is told of it (i32, the bits
+    /// below; zero for a row it does not read), and its place in clause
+    /// order (i64), which a call's candidates are taken in.</summary>
+    public const int FactFlags = 44;
+    public const int FactSeq = 48;
+    /// <summary>A row's flags: it has a string, which a module reads for a
+    /// call that compares none; it is copied whole, an argument's term
+    /// being no block of its own; and, shifted, where its image starts in
+    /// the terms.</summary>
+    public const int FactRowText = 2;
+    public const int FactRowWhole = 4;
+    public const int FactRowImage = 3;
+    /// <summary>Then, an argument each, the hash of the rows by that
+    /// argument: the addresses of its keys (i64), of each key's first row
+    /// (i32, -1 an empty slot), of how many live rows it has (i32) and of
+    /// each row's next under its key (i32), its shift and its mask. Zero
+    /// keys: the host has not built that hash, and a call bound in the
+    /// argument leaves for it. Then, in a table with a row no module
+    /// reads, the rows with no key in the argument, candidates under every
+    /// key: the first in clause order, the address of each one's next
+    /// (i32) and how many are live.</summary>
+    public const int FactArgs = 52;
+    public const int FactArgBytes = 108;
+    public const int FactArgKeys = 0;
+    public const int FactArgHead = 4;
+    public const int FactArgRows = 8;
+    public const int FactArgNext = 12;
+    public const int FactArgShift = 16;
+    public const int FactArgMask = 20;
+    public const int FactArgWildHead = 24;
+    public const int FactArgWildNext = 28;
+    public const int FactArgWildCount = 32;
+    /// <summary>And after them the same nine of the argument's hash by the
+    /// functor alone, which a term with a variable is looked up in; and
+    /// after those the nine of its hash by the functor and the first
+    /// argument together, for a term with a variable whose first argument
+    /// is an atom or an integer (<see cref="FactInnerKind"/>).</summary>
+    public const int FactArgFunctors = 36;
+    public const int FactArgKinds = 3;
+    public const int FactInnerKind = 2;
+
+    /// <summary>How deep a term is hashed and compared; past it a term
+    /// keys nothing and may match (FactRowTable).</summary>
+    public const int FactMaxDepth = 64;
+
+    /// <summary>What a module's match function answers of a row's term
+    /// and the call's: they cannot unify; they are the same term; they
+    /// may unify, the call's holding a variable; the call's holds what
+    /// only the host compares.</summary>
+    public const int FactMatchNo = 0;
+    public const int FactMatchSame = 1;
+    public const int FactMatchOpen = 2;
+    public const int FactMatchHosts = 3;
+
+    /// <summary>The choice point of a call with more than one row left is
+    /// the chain's own, at the chain instruction of the call's next row,
+    /// with these cells after the arguments it saves: the predicate's call
+    /// marker, its table's identity, the next row, how many rows the table
+    /// had when the call began, the arguments the call came bound in as
+    /// bits, the argument whose hash the rows are followed by, -1 for
+    /// every row, and the rows after the next one, under the key and
+    /// among those with no key. A module that finds the row's chain
+    /// instruction in the choice point goes on from the table; the host,
+    /// and a module that does not, from the chain.</summary>
+    public const int FactCursorCells = 8;
+    public const int FactCursorMarker = 0;
+    public const int FactCursorTable = 1;
+    public const int FactCursorRow = 2;
+    public const int FactCursorLimit = 3;
+    public const int FactCursorBound = 4;
+    public const int FactCursorArgument = 5;
+    public const int FactCursorChain = 6;
+    public const int FactCursorWild = 7;
+    /// <summary>Above the argument in its cell, which hash is followed:
+    /// by the whole term (0), by the functor (1), by the functor and the
+    /// first argument (<see cref="FactInnerKind"/>).</summary>
+    public const int FactCursorByFunctor = 0x100;
+
+    /// <summary>Where the world's fact module sits in this thread's function
+    /// table: one module for every module of the world, with the code that
+    /// reads a fact table. Its run is at the index and takes the fail
+    /// pseudo-cursor <see cref="FactsFailCursor"/>, for a choice point no
+    /// module pushed, which may be a table call's; the function a call site
+    /// calls is <see cref="FactsCallFunction"/> after it. A world registers
+    /// it before any module of its own.</summary>
+    public const int FactsModule = 106;
+    public const int FactsFailCursor = 0;
+    public const int FactsCallFunction = 1;
+    /// <summary>The module id the fact module is compiled with, which no
+    /// row of the resume table names: -1 is a row with no module.</summary>
+    public const int FactsModuleId = -2;
+    /// <summary>The export of the fact module's call function, which a
+    /// world registers right after run.</summary>
+    public const string FactsCallExport = "f1";
+
+    /// <summary>How many of the cells after findall's ring hold terms
+    /// (<see cref="FindallImageCells"/>).</summary>
+    public const int FindallImageTop = 107;
+
+    public const int SlotCount = 108;
     public const int SlotSize = 8;
     public const int ByteSize = SlotCount * SlotSize;
 

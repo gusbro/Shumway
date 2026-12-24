@@ -65,14 +65,6 @@ public sealed class ModuleCompiler
     public CompiledModule Compile(IEnumerable<Clause> clauses)
         => Compile(clauses, cache: null);
 
-    /// <summary>Overload accepting the JIT-indexing
-    /// <paramref name="unindexedFunctors"/> set without a skip-compile
-    /// cache.</summary>
-    public CompiledModule Compile(
-        IEnumerable<Clause> clauses,
-        ISet<int>? unindexedFunctors)
-        => Compile(clauses, cache: null, unindexedFunctors);
-
     /// <summary><paramref name="cache"/> short-circuits compilation: any
     /// predicate-group whose functor id is in the cache <em>and</em> whose
     /// cached <see cref="CompiledPredicate"/> doesn't reference per-module
@@ -87,34 +79,20 @@ public sealed class ModuleCompiler
     public CompiledModule Compile(
         IEnumerable<Clause> clauses,
         IReadOnlyDictionary<int, CompiledPredicate>? cache)
-        => Compile(clauses, cache, unindexedFunctors: null);
-
-    /// <summary><paramref name="unindexedFunctors"/> is the
-    /// set of functor ids the engine wants compiled without indexing —
-    /// dynamic predicates that haven't proven hot at runtime. Each such
-    /// functor's group goes to <see cref="PredicateCompiler.Compile"/>
-    /// with <c>enableIndexing: false</c>, producing a plain
-    /// <c>try_me_else</c> chain instead of switch tables.</summary>
-    public CompiledModule Compile(
-        IEnumerable<Clause> clauses,
-        IReadOnlyDictionary<int, CompiledPredicate>? cache,
-        ISet<int>? unindexedFunctors)
-        => Compile(clauses, cache, unindexedFunctors, pools: null, dynamicFunctors: null, failStubAddr: 0);
+        => Compile(clauses, cache, pools: null, dynamicFunctors: null, failStubAddr: 0);
 
     public CompiledModule Compile(
         IEnumerable<Clause> clauses,
         IReadOnlyDictionary<int, CompiledPredicate>? cache,
-        ISet<int>? unindexedFunctors,
         LiteralPools? pools)
-        => Compile(clauses, cache, unindexedFunctors, pools, dynamicFunctors: null, failStubAddr: 0);
+        => Compile(clauses, cache, pools, dynamicFunctors: null, failStubAddr: 0);
 
     public CompiledModule Compile(
         IEnumerable<Clause> clauses,
         IReadOnlyDictionary<int, CompiledPredicate>? cache,
-        ISet<int>? unindexedFunctors,
         LiteralPools? pools,
         ISet<int>? dynamicFunctors)
-        => Compile(clauses, cache, unindexedFunctors, pools, dynamicFunctors, failStubAddr: 0);
+        => Compile(clauses, cache, pools, dynamicFunctors, failStubAddr: 0);
 
     /// <summary><paramref name="pools"/> (ADR-015 chunk B) lets the caller
     /// supply persistent literal pools instead of the fresh per-call set.
@@ -131,7 +109,6 @@ public sealed class ModuleCompiler
     public CompiledModule Compile(
         IEnumerable<Clause> clauses,
         IReadOnlyDictionary<int, CompiledPredicate>? cache,
-        ISet<int>? unindexedFunctors,
         LiteralPools? pools,
         ISet<int>? dynamicFunctors,
         int failStubAddr)
@@ -215,8 +192,6 @@ public sealed class ModuleCompiler
             {
                 ProfMissNoEntry++;
             }
-            bool enableIndexing = unindexedFunctors is null
-                || !unindexedFunctors.Contains(fid);
             bool isDynamic = dynamicFunctors is not null && dynamicFunctors.Contains(fid);
             // ADR-035 — debuggability is per predicate, not per module: the
             // `:- disable_debug.` / `:- enable_debug.` directives are positional.
@@ -225,7 +200,7 @@ public sealed class ModuleCompiler
             long profPd0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var compiled = predicateCompiler.Compile(
                 groups[fid], stringLiterals, floatLiterals, bigIntLiterals,
-                enableIndexing, isDynamic, failStubAddr, imageLiterals);
+                isDynamic, failStubAddr, imageLiterals);
             if (callerSuppliedPools) compiled.PoolsRef = pools;
             predicates.Add(compiled);
             ProfPredTicks += System.Diagnostics.Stopwatch.GetTimestamp() - profPd0;

@@ -14,7 +14,6 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     private readonly IlPromotionStore _store;
     private readonly IReadOnlyDictionary<int, CompiledPredicate> _predicatesByAddress;
     private Dictionary<int, CompiledPredicate>? _calleeMap;
-    private readonly JitIndexProfile _jitProfile;
 
     // Per-address answer cache (including null for "nothing to promote here") so the
     // per-Call hot path is a single dictionary probe. Values are the store's
@@ -27,11 +26,10 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     private readonly Dictionary<int, IlPromotionStore.Waiting> _offerCache = new();
 
     // While a load suspends promotions the dispatch of a predicate with no
-    // compiled code has one answer, and counts nothing but a dynamic
-    // predicate's calls: by address, the functor to count or -1. Null is
-    // the bytecode at the address, right whatever the address holds; the
-    // answers go when the suspension ends, for the counts to go on.
-    private readonly Dictionary<int, int> _suspendedNulls = new();
+    // compiled code has one answer, by address. Null is the bytecode at the
+    // address, right whatever the address holds; the answers go when the
+    // suspension ends, for the counts to go on.
+    private readonly HashSet<int> _suspendedNulls = new();
 
     // The store's static epoch when this query's program view was built, or
     // was last given every change since (Relinked).
@@ -74,13 +72,11 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     public Tier1DispatcherAdapter(
         IlPromotionStore store,
         IReadOnlyDictionary<int, CompiledPredicate> predicatesByAddress,
-        JitIndexProfile jitProfile,
         Activation? engine = null)
     {
         _store = store;
         _predicatesByAddress = predicatesByAddress;
         _viewEpoch = store.StaticEpoch;
-        _jitProfile = jitProfile;
         _engine = engine;
     }
 
@@ -91,6 +87,11 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     /// wasm module there waits on that thread until the evaluation times
     /// out.</summary>
     public bool WasmSuspended { get; init; }
+
+    /// <summary>ADR-041, fact tables: what the dispatch of a predicate of
+    /// facts alone runs (<see cref="DynamicCodePatcher.FactDispatch"/>);
+    /// null for any other predicate.</summary>
+    public Func<Activation, int, int, Func<Activation, bool>?>? FactDispatch { get; init; }
 
     /// <summary>ADR-056, amendment: the bare name of each predicate of a
     /// library without a module directive, to its module's functor. The link
@@ -245,18 +246,11 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
         if (_suspendedNulls.Count > 0)
         {
             if (!_store.PromotionsSuspended) _suspendedNulls.Clear();
-            else if (_suspendedNulls.TryGetValue(targetAddress, out int counted))
-            {
-                // The re-index counter of a dynamic predicate counts these too.
-                if (counted >= 0) _jitProfile.RecordCall(counted);
-                return null;
-            }
+            else if (_suspendedNulls.Contains(targetAddress)) return null;
         }
         if (_dispatchCache.TryGetValue(targetAddress, out var cached)) return cached;
         if (_offerCache.TryGetValue(targetAddress, out var waiting))
         {
-            // The re-index counter of a dynamic predicate counts these too.
-            if (waiting.IsDynamic) _jitProfile.RecordCall(waiting.FunctorId);
             if (!_store.Tick(waiting)) return null;
             _offerCache.Remove(targetAddress);
         }
@@ -314,9 +308,17 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
             }
         }
 
-        // JIT-indexing profile counts only not-yet-promoted predicates — a promoted
-        // one already runs as IL, so the indexing decision is moot.
-        _jitProfile.RecordCall(functorId);
+        // ADR-041, fact tables: a predicate of facts alone is answered from
+        // its table and no snapshot is compiled for it. Not with a wasm
+        // tier, whose modules call the snapshot from inside.
+        if (_engine is not null && _store.Wasm is not { Enabled: true }
+            && FactDispatch?.Invoke(_engine, functorId, targetAddress) is { } facts)
+        {
+            _dispatchCache[targetAddress] = facts;
+            return facts;
+        }
+
+        _store.WholeDispatches++;
 
         // A bundle's compiled code waits for the predicate to be hot.
         if (_store.TryGetOffer(functorId) is { } offer)
@@ -355,9 +357,7 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
         {
             if (settled) _dispatchCache[targetAddress] = null!;
             else if (waits is not null) _offerCache[targetAddress] = waits;
-            else if (_store.SuspendedRecords != suspendedBefore)
-                _suspendedNulls[targetAddress] =
-                    pred.Bytecode.Length > 0 && pred.Bytecode[0] == (byte)Opcode.EnterDynamic ? functorId : -1;
+            else if (_store.SuspendedRecords != suspendedBefore) _suspendedNulls.Add(targetAddress);
             return null;
         }
         var wrappedFresh = _store.TryGetDispatchWrapper(functorId)!;

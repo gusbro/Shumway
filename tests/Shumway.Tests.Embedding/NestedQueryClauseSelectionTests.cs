@@ -63,6 +63,9 @@ public sealed class NestedQueryClauseSelectionTests : IDisposable
         string file = Path.Combine(_dir, "g.pl").Replace(Path.DirectorySeparatorChar, '/');
         File.WriteAllText(file, ":- dynamic(nd/1).\nnd(a).\nnd(b).\n:- assertz(na(x)), assertz(na(y)).\n:- atom(a).\n");
         var e = new PrologEngine();
+        // The selector's verdict is what is counted: a table of facts would
+        // answer the call and the selector not be asked.
+        e.FactTables = false;
         e.ConsultString(":- dynamic(q/1).\nq(0).\n");
         int fid = Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern(name, permanent: true).Id, 1);
         bool prev = DynamicCodePatcher.DynSelDiag;

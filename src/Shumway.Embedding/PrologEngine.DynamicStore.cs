@@ -67,7 +67,6 @@ public sealed partial class PrologEngine
             {
                 _dynStore.RemoveClauseAt(fid, i);
                 InvalidateDynamicCache(fid);
-                if (_jitIndexProfile.IsHot(fid)) InvalidatePersistent();
                 return true;
             }
         }
@@ -171,7 +170,7 @@ public sealed partial class PrologEngine
         var store = new List<Clause>(ClausesInStore(fid));
         var snap = new Shumway.Compiler.Wam.PredicateCompiler { EmitDebugInfo = _flags.EmitDebugInfo }
             .Compile(own, _literalPools.Strings, _literalPools.Floats, _literalPools.BigInts,
-                enableIndexing: true, isDynamic: false, failStubAddr: 0,
+                isDynamic: false, failStubAddr: 0,
                 imageLiterals: _literalPools.Images);
         // ADR-034 — mark the snapshot so caller-side inlining knows this
         // "static-looking" predicate is really a dynamic whose truth can
@@ -186,6 +185,13 @@ public sealed partial class PrologEngine
         NoteSnapshotSource(snap, fid, fromModule, store);
         return snap;
     }
+
+    /// <summary>ADR-041, fact tables (rule 9): whether no clause of the
+    /// predicate has a body, for a bundle's bake: such a predicate is
+    /// answered from its table where the bundle loads, and no snapshot of it
+    /// is baked. The dispatch reads the same of the chain
+    /// (<see cref="DynamicCodePatcher.FactDispatch"/>).</summary>
+    internal bool IsOfFactsAlone(int fid) => !HasRule(ClausesInStore(fid));
 
     private static bool HasRule(IReadOnlyList<Clause> clauses)
     {
@@ -481,86 +487,31 @@ public sealed partial class PrologEngine
             ? knownIndex
             : list.IndexOf(clause);
         if (idx < 0) return false;
-        // for a indexed predicate, capture the
-        // matched clause's body address from the var chain before
-        // removing the clause from _dynamicClauses (the var-chain
-        // walk reads idx-indexed entries in their pre-removal order).
-        bool isIndexed = IsExtensibleIndexedLayout(engine, functorId);
-        int retiredBodyAddr = -1, retiredVarEntryDied = -1;
-        if (isIndexed)
-        {
-            // The clause's entry in the chain of every clause is on record,
-            // and its jump names the body. The walk by index is the
-            // fallback for a clause the record lacks: it skips the entries
-            // retracted before it, O(retracted) per retract until a sweep.
-            byte[] prog = engine.CurrentProgram!;
-            var chainTable = GetChainTable(engine);
-            if (chainTable is not null
-                && chainTable.Chains.TryGetValue(functorId, out var chainState)
-                && chainState.IndexedVarEntries.Remove(clause, out int knownDied)
-                && knownDied + 13 <= prog.Length
-                && Shumway.Core.BytecodeIO.ReadInt64(prog, knownDied) == long.MaxValue
-                && prog[knownDied + 8] == (byte)Shumway.Core.Opcode.Jump)
-            {
-                retiredVarEntryDied = knownDied;
-                retiredBodyAddr = Shumway.Core.BytecodeIO.ReadInt32(prog, knownDied + 9);
-            }
-            else
-            {
-                ChainPatcher.IndexedVarEntryMisses++;
-                // The walk counts entries the way the dense list is numbered;
-                // the tombstones before the slot are a rank query. Not a
-                // compaction: that rebuilt the first-argument index on every
-                // retract, O(clauses) each.
-                int denseIdx = idx - _dynStore.TombstonesBefore(functorId, idx);
-                retiredBodyAddr = FindBodyAddrForClauseIndex(
-                    engine, functorId, denseIdx, out retiredVarEntryDied);
-            }
-        }
         _dynStore.RemoveClauseAt(functorId, idx);
-        // ADR-015, amendment of 2026-12-07: a call whose next clause is this
-        // one goes on from its entry, linked until the patch below.
-        DynChainState? removing = null;
-        if (_flags.ArityCompat && retiredVarEntryDied > 0 && GetChainTable(engine) is { } owner
-            && owner.Chains.TryGetValue(functorId, out removing))
-            removing.Removing = (clause, retiredVarEntryDied);
         InvalidateDynamicCache(functorId);
-        if (removing is not null) removing.Removing = default;
         // a retract from a non-owner engine (a nested query
         // rebuilt the host buffer since this engine's setup) patches only
         // this engine's buffer; the host's newer buffer would keep the
         // clause visible on cross-query reuse. Force a rebuild from the
         // (already-updated) store. Owner engines pay nothing.
         if (!EngineOwnsHostBuffer(engine)) InvalidateLayout(statics: false, "retract by a non-owner");
-        // For the chain layout, PatchDiedFromChain walks
-        // the predicate's single chain and patches entry[idx]'s
-        // died slot. For the indexed layout, the chain
-        // state populated by PopulateDynChainFor lists every chain
-        // entry from every bucket + the var chain in contiguous
-        // bytecode order (PopulateDynChainFor does a linear walk),
-        // so entry[idx] maps to an unrelated bucket's died slot
-        // — skip the plain-chain path here and let
-        // the multi-chain patching below handle it.
-        if (!isIndexed)
-        {
-            // patch by clause identity, not by store index. The
-            // index-based patch was sound when the single chain mirrored
-            // _dynamicClauses 1:1; with per-engine chain tables an engine's
-            // chain can lag the store (a broadcast skipped by a guard, or
-            // entries added while this engine didn't exist), so the store
-            // index lands on the wrong entry — killing a live clause in
-            // this engine's own view while the retracted one stays visible
-            // (observed as Logtalk's loading-stack "ghost" entries).
-            PatchDiedFromChainByClause(engine, functorId, clause);
-            // reclaim accumulated dead clauses from the chain
-            // when it's safe (no in-progress enumeration of this
-            // predicate). An assert+retract loop (e.g. next_char_i) would
-            // otherwise grow the chain with retracted-but-still-linked
-            // clauses that every dispatch must skip via check_visible —
-            // profiling Blint showed 99.3% of dynamic dispatch walking
-            // dead clauses.
-            TryReclaimDeadDynamicChain(engine, functorId);
-        }
+        // patch by clause identity, not by store index. The
+        // index-based patch was sound when the single chain mirrored
+        // _dynamicClauses 1:1; with per-engine chain tables an engine's
+        // chain can lag the store (a broadcast skipped by a guard, or
+        // entries added while this engine didn't exist), so the store
+        // index lands on the wrong entry — killing a live clause in
+        // this engine's own view while the retracted one stays visible
+        // (observed as Logtalk's loading-stack "ghost" entries).
+        PatchDiedFromChainByClause(engine, functorId, clause);
+        // reclaim accumulated dead clauses from the chain
+        // when it's safe (no in-progress enumeration of this
+        // predicate). An assert+retract loop (e.g. next_char_i) would
+        // otherwise grow the chain with retracted-but-still-linked
+        // clauses that every dispatch must skip via check_visible —
+        // profiling Blint showed 99.3% of dynamic dispatch walking
+        // dead clauses.
+        TryReclaimDeadDynamicChain(engine, functorId);
         // broadcast the retract to every other live engine's
         // buffer (matched by clause identity — chain entries hold the same
         // Clause objects the store held), so a suspended outer query's
@@ -571,30 +522,10 @@ public sealed partial class PrologEngine
             {
                 StackDiag("retract-bcast", other, functorId);
                 if (PatchDiedFromChainByClause(other, functorId, clause) == 0)
-                    // No chain record — the target's view may use the
-                    // indexed layout (its bucket entries the chain table
-                    // can't patch); rebuild that fid's view from the store
-                    // so the retracted clause doesn't survive there.
+                    // No chain record: that fid's view is rebuilt from the
+                    // store so the retracted clause does not survive there.
                     RebuildEngineFidChainView(other, functorId);
             }
-        // A plain chain's patch above was the retract. Only the indexed layout
-        // falls back: a hot predicate on a plain chain (arity 0, one clause)
-        // dropped the buffer on every retract, and every mutation after it in
-        // the query dropped it again, a full build per query.
-        if (!isIndexed) return true;
-        if (retiredBodyAddr > 0
-            && TryPatchDiedInAllIndexedChains(
-                engine, functorId, retiredBodyAddr, clause, retiredVarEntryDied))
-        {
-            ChainPatcher.NoteIndexedRetract(engine, functorId);
-            if (ChainAudit)
-                IndexedDeadLinkedMax = Math.Max(IndexedDeadLinkedMax,
-                    ChainPatcher.IndexedDeadLinked(engine, functorId));
-            return true;
-        }
-        // Fallback: hot indexed predicate that we couldn't retract in
-        // place → rebuild via persistent invalidation.
-        if (_jitIndexProfile.IsHot(functorId)) InvalidatePersistent("retract: no in-place patch of the indexed layout");
         return true;
     }
 
@@ -630,7 +561,6 @@ public sealed partial class PrologEngine
 
     /// <summary>For a test: after each retract from an indexed predicate, the
     /// dead entries its chain of all clauses still links, and the most seen.</summary>
-    internal int IndexedDeadLinkedMax;
 
     private static int DeadChunksLinked(byte[] program, DynChainState chain, int failStub)
     {
@@ -1927,7 +1857,6 @@ public sealed partial class PrologEngine
             }.Compile(
             rewritten,
             _literalPools.Strings, _literalPools.Floats, _literalPools.BigInts,
-            enableIndexing: false,
             isDynamic: true,
             failStubAddr: engine.DynamicFailStubAddr,
             imageLiterals: _literalPools.Images);
@@ -2132,8 +2061,6 @@ public sealed partial class PrologEngine
                 baseMap[fid] = at;
                 byAddress[at] = pred;
                 _liveDeclaredDynamics.Add(fid);
-                // Its chain is the plain one of a cold compile.
-                if (_jitIndexProfile.CompileDecision(fid) is null) _jitIndexProfile.RecordCompileDecision(fid, false);
             }
             if (addresses is not null)
             {
@@ -2144,7 +2071,7 @@ public sealed partial class PrologEngine
                 _persistentLengthAtLink = _persistentLength;
                 // The static region's calls to them were linked before they
                 // existed: they name them now, as the link of a new product
-                // would (TryFlipHotnessInPlace does the same).
+                // would.
                 if (_staticLink is { } link)
                     foreach (var (offset, callee) in link.UnresolvedSites)
                         if (_liveDeclaredDynamics.Contains(callee) && addresses.TryGetValue(callee, out int target)
@@ -2334,7 +2261,7 @@ public sealed partial class PrologEngine
                     NonDebuggableFunctors = _nonDebuggableFunctors,  // ADR-035
                     ElideRedundantCuts = _flags.ElideRedundantCuts,   // ADR-030
                 }.Compile(
-                rewritten, cache: null, unindexedFunctors: null,
+                rewritten, cache: null,
                 _literalPools, dynamicFunctors: _dynStore.Functors,
                 failStubAddr: failStubAddr);
             (loadOffset, tableBase, reserved) = PlaceLiveLink(engine, module.Predicates, switchTables);
@@ -2466,8 +2393,7 @@ public sealed partial class PrologEngine
         bool ownsHost = EngineOwnsHostBuffer(engine);
         var (loadOffset, tableBase, reserved) = PlaceLiveLink(engine, preds, switchTables);
         // Code that may stay in the program (AdoptLiveLink) takes its tables
-        // past a gap after the dynamic region's, which grow in place when a
-        // predicate turns hot (TryFlipHotnessInPlace).
+        // past a gap after the dynamic region's.
         if (_captureLivePublish && ownsHost && _staticLink is not null && _dynamicLink is not null)
         {
             int tables = 0;
@@ -2564,7 +2490,7 @@ public sealed partial class PrologEngine
     internal const int AdoptedTableGap = 1024;
 
     // Code the host may adopt takes its tables past the gap after the dynamic
-    // region's, which grow in place when a predicate turns hot.
+    // region's.
     private int AdoptableTableBase(IReadOnlyList<Shumway.Compiler.Wam.CompiledPredicate> preds,
         List<Shumway.Core.SwitchTable> switchTables, int placed)
     {
@@ -3238,9 +3164,8 @@ public sealed partial class PrologEngine
             (helpers ??= new List<Clause>()).AddRange(transformed.GetRange(split, transformed.Count - split));
     }
 
-    /// <summary>single-clause transform + compile for the four
-    /// runtime <c>assertz</c> / <c>asserta</c> compile sites (chain and
-    /// extensible-indexed, append and prepend). Facts take a fast path that
+    /// <summary>single-clause transform + compile for the runtime
+    /// <c>assertz</c> / <c>asserta</c> compile sites. Facts take a fast path that
     /// bypasses the ClausePipeline and ModuleRewrite entirely — each pass is
     /// a verified structural no-op for a fact: DcgTransform rewrites only
     /// <c>DcgRule</c> clauses, MetaTransform and PhraseTransform rewrite
@@ -3445,7 +3370,6 @@ public sealed partial class PrologEngine
             }.Compile(
                 groups[fid],
                 _literalPools.Strings, _literalPools.Floats, _literalPools.BigInts,
-                enableIndexing: false,
                 isDynamic: false);
             int addr = engine.AppendCode(pred.Bytecode);
             ChainPatcher.NoteCodeUnit(GetOrCreateChainTable(engine), pred.Bytecode, Shumway.Compiler.Wam.CodeAtoms.Of(pred).Ids);
@@ -3615,7 +3539,6 @@ public sealed partial class PrologEngine
                 }.Compile(
                 clauses,
                 _literalPools.Strings, _literalPools.Floats, _literalPools.BigInts,
-                enableIndexing: false,
                 isDynamic: false);
             _runtimeAssertHelperPreds[fid] = pred;
             _literalPools.Pin(pred.Bytecode);
@@ -3806,11 +3729,9 @@ public sealed partial class PrologEngine
     /// <summary>rebuilds one functor's dynamic-dispatch view in
     /// <paramref name="target"/>'s buffer from the authoritative store.
     /// Needed when the in-place mutation paths can't keep that view
-    /// coherent — the archetype: the target's buffer compiled the dynamic
-    /// predicate with the indexed layout (it went hot), whose
-    /// bucket entries the chain-table-based retract broadcast cannot
-    /// patch, leaving retracted clauses visible forever in that engine
-    /// (Logtalk's loading-stack ghosts). Strategy: materialize a fresh
+    /// coherent: a chain record the retract broadcast cannot patch would
+    /// leave retracted clauses visible forever in that engine. Strategy:
+    /// materialize a fresh
     /// chain-layout trampoline, re-link every store clause behind it, and
     /// overwrite the old entry point's first bytes with
     /// <c>execute &lt;new&gt;</c> so already-baked call sites reach the
@@ -3852,10 +3773,6 @@ public sealed partial class PrologEngine
             if (_dynStore.TryGetClauses(functorId, out var cs))
                 foreach (var c in cs)
                     AppendDynamicClauseIncrementalCore(target, functorId, c);
-            // ADR-015, amendment of 2026-12-07: under arity_compat a call in
-            // the old code goes on in the new.
-            if (_flags.ArityCompat && old is not null)
-                ChainPatcher.MoveCallsOutOfOldCode(target, functorId, old, oldAddr);
             if (!addrMap.TryGetValue(functorId, out int newAddr) || newAddr == oldAddr)
                 return;
             // Redirect the old entry point. Any dynamic layout starts with
@@ -3906,30 +3823,7 @@ public sealed partial class PrologEngine
         // Root fix: a suspended owner resuming after a sibling extended the
         // shared buffer must append after that content, not over it.
         ResyncOwnerAppendPosition(engine);
-        // try the new extensible-indexed in-place
-        // extension first. If the predicate uses the extensible-indexed
-        // layout (enter_dynamic + switch_on_term + try_me_else
-        // bucket chains) and the new clause's arg-0 key matches an
-        // existing bucket, we extend each affected chain in place
-        // — no rebuild needed. Returns true if handled here.
-        if (TryAppendToIndexedDynamic(engine, functorId, newClause))
-            return;
-        // An indexed predicate that cannot take the clause in place (a key
-        // of a kind it has no switch for) is rebuilt from the store. The
-        // chain extension below is not for it: the table's tail is one
-        // chain's as it stood at setup, so a patch there unlinks what was
-        // appended since, and the chunk it links has its body inline, which
-        // the indexed layout's retract does not find.
-        if (IsExtensibleIndexedLayout(engine, functorId))
-        {
-            if (_jitIndexProfile.IsHot(functorId)) InvalidatePersistent();
-            RebuildEngineFidChainView(engine, functorId);
-            return;
-        }
-        // Fall back to the chain layout or, for cases
-        // can't yet handle (new key, var-arg, multi-arg
-        // indexed), to the persistent-buffer rebuild.
-        // Fall back: chain extension applies only when
+        // Chain extension applies only when
         // chain state is populated (i.e. the predicate was compiled
         // as a try_me_else chain). Otherwise the layout is some
         // form of indexed dispatch that didn't handle
@@ -3963,9 +3857,7 @@ public sealed partial class PrologEngine
             || engine.CurrentProgram is null
             || engine.DynamicFailStubAddr <= 0)
         {
-            if (_jitIndexProfile.IsHot(functorId)) InvalidatePersistent();
-            // an unextendable chain record (a trust_me tail, or
-            // a contiguous walk over an indexed layout) means this engine's
+            // an unextendable chain record (a trust_me tail) means this engine's
             // live view can't take the clause in place — without repair its
             // dispatch silently diverges from the store forever (the
             // '$lgt_current_object_' stuck-entries signature). Rebuild the
@@ -4146,9 +4038,6 @@ public sealed partial class PrologEngine
         // Root fix: a suspended owner resuming after a sibling extended the
         // shared buffer must append after that content, not over it.
         ResyncOwnerAppendPosition(engine);
-        // try in-place asserta for layout.
-        if (TryPrependToIndexedDynamic(engine, functorId, newClause))
-            return;
         // mirror the assertz path: when the predicate was
         // auto-promoted mid-query (no trampoline ever built), build
         // one now so the chain prepend below has a chain to prepend
@@ -4165,14 +4054,11 @@ public sealed partial class PrologEngine
             MaterializeDynamicTrampoline(engine, functorId);
             chainTable ??= GetChainTable(engine);
         }
-        // Fall back to chain prepend for chain layout, or
-        // rebuild for indexed layouts we can't extend in place.
         if (chainTable is null
             || !chainTable.Chains.TryGetValue(functorId, out var chain)
             || chain.TrampolineExecuteOperandAddr < 0
             || engine.CurrentProgram is null)
         {
-            if (_jitIndexProfile.IsHot(functorId)) InvalidatePersistent();
             // repair this engine's live view (see the assertz
             // counterpart). The rebuild re-links the store in order, so
             // the asserta'd clause (already prepended there) lands at the
@@ -4652,19 +4538,6 @@ public sealed partial class PrologEngine
                 last.ChunkLength = end - currentChunkStart;
         }
         chain.TailNextAddr = tailNextOperand;
-        // The indexed layout: each clause's entry in the chain of every
-        // clause, by clause, for retract. The walk above paired the entries
-        // of every chain with the clauses positionally, which for this
-        // layout names the wrong clause.
-        if (predByteLength > 2 && !ChainPatcher.IndexedVarRecordOff
-            && program[predAddr] == (byte)Shumway.Core.Opcode.EnterDynamic
-            && program[predAddr + 1] == (byte)Shumway.Core.Opcode.SwitchOnTerm)
-            DynamicCodePatcher.CollectIndexedVarEntries(program, predAddr, clauses, chain.IndexedVarEntries);
-        // The indexed layout has chains of its own; the selection by key is
-        // the flat chain's (ADR-041, amendment).
-        chain.Indexed = predByteLength > 2
-            && program[predAddr] == (byte)Shumway.Core.Opcode.EnterDynamic
-            && program[predAddr + 1] != (byte)Shumway.Core.Opcode.Execute;
         // Always record chain state when a tail-next exists, even when
         // _dynamicClauses is empty (declared-but-never-asserted dynamic
         // predicates have the empty-stub clause as the patch target for

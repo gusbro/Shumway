@@ -560,6 +560,264 @@ public sealed partial class Activation
         return true;
     }
 
+    /// <summary>Fact tables: the register unified with the term
+    /// the cell at <paramref name="cellOffset"/> of a ground image names, a
+    /// structure or a list: bound, matched against the image; unbound, bound
+    /// to a copy of the block.</summary>
+    public bool UnifyRegisterWithImageBlock(TermImage image, int cellOffset, int regIdx)
+    {
+        var cells = image.Cells;
+        Cell ic = cells[cellOffset];
+        Cell c = _registers[regIdx];
+        int addr = -1;
+        if (c.Tag is Tag.Ref or Tag.AttVar)
+        {
+            addr = Deref(c.AsHeapIndex);
+            c = _heap[addr];
+        }
+        if (OccursMode != 0 || c.Tag == Tag.AttVar || (c.Tag == Tag.Pstr && ic.Tag == Tag.Lis))
+            return UnifyCells(addr >= 0 ? Cell.Ref(addr) : c, CopyBlock(image, ic.AsHeapIndex, ic.Tag));
+        if (c.Tag == Tag.Ref)
+        {
+            Bind(addr, CopyBlock(image, ic.AsHeapIndex, ic.Tag));
+            return true;
+        }
+        if (c.Tag != ic.Tag) return false;
+        _matchQueue ??= new int[64];
+        var arities = image.BlockArities;
+        int head = 0, tail = 0;
+        if (!MatchBlock(image, cells, arities, ic.AsHeapIndex, ic.Tag == Tag.Lis, c.AsHeapIndex, ref tail, out int next, out int nextAt)) return false;
+        while (true)
+        {
+            int offset, at;
+            if (next >= 0) { offset = next; at = nextAt; next = -1; }
+            else if (head < tail) { offset = _matchQueue[head++]; at = _matchQueue[head++]; }
+            else break;
+            Cell bc = cells[offset];
+            int a = Deref(at);
+            Cell v = _heap[a];
+            if (v.Tag == Tag.Ref)
+            {
+                Bind(a, CopyBlock(image, bc.AsHeapIndex, bc.Tag));
+                continue;
+            }
+            if (v.Tag == Tag.AttVar || (v.Tag == Tag.Pstr && bc.Tag == Tag.Lis))
+            {
+                if (!UnifyCells(Cell.Ref(a), CopyBlock(image, bc.AsHeapIndex, bc.Tag))) return false;
+                continue;
+            }
+            if (v.Tag != bc.Tag) return false;
+            if (!MatchBlock(image, cells, arities, bc.AsHeapIndex, bc.Tag == Tag.Lis, v.AsHeapIndex, ref tail, out next, out nextAt)) return false;
+        }
+        return true;
+    }
+
+    // Fact tables: the work of UnifyArgsWithOpenHead. Pairs of
+    // an image cell and the call's cell still to unify, and what each
+    // variable of the head stands for in this call, by its cell's offset.
+    private Cell[]? _openPairs;
+    private int[]? _openVarOffsets;
+    private Cell[]? _openVarCells;
+    private int _openVars;
+
+    private void PushOpenPair(ref int top, Cell imageCell, Cell callCell)
+    {
+        var pairs = _openPairs!;
+        if (top + 2 > pairs.Length)
+        {
+            var bigger = new Cell[pairs.Length * 2];
+            for (int i = 0; i < top; i++) bigger[i] = pairs[i];
+            _openPairs = pairs = bigger;
+        }
+        pairs[top++] = imageCell;
+        pairs[top++] = callCell;
+    }
+
+    private bool TryOpenVar(int offset, out Cell cell)
+    {
+        var offsets = _openVarOffsets!;
+        for (int i = 0; i < _openVars; i++)
+            if (offsets[i] == offset) { cell = _openVarCells![i]; return true; }
+        cell = default;
+        return false;
+    }
+
+    private void SetOpenVar(int offset, Cell cell)
+    {
+        if (_openVars == _openVarOffsets!.Length)
+        {
+            Array.Resize(ref _openVarOffsets, _openVars * 2);
+            Array.Resize(ref _openVarCells, _openVars * 2);
+        }
+        // An attributed variable is named by a REF to its home: a copy of
+        // its cell would be a second variable.
+        _openVarOffsets![_openVars] = offset;
+        _openVarCells![_openVars++] = cell.Tag == Tag.AttVar ? Cell.Ref(cell.AsHeapIndex) : cell;
+    }
+
+    /// <summary>Fact tables: the argument registers unified with
+    /// the head of a fact that has variables, from its image. A variable of
+    /// the fact is one term for the whole call: what the call holds where
+    /// it first meets it. Nothing of the head is copied but the blocks an
+    /// unbound variable of the call is bound to.</summary>
+    public bool UnifyArgsWithOpenHead(TermImage image, int arity)
+    {
+        var cells = image.Cells;
+        if (OccursMode != 0)
+        {
+            int copy = BuildImage(image).AsHeapIndex;
+            for (int i = 0; i < arity; i++)
+                if (!UnifyRegisterWithHeapAt(i, copy + 1 + i)) return false;
+            return true;
+        }
+        _openPairs ??= new Cell[32];
+        _openVarOffsets ??= new int[8];
+        _openVarCells ??= new Cell[8];
+        _openVars = 0;
+        var arities = image.BlockArities;
+        int top = 0;
+        for (int i = arity - 1; i >= 0; i--) PushOpenPair(ref top, cells[i + 1], _registers[i]);
+        while (top > 0)
+        {
+            Cell c = _openPairs![--top];
+            Cell ic = _openPairs[--top];
+            switch (ic.Tag)
+            {
+                case Tag.Atom:
+                case Tag.Int:
+                {
+                    Cell v = c;
+                    int a = -1;
+                    if (v.Tag is Tag.Ref or Tag.AttVar) { a = Deref(v.AsHeapIndex); v = _heap[a]; }
+                    if (v.Tag == Tag.Ref) { Bind(a, ic); break; }
+                    if (v.Data == ic.Data) break;
+                    if (v.Tag is Tag.Atom or Tag.Int) return false;
+                    if (!UnifyCells(ic, a >= 0 ? Cell.Ref(a) : v)) return false;
+                    break;
+                }
+                case Tag.Str:
+                case Tag.Lis:
+                {
+                    Cell v = c;
+                    int a = -1;
+                    if (v.Tag is Tag.Ref or Tag.AttVar) { a = Deref(v.AsHeapIndex); v = _heap[a]; }
+                    if (v.Tag == Tag.Ref)
+                    {
+                        Bind(a, CopyOpenBlock(image, cells, arities, ic));
+                        break;
+                    }
+                    if (v.Tag == Tag.AttVar || (v.Tag == Tag.Pstr && ic.Tag == Tag.Lis))
+                    {
+                        if (!UnifyCells(a >= 0 ? Cell.Ref(a) : v, CopyOpenBlock(image, cells, arities, ic))) return false;
+                        break;
+                    }
+                    if (v.Tag != ic.Tag) return false;
+                    int p = ic.AsHeapIndex, at = v.AsHeapIndex;
+                    if (ic.Tag == Tag.Lis)
+                    {
+                        PushOpenPair(ref top, cells[p + 1], _heap[at + 1]);
+                        PushOpenPair(ref top, cells[p], _heap[at]);
+                        break;
+                    }
+                    if (cells[p].Data != _heap[at].Data) return false;
+                    int n = arities[p];
+                    for (int j = n - 1; j >= 0; j--) PushOpenPair(ref top, cells[p + 1 + j], _heap[at + 1 + j]);
+                    break;
+                }
+                case Tag.Ref:
+                {
+                    int p = ic.AsHeapIndex;
+                    Cell t = cells[p];
+                    if (t.Tag is Tag.Float or Tag.Pstr)
+                    {
+                        // A boxed literal: a copy, unified as the cells are.
+                        int end = t.Tag == Tag.Float ? p + 2 : TermImage.PstrBlockEnd(p, t);
+                        int h = AllocateHeap(end - p);
+                        image.CopyBlockTo(_heap, h, p, end);
+                        if (!UnifyCells(c, Cell.Ref(h))) return false;
+                        break;
+                    }
+                    if (TryOpenVar(p, out Cell bound))
+                    {
+                        if (!UnifyCells(bound, c)) return false;
+                    }
+                    else SetOpenVar(p, c);
+                    break;
+                }
+                default:
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    // A copy of the block an image cell names, at the heap top, each of its
+    // variables the term the call already gave it, or a new variable the
+    // rest of the call shares.
+    private Cell CopyOpenBlock(TermImage image, ReadOnlySpan<Cell> cells, ReadOnlySpan<int> arities, Cell ic)
+    {
+        int offset = ic.AsHeapIndex;
+        int end = image.BlockEnd(offset);
+        int h = AllocateHeap(end - offset);
+        image.CopyBlockTo(_heap, h, offset, end);
+        int delta = h - offset;
+        // The block's argument cells, by its structure: a float's bits and a
+        // string's units are no cells to look at.
+        int top = 0;
+        var walk = _matchQueue ??= new int[64];
+        void Visit(int at)
+        {
+            if (top == walk.Length)
+            {
+                var bigger = new int[walk.Length * 2];
+                for (int i = 0; i < top; i++) bigger[i] = walk[i];
+                _matchQueue = walk = bigger;
+            }
+            walk[top++] = at;
+        }
+        if (ic.Tag == Tag.Lis) { Visit(offset); Visit(offset + 1); }
+        else for (int j = 0, n = arities[offset]; j < n; j++) Visit(offset + 1 + j);
+        while (top > 0)
+        {
+            int at = walk[--top];
+            Cell x = cells[at];
+            switch (x.Tag)
+            {
+                case Tag.Str:
+                {
+                    int q = x.AsHeapIndex;
+                    for (int j = 0, n = arities[q]; j < n; j++) Visit(q + 1 + j);
+                    break;
+                }
+                case Tag.Lis:
+                    Visit(x.AsHeapIndex);
+                    Visit(x.AsHeapIndex + 1);
+                    break;
+                case Tag.Ref:
+                {
+                    int q = x.AsHeapIndex;
+                    if (cells[q].Tag is Tag.Float or Tag.Pstr) break;
+                    if (TryOpenVar(q, out Cell bound)) _heap[at + delta] = bound;
+                    else if (q >= offset && q < end)
+                    {
+                        // Its own cell is in the block: the copy of it is
+                        // the variable.
+                        _heap[q + delta] = Cell.Ref(q + delta);
+                        if (at != q) _heap[at + delta] = Cell.Ref(q + delta);
+                        SetOpenVar(q, Cell.Ref(q + delta));
+                    }
+                    else
+                    {
+                        _heap[at + delta] = Cell.Ref(at + delta);
+                        SetOpenVar(q, Cell.Ref(at + delta));
+                    }
+                    break;
+                }
+            }
+        }
+        return ic.Tag == Tag.Lis ? Cell.Lis(h) : Cell.Str(h);
+    }
+
     // A block's own cells in order; its nested blocks are left for the loop
     // in the order the streams run them (ADR-063): the last argument's
     // inline when the stream builds it so, the others first in first out.

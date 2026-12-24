@@ -153,6 +153,8 @@ public sealed class OneMemberRegionTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    [Trait("Area", "il")]
     public void DeepRecursionInARegionOfOneKeepsTheHostStackFlat()
     {
         var e = Engine("omrd", 1);

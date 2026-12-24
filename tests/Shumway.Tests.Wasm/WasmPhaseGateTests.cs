@@ -13,9 +13,12 @@ public class WasmPhaseGateTests
 {
     // A wall-clock ratio: true on a quiet machine, not on a shared runner
     // (CI measured 1.2x where the reference machine gives 4.7x). Slow keeps
-    // it out of the routine gate and of CI; the full gate still runs it.
+    // it out of the routine gate, WallClock out of CI, which runs Slow; the
+    // full gate still runs it.
     [Fact]
     [Trait("Category", "Slow")]
+    [Trait("Category", "WallClock")]
+    [Trait("Area", "wasm")]
     public void TheCompiledCounterStaysAheadOfTier0()
     {
         const long N = 2_000_000;

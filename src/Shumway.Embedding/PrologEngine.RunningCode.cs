@@ -388,7 +388,7 @@ public sealed partial class PrologEngine
             DebugFileId = _debugFileId,
             NonDebuggableFunctors = _nonDebuggableFunctors,
             ElideRedundantCuts = _flags.ElideRedundantCuts,
-        }.Compile(rewritten, cache: null, unindexedFunctors: null, _literalPools,
+        }.Compile(rewritten, cache: null, _literalPools,
             dynamicFunctors: dynamics ?? _dynStore.Functors, failStubAddr: failStubAddr).Predicates;
     }
 

@@ -43,7 +43,7 @@ public sealed partial class IlPredicateCompiler
         var guardOk = new bool[N];
         var guardInfo = new CpFreeGuardInfo[N];
         int extraDynSites = 0;
-        if (CpFreeGuardCommit)
+        if (CpFreeGuardCommit && !_guardsPushFirst)
             for (int gi = 0; gi < N - 1; gi++)
                 if (TryGetCpFreeGuard(
                         predicate.BytecodeUnfused, clauses[gi].Start, clauses[gi].End,
