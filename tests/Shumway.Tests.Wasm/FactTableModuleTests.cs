@@ -644,15 +644,21 @@ public sealed class FactTableModuleTests
     }
 
     // A term is the call's only key: a ground one is looked up by its
-    // hash, one with a variable by its functor, and a float keys nothing,
-    // so every row is compared. The host builds each hash in a goal that
-    // changes the table, whose calls are not counted toward a snapshot.
+    // hash, one with a variable by its functor and its first argument when
+    // that is an atom or an integer (bound when the term was built or
+    // after) and by its functor alone when it is not, and a float keys
+    // nothing, so every row is compared. The host builds each hash in a
+    // goal that changes the table, whose calls are not counted toward a
+    // snapshot.
     [Theory]
     [InlineData("by_term(p(7, q(57)), N), N == 57.", 1, 0)]
     [InlineData(@"\+ by_term(p(7, q(58)), _), \+ by_term(p(7), _).", 2, 0)]
     [InlineData("terms_of(p(7, _), L), L == [157, 107, 57, 7].", 1, 3)]
     [InlineData("pairs_of(7, L), L == [157-157, 107-107, 57-57, 7-7].", 1, 3)]
     [InlineData("terms_of([a|_], L), L == [302].", 1, 0)]
+    [InlineData("T = p(X, _), X = 7, terms_of(T, L), L == [157, 107, 57, 7].", 1, 3)]
+    [InlineData("terms_of(p(_, q(57)), L), L == [57].", 1, 0)]
+    [InlineData(@"\+ terms_of(p(77, _), [_|_]).", 1, 0)]
     [InlineData("by_term([a, [b, c], 7], N), N == 302.", 1, 0)]
     // A term deeper than the host hashes keys by its functor.
     [InlineData(@"\+ by_nested(70, _).", 1, 0)]
@@ -667,6 +673,55 @@ public sealed class FactTableModuleTests
         long before = tiered.FactCallsInModule, resumed = tiered.FactRowsResumedInModule;
         Assert.True(tiered.Query(goal).Success, goal + " on the tier");
         Assert.Equal((calls, rows), ((int)(tiered.FactCallsInModule - before), (int)(tiered.FactRowsResumedInModule - resumed)));
+    }
+
+    // A row whose own first argument is a variable is a candidate of every
+    // call keyed by the functor and the first argument, in its place in
+    // clause order.
+    [Fact]
+    public void ARowWithAVariableForAFirstArgument_IsACandidateOfTheKey()
+    {
+        var (plain, tiered) = BothWithTerms();
+        const string goal = "terms_of(p(7, _), L), L == [157, 107, 57, 7, 900].";
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("assertz(s(900, p(_, q(900)), 1.0)), " + goal).Success, goal);
+        long before = tiered.FactCallsInModule, resumed = tiered.FactRowsResumedInModule;
+        Assert.True(tiered.Query(goal).Success, goal + " on the tier");
+        Assert.Equal((1, 4), ((int)(tiered.FactCallsInModule - before), (int)(tiered.FactRowsResumedInModule - resumed)));
+    }
+
+    // The image over the tables' own arrays, as the page reads it, has a
+    // place for every hash of an argument: by the whole term, by the
+    // functor, and by the functor and the first argument.
+    [Fact]
+    public void ThePinnedImage_HoldsEveryHashOfAnArgument()
+    {
+        var (_, tiered) = BothWithTerms();
+        Assert.True(tiered.Query("assertz(s(900, p(_, q(900)), 1.0)).").Success);
+        foreach (string goal in new[]
+                 {
+                     "by_term(p(7, q(57)), N), N == 57.",
+                     "terms_of(p(_, q(57)), L), L == [57].",
+                     "terms_of(p(7, _), L), L == [157, 107, 57, 7, 900].",
+                 })
+            for (int i = 0; i < 2; i++) Assert.True(tiered.Query(goal).Success, goal);
+        Assert.True(Pinned(tiered, "s", 3), "s/3 has no table in the image");
+
+        // And a copy of the image, for a world with a memory of its own,
+        // takes the bytes the image says and none past them.
+        var image = tiered.DynChains.FactImage;
+        int bytes = image.ImageBytes;
+        const int guard = 4096;
+        System.IntPtr area = System.Runtime.InteropServices.Marshal.AllocHGlobal(bytes + guard);
+        try
+        {
+            for (int i = 0; i < guard; i++) System.Runtime.InteropServices.Marshal.WriteByte(area, bytes + i, 0xAB);
+            image.CopyImage(area, 0x10000, out _, out _);
+            for (int i = 0; i < guard; i++)
+                Assert.True(System.Runtime.InteropServices.Marshal.ReadByte(area, bytes + i) == 0xAB,
+                    $"the copy wrote {i} bytes past the {bytes} the image says");
+        }
+        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(area); }
     }
 
     // A ground term of the call that a row's term is: nothing is copied,

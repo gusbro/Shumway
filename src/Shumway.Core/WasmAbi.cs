@@ -705,7 +705,7 @@ public static class WasmAbi
     /// key: the first in clause order, the address of each one's next
     /// (i32) and how many are live.</summary>
     public const int FactArgs = 52;
-    public const int FactArgBytes = 72;
+    public const int FactArgBytes = 108;
     public const int FactArgKeys = 0;
     public const int FactArgHead = 4;
     public const int FactArgRows = 8;
@@ -716,8 +716,13 @@ public static class WasmAbi
     public const int FactArgWildNext = 28;
     public const int FactArgWildCount = 32;
     /// <summary>And after them the same nine of the argument's hash by the
-    /// functor alone, which a term with a variable is looked up in.</summary>
+    /// functor alone, which a term with a variable is looked up in; and
+    /// after those the nine of its hash by the functor and the first
+    /// argument together, for a term with a variable whose first argument
+    /// is an atom or an integer (<see cref="FactInnerKind"/>).</summary>
     public const int FactArgFunctors = 36;
+    public const int FactArgKinds = 3;
+    public const int FactInnerKind = 2;
 
     /// <summary>How deep a term is hashed and compared; past it a term
     /// keys nothing and may match (FactRowTable).</summary>
@@ -751,8 +756,9 @@ public static class WasmAbi
     public const int FactCursorArgument = 5;
     public const int FactCursorChain = 6;
     public const int FactCursorWild = 7;
-    /// <summary>Set in the argument's cell when the hash followed is the
-    /// one by the functor.</summary>
+    /// <summary>Above the argument in its cell, which hash is followed:
+    /// by the whole term (0), by the functor (1), by the functor and the
+    /// first argument (<see cref="FactInnerKind"/>).</summary>
     public const int FactCursorByFunctor = 0x100;
 
     /// <summary>Where the world's fact module sits in this thread's function

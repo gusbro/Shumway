@@ -117,7 +117,7 @@ internal sealed class FactTableImage : IWasmFactTables
     // The arrays of one table, numbered: nine of its own, then five a hash
     // (its four and the next of the rows with no key), two hashes an argument.
     private const int OwnArrays = 9;
-    private static int ArrayCount(int arity) => OwnArrays + 10 * arity;
+    private static int ArrayCount(int arity) => OwnArrays + 5 * WasmAbi.FactArgKinds * arity;
 
     private static void Describe<TPlace>(FactRowTable t, int[] d, ref TPlace place) where TPlace : IPlace
     {
@@ -139,21 +139,21 @@ internal sealed class FactTableImage : IWasmFactTables
         d[WasmAbi.FactSeq / 4] = mixed ? place.Of(t.Sequence, rows, 8) : 0;
         for (int i = 0; i < arity; i++)
         {
-            for (int f = 0; f < 2; f++)
+            for (int f = 0; f < WasmAbi.FactArgKinds; f++)
             {
                 int arg = (WasmAbi.FactArgs + i * WasmAbi.FactArgBytes + f * WasmAbi.FactArgFunctors) / 4;
-                int which = OwnArrays + 10 * i + 5 * f;
+                int which = OwnArrays + 5 * WasmAbi.FactArgKinds * i + 5 * f;
                 // Asked of a table with a row no module reads alone.
                 d[arg + WasmAbi.FactArgWildHead / 4] = -1;
                 d[arg + WasmAbi.FactArgWildCount / 4] = 0;
                 if (mixed)
                 {
-                    t.WildOfArgument(i, f == 1, out int wildHead, out int[] wildNext, out int wildCount);
+                    t.WildOfArgument(i, f, out int wildHead, out int[] wildNext, out int wildCount);
                     d[arg + WasmAbi.FactArgWildHead / 4] = wildHead;
                     d[arg + WasmAbi.FactArgWildNext / 4] = place.Of(wildNext, rows, which + 4);
                     d[arg + WasmAbi.FactArgWildCount / 4] = wildCount;
                 }
-                if (!t.HashOfArgument(i, f == 1, out long[] keys, out int[] head, out int[] live, out int[] chain, out int shift))
+                if (!t.HashOfArgument(i, f, out long[] keys, out int[] head, out int[] live, out int[] chain, out int shift))
                 {
                     d[arg + WasmAbi.FactArgKeys / 4] = 0;
                     continue;
@@ -203,9 +203,10 @@ internal sealed class FactTableImage : IWasmFactTables
                 int rows = t.RowCount, arity = t.Arity;
                 bytes += DescriptorInts(arity) * 4 + rows * arity * 8 + rows * 8 + 2 * Aligned(rows * 4);
                 if (t.Structured) bytes += rows * arity * 8 + Aligned(rows * arity * 4) + t.TermCells * 8;
-                if (t.Structured && t.Mixed) bytes += Aligned(rows * 4) + rows * 8 + 2 * arity * Aligned(rows * 4);
-                for (int i = 0; i < 2 * arity; i++)
-                    if (t.HashOfArgument(i / 2, i % 2 == 1, out long[] keys, out _, out _, out _, out _))
+                if (t.Structured && t.Mixed)
+                    bytes += Aligned(rows * 4) + rows * 8 + WasmAbi.FactArgKinds * arity * Aligned(rows * 4);
+                for (int i = 0; i < WasmAbi.FactArgKinds * arity; i++)
+                    if (t.HashOfArgument(i / WasmAbi.FactArgKinds, i % WasmAbi.FactArgKinds, out long[] keys, out _, out _, out _, out _))
                         bytes += keys.Length * 8 + 2 * Aligned(keys.Length * 4) + Aligned(rows * 4);
             }
             return bytes + DirectoryRows(tables) * 8;

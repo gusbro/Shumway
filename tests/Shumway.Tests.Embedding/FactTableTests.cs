@@ -100,6 +100,90 @@ public sealed class FactTableTests
             "findall(V, c(_, V), L).",
         });
 
+    private const string Parts = """
+        :- dynamic(cp/2).
+        cp(plain, atom). cp(7, int).
+        cp(p(1, a), one). cp(p(2, b), two). cp(p(3, c), three). cp(p(1, d), again).
+        cp(q(1, a), other). cp(p(k(1), a), nested). cp(p(1.5, a), float). cp(p("s", a), text).
+        cp([1, x], list). cp([2, y], list2). cp([k(1), z], list3).
+        :- dynamic(cr/2).
+        cr(r(b, x), fact).
+        cr(r(a, _), V) :- V = keyed.
+        cr(r(K, _), V) :- V = any(K).
+        cr(s(1), V) :- V = other.
+        :- dynamic(cs/2).
+        cs(plain, 0).
+        cs(s(1, _), V) :- V = ruled.
+        cs(s(2, x), two).
+        """;
+
+    // A call whose argument is a structure or a list with variables is
+    // keyed by its functor and its first argument when that is an atom or
+    // an integer. The rows whose own first argument is a variable are its
+    // candidates too, and every change to the predicate is seen.
+    [Fact]
+    public void AStructureWithVariables_IsKeyedByItsFunctorAndFirstArgument()
+        => Agree(Parts, new[]
+        {
+            Warm("cp(p(1, _), _)"),
+            "cp(p(1, X), V).",
+            "cp(p(3, _), V).",
+            "cp(p(9, _), V).",
+            "cp(q(1, _), V).",
+            "cp([1 | T], V).",
+            "cp([3 | _], V).",
+            "cp(p(k(_), X), V).",
+            "cp(p(_, a), V).",
+            "cp(p(1.5, X), V).",
+            "cp(p(\"s\", X), V).",
+            "K = 2, cp(p(K, X), V).",
+            // A row of atoms laid before the first structure, retracted.
+            "retract(cp(plain, atom)), findall(V, cp(p(3, _), V), L).",
+            // A row laid after the key's rows were first asked for.
+            "assertz(cp(p(3, new), late)), findall(V, cp(p(3, _), V), L).",
+            "asserta(cp(p(1, z), front)), findall(V, cp(p(1, _), V), L).",
+            "retract(cp(p(1, d), again)), findall(V, cp(p(1, _), V), L).",
+            // A row whose first argument is a variable.
+            "assertz(cp(p(_, w), wild)), findall(X-V, cp(p(2, X), V), L).",
+            "asserta(cp([_, v], open)), findall(V, cp([2 | _], V), L).",
+            "retract(cp(p(_, w), wild)), findall(V, cp(p(2, _), V), L).",
+            // More rows than the table had room for.
+            "forall(between(10, 300, I), assertz(cp(p(I, g), grown(I)))), findall(V, cp(p(150, _), V), L).",
+            // And a row with a variable for a first argument after them.
+            "assertz(cp(p(_, late), wild2)), findall(V, cp(p(150, _), V), L).",
+            "findall(V, cp(p(1, _), V), L).",
+        });
+
+    // The same for the heads of clauses with a body.
+    [Fact]
+    public void ARulesHead_IsKeyedByItsFunctorAndFirstArgumentToo()
+        => Agree(Parts, new[]
+        {
+            Warm("cr(r(b, _), _)"),
+            "cr(r(a, X), V).",
+            "cr(r(b, X), V).",
+            "cr(r(c, X), V).",
+            "cr(s(1), V).",
+            "cr(r(_, X), V).",
+            "assertz(cr(r(c, y), added)), findall(V, cr(r(c, _), V), L).",
+            // A predicate whose first row that is not of atoms is a rule.
+            "cs(s(1, X), V).",
+            "cs(s(2, X), V).",
+            "cs(plain, V).",
+        });
+
+    // The rule every such call was a candidate of, retracted: the one fact
+    // left for the key leaves no choice point.
+    [Fact]
+    public void ARuleRetracted_LeavesTheKeysOneFactNoChoicePoint()
+    {
+        var e = Engine(Parts, tables: true);
+        Assert.True(e.Query(Warm("cr(r(b, _), _)")).Success);
+        Assert.Equal("D = false", Solutions(e, "call_det(cr(r(b, _), _), D)."));
+        Assert.True(e.Query("retract((cr(r(K, _), V) :- V = any(K))).").Success);
+        Assert.Equal("D = true", Solutions(e, "call_det(cr(r(b, _), _), D)."));
+    }
+
     // No clause here is answered by its code: a call with several candidates
     // tests each before it is the call's.
     private const string Unkeyed = """

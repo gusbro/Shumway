@@ -281,7 +281,8 @@ module now reads that table.
    arrays (`WasmAbi.FactArity` and on): the cells of the rows, the
    generation each row died at, the rows in clause order, the address of
    each row's chain instruction, and the hashes of each argument the host
-   has built, by the whole term and by the functor alone. For a table with
+   has built: by the whole term, by the functor alone, and by the functor
+   and the first argument together (ADR-041, rule 2). For a table with
    a row no module reads (rule 7) also, by row, whether a module reads it
    and its place in clause order, and by argument the rows with no key in
    it. A table has a number no other table of the process has. In a browser the arrays are
@@ -314,9 +315,13 @@ module now reads that table.
    table and takes the rows under the key of the bound argument with the
    fewest. An atom or an integer keys by its cell. A ground structure or
    list keys by its hash, computed as the host computes it; one with a
-   variable keys by its functor. A float keys nothing. No hash is asked of
-   an argument once a key has brought the candidates down to a row: the
-   host builds none for it either. Of those rows the function skips the
+   variable keys by its functor and its first argument when that is an atom
+   or an integer, and by its functor alone when it is not, the choice the
+   host makes: a module that asked for a hash the host does not build for
+   such a call would wait for it for good. A float keys nothing. No hash is
+   asked of an argument once a key has brought the candidates down to a
+   row: the host builds none for it either. Of those rows the function
+   skips the
    ones dead at the generation the staging gave, and the ones with a term
    that cannot unify with the call's in an argument the call came bound in:
    the comparison is the host's (`FactRowTable.MayMatch`), in a function of

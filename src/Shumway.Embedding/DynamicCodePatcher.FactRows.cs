@@ -276,6 +276,16 @@ internal sealed class FactRowTable
     private RowChain[] _wildShallow = Array.Empty<RowChain>();
     private ArgHash?[] _byDeep = Array.Empty<ArgHash?>();
     private ArgHash?[] _byShallow = Array.Empty<ArgHash?>();
+    // A third key by row and argument, for a call whose argument is a
+    // structure or a list with variables and a first argument that is an
+    // atom or an integer: the functor and that argument together
+    // (InnerKey). A row whose own first argument is a variable has no
+    // key, and is a candidate of every such call; one whose first argument
+    // is anything else has its functor, which no call's key is. Empty
+    // while every row is of atoms and integers: OpenInner.
+    private long[] _inner = Array.Empty<long>();
+    private RowChain[] _wildInner = Array.Empty<RowChain>();
+    private ArgHash?[] _byInner = Array.Empty<ArgHash?>();
     private long _lastSeq, _firstSeq;
 
     private static readonly long ListKey = Cell.Lis(0).Data;
@@ -378,6 +388,33 @@ internal sealed class FactRowTable
 
     private static long CompoundKey(long hash)
         => (hash & Cell.PayloadMask) | ((long)Tag.Str << Cell.TagShift);
+
+    private static long InnerKey(long functor, long first) => CompoundKey(Mix(Mix(0, functor), first));
+
+    // The inner key of a row's argument from its first argument's cell, as
+    // the image has it.
+    private static long InnerKeyOf(ReadOnlySpan<Cell> cells, long functor, Cell first)
+    {
+        while (first.Tag == Tag.Ref)
+        {
+            Cell named = cells[first.AsHeapIndex];
+            if (named.Data == first.Data) return NoKey;
+            first = named;
+        }
+        return first.Tag is Tag.Atom or Tag.Int ? InnerKey(functor, first.Data) : functor;
+    }
+
+    // The inner keys start with the first row that is not of atoms and
+    // integers, before any of its keys is laid. Every row before it has
+    // its cells for keys: none is among the rows with no key, and a
+    // retract must not take one from their count.
+    private void OpenInner(int row)
+    {
+        if (_inner.Length != 0) return;
+        _inner = new long[_deep.Length];
+        Array.Copy(_deep, _inner, row * _arity);
+        for (int i = 0; i < _arity; i++) Array.Resize(ref _wildInner[i].Next, _died.Length);
+    }
 
     // The hash of the term an image cell names. Flags: Unhashable for a
     // term with a variable, a float or a string in it, or too deep;
@@ -543,7 +580,14 @@ internal sealed class FactRowTable
         t._byShallow = new ArgHash?[arity];
         t._wildDeep = new RowChain[arity];
         t._wildShallow = new RowChain[arity];
-        for (int i = 0; i < arity; i++) { t._wildDeep[i] = new RowChain(); t._wildShallow[i] = new RowChain(); }
+        t._byInner = new ArgHash?[arity];
+        t._wildInner = new RowChain[arity];
+        for (int i = 0; i < arity; i++)
+        {
+            t._wildDeep[i] = new RowChain();
+            t._wildShallow[i] = new RowChain();
+            t._wildInner[i] = new RowChain();
+        }
         t.Grow(Math.Max(16, state.LiveCount * 2));
         t._usable = true;
         for (var e = state.FirstLive; e is not null; e = e.NextLive)
@@ -565,11 +609,13 @@ internal sealed class FactRowTable
         Array.Resize(ref _code, capacity);
         Array.Resize(ref _deep, capacity * arity);
         Array.Resize(ref _shallow, capacity * arity);
+        if (_inner.Length != 0) Array.Resize(ref _inner, capacity * arity);
         Array.Resize(ref _all.Next, capacity);
         for (int i = 0; i < arity; i++)
         {
             Array.Resize(ref _wildDeep[i].Next, capacity);
             Array.Resize(ref _wildShallow[i].Next, capacity);
+            if (_inner.Length != 0) Array.Resize(ref _wildInner[i].Next, capacity);
         }
     }
 
@@ -645,6 +691,9 @@ internal sealed class FactRowTable
         var cells = image.Cells;
         uint compound = 0;
         bool open = false, whole = false, plain = true;
+        if (_inner.Length == 0)
+            for (int i = 0; i < arity; i++)
+                if (cells[i + 1].Tag is not (Tag.Atom or Tag.Int)) { OpenInner(row); break; }
         for (int i = 0; i < arity; i++)
         {
             Cell ic = cells[i + 1];
@@ -652,6 +701,7 @@ internal sealed class FactRowTable
             if (ic.Tag is Tag.Atom or Tag.Int)
             {
                 _deep[at] = _shallow[at] = ic.Data;
+                if (_inner.Length != 0) _inner[at] = ic.Data;
                 continue;
             }
             plain = false;
@@ -663,6 +713,7 @@ internal sealed class FactRowTable
                 long h = HashImage(cells, image.BlockArities, ic, ref flags, 0, root, image.BlockEnd(root));
                 _deep[at] = (flags & Unhashable) != 0 ? NoKey : CompoundKey(h);
                 _shallow[at] = ic.Tag == Tag.Str ? cells[root].Data : ListKey;
+                _inner[at] = InnerKeyOf(cells, _shallow[at], cells[ic.Tag == Tag.Str ? root + 1 : root]);
                 if ((flags & HasVariable) != 0) open = true;
                 if ((flags & Scattered) != 0) whole = true;
                 compound |= 1u << i;
@@ -670,7 +721,7 @@ internal sealed class FactRowTable
             else if (ic.Tag == Tag.Ref)
             {
                 // A variable, a float or a string.
-                _deep[at] = _shallow[at] = NoKey;
+                _deep[at] = _shallow[at] = _inner[at] = NoKey;
                 open = true;
                 Cell t = cells[ic.AsHeapIndex];
                 if (t.Tag == Tag.Pstr && !IsOneBlock(cells, ic.AsHeapIndex, t)) whole = true;
@@ -706,6 +757,7 @@ internal sealed class FactRowTable
                     return false;
             }
             _deep[row * arity + i] = _shallow[row * arity + i] = key;
+            if (_inner.Length != 0) _inner[row * arity + i] = key;
         }
         _compound[row] = 0;
         _images[row] = null;
@@ -723,27 +775,30 @@ internal sealed class FactRowTable
     {
         if (head.Args.Length != _arity) return false;
         int arity = _arity;
+        OpenInner(row);
         for (int i = 0; i < arity; i++)
         {
             int at = row * arity + i;
             switch (head.Args[i])
             {
                 case AtomTerm a:
-                    _deep[at] = _shallow[at] = Cell.Atom(AtomTable.Intern(a.Name).Id).Data;
+                    _deep[at] = _shallow[at] = _inner[at] = Cell.Atom(AtomTable.Intern(a.Name).Id).Data;
                     break;
                 case IntTerm n when n.Value >= Cell.MinInt60 && n.Value <= Cell.MaxInt60:
-                    _deep[at] = _shallow[at] = Cell.Int(n.Value).Data;
+                    _deep[at] = _shallow[at] = _inner[at] = Cell.Int(n.Value).Data;
                     break;
-                case CompoundTerm { Functor: ".", Args.Length: 2 }:
+                case CompoundTerm { Functor: ".", Args.Length: 2 } l:
                     _deep[at] = NoKey;
                     _shallow[at] = ListKey;
+                    _inner[at] = InnerKeyOf(ListKey, l.Args[0]);
                     break;
                 case CompoundTerm c:
                     _deep[at] = NoKey;
                     _shallow[at] = Cell.Functor(FunctorTable.Intern(AtomTable.Intern(c.Functor).Id, c.Args.Length)).Data;
+                    _inner[at] = c.Args.Length == 0 ? _shallow[at] : InnerKeyOf(_shallow[at], c.Args[0]);
                     break;
                 default:
-                    _deep[at] = _shallow[at] = NoKey;
+                    _deep[at] = _shallow[at] = _inner[at] = NoKey;
                     break;
             }
         }
@@ -755,6 +810,15 @@ internal sealed class FactRowTable
         _atomic = false;
         return true;
     }
+
+    // The inner key of a clause head's argument from its first argument.
+    private static long InnerKeyOf(long functor, Term first) => first switch
+    {
+        AtomTerm a => InnerKey(functor, Cell.Atom(AtomTable.Intern(a.Name).Id).Data),
+        IntTerm n when n.Value >= Cell.MinInt60 && n.Value <= Cell.MaxInt60 => InnerKey(functor, Cell.Int(n.Value).Data),
+        VarTerm => NoKey,
+        _ => functor,
+    };
 
     // The row takes its place in clause order: among all, in each hash
     // already built, and among the rows with no key of the arguments it has
@@ -785,6 +849,14 @@ internal sealed class FactRowTable
             {
                 if (!hs.Add(sh, row, code, first)) _byShallow[i] = null;
                 else if (!live) hs.Drop(sh, code);
+            }
+            if (_inner.Length == 0) continue;
+            long inner = _inner[row * arity + i];
+            if (inner == NoKey) EnterWild(_wildInner[i], row, first, code, live);
+            else if (_byInner[i] is { } hi)
+            {
+                if (!hi.Add(inner, row, code, first)) _byInner[i] = null;
+                else if (!live) hi.Drop(inner, code);
             }
         }
     }
@@ -830,6 +902,10 @@ internal sealed class FactRowTable
                 else { _wildDeep[i].Count--; if (code) _wildDeep[i].Code--; }
                 if (sh != NoKey) _byShallow[i]?.Drop(sh, code);
                 else { _wildShallow[i].Count--; if (code) _wildShallow[i].Code--; }
+                if (_inner.Length == 0) continue;
+                long inner = _inner[row * arity + i];
+                if (inner != NoKey) _byInner[i]?.Drop(inner, code);
+                else { _wildInner[i].Count--; if (code) _wildInner[i].Code--; }
             }
         }
         return _dead <= 32 || _dead * 2 <= _count;
@@ -967,9 +1043,11 @@ internal sealed class FactRowTable
     /// <summary>The rows with no key in an argument, of the whole term or
     /// of none at all: the first in clause order, each one's next, and how
     /// many are live.</summary>
-    internal void WildOfArgument(int arg, bool byFunctor, out int head, out int[] next, out int count)
+    // `kind`: 0 the hash by the whole term, 1 by the functor,
+    // WasmAbi.FactInnerKind by the functor and the first argument.
+    internal void WildOfArgument(int arg, int kind, out int head, out int[] next, out int count)
     {
-        var wild = (byFunctor ? _wildShallow : _wildDeep)[arg];
+        var wild = (kind == 0 ? _wildDeep : kind == 1 ? _wildShallow : _wildInner)[arg];
         (head, next, count) = (wild.Head, wild.Next, wild.Count);
     }
 
@@ -1124,9 +1202,9 @@ internal sealed class FactRowTable
 
     /// <summary>The hash of the rows by an argument, by the whole term or
     /// by its functor, when it is built.</summary>
-    internal bool HashOfArgument(int arg, bool byFunctor, out long[] keys, out int[] head, out int[] rows, out int[] next, out int shift)
+    internal bool HashOfArgument(int arg, int kind, out long[] keys, out int[] head, out int[] rows, out int[] next, out int shift)
     {
-        if ((byFunctor ? _byShallow : _byDeep)[arg] is { } h)
+        if ((kind == 0 ? _byDeep : kind == 1 ? _byShallow : _byInner)[arg] is { } h)
         {
             (keys, head, rows, next, shift) = (h.Keys, h.Head, h.Rows, h.Next, h.Shift);
             return true;
@@ -1143,7 +1221,7 @@ internal sealed class FactRowTable
     // order, or every row when no argument is keyed.
     internal struct Probe
     {
-        public uint Whole, Functor, Structured, Unkeyed, Unify;
+        public uint Whole, Functor, Inner, Structured, Unkeyed, Unify;
         public object? Index;       // the chosen argument's hash
         public object? Wild;        // and its rows with no key
         public int ChainRow, WildRow;
@@ -1370,11 +1448,27 @@ internal sealed class FactRowTable
                     }
                     else
                     {
-                        key[i] = c.Tag == Tag.Str ? engine.GetHeap(c.AsHeapIndex).Data : ListKey;
-                        probe.Functor |= bit;
+                        long functor = c.Tag == Tag.Str ? engine.GetHeap(c.AsHeapIndex).Data : ListKey;
                         probe.Unify |= bit;
-                        h = _byShallow[i] ?? HashOf(_shallow, _byShallow, i);
-                        wild = _wildShallow[i];
+                        // By the functor and the first argument when that is
+                        // an atom or an integer, by the functor alone when
+                        // it is not.
+                        Cell first = engine.GetHeap(c.Tag == Tag.Str ? c.AsHeapIndex + 1 : c.AsHeapIndex);
+                        if (first.Tag == Tag.Ref) first = engine.GetHeap(engine.Deref(first.AsHeapIndex));
+                        if (_inner.Length != 0 && first.Tag is Tag.Atom or Tag.Int)
+                        {
+                            key[i] = InnerKey(functor, first.Data);
+                            probe.Inner |= bit;
+                            h = _byInner[i] ?? HashOf(_inner, _byInner, i);
+                            wild = _wildInner[i];
+                        }
+                        else
+                        {
+                            key[i] = functor;
+                            probe.Functor |= bit;
+                            h = _byShallow[i] ?? HashOf(_shallow, _byShallow, i);
+                            wild = _wildShallow[i];
+                        }
                     }
                     break;
                 }
@@ -1445,6 +1539,11 @@ internal sealed class FactRowTable
                 {
                     long sh = shallow[at + i];
                     matches = sh == key[i] || sh == NoKey;
+                }
+                else if ((probe.Inner & bit) != 0)
+                {
+                    long inner = _inner[at + i];
+                    matches = inner == key[i] || inner == NoKey;
                 }
             }
             if (!matches) continue;
