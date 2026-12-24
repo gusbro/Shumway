@@ -40,8 +40,19 @@ public sealed class DesktopWasmSpace : IDisposable
     // so most stagings copy nothing.
     internal int CallMarkerAt = -1;
     internal int CallMarkerCopied = -1;
+
+    // The fact tables' image: where it was copied and at which version,
+    // and the directory the copy gave.
+    internal int FactAt = -1;
+    internal long FactCopied = -1;
+    internal long FactDirBase;
+    internal int FactDirMask;
     internal int MetaCacheAt = -1;
     internal int MetaCacheCopied = -1;
+
+    // Where the fact module's run sits in Functions (WasmAbi.FactsModule),
+    // -1 until a world registers it.
+    internal int FactsIndex = -1;
 
     public DesktopWasmSpace()
     {

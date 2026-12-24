@@ -301,11 +301,17 @@ public sealed class WasmContinuationFunctionsTests(ITestOutputHelper o) : IDispo
         uint router = imported + (uint)module.Functions.Count - 1;
         int calls = 0, tails = 0, indirect = 0, tailIndirect = 0;
         foreach (var body in module.Codes)
-            foreach (var ins in body.Code)
+            for (int i = 0; i < body.Code.Count; i++)
             {
+                var ins = body.Code[i];
                 if (ins is WebAssembly.Instructions.Call c && IsTransfer(c.Index)) calls++;
                 if (ins is WebAssembly.Instructions.ReturnCall rc && IsTransfer(rc.Index)) tails++;
-                if (ins is WebAssembly.Instructions.CallIndirect) indirect++;
+                // A call of the fact module's function is no transfer: it returns here.
+                if (ins is WebAssembly.Instructions.CallIndirect
+                    && !(body.Code[i - 1] is WebAssembly.Instructions.Int32Add
+                         && body.Code[i - 2] is WebAssembly.Instructions.Int32Constant
+                            { Value: Shumway.Core.WasmAbi.FactsCallFunction }))
+                    indirect++;
                 if (ins is WebAssembly.Instructions.ReturnCallIndirect) tailIndirect++;
             }
         Assert.Equal(0, calls);

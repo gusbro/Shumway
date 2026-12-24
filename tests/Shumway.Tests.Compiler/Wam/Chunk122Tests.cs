@@ -25,7 +25,7 @@ public class Chunk122Tests
         var clauses = new ClauseReader(source).ReadAll().ToList();
         var dyn = new HashSet<int>(dynamic.Select(d => Functor(d.Name, d.Arity)));
         return new ModuleCompiler().Compile(
-            clauses, cache: null, unindexedFunctors: dyn, pools: null,
+            clauses, cache: null, pools: null,
             dynamicFunctors: dyn);
     }
 

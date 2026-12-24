@@ -165,7 +165,7 @@ public sealed partial class PrologEngine
     internal int _persistentLengthAtLink;
 
     /// <summary>The launcher prefix's length: the static region's sites are at
-    /// this offset in the buffer (<see cref="TryFlipHotnessInPlace"/>).</summary>
+    /// this offset in the buffer.</summary>
     internal int _persistentPrefixLength;
 
     /// <summary>Cached link result for the dynamic predicates only —
@@ -737,7 +737,7 @@ public sealed partial class PrologEngine
 
         // The static region's calls to these predicates were linked before
         // there was anything to call: they name them now, as a link of the
-        // region would have them (TryFlipHotnessInPlace does the same).
+        // region would have them.
         var aliases = BareLibraryAliases();
         byte[] program = _persistentProgram!;
         foreach (var (offset, callee) in _staticLink!.UnresolvedSites)
@@ -936,8 +936,7 @@ public sealed partial class PrologEngine
     /// cache entry and keeps the merged skip-compile cache in step, falling
     /// back to the static / precompiled tier's entry when one exists (the
     /// same precedence the merge uses: precompiled &lt; static &lt;
-    /// dynamic). Used by <see cref="InvalidateDynamicCache"/> and the
-    /// JIT hotness-flip drops at query setup.</summary>
+    /// dynamic). Used by <see cref="InvalidateDynamicCache"/>.</summary>
     internal void DropDynamicPredicateCacheEntry(int functorId)
     {
         // The compiled program product embeds this functor's compile.
@@ -1281,8 +1280,8 @@ public sealed partial class PrologEngine
     /// the whole program (the per-query cost scaled linearly with program
     /// size — ~32 ms per trivial query at 5000 clauses). Validity:
     /// <see cref="DerivationGen"/> (consults, abolish, functor-set changes),
-    /// <see cref="ProgramStamp"/> (per-functor dynamic mutations, JIT
-    /// hotness flips), reference-equality of the static link (every external
+    /// <see cref="ProgramStamp"/> (per-functor dynamic mutations),
+    /// reference-equality of the static link (every external
     /// invalidation site nulls <c>_staticLink</c>), and the debug-codegen
     /// flags.</summary>
     internal sealed class CompiledProgramProduct
@@ -1315,7 +1314,7 @@ public sealed partial class PrologEngine
 
     /// <summary>Bumped by every per-functor invalidation that does not move
     /// <see cref="_derivationGen"/> (assertz / asserta / retract on an
-    /// existing dynamic functor, JIT hotness flips) — the compiled program
+    /// existing dynamic functor) — the compiled program
     /// product contains that functor's compile and must rebuild.</summary>
     internal int _programStamp;
 

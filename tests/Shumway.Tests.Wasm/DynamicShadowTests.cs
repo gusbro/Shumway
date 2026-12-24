@@ -48,6 +48,9 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
         plain.IlPromotion.Threshold = 0;
         plain.ConsultString(Corpus);
         var (tiered, _) = TieredEngine.Build(Corpus);
+        // The snapshot is the subject: with the fact tables on, a predicate
+        // of facts whose table the modules read has none (ADR-054).
+        tiered.FactTables = false;
         return (plain, tiered);
     }
 
@@ -66,6 +69,22 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
         int fid = Fid("d", 1);
         Assert.True(tiered.IlPromotion.Wasm!.HasShadow(fid), "d/1 was not promoted as a snapshot");
         Assert.True(tiered.IlPromotion.IsPromoted(fid));
+    }
+
+    // With no fact table to answer it, a predicate of facts alone is counted
+    // and promoted as any dynamic predicate is, at a threshold past its
+    // first call too.
+    [Fact]
+    public void APredicateOfFactsAloneIsCountedTowardItsSnapshot()
+    {
+        var (tiered, _, _) = TieredEngine.BuildWithWorld(Corpus, wasmThreshold: 5);
+        tiered.FactTables = false;
+        int fid = Fid("d", 1);
+        Assert.True(tiered.Query("d(2), d(2), d(2).").Success);
+        Assert.False(tiered.IlPromotion.Wasm!.HasShadow(fid), "d/1 was promoted before its threshold");
+        // The calls of one query: its dispatch keeps no answer that stops the count.
+        Assert.True(tiered.Query("d(2), d(2), d(2), d(2), d(2), d(2), d(2), d(2).").Success);
+        Assert.True(tiered.IlPromotion.Wasm!.HasShadow(fid), "d/1 was not promoted as a snapshot");
     }
 
     [Fact]
@@ -155,6 +174,9 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
         plain.IlPromotion.Threshold = 0;
         plain.ConsultString(ModuleCorpus);
         var (tiered, _) = TieredEngine.Build(ModuleCorpus);
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, a module answers its calls from the table and none is counted.
+        tiered.FactTables = false;
         Agree(plain, tiered, "mrun(20).");
         // The module's dynamic is its own, under its mangled name (ADR-038,
         // amendment); user reaches it through the import of the export.
@@ -226,6 +248,8 @@ public sealed class DynamicShadowTests(ITestOutputHelper o)
 
         var (bare, _) = TieredEngine.Build(Corpus);
         bare.IlPromotion.Wasm!.ShadowRetired = null;
+        // With the fact tables on, a module answers d/1 from its table and no call leaves.
+        bare.FactTables = false;
         Assert.True(bare.Query("run(3).").Success);
         WasmTierDelegate.ResetDiag();
         Assert.True(bare.Query("run(300).").Success);

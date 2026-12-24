@@ -79,7 +79,9 @@ public class FloatLiteralIlTests
     {
         // The guard that used to skip float-bearing snapshots is relaxed (floats are
         // value-baked), so a dynamic predicate with floats also bakes.
-        var e = LoadWithPersistedIl(":- dynamic measure/1.\nmeasure(1.5).\nmeasure(2.5).\n");
+        // A rule among the clauses: a predicate of facts alone is left to its
+        // table and has no snapshot to bake (ADR-041, fact tables).
+        var e = LoadWithPersistedIl(":- dynamic measure/1.\nmeasure(1.5).\nmeasure(2.5).\nmeasure(X) :- X == none.\n");
         int fid = Fid("measure", 1);
         Assert.True(e.IlPromotion.WaitForPendingPromotions(60_000), "promotion did not settle");
         Assert.True(e.IlPromotion.IsPromoted(fid));

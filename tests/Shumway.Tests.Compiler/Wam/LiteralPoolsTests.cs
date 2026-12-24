@@ -17,7 +17,7 @@ public class LiteralPoolsTests
     private static CompiledModule Compile(string source, LiteralPools? pools)
         => new ModuleCompiler().Compile(
             new ClauseReader(source).ReadAll().ToList(),
-            cache: null, unindexedFunctors: null, pools: pools);
+            cache: null, pools: pools);
 
     [Fact]
     public void WithoutSharedPools_EachCompilationStartsFresh()

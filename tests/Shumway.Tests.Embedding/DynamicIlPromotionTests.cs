@@ -17,6 +17,9 @@ public sealed class DynamicIlPromotionTests
     private static PrologEngine Activation(string program, int threshold = 1)
     {
         var e = new PrologEngine();
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, its dispatch answers from the table and compiles none.
+        e.FactTables = false;
         e.IlPromotion.Threshold = threshold;
         // Deterministic promotion: with the background worker, whether a
         // delegate is installed by the time a mutation evicts depends on
@@ -193,6 +196,9 @@ public sealed class DynamicIlPromotionTests
         // far-away warm-up threshold (other predicates would need `threshold`
         // calls). It stays fully mutable + evictable.
         var e = new PrologEngine();
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, its dispatch answers from the table and compiles none.
+        e.FactTables = false;
         e.IlPromotion.Threshold = 1000;   // promotion on, normal warm-up far away
         e.ConsultString("""
             :- dynamic color/1.

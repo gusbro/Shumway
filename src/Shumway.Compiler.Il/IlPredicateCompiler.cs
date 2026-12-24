@@ -432,6 +432,39 @@ public sealed partial class IlPredicateCompiler
     // the builtin's CP resume re-enters the IL caller correctly.
     private static readonly MethodInfo EngineBuiltinReturnPcSetter =
         typeof(Activation).GetProperty(nameof(Activation.BuiltinReturnPc))!.GetSetMethod()!;
+    // Fact tables: a call of a dynamic predicate asks its table of facts
+    // first (ADR-041, fact tables amendment).
+    private static readonly MethodInfo EngineFactCallMethod =
+        typeof(Activation).GetMethod(nameof(Activation.FactCall))!;
+
+    // A dynamic predicate whose clauses, as this caller was compiled, call
+    // no predicate: one with rules that do is not asked for a table it
+    // would not have.
+    private static bool IsDynamicCallee(IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, int fid)
+        => calleeMap is not null && calleeMap.TryGetValue(fid, out var callee)
+           && callee.BytecodeUnfused.Length > 0
+           && callee.BytecodeUnfused[0] == (byte)Opcode.EnterDynamic
+           && callee.CallSites.Count == 0;
+
+    // engine.FactCall(fid): no row goes to the failure, an answer to
+    // `answered`, and a call the table does not take falls through to the
+    // call as it is emitted without this. BuiltinReturnPc is set by the
+    // caller: a row's choice point comes back there.
+    private static void EmitFactCall(IlEmit emit, int fid, IlLabel failLabel, IlLabel answered)
+    {
+        var result = emit.DeclareLocal<int>($"fact_{NextLabelSeq()}");
+        emit.LoadArgument(0);
+        EmitFunctorId(emit, fid);
+        EmitHelperCall(emit, EngineFactCallMethod);
+        emit.StoreLocal(result);
+        emit.LoadLocal(result);
+        emit.LoadConstant(0);
+        emit.BranchIfEqual(failLabel);
+        emit.LoadLocal(result);
+        emit.LoadConstant(0);
+        emit.BranchIfGreater(answered);
+    }
+
     private static readonly MethodInfo EngineSetPcMethod =
         typeof(Activation).GetMethod(
             nameof(Activation.SetPc),

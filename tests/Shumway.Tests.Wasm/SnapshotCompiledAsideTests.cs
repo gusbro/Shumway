@@ -64,6 +64,9 @@ public sealed class SnapshotCompiledAsideTests
         plain.IlPromotion.Threshold = 0;
         plain.ConsultString(Corpus);
         var (tiered, _, world) = TieredEngine.BuildWithWorld(Corpus);
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, a module answers its calls from the table and none is counted.
+        tiered.FactTables = false;
         var rig = new Rig { Plain = plain, Tiered = tiered, Wasm = tiered.IlPromotion.Wasm! };
         var run = runner?.Invoke(rig) ?? rig.Handed.Add;
         rig.Wasm.SnapshotCompiler = (snapshot, digest, done) =>

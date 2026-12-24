@@ -105,13 +105,12 @@ public sealed class PredicateCompiler
         LiteralPool<Shumway.Core.TextLiteral> stringLiterals,
         LiteralPool<double> floatLiterals,
         LiteralPool<System.Numerics.BigInteger> bigIntLiterals,
-        bool enableIndexing = true,
         bool isDynamic = false,
         int failStubAddr = 0,
         LiteralPool<Shumway.Core.TermImage>? imageLiterals = null)
     {
         CompiledPredicate result = CompileCore(clauses, stringLiterals, floatLiterals,
-            bigIntLiterals, enableIndexing, isDynamic, failStubAddr, imageLiterals);
+            bigIntLiterals, isDynamic, failStubAddr, imageLiterals);
         if (EnableEpilogueFusion) FuseEpilogues(result.Bytecode);
         return result;
     }
@@ -156,7 +155,7 @@ public sealed class PredicateCompiler
             positions[i] = clauses[i].Position;
         }
         return CompileIndexed(leaves, clauses, perArgInfo, indexableArgs, functorId, arity,
-            clauses[0].Position, positions, isDynamic: false, emitDebugInfo: false);
+            clauses[0].Position, positions, emitDebugInfo: false);
     }
 
     /// <summary>Collapse each `cut; deallocate_proceed` and `cut; proceed`
@@ -192,21 +191,14 @@ public sealed class PredicateCompiler
         }
     }
 
-    /// <summary><paramref name="enableIndexing"/> (JIT
-    /// indexing) gates first-arg / multi-arg indexing. When false the
-    /// predicate always compiles to the plain <c>try_me_else</c> chain,
-    /// even if its clauses would otherwise discriminate. The engine
-    /// passes <c>false</c> for dynamic predicates that haven't proven
-    /// hot yet: building switch tables is wasted work for a predicate
-    /// that's rarely called or constantly churning. Once the runtime
-    /// call count crosses the JIT threshold the engine recompiles with
-    /// <c>enableIndexing: true</c>.</summary>
+    /// <summary>A static predicate is indexed on the arguments its clauses
+    /// discriminate. A dynamic one is always the plain <c>try_me_else</c>
+    /// chain: its clauses are selected by key when it is called (ADR-041).</summary>
     private CompiledPredicate CompileCore(
         IReadOnlyList<Clause> clauses,
         LiteralPool<Shumway.Core.TextLiteral> stringLiterals,
         LiteralPool<double> floatLiterals,
         LiteralPool<System.Numerics.BigInteger> bigIntLiterals,
-        bool enableIndexing = true,
         bool isDynamic = false,
         int failStubAddr = 0,
         LiteralPool<Shumway.Core.TermImage>? imageLiterals = null)
@@ -322,11 +314,7 @@ public sealed class PredicateCompiler
         // chain.
         var perArgInfo = new ArgInfo[arity][];
         var indexableArgs = new List<int>();
-        // JIT indexing: when the engine hasn't yet proven
-        // this predicate hot, skip the indexability scan entirely and
-        // emit the plain chain. Cold / churning dynamic predicates
-        // don't pay the switch-table build cost.
-        if (enableIndexing)
+        if (!isDynamic)
         {
             for (int k = 0; k < arity; k++)
             {
@@ -342,24 +330,9 @@ public sealed class PredicateCompiler
             }
         }
 
-        // the indexed path emits enter_dynamic at the
-        // entry and check_visible per clause when isDynamic, so a hot
-        // dynamic predicate's runtime dispatch honours the ISO
-        // logical-update view via the same mechanism the chain path
-        // uses.
-        //
-        // every isDynamic + indexable case routes through
-        // CompileIndexedDynamic, which now handles multi-arg layouts
-        // too — every bucket chain across every level is extensible
-        // via the try_me_else pattern. The
-        // indexed fallback is only used for static predicates now.
-        if (isDynamic && indexableArgs.Count > 0)
-            return CompileIndexedDynamic(
-                compiledClauses, perArgInfo, indexableArgs, functorId, arity,
-                clauses[0].Position, clausePositions, failStubAddr, EmitDebugInfo);
         return indexableArgs.Count > 0
             ? CompileIndexed(compiledClauses, clauses, perArgInfo, indexableArgs, functorId, arity,
-                             clauses[0].Position, clausePositions, isDynamic, EmitDebugInfo)
+                             clauses[0].Position, clausePositions, EmitDebugInfo)
             : CompileTryMeElseChain(compiledClauses, functorId, arity,
                                     clauses[0].Position, clausePositions, isDynamic, failStubAddr,
                                     EmitDebugInfo);
@@ -1129,17 +1102,16 @@ public sealed class PredicateCompiler
     /// the switch opcode (9 bytes sibling / 17 bytes sub), a group chain for every
     /// bucket with ≥ 2 clauses, then the full-bucket default chain (the unbound /
     /// missing-key target — ADR-028 soundness). Returns the position just past the
-    /// region. With <paramref name="missChain"/>, a chain of the wildcards
-    /// follows when there are two or more: where a bound key the table does not
-    /// have goes (ADR-007, amendment).</summary>
-    private static int LayoutSubSwitch(SubSwitch ss, int pos, bool missChain)
+    /// region. A chain of the wildcards follows when there are two or more:
+    /// where a bound key the table does not have goes (ADR-007, amendment).</summary>
+    private static int LayoutSubSwitch(SubSwitch ss, int pos)
     {
         ss.SwitchPos = pos;
         pos += ss.SwitchByteSize;
         foreach (var (key, group) in ss.Buckets)
             if (group.Count >= 2) { ss.GroupPos[key] = pos; pos += SubChainSize(group.Count); }
         if (ss.AllClauses.Count >= 2) { ss.DefaultChainPos = pos; pos += SubChainSize(ss.AllClauses.Count); }
-        if (missChain && ss.Wild.Count >= 2) { ss.MissChainPos = pos; pos += SubChainSize(ss.Wild.Count); }
+        if (ss.Wild.Count >= 2) { ss.MissChainPos = pos; pos += SubChainSize(ss.Wild.Count); }
         return pos;
     }
 
@@ -1152,20 +1124,10 @@ public sealed class PredicateCompiler
         int arity,
         Shumway.Compiler.Lexer.SourcePosition position,
         IReadOnlyList<Shumway.Compiler.Lexer.SourcePosition> clausePositions,
-        bool isDynamic = false,
         bool emitDebugInfo = true)
     {
         int metaDbgInfoSize = emitDebugInfo ? MetaDbgInfoSize : 0;
         int n = compiledClauses.Count;
-        // dynamic indexed predicates wrap their entry in
-        // enter_dynamic (samples DbGeneration into CurrentViewGen) and
-        // gate every clause body with check_visible (filters by born/
-        // died vs the captured view-gen), the same ADR-015 chunk-C
-        // mechanism the non-indexed chain path uses. Static indexed
-        // predicates skip both — they're immutable, no view to check.
-        const int CheckVisibleSize = 17;
-        int enterDynamicSize = isDynamic ? 1 : 0;
-        int checkVisibleSize = isDynamic ? CheckVisibleSize : 0;
 
         // ----- Bucketise -----
 
@@ -1259,12 +1221,7 @@ public sealed class PredicateCompiler
         const int FailSize = 1;
         static int SubDispatchSize(int argIdx) => argIdx == 0 ? 5 : 9;
 
-        // start the predicate-local layout after the
-        // enter_dynamic byte when this is a dynamic predicate. Every
-        // switch / chain / body offset shifts up by 1; targets stored
-        // in switch tables and try/retry/trust addresses are
-        // predicate-local so they remain correct under the shift.
-        int pos = enterDynamicSize;
+        int pos = 0;
 
         // Top-level: one switch_on_term (arg 0) or switch_on_arg (arg k > 0)
         // per indexable arg, chained head-to-tail. Each switch's var label
@@ -1282,13 +1239,11 @@ public sealed class PredicateCompiler
 
         // ADR-007, amendment: a key a level has no clause for can match only
         // the clauses with a variable at that argument. With none, the call
-        // goes to a `fail`, one for the predicate. A dynamic predicate keeps
-        // the chain: its layout takes clauses in place.
+        // goes to a `fail`, one for the predicate.
         int failPos = -1;
-        if (!isDynamic)
-            foreach (var level in levels)
-                if (level.VarIdxs.Count == 0 || HasNestedSwitchWithoutWildcards(level))
-                { failPos = pos; pos += FailSize; break; }
+        foreach (var level in levels)
+            if (level.VarIdxs.Count == 0 || HasNestedSwitchWithoutWildcards(level))
+            { failPos = pos; pos += FailSize; break; }
         int MissOf(ArgLevel level)
             => failPos >= 0 && level.VarIdxs.Count == 0 ? failPos : level.VarLblPos;
 
@@ -1330,7 +1285,7 @@ public sealed class PredicateCompiler
                                            : emptyFallthrough;
 
             if (lvl.ListBucket.Count == 0)      lvl.ListLblPos = emptyFallthrough;
-            else if (lvl.ListSub != null)       { pos = LayoutSubSwitch(lvl.ListSub, pos, !isDynamic); lvl.ListLblPos = lvl.ListSub.SwitchPos; }
+            else if (lvl.ListSub != null)       { pos = LayoutSubSwitch(lvl.ListSub, pos); lvl.ListLblPos = lvl.ListSub.SwitchPos; }
             else if (lvl.ListBucket.Count == 1) lvl.ListLblPos = -1;  // patched after clause body offsets are known
             else                                { lvl.ListLblPos = pos; pos += ChainSize(lvl.ListBucket.Count); }
 
@@ -1341,21 +1296,21 @@ public sealed class PredicateCompiler
                 if (group.Count >= 2)
                 {
                     if (lvl.AtomGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.AtomGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos); lvl.AtomGroupPos[key] = ss.SwitchPos; }
                     else { lvl.AtomGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
             foreach (var (key, group) in lvl.IntBuckets)
                 if (group.Count >= 2)
                 {
                     if (lvl.IntGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.IntGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos); lvl.IntGroupPos[key] = ss.SwitchPos; }
                     else { lvl.IntGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
             foreach (var (key, group) in lvl.StructBuckets)
                 if (group.Count >= 2)
                 {
                     if (lvl.StructGroupSub.TryGetValue(key, out var ss))
-                    { pos = LayoutSubSwitch(ss, pos, !isDynamic); lvl.StructGroupPos[key] = ss.SwitchPos; }
+                    { pos = LayoutSubSwitch(ss, pos); lvl.StructGroupPos[key] = ss.SwitchPos; }
                     else { lvl.StructGroupPos[key] = pos; pos += ChainSize(group.Count); }
                 }
         }
@@ -1370,12 +1325,6 @@ public sealed class PredicateCompiler
             // opcode; the runtime executes the no-op Meta then the body.
             clauseBodyPos[i] = pos;
             pos += metaDbgInfoSize;
-            // every dynamic clause carries its own
-            // check_visible immediately after the Meta marker, so any
-            // dispatch path (switch table direct jump, bucket chain,
-            // var-fallthrough chain) runs the visibility filter before
-            // entering the body.
-            pos += checkVisibleSize;
             pos += compiledClauses[i].Bytecode.Length;
         }
         // Resolve any single-clause list-bucket direct-jump addresses.
@@ -1437,10 +1386,8 @@ public sealed class PredicateCompiler
                     : ss.AllClauses.Count == 1 ? clauseBodyPos[ss.AllClauses[0]]
                     : missAddr;
             // ADR-007, amendment: a bound discriminator the table has no entry
-            // for can match only the wildcards. A dynamic predicate keeps the
-            // whole bucket.
-            int miss = isDynamic ? def
-                     : ss.Wild.Count >= 2 ? ss.MissChainPos
+            // for can match only the wildcards.
+            int miss = ss.Wild.Count >= 2 ? ss.MissChainPos
                      : ss.Wild.Count == 1 ? clauseBodyPos[ss.Wild[0]]
                      : failPos;
             return new SwitchTable(keys, values, def, miss);
@@ -1534,13 +1481,6 @@ public sealed class PredicateCompiler
             if (ss.MissChainPos >= 0)
                 EmitChain(emitter, ss.Wild, clauseBodyPos, arity, dispatchSites);
         }
-
-        // emit enter_dynamic at the very entry of every
-        // dynamic indexed predicate. Captures DbGeneration into
-        // CurrentViewGen so the per-clause check_visible below filters
-        // against a stable view of the database for the duration of
-        // this call.
-        if (isDynamic) emitter.EmitEnterDynamic();
 
         // 3a — top-level switch chain (one per indexable arg).
         for (int li = 0; li < levels.Length; li++)
@@ -1659,14 +1599,6 @@ public sealed class PredicateCompiler
         for (int i = 0; i < n; i++)
         {
             if (emitDebugInfo) emitter.EmitMetaDbgInfo(i);
-            // dynamic clauses run a check_visible
-            // sentinel (born=0, died=MaxValue) — the persistent
-            // buffer is rebuilt on every mutation so live born/died
-            // values come from the rebuild itself. (The in-place
-            // chain machinery patches real born/died without a
-            // rebuild on the incremental paths.)
-            if (isDynamic)
-                emitter.EmitCheckVisible(born: 0L, died: long.MaxValue);
             int clauseStart = emitter.Position;
             emitter.AppendBytes(compiledClauses[i].Bytecode);
             foreach (var site in compiledClauses[i].CallSites)
@@ -1739,377 +1671,4 @@ public sealed class PredicateCompiler
     // Extensible indexed dispatch for dynamic predicates
     // ============================================================================
 
-    /// <summary>first-argument indexed compilation for
-    /// dynamic predicates with chains that can be extended in place
-    /// by <c>assertz</c> / <c>asserta</c> without re-linking the
-    /// predicate. Differences from <see cref="CompileIndexed"/>:
-    /// <list type="bullet">
-    /// <item>Bucket chains use <c>try_me_else</c> / <c>retry_me_else</c>
-    ///   (chain-walking via patchable <c>&lt;next&gt;</c> operands) instead
-    ///   of the contiguous <c>try</c> / <c>retry</c> / <c>trust</c>
-    ///   triplet — the incremental-assertz path can extend
-    ///   any chain's tail by appending a new chunk at the end of the
-    ///   buffer and patching the previous tail's operand.</item>
-    /// <item>Each chain entry is <c>try_me_else &lt;next&gt; arity</c> /
-    ///   <c>retry_me_else &lt;next&gt;</c> + <c>check_visible &lt;born&gt; &lt;died&gt;</c>
-    ///   + <c>jump &lt;body_addr&gt;</c>; bodies live once and are
-    ///   reached by a jump so a clause that's in multiple chains
-    ///   (its specific bucket + the var-fallthrough chain) shares
-    ///   one body. Not an <c>execute</c>: that sets the cut barrier past
-    ///   the entry's choice point, and a cut in the body would keep the
-    ///   call's other clauses.</item>
-    /// <item><c>enter_dynamic</c> at the predicate entry samples
-    ///   <c>DbGeneration</c> into <c>CurrentViewGen</c> so each entry's
-    ///   <c>check_visible</c> filters against a stable view.</item>
-    /// </list>
-    /// </summary>
-    private static CompiledPredicate CompileIndexedDynamic(
-        IReadOnlyList<CompiledClause> compiledClauses,
-        ArgInfo[][] perArgInfo,
-        List<int> indexableArgs,
-        int functorId,
-        int arity,
-        Shumway.Compiler.Lexer.SourcePosition position,
-        IReadOnlyList<Shumway.Compiler.Lexer.SourcePosition> clausePositions,
-        int failStubAddr,
-        bool emitDebugInfo = true)
-    {
-        int metaDbgInfoSize = emitDebugInfo ? MetaDbgInfoSize : 0;
-        int n = compiledClauses.Count;
-        int numLevels = indexableArgs.Count;
-
-        // ----- Per-level bucket structure -----
-        // Each level corresponds to one indexable arg. Level li's
-        // candidate clauses are those whose args at all previous
-        // indexable positions are Var (so dispatch reached this level
-        // via the var-fallthrough cascade). Within candidates, bucket
-        // by arg[indexableArgs[li]] classification, then merge var-
-        // clauses-at-this-level into every concrete bucket.
-        var levels = new LevelData[numLevels];
-        for (int li = 0; li < numLevels; li++)
-        {
-            int argIdx = indexableArgs[li];
-            var lvl = new LevelData { ArgIdx = argIdx };
-            // Determine candidates: clauses with Var/Other at every
-            // previous indexable arg.
-            bool IsEligibleAtLevel(int i)
-            {
-                for (int prev = 0; prev < li; prev++)
-                {
-                    var k = perArgInfo[indexableArgs[prev]][i].Kind;
-                    if (k != ArgKind.Var && k != ArgKind.Other) return false;
-                }
-                return true;
-            }
-            // Classify each candidate at this level.
-            var varHere = new List<int>();
-            for (int i = 0; i < n; i++)
-            {
-                if (!IsEligibleAtLevel(i)) continue;
-                var info = perArgInfo[argIdx][i];
-                switch (info.Kind)
-                {
-                    case ArgKind.Var:
-                    case ArgKind.Other:  varHere.Add(i); break;
-                    case ArgKind.Atom:   GetOrAdd(lvl.AtomMap, info.Key).Add(i); break;
-                    case ArgKind.Int:    GetOrAdd(lvl.IntMap, info.Key).Add(i); break;
-                    case ArgKind.Struct: GetOrAdd(lvl.StructMap, info.Key).Add(i); break;
-                    case ArgKind.List:   lvl.ListClauses.Add(i); break;
-                }
-            }
-            lvl.VarClauses = varHere;
-            // Merge var-clauses-at-this-level into every concrete
-            // bucket so a query with a concrete value still sees the
-            // var-arg matches at this level.
-            List<int> Merge(List<int> bucket)
-            {
-                var seen = new HashSet<int>(bucket);
-                foreach (int v in varHere) seen.Add(v);
-                var merged = seen.ToList();
-                merged.Sort();
-                return merged;
-            }
-            lvl.AtomMerged   = lvl.AtomMap.ToDictionary(kv => kv.Key, kv => Merge(kv.Value));
-            lvl.IntMerged    = lvl.IntMap.ToDictionary(kv => kv.Key, kv => Merge(kv.Value));
-            lvl.StructMerged = lvl.StructMap.ToDictionary(kv => kv.Key, kv => Merge(kv.Value));
-            // The list bucket: list-arg clauses ∪ var-arg clauses
-            // (at this level).
-            lvl.ListMerged = (lvl.ListClauses.Count > 0 || varHere.Count > 0)
-                ? Merge(lvl.ListClauses) : new List<int>();
-            levels[li] = lvl;
-        }
-
-        // The final var-fallthrough chain enumerates every clause —
-        // reached when var passes through every level.
-        var varChain = Enumerable.Range(0, n).ToList();
-
-        // ----- Layout pass -----
-        const int EnterDynamicSize = 1;
-        const int ChainHeadSize = 9 + 17 + 5;
-        const int ChainNonHeadSize = 5 + 17 + 5;
-        int ChainSize(int count) =>
-            count == 0 ? 0 : ChainHeadSize + (count - 1) * ChainNonHeadSize;
-        int TopSwitchSize(int argIdx) => argIdx == 0 ? 17 : 21;
-        int SubSwitchSize(int argIdx) => argIdx == 0 ? 5 : 9;
-
-        int pos = EnterDynamicSize;
-        // Top-level switch per level (chained head-to-tail via var-
-        // fallthrough). Level 0 uses switch_on_term (arg 0 implied);
-        // higher levels use switch_on_arg <arg_idx, …>.
-        for (int li = 0; li < numLevels; li++)
-        {
-            levels[li].TopSwitchPos = pos;
-            pos += TopSwitchSize(levels[li].ArgIdx);
-        }
-        // Per-level sub-dispatches (switch_on_atom / _integer /
-        // _structure).
-        for (int li = 0; li < numLevels; li++)
-        {
-            var lvl = levels[li];
-            int sub = SubSwitchSize(lvl.ArgIdx);
-            if (lvl.AtomMerged.Count > 0)   { lvl.SubAtomPos = pos;   pos += sub; }
-            if (lvl.IntMerged.Count > 0)    { lvl.SubIntPos = pos;    pos += sub; }
-            if (lvl.StructMerged.Count > 0) { lvl.SubStructPos = pos; pos += sub; }
-        }
-        // Per-level bucket chains.
-        for (int li = 0; li < numLevels; li++)
-        {
-            var lvl = levels[li];
-            foreach (var (key, clauses) in lvl.AtomMerged)
-            {
-                lvl.AtomChainHeads[key] = pos;
-                pos += ChainSize(clauses.Count);
-            }
-            foreach (var (key, clauses) in lvl.IntMerged)
-            {
-                lvl.IntChainHeads[key] = pos;
-                pos += ChainSize(clauses.Count);
-            }
-            foreach (var (key, clauses) in lvl.StructMerged)
-            {
-                lvl.StructChainHeads[key] = pos;
-                pos += ChainSize(clauses.Count);
-            }
-            if (lvl.ListMerged.Count > 0)
-            {
-                lvl.ListChainHead = pos;
-                pos += ChainSize(lvl.ListMerged.Count);
-            }
-        }
-        // Final var-fallthrough chain.
-        int varChainHead = pos;
-        pos += ChainSize(varChain.Count);
-        // Clause bodies live once.
-        int[] bodyAddr = new int[n];
-        for (int i = 0; i < n; i++)
-        {
-            bodyAddr[i] = pos;
-            pos += metaDbgInfoSize;
-            pos += compiledClauses[i].Bytecode.Length;
-        }
-
-        // ----- Wire each level's var-fallthrough -----
-        // Level li's var label → level li+1's top switch (cascading
-        // down), or the final var chain if last level.
-        for (int li = 0; li < numLevels; li++)
-            levels[li].VarLbl = li + 1 < numLevels
-                ? levels[li + 1].TopSwitchPos
-                : varChainHead;
-
-        // For each level, compute the const cascade label, list label,
-        // and struct label — same logic as the single-arg
-        // case, just per-level.
-        for (int li = 0; li < numLevels; li++)
-        {
-            var lvl = levels[li];
-            lvl.ConstLbl =
-                lvl.AtomMerged.Count > 0   ? lvl.SubAtomPos
-              : lvl.IntMerged.Count > 0    ? lvl.SubIntPos
-              : lvl.StructMerged.Count > 0 ? lvl.SubStructPos
-              : lvl.VarLbl;
-            lvl.ListLbl = lvl.ListChainHead >= 0 ? lvl.ListChainHead : lvl.VarLbl;
-            lvl.StructLbl = lvl.StructMerged.Count > 0 ? lvl.SubStructPos : lvl.VarLbl;
-        }
-
-        // ----- Build switch tables -----
-        var switchTables = new List<SwitchTable>();
-        for (int li = 0; li < numLevels; li++)
-        {
-            var lvl = levels[li];
-            if (lvl.AtomMerged.Count > 0)
-            {
-                lvl.AtomTableId = switchTables.Count;
-                int dft = lvl.IntMerged.Count > 0   ? lvl.SubIntPos
-                        : lvl.StructMerged.Count > 0 ? lvl.SubStructPos
-                        : lvl.VarLbl;
-                switchTables.Add(new SwitchTable(
-                    lvl.AtomChainHeads.Keys.ToArray(),
-                    lvl.AtomChainHeads.Values.ToArray(), dft));
-            }
-            if (lvl.IntMerged.Count > 0)
-            {
-                lvl.IntTableId = switchTables.Count;
-                int dft = lvl.StructMerged.Count > 0 ? lvl.SubStructPos : lvl.VarLbl;
-                switchTables.Add(new SwitchTable(
-                    lvl.IntChainHeads.Keys.ToArray(),
-                    lvl.IntChainHeads.Values.ToArray(), dft));
-            }
-            if (lvl.StructMerged.Count > 0)
-            {
-                lvl.StructTableId = switchTables.Count;
-                switchTables.Add(new SwitchTable(
-                    lvl.StructChainHeads.Keys.ToArray(),
-                    lvl.StructChainHeads.Values.ToArray(), lvl.VarLbl));
-            }
-        }
-
-        // ----- Emit pass -----
-        var emitter = new BytecodeEmitter();
-        var callSites = new List<CallSite>();
-        var dispatchSites = new List<int>();
-        var debugStops = new List<DebugStop>();   // ADR-035
-        var debugFrames = new List<DebugClauseFrame>();   // ADR-035
-        var switchTableIdSites = new List<int>();
-
-        emitter.EmitEnterDynamic();
-
-        // Top-level switches.
-        for (int li = 0; li < numLevels; li++)
-        {
-            var lvl = levels[li];
-            int start = emitter.Position;
-            if (lvl.ArgIdx == 0)
-            {
-                emitter.EmitSwitchOnTerm(lvl.VarLbl, lvl.ConstLbl, lvl.ListLbl, lvl.StructLbl);
-                dispatchSites.Add(start + 1);
-                dispatchSites.Add(start + 5);
-                dispatchSites.Add(start + 9);
-                dispatchSites.Add(start + 13);
-            }
-            else
-            {
-                emitter.EmitSwitchOnArg(
-                    lvl.ArgIdx, lvl.VarLbl, lvl.ConstLbl, lvl.ListLbl, lvl.StructLbl);
-                // switch_on_arg: opcode (1) + arg_idx (4) + 4 addresses (4×4).
-                dispatchSites.Add(start + 5);
-                dispatchSites.Add(start + 9);
-                dispatchSites.Add(start + 13);
-                dispatchSites.Add(start + 17);
-            }
-        }
-        // Per-level sub-dispatches.
-        for (int li = 0; li < numLevels; li++)
-        {
-            var lvl = levels[li];
-            if (lvl.AtomMerged.Count > 0)
-            {
-                int siteOffset = lvl.ArgIdx == 0 ? 1 : 5;
-                int site = emitter.Position + siteOffset;
-                switchTableIdSites.Add(site);
-                if (lvl.ArgIdx == 0) emitter.EmitSwitchOnAtom(lvl.AtomTableId);
-                else                 emitter.EmitSwitchOnAtomArg(lvl.ArgIdx, lvl.AtomTableId);
-            }
-            if (lvl.IntMerged.Count > 0)
-            {
-                int siteOffset = lvl.ArgIdx == 0 ? 1 : 5;
-                int site = emitter.Position + siteOffset;
-                switchTableIdSites.Add(site);
-                if (lvl.ArgIdx == 0) emitter.EmitSwitchOnInteger(lvl.IntTableId);
-                else                 emitter.EmitSwitchOnIntegerArg(lvl.ArgIdx, lvl.IntTableId);
-            }
-            if (lvl.StructMerged.Count > 0)
-            {
-                int siteOffset = lvl.ArgIdx == 0 ? 1 : 5;
-                int site = emitter.Position + siteOffset;
-                switchTableIdSites.Add(site);
-                if (lvl.ArgIdx == 0) emitter.EmitSwitchOnStructure(lvl.StructTableId);
-                else                 emitter.EmitSwitchOnStructureArg(lvl.ArgIdx, lvl.StructTableId);
-            }
-        }
-
-        void EmitChain(IReadOnlyList<int> clauseIndices)
-        {
-            for (int i = 0; i < clauseIndices.Count; i++)
-            {
-                int idx = clauseIndices[i];
-                int entryStart = emitter.Position;
-                bool isLast = i == clauseIndices.Count - 1;
-                int thisEntrySize = i == 0 ? ChainHeadSize : ChainNonHeadSize;
-                int nextAddr = isLast ? failStubAddr : (entryStart + thisEntrySize);
-                if (i == 0)
-                {
-                    emitter.EmitTryMeElse(nextAddr, arity);
-                    if (!isLast) dispatchSites.Add(entryStart + 1);
-                }
-                else
-                {
-                    emitter.EmitRetryMeElse(nextAddr);
-                    if (!isLast) dispatchSites.Add(entryStart + 1);
-                }
-                emitter.EmitCheckVisible(born: 0L, died: long.MaxValue);
-                int execOpPos = emitter.Position;
-                emitter.EmitJump(bodyAddr[idx]);
-                dispatchSites.Add(execOpPos + 1);
-            }
-        }
-
-        // Per-level bucket chains.
-        for (int li = 0; li < numLevels; li++)
-        {
-            var lvl = levels[li];
-            foreach (var (_, clauses) in lvl.AtomMerged)   EmitChain(clauses);
-            foreach (var (_, clauses) in lvl.IntMerged)    EmitChain(clauses);
-            foreach (var (_, clauses) in lvl.StructMerged) EmitChain(clauses);
-            if (lvl.ListChainHead >= 0) EmitChain(lvl.ListMerged);
-        }
-        // Final var-fallthrough chain.
-        EmitChain(varChain);
-
-        // Bodies.
-        for (int i = 0; i < n; i++)
-        {
-            if (emitDebugInfo) emitter.EmitMetaDbgInfo(i);
-            int clauseStart = emitter.Position;
-            emitter.AppendBytes(compiledClauses[i].Bytecode);
-            foreach (var site in compiledClauses[i].CallSites)
-                callSites.Add(new CallSite(
-                    clauseStart + site.OpcodeOffset, site.CalleeFunctorId, site.IsExecute));
-            debugStops.AddRange(ShiftDebugStops(compiledClauses[i], clauseStart));   // ADR-035
-            debugFrames.AddRange(ClauseFrames(compiledClauses[i], clauseStart, i + 1));   // ADR-035
-            MergeClauseDispatchSites(emitter, compiledClauses[i], clauseStart, dispatchSites);
-        }
-
-        return new CompiledPredicate(
-            AtLeastMinimumLength(emitter.ToBytes()), functorId, arity, n,
-            callSites, dispatchSites, switchTables, switchTableIdSites, position,
-            clausePositions)
-        {
-            DebugStops = debugStops,   // ADR-035
-            DebugFrames = debugFrames,   // ADR-035
-        };
-    }
-
-    /// <summary>Per-level bucket / chain bookkeeping for the multi-arg
-    /// extensible-indexed compilation.</summary>
-    private sealed class LevelData
-    {
-        public int ArgIdx;
-        public List<int> VarClauses = new();
-        public SortedDictionary<int, List<int>> AtomMap = new();
-        public SortedDictionary<int, List<int>> IntMap = new();
-        public SortedDictionary<int, List<int>> StructMap = new();
-        public List<int> ListClauses = new();
-        public Dictionary<int, List<int>> AtomMerged = new();
-        public Dictionary<int, List<int>> IntMerged = new();
-        public Dictionary<int, List<int>> StructMerged = new();
-        public List<int> ListMerged = new();
-        public int TopSwitchPos;
-        public int SubAtomPos = -1, SubIntPos = -1, SubStructPos = -1;
-        public Dictionary<int, int> AtomChainHeads = new();
-        public Dictionary<int, int> IntChainHeads = new();
-        public Dictionary<int, int> StructChainHeads = new();
-        public int ListChainHead = -1;
-        public int VarLbl, ConstLbl, ListLbl, StructLbl;
-        public int AtomTableId = -1, IntTableId = -1, StructTableId = -1;
-    }
 }

@@ -177,6 +177,9 @@ d(1).
 d(2).
 w(X) :- d(X)." });
         var e = Linked("base.pl", "q.pl", "d.pl");
+        // The snapshot of a predicate of facts is the subject: with the fact
+        // tables on, its dispatch answers from the table and compiles none.
+        e.FactTables = false;
         Compile(e, "w(_)", "d/1");
         long walks = e.CallSiteWalks;
         Assert.True(InTheTable(e, "d/1"));

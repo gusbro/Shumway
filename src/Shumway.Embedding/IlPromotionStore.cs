@@ -932,6 +932,9 @@ public sealed partial class IlPromotionStore
     /// while it lasts (ADR-011, clause selection amendment).</summary>
     internal long SuspendedRecords;
 
+    /// <summary>Dispatches that found no answer held for their site.</summary>
+    internal long WholeDispatches;
+
     /// <summary>True while a tracer is attached (ADR-035): a call is
     /// dispatched to its bytecode whatever compiled code the predicate has,
     /// and counts toward no promotion. Nothing is dropped, so the compiled
@@ -1050,6 +1053,11 @@ public sealed partial class IlPromotionStore
     /// <summary>ADR-054: links a dynamic predicate's snapshot into the running
     /// code space for the wasm tier (<see cref="WasmPromotionStore"/>).</summary>
     internal Func<Activation, int, DynamicShadow>? ShadowSnapshotProvider { get; set; }
+
+    /// <summary>ADR-054, fact tables amendment: whether a dynamic predicate's
+    /// calls from a module are its fact table's, so that the wasm tier
+    /// compiles no snapshot of it.</summary>
+    internal Func<Activation, int, bool>? FactTableAnswersProvider { get; set; }
 
     /// <summary>The shadow region of a snapshot already taken
     /// (<see cref="DynamicSnapshotProvider"/>), while the predicate has the

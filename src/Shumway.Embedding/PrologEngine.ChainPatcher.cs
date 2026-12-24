@@ -18,6 +18,20 @@ public sealed partial class PrologEngine
     internal void RegisterLiveEngine(Activation engine) => ChainPatcher.RegisterLiveEngine(engine);
     internal void UnregisterLiveEngine(Activation engine) => ChainPatcher.UnregisterLiveEngine(engine);
 
+    /// <summary>Whether calls of dynamic predicates are answered from their
+    /// fact tables (ADR-041, fact tables amendment).</summary>
+    internal bool FactTables
+    {
+        get => ChainPatcher.FactTables;
+        set => ChainPatcher.FactTables = value;
+    }
+    internal long FactCallsAnswered => ChainPatcher.FactCallsAnswered;
+    internal long FactCallsInModule => ChainPatcher.FactCallsInModule;
+    internal long FactRowsResumedInModule => ChainPatcher.FactRowsResumedInModule;
+    internal long FactCallsFailed => ChainPatcher.FactCallsFailed;
+    internal long FactCallsDeclined => ChainPatcher.FactCallsDeclined;
+    internal long FactDispatchEntries => ChainPatcher.FactDispatchEntries;
+
     /// <summary>Dynamic mutations broadcast to suspended activations.</summary>
     internal long BroadcastTargets
     {
@@ -32,31 +46,6 @@ public sealed partial class PrologEngine
     internal void ResyncOwnerAppendPosition(Activation engine) => ChainPatcher.ResyncOwnerAppendPosition(engine);
     internal void ChainCorruptionRecover(string site, Activation engine, int functorId, string detail)
         => ChainPatcher.ChainCorruptionRecover(site, engine, functorId, detail);
-    internal bool IsExtensibleIndexedLayout(Activation engine, int functorId)
-        => ChainPatcher.IsExtensibleIndexedLayout(engine, functorId);
-    internal int FindFinalVarChainHead(Activation engine, int predAddr)
-        => ChainPatcher.FindFinalVarChainHead(engine, predAddr);
-    internal bool TryAppendToIndexedDynamic(Activation engine, int functorId, Clause clause)
-        => ChainPatcher.TryAppendToIndexedDynamic(engine, functorId, clause);
-    internal bool TryPrependToIndexedDynamic(Activation engine, int functorId, Clause clause)
-        => ChainPatcher.TryPrependToIndexedDynamic(engine, functorId, clause);
-    internal long IndexedSweeps => ChainPatcher.IndexedSweeps;
-    internal long IndexedRetracts => ChainPatcher.IndexedRetracts;
-    internal long IndexedPatchSteps => ChainPatcher.IndexedPatchSteps;
-    internal long IndexedVarEntryMisses => ChainPatcher.IndexedVarEntryMisses;
-    internal bool IndexedVarRecordOff
-    {
-        get => ChainPatcher.IndexedVarRecordOff;
-        set => ChainPatcher.IndexedVarRecordOff = value;
-    }
-    internal bool TryPatchDiedInAllIndexedChains(
-        Activation engine, int functorId, int bodyAddr, Clause clause, int varEntryDiedAddr)
-        => ChainPatcher.TryPatchDiedInAllIndexedChains(engine, functorId, bodyAddr, clause, varEntryDiedAddr);
-    internal int FindBodyAddrForClauseIndex(
-        Activation engine, int functorId, int clauseIndex, out int varEntryDiedAddr)
-        => ChainPatcher.FindBodyAddrForClauseIndex(engine, functorId, clauseIndex, out varEntryDiedAddr);
-    internal void MirrorSwitchTableIntoDynamicLink(int mergedTableId, SwitchTable newTable)
-        => ChainPatcher.MirrorSwitchTableIntoDynamicLink(mergedTableId, newTable);
     internal int? PeekDiedAddr(int functorId, int clauseIndex) => ChainPatcher.PeekDiedAddr(functorId, clauseIndex);
     internal int? PeekNextAddr(int functorId, int clauseIndex) => ChainPatcher.PeekNextAddr(functorId, clauseIndex);
 

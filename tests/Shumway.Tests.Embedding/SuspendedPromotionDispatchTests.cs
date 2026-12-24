@@ -100,16 +100,6 @@ public sealed class SuspendedPromotionDispatchTests : IDisposable
         Assert.NotNull(e.IlPromotion.TryGet(UserFid("loop", 1)));
     }
 
-    [Fact]
-    public void ADynamicPredicateCalledUnderTheSuspension_IsCountedForItsIndex()
-    {
-        var e = Engine(Program + Hook);
-        int before = e.JitIndexing.CallCountFor(Fid("d", 1));
-        e.ConsultFile(File("main.pl", "run_many(500).\n"));
-        int counted = e.JitIndexing.CallCountFor(Fid("d", 1)) - before;
-        Assert.True(counted >= 500, $"{counted} calls of d/1 counted of 500");
-    }
-
     [Theory]
     [InlineData(":- initialization(loop(2000)).", false)]
     [InlineData(":- initialization(loop(2000)).", true)]

@@ -627,16 +627,16 @@ public sealed partial class Activation
     public void ReturnReentrantVarMap(System.Collections.Generic.Dictionary<string, int> map)
         => (_reentrantMapPool ??= new()).Push(map);
 
-    /// <summary>ADR-041 — dispatch-time clause selection for an unindexed
-    /// dynamic chain, called at <c>enter_dynamic</c> with the trampoline's
+    /// <summary>ADR-041 — dispatch-time clause selection for a dynamic
+    /// predicate's chain, called at <c>enter_dynamic</c> with the trampoline's
     /// address. The host inspects the call's (dereferenced) first argument
     /// against the chain entries' first-arg keys and returns: an absolute
     /// jump address (exactly one candidate clause — dispatch jumps there with
     /// no choice point), <c>-1</c> (zero candidates — the call fails without
     /// walking the chain), or <c>-2</c> (no selection: unbound argument,
-    /// several candidates, indexed/unrecognised layout — the chain runs
-    /// unchanged). Determinism must be uniform across tiers and JIT hotness;
-    /// this hook is what makes the cold Tier-0 chain honour that.</summary>
+    /// several candidates, unrecognised layout — the chain runs unchanged).
+    /// Determinism must be uniform across tiers; this hook is what makes the
+    /// Tier-0 chain honour that.</summary>
     public Func<Activation, int, int>? DynChainSelect { get; set; }
 
     /// <summary>ADR-041, amendment: where a choice point inside a dynamic
@@ -646,6 +646,29 @@ public sealed partial class Activation
     /// could match and the call can see, the fail stub when there is none,
     /// or the <c>next</c> it was given when the host cannot tell.</summary>
     public Func<Activation, int, int, int>? DynChainNext { get; set; }
+
+    /// <summary>Fact tables: a call of the dynamic predicate
+    /// with the given functor id answered from its table of facts, the
+    /// arguments in the registers and <see cref="BuiltinReturnPc"/> where the
+    /// call returns: 1 answered (a choice point is left for another row), 0
+    /// no row matches, -1 not taken (the predicate's code runs).</summary>
+    public Func<Activation, int, int>? DynFactCall { get; set; }
+
+    /// <summary>Fact tables: <see cref="DynFactCall"/>, -1 with
+    /// no host to ask.</summary>
+    public int FactCall(int functorId)
+        => DynFactCall is { } call ? call(this, functorId) : -1;
+
+    /// <summary>Fact tables: the functor id of the predicate whose table
+    /// last did not take a call, -1 once its chain has run that call. The
+    /// chain's own selection does not ask the table a second time. Left
+    /// over from a call that never reached the chain, it costs one call of
+    /// that predicate its table and nothing else.</summary>
+    public int FactNotTaken = -1;
+
+    /// <summary>Fact tables: the host's own, for this activation's
+    /// program: the chains its dynamic entry points belong to.</summary>
+    public object? HostDynCache { get; set; }
 
     /// <summary>ISO number_chars/number_codes reads the characters as a term that
     /// must be a number (§8.16.8) — so `'-'1` (a quoted prefix minus) reads as -1,

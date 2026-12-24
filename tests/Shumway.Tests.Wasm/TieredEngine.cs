@@ -25,12 +25,12 @@ internal static class TieredEngine
     /// hot ones mid-run ("jit"), which exercises the Tier-0-to-wasm handover
     /// in flight rather than before the query.</summary>
     public static (PrologEngine Engine, List<WasmGroupMember> Members, DesktopWasmWorld World)
-        BuildWithWorld(string corpus, int wasmThreshold)
+        BuildWithWorld(string corpus, int wasmThreshold, DesktopWasmWorld? into = null)
     {
         var engine = new PrologEngine();
         var store = engine.IlPromotion;
         store.Threshold = 0;
-        var world = new DesktopWasmWorld();
+        var world = into ?? new DesktopWasmWorld();
         var env = new EngineWasmCompileEnv();
         var members = new List<WasmGroupMember>();
 

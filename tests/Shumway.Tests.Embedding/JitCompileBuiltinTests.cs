@@ -204,12 +204,9 @@ public sealed class JitCompileBuiltinTests
         Assert.Equal(new[] { true, false }, asked);
     }
 
-    // The dispatches of len/2 that went the dispatcher's whole way: the
-    // indexing profile counts those, and a site that holds an answer asks
-    // for none.
-    private static int WholeDispatchesOfLen(PrologEngine e)
-        => e.JitIndexing.CallCountFor(Shumway.Core.FunctorTable.Intern(
-            Shumway.Core.AtomTable.Intern("user$len", permanent: true).Id, 2));
+    // The dispatches that went the dispatcher's whole way: a site that holds
+    // an answer asks for none.
+    private static long WholeDispatches(PrologEngine e) => e.IlPromotion.WholeDispatches;
 
     // A call site of len/2 in a clause, run 200 times.
     private const string Loop = """
@@ -238,13 +235,16 @@ public sealed class JitCompileBuiltinTests
     {
         // The guard: with the tier on, every call of the site goes the whole way.
         var on = LoopEngine();
+        long before = WholeDispatches(on);
         Assert.True(on.Query(Calls + ".").Success);
-        Assert.Equal(200, WholeDispatchesOfLen(on));
+        Assert.True(WholeDispatches(on) - before >= 200, "the sites did not ask at every call");
 
         var e = LoopEngine();
+        before = WholeDispatches(e);
         Assert.True(e.Query("jit_compile(off), " + Calls + ".").Success);
 
-        Assert.Equal(0, WholeDispatchesOfLen(e));
+        // Once for a site at most, whatever the 200 turns of the loop.
+        Assert.InRange(WholeDispatches(e) - before, 0, 4);
     }
 
     /// <summary>The answer a site holds goes when a tier comes on: the same
