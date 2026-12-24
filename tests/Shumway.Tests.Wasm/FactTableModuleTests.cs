@@ -157,6 +157,9 @@ public sealed class FactTableModuleTests
         rule_in :- assertz(done), assertz((q(N, late) :- N < 100)).
         every_then(L) :- findall(N-J, ( q(N, J), rule_in ), L).
         same_q(L) :- findall(A, q(A, A), L).
+        pairs_q(L) :- findall(A-B, q(A, B), L).
+        tie(X, X).
+        tied_q(L) :- findall(A, ( tie(A, B), q(A, B) ), L).
         all_q(N, L) :- findall(J, q(N, J), L).
         """;
 
@@ -737,11 +740,10 @@ public sealed class FactTableModuleTests
     }
 
     // A row no module reads is the host's, and the table's other rows stay
-    // the modules': a string, a term two arguments share, a rule. A call
-    // that comes to that row first is the host's; one that comes to it
-    // after others goes on in the host from there, in clause order.
+    // the modules': a term two arguments share, a rule. A call that comes
+    // to that row first is the host's; one that comes to it after others
+    // goes on in the host from there, in clause order.
     [Theory]
-    [InlineData(@"assertz(s(400, ""text"", 1.0)).", @"all_s(L), length(L, 201), last(L, ""text""-1.0).")]
     [InlineData("X = f(a, b), assertz(s(400, X, k(X))).", "all_s(L), length(L, 201), last(L, f(a, b)-k(f(a, b))).")]
     [InlineData("assertz((s(400, x, y) :- fail)).", "all_s(L), length(L, 200).")]
     public void ARowNoModuleReads_IsTheHostsAlone(string add, string every)
@@ -774,6 +776,17 @@ public sealed class FactTableModuleTests
             Assert.True(engine.Query("assertz(s(400, v(_), 1.0)).").Success);
         TermsTakenInModule(plain, tiered, "all_s(L), length(L, 201), last(L, v(V)-1.0), var(V).", 1, 200);
         TermsTakenInModule(plain, tiered, "term_of(400, T, W), T = v(V), var(V), W =:= 1.0.", 1);
+    }
+
+    // A row with a string beside a float, among rows with terms: read with them.
+    [Fact]
+    public void ARowWithAStringAmongRowsWithTerms_IsReadToo()
+    {
+        var (plain, tiered) = BothWithTerms();
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query(@"assertz(s(400, ""text"", 1.0)).").Success);
+        TermsTakenInModule(plain, tiered, @"all_s(L), length(L, 201), last(L, ""text""-1.0).", 1, 200);
+        TermsTakenInModule(plain, tiered, @"term_of(400, T, W), T == ""text"", W =:= 1.0.", 1);
     }
 
     // A fact with an integer past a cell is a row of no table: the host
@@ -922,6 +935,51 @@ public sealed class FactTableModuleTests
         var (plain, tiered) = BothWithRules("assertz(q(x(S), y(S))).");
         RulesTaken(plain, tiered, "all_q(x(1), L), L == [y(1)].", 0, 0);
         RulesTaken(plain, tiered, "get_q(5, J), J == 2.", 1, 0);
+    }
+
+    // A row with a string is read by a call that compares no string: each
+    // of its arguments an atom, an integer or a variable of its own. A
+    // variable takes a copy of the string, and no atom of the call is it.
+    // A call bound there to a string or to a term is the host's.
+    [Fact]
+    public void AStringOfARow_IsTakenByAVariable()
+    {
+        var (plain, tiered) = BothWithRules(@"assertz(q(100, ""text"")), assertz(q(101, ""more"")), assertz(q(102, """")).");
+        // The empty string is the empty list, an atom.
+        RulesTaken(plain, tiered, "get_q(102, []).", 1, 0);
+        RulesTaken(plain, tiered, @"get_q(100, S), S == ""text"".", 1, 0);
+        RulesTaken(plain, tiered, @"get_q(101, S), length(S, 4), get_q(100, T), S \== T.", 2, 0);
+        RulesTaken(plain, tiered, @"\+ get_q(100, foo), \+ get_q(100, 7).", 2, 0);
+        RulesTaken(plain, tiered, @"get_q(100, ""text""), \+ get_q(100, ""other"").", 0, 0);
+        RulesTaken(plain, tiered, @"get_q(100, [t|_]).", 0, 0);
+    }
+
+    // Strings in a row of any shape: two of them, one inside a term, one
+    // beside a list and a float. Every row is read by a call with a
+    // variable of its own in each argument.
+    [Fact]
+    public void RowsWithStringsOfAnyShape_AreReadBySimpleCalls()
+    {
+        var (plain, tiered) = BothWithRules(
+            @"assertz(q(""dup"", ""dip"")), assertz(q(k(""in""), [x, ""y""])), assertz(q(103, p(""z"", 1.5))).");
+        RulesTaken(plain, tiered, @"pairs_q(L), length(L, 23), last(L, 103-p(Z, F)), Z == ""z"", F =:= 1.5.", 1, 22);
+        RulesTaken(plain, tiered, @"get_q(103, V), V = p(S, _), S == ""z"".", 1, 0);
+        // Bound to a term there, the call compares: the host's.
+        RulesTaken(plain, tiered, @"get_q(103, p(S, _)), S == ""z"".", 0, 0);
+        RulesTaken(plain, tiered, @"get_q(k(S), _), S == ""in"".", 0, 0);
+    }
+
+    // One variable of the call in both arguments: it would take a string
+    // and then meet a second term, which the host compares. The rows with
+    // a string are the host's for that call, from the first of them on.
+    [Fact]
+    public void ARepeatedVariable_LeavesTheRowsWithStringsToTheHost()
+    {
+        var (plain, tiered) = BothWithRules(
+            @"assertz(q(""abc"", foo)), assertz(q(""dup"", ""dip"")), assertz(q(""dup"", ""dup"")), assertz(q(bar, bar)).");
+        RulesTaken(plain, tiered, @"same_q(L), L == [2, 1, ""dup"", bar].", 1, 19);
+        // The same variable reached through another: one variable still.
+        RulesTaken(plain, tiered, @"tied_q(L), L == [2, 1, ""dup"", bar].", 1, 19);
     }
 
     // A rule whose head has another atom than the call's in a bound

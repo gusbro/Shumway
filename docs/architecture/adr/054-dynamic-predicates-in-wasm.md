@@ -294,14 +294,19 @@ module now reads that table.
    cells of each such row's image, relocated into one array, and by row and
    argument the cell a variable takes (the argument's own, or the root of
    its term in that array) and where the term's block ends. A row is read
-   by a module when its terms are of atoms, integers, floats and variables
-   and the host unifies it from its blocks: not a rule, not a row with a
-   string or with one variable twice, not one whose arguments share a term,
-   not an integer past a cell, not a term deeper than the host hashes
+   by a module when its terms are of atoms, integers, floats, strings and
+   variables and the host unifies it from its blocks: not a rule, not a row
+   with one variable twice, not one whose arguments share a term, not an
+   integer past a cell, not a term deeper than the host hashes
    (`WasmAbi.FactMaxDepth`). Such a row is the host's alone (rule 7), and
    the table's other rows are read. A variable the row has once is read: an
    argument that is one has no value in the arrays, and inside a term it is
-   the cell that names itself.
+   the cell that names itself. A row with a string is read by a call that
+   compares no string: each of its arguments an atom, an integer, or an
+   unbound variable that no other argument is. Each variable of such a
+   call takes a copy of the row's term, strings and all, and nothing is
+   unified with a second term. Under any other call that row is the host's
+   too: no module compares a string.
 3. **The call.** A call whose callee has no module calls the function of the
    fact module (rule 10) with the callee's marker. The function finds the
    table and takes the rows under the key of the bound argument with the
@@ -355,9 +360,10 @@ module now reads that table.
    other trail that is no cell put back. So is a row whose terms the heap
    has no room for, or whose bindings the trail has none for. In each case
    the failure returns to the host with nothing moved.
-7. **A row no module reads**: a clause with a body, or a fact the host
-   unifies from its whole head. In a table with one, or with a row that
-   has a variable, a call's candidates are taken one at a time in clause
+7. **A row no module reads**: a clause with a body, a fact the host
+   unifies from its whole head, or a row with a string under a call that
+   compares. In a table with one, or with a row that has a variable or a
+   string, a call's candidates are taken one at a time in clause
    order, as the host takes them: the rows under the key and the rows with
    no key in that argument, which a row with a variable there is. The
    choice point keeps the call's place among both. Such a row is a candidate by
@@ -423,6 +429,8 @@ of each figure). A million calls, but for the rows that say 50,000.
 | a term with a variable as the only key, 50,000 calls | 1.6 s | 0.54 s |
 | by one key, a rule after the facts | 5.6 s | 0.49 s |
 | by one key, rows with a variable after the facts | 4.6 s | 0.46 s |
+| a text by one key | 4.1 s | 0.44 s |
+| two texts and a term with a text by one key | 5.0 s | 0.54 s |
 | 20 solutions a call and a rule after them, 50,000 calls | 2.4 s | 2.0 s |
 
 About a hundred of those calls leave for the host, the ones before it has

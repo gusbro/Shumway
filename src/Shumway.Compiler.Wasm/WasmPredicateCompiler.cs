@@ -5795,6 +5795,11 @@ public static class WasmPredicateCompiler
         // The call's next row among those with no key in the argument its
         // rows are followed by, and where each of them names its next.
         private const uint LFWild = LKPB, LFWildNext = LKStop;
+        // Whether the call compares no string and unifies none with a
+        // second term: each argument an atom, an integer, or an unbound
+        // variable no other argument is. Such a call reads a row with a
+        // string, of which each variable takes a copy and no more is asked.
+        private const uint LFSimple = LKPE;
 
         private void FGet(uint l) => Op(new LocalGet(l));
         private void FSet(uint l) => Op(new LocalSet(l));
@@ -6123,11 +6128,10 @@ public static class WasmPredicateCompiler
                 }
                 if (_factMixed)
                 {
-                // A row no module reads is a candidate by its keys, which
+                // A row that is the host's is a candidate by its keys, which
                 // the host tests the rest of: one whose atom or integer is
                 // another than the call's is none (zero is no key).
-                FElement(() => FField(LFDesc, WasmAbi.FactFlags), LFRow, 2); Op(new Int32Load());
-                Op(new Int32EqualZero());
+                EmitFactIsHosts(LFRow);
                 OpenIf();
                 {
                     FField(LFDesc, WasmAbi.FactCells);
@@ -6218,6 +6222,19 @@ public static class WasmPredicateCompiler
             Op(new Int32And());
         }
 
+        // Whether the row is the host's for this call: one no module reads
+        // (FactFlags zero), or one with a string (two) under a call that is
+        // not simple.
+        private void EmitFactIsHosts(uint row)
+        {
+            FElement(() => FField(LFDesc, WasmAbi.FactFlags), row, 2); Op(new Int32Load()); FSet(LT2);
+            FGet(LT2); Op(new Int32EqualZero());
+            FGet(LT2); FConst(2); Op(new Int32Equal());
+            FGet(LFSimple); Op(new Int32EqualZero());
+            Op(new Int32And());
+            Op(new Int32Or());
+        }
+
         /// <summary>LT0 = the cells the terms of row LFFirst take on the heap
         /// when every one is copied.</summary>
         private void EmitFactRoom()
@@ -6283,6 +6300,15 @@ public static class WasmPredicateCompiler
                     FGet(LC1); Op(new Int64Constant((long)Tag.Lis)); Op(new Int64LessThanOrEqualUnsigned());
                     FGet(LC1); Op(new Int64Constant((long)Tag.Float)); Op(new Int64Equal());
                     Op(new Int32Or()); Op(new Int64ExtendInt32Unsigned());
+                    if (_factMixed)
+                    {
+                        // A string's header keeps its index two bits up
+                        // (TermImage.Relocate); a table of ground terms has none.
+                        FGet(LC1); Op(new Int64Constant((long)Tag.Pstr)); Op(new Int64Equal());
+                        Op(new Int64ExtendInt32Unsigned());
+                        Op(new Int64Constant(2)); Op(new Int64ShiftLeft());
+                        Op(new Int64Or());
+                    }
                     FGet(LT0); Op(new Int64ExtendInt32Signed()); Op(new Int64Multiply());
                     FGet(LC0); Op(new Int64Add());
                 });
@@ -6574,6 +6600,7 @@ public static class WasmPredicateCompiler
                     FConst(0); FSet(LFNext);
                     FConst(-1); FSet(LFArg);
                     FConst(-1); FSet(LFWild);
+                    if (mixed) { FConst(1); FSet(LFSimple); }
                     FConst(0); FSet(LFI);
                     int bound = _extraDepth; OpenBlock();
                     int each = _extraDepth; OpenLoop();
@@ -6613,6 +6640,7 @@ public static class WasmPredicateCompiler
                                 if (!terms) FBranch(fail);
                                 else
                                 {
+                                if (mixed) { FConst(0); FSet(LFSimple); }
                                 FElement(() => FGet(LRegsB), LFI, 3); FGet(LC0); Op(new Int64Store());
                                 TagOfC0(); FConst((int)Tag.Str); Op(new Int32Equal());
                                 TagOfC0(); FConst((int)Tag.Lis); Op(new Int32Equal());
@@ -6657,12 +6685,59 @@ public static class WasmPredicateCompiler
                             }
                             CloseNested();                  // keyed
                         }
+                        if (mixed)
+                        {
+                            // The variable itself in its register, for the
+                            // arguments after it to be compared with.
+                            OpenElse();
+                            FElement(() => FGet(LRegsB), LFI, 3);
+                            FGet(LDa); Op(new Int64ExtendInt32Unsigned());
+                            Op(new Int64Store());
+                        }
                         CloseNested();
                         FBump(LFI);
                         FBranch(each);
                     }
                     CloseNested();
                     CloseNested();
+                    if (mixed)
+                    {
+                        // One variable in two arguments: no simple call.
+                        FConst(0); FSet(LFI);
+                        int paired = _extraDepth; OpenBlock();
+                        int first = _extraDepth; OpenLoop();
+                        {
+                            FGet(LFI); FGet(LFArity); Op(new Int32GreaterThanOrEqualSigned());
+                            FBranchIf(paired);
+                            FElement(() => FGet(LRegsB), LFI, 3); Op(new Int64Load()); FSet(LC0);
+                            TagOfC0(); Op(new Int32EqualZero());
+                            OpenIf();
+                            {
+                                FGet(LFI); FSet(LT1);
+                                int others = _extraDepth; OpenBlock();
+                                int second = _extraDepth; OpenLoop();
+                                {
+                                    FBump(LT1);
+                                    FGet(LT1); FGet(LFArity); Op(new Int32GreaterThanOrEqualSigned());
+                                    FBranchIf(others);
+                                    FElement(() => FGet(LRegsB), LT1, 3); Op(new Int64Load());
+                                    FGet(LC0); Op(new Int64Equal());
+                                    OpenIf();
+                                    FConst(0); FSet(LFSimple);
+                                    FBranch(paired);
+                                    CloseNested();
+                                    FBranch(second);
+                                }
+                                CloseNested();
+                                CloseNested();
+                            }
+                            CloseNested();
+                            FBump(LFI);
+                            FBranch(first);
+                        }
+                        CloseNested();
+                        CloseNested();
+                    }
                     FGet(LFNext); Op(new Int32EqualZero());
                     OpenIf();
                     FField(LFDesc, WasmAbi.FactAllHead); FSet(LFChain);
@@ -6676,9 +6751,8 @@ public static class WasmPredicateCompiler
                     FBranchIf(fail);
                     if (mixed)
                     {
-                        // The call's first row is one no module reads: the host's call.
-                        FElement(() => FField(LFDesc, WasmAbi.FactFlags), LFRow, 2); Op(new Int32Load());
-                        Op(new Int32EqualZero());
+                        // The call's first row is the host's: the host's call.
+                        EmitFactIsHosts(LFRow);
                         FBranchIf(slow);
                     }
                     FGet(LFRow); FSet(LFFirst);
@@ -6741,7 +6815,12 @@ public static class WasmPredicateCompiler
                         FCellStore(LFFrame, WasmAbi.FactCursorMarker, () => FGet(LFMarker));
                         FCellStore(LFFrame, WasmAbi.FactCursorTable, () => FField(LFDesc, WasmAbi.FactId));
                         FCellStore(LFFrame, WasmAbi.FactCursorRow, () => FGet(LFRow));
-                        FCellStore(LFFrame, WasmAbi.FactCursorLimit, () => FField(LFDesc, WasmAbi.FactCount));
+                        FCellStore(LFFrame, WasmAbi.FactCursorLimit, () =>
+                        {
+                            FField(LFDesc, WasmAbi.FactCount);
+                            // With whether the call is simple, above the count.
+                            if (mixed) { FGet(LFSimple); FConst(31); Op(new Int32ShiftLeft()); Op(new Int32Or()); }
+                        });
                         FCellStore(LFFrame, WasmAbi.FactCursorBound, () => FGet(LFBound));
                         FCellStore(LFFrame, WasmAbi.FactCursorArgument, () => FGet(LFArg));
                         FCellStore(LFFrame, WasmAbi.FactCursorChain, () => FGet(LFChain));
@@ -6860,9 +6939,9 @@ public static class WasmPredicateCompiler
                 {
                     FField(LFDesc, WasmAbi.FactSeq);
                     OpenIf();
-                    // A row no module reads: the host goes on from its clause.
-                    FElement(() => FField(LFDesc, WasmAbi.FactFlags), LFFirst, 2); Op(new Int32Load());
-                    Op(new Int32EqualZero());
+                    // A row that is the host's: the host goes on from its clause.
+                    FCell(LFFrame, WasmAbi.FactCursorLimit); FConst(31); Op(new Int32ShiftRightUnsigned()); FSet(LFSimple);
+                    EmitFactIsHosts(LFFirst);
                     FBranchIf(none);
                     EmitFactRetryRow(terms: true, mixed: true);
                     OpenElse();
@@ -6902,7 +6981,9 @@ public static class WasmPredicateCompiler
                 EmitReturn(WasmVerdict.Fail);
                 CloseNested();
             }
-            FCell(LFFrame, WasmAbi.FactCursorLimit); FSet(LFLimit);
+            FCell(LFFrame, WasmAbi.FactCursorLimit);
+            if (mixed) { FConst(int.MaxValue); Op(new Int32And()); }
+            FSet(LFLimit);
             FGet(LFFrame); Op(new Int64Load { Offset = (uint)((cursor + 8) * 8) });
             Op(new Int64Constant(Cell.PayloadMask)); Op(new Int64And()); FSet(LFView);
             FField(LFDesc, WasmAbi.FactDied); FSet(LFDied);

@@ -872,9 +872,10 @@ internal sealed class FactRowTable
     internal long[] Sequence => _seq;
 
     // A row is read by a module when its terms are of atoms, integers,
-    // floats and variables, each variable once in the head, and each
-    // argument's is in one block: not a clause's, not a whole head's. A
-    // row is looked at once.
+    // floats, strings and variables, each variable once in the head, and
+    // each argument's is in one block: not a clause's, not a whole head's.
+    // A row with a string is marked apart (2): a module reads it for a
+    // call that compares no string. A row is looked at once.
     private void ReadByModules()
     {
         int arity = _arity;
@@ -889,13 +890,13 @@ internal sealed class FactRowTable
             int row = _valued, at = row * arity;
             _reads[row] = 0;
             var image = _images[row];
-            bool open = false;
-            if (_code[row] || _whole[row] || (image is not null && !ReadsHead(image, arity, out open)))
+            bool open = false, text = false;
+            if (_code[row] || _whole[row] || (image is not null && !ReadsHead(image, arity, out open, out text)))
             {
                 _unread++;
                 continue;
             }
-            _reads[row] = 1;
+            _reads[row] = text ? 2 : 1;
             if (open) _openRead++;
             if (image is null)
             {
@@ -911,8 +912,9 @@ internal sealed class FactRowTable
             for (int i = 0; i < arity; i++)
             {
                 Cell ic = cells[i + 1];
+                Cell named = ic.Tag == Tag.Ref ? cells[ic.AsHeapIndex] : default;
                 // A variable: no value, which takes any term of a call.
-                if (ic.Tag == Tag.Ref && cells[ic.AsHeapIndex].Tag != Tag.Float)
+                if (ic.Tag == Tag.Ref && named.Tag == Tag.Ref)
                 {
                     _values[at + i] = 0;
                     _ends[at + i] = 0;
@@ -922,6 +924,7 @@ internal sealed class FactRowTable
                 _ends[at + i] = ic.Tag switch
                 {
                     Tag.Str or Tag.Lis => home + image.BlockEnd(ic.AsHeapIndex),
+                    Tag.Ref when named.Tag == Tag.Pstr => home + TermImage.PstrBlockEnd(ic.AsHeapIndex, named),
                     Tag.Ref => home + ic.AsHeapIndex + 2,       // a float's two cells
                     _ => 0,
                 };
@@ -938,14 +941,14 @@ internal sealed class FactRowTable
         (head, next, count) = (wild.Head, wild.Next, wild.Count);
     }
 
-    // Whether a module reads a head: no string, and no variable twice. A
-    // variable and a string are behind a REF cell, as a float is. `open`
-    // when it has a variable.
-    private static bool ReadsHead(TermImage image, int arity, out bool open)
+    // Whether a module reads a head: no variable twice. A variable and a
+    // string are behind a REF cell, as a float is. `open` when it has a
+    // variable or a string, which key nothing, and `text` when a string.
+    private static bool ReadsHead(TermImage image, int arity, out bool open, out bool text)
     {
         var cells = image.Cells;
         var arities = image.BlockArities;
-        open = false;
+        open = text = false;
         int[] walk = new int[16], seen = new int[4];
         int top = 0, variables = 0;
         for (int i = arity; i >= 1; i--) Push(ref walk, ref top, i);
@@ -972,6 +975,7 @@ internal sealed class FactRowTable
                     int p = x.AsHeapIndex;
                     Tag named = cells[p].Tag;
                     if (named == Tag.Float) break;
+                    if (named == Tag.Pstr) { open = text = true; break; }
                     if (named != Tag.Ref) return false;
                     for (int k = 0; k < variables; k++)
                         if (seen[k] == p) return false;
