@@ -872,10 +872,12 @@ internal sealed class FactRowTable
     internal long[] Sequence => _seq;
 
     // A row is read by a module when its terms are of atoms, integers,
-    // floats, strings and variables, each variable once in the head, and
-    // each argument's is in one block: not a clause's, not a whole head's.
-    // A row with a string is marked apart (2): a module reads it for a
-    // call that compares no string. A row is looked at once.
+    // floats, strings and variables, each variable once in the head: not
+    // a clause's. What a module is told of it (WasmAbi.FactFlags): that it
+    // reads it (1); that it has a string (2), which a module reads for a
+    // call that compares none; and that it is copied whole (4), with where
+    // its image starts above those bits, when an argument's term is not
+    // one block of its own. A row is looked at once.
     private void ReadByModules()
     {
         int arity = _arity;
@@ -890,14 +892,14 @@ internal sealed class FactRowTable
             int row = _valued, at = row * arity;
             _reads[row] = 0;
             var image = _images[row];
-            bool open = false, text = false;
-            if (_code[row] || _whole[row] || (image is not null && !ReadsHead(image, arity, out open, out text)))
+            bool open = false, text = false, whole = _whole[row];
+            if (_code[row] || (image is not null && !ReadsHead(image, arity, out open, out text)))
             {
                 _unread++;
                 continue;
             }
-            _reads[row] = text ? 2 : 1;
-            if (open) _openRead++;
+            _reads[row] = text ? 3 : 1;
+            if (open || whole) _openRead++;
             if (image is null)
             {
                 Array.Copy(_deep, at, _values, at, arity);
@@ -908,6 +910,7 @@ internal sealed class FactRowTable
                 Array.Resize(ref _terms, Math.Max(256, Math.Max(_terms.Length * 2, home + length)));
             image.CopyTo(_terms, home);
             _termCells = home + length;
+            if (whole) _reads[row] |= 4 | (home << 3);
             var cells = image.Cells;
             for (int i = 0; i < arity; i++)
             {
@@ -923,6 +926,8 @@ internal sealed class FactRowTable
                 _values[at + i] = _terms[home + i + 1];
                 _ends[at + i] = ic.Tag switch
                 {
+                    // Copied whole: every term of the row ends where its image does.
+                    Tag.Str or Tag.Lis or Tag.Ref when whole => home + length,
                     Tag.Str or Tag.Lis => home + image.BlockEnd(ic.AsHeapIndex),
                     Tag.Ref when named.Tag == Tag.Pstr => home + TermImage.PstrBlockEnd(ic.AsHeapIndex, named),
                     Tag.Ref => home + ic.AsHeapIndex + 2,       // a float's two cells
@@ -941,59 +946,135 @@ internal sealed class FactRowTable
         (head, next, count) = (wild.Head, wild.Next, wild.Count);
     }
 
-    // Whether a module reads a head: no variable twice. A variable and a
-    // string are behind a REF cell, as a float is. `open` when it has a
-    // variable or a string, which key nothing, and `text` when a string.
+    // Whether a module reads a head: no variable twice, and no term deeper
+    // than MaxDepth, which the comparison follows. A part of the head may
+    // be reached twice (two arguments share it): a variable in such a part
+    // is one variable twice. A variable and a string are behind a REF cell,
+    // as a float is; a string's tail is a cell of the head like another.
+    // `open` when it has a variable or a string, which key nothing, and
+    // `text` when a string.
     private static bool ReadsHead(TermImage image, int arity, out bool open, out bool text)
     {
-        var cells = image.Cells;
-        var arities = image.BlockArities;
-        open = text = false;
-        int[] walk = new int[16], seen = new int[4];
-        int top = 0, variables = 0;
-        for (int i = arity; i >= 1; i--) Push(ref walk, ref top, i);
-        while (top > 0)
+        int n = image.Cells.Length;
+        var walk = new HeadWalk
         {
-            Cell x = cells[walk[--top]];
+            Cells = image.Cells, Arities = image.BlockArities,
+            Height = new int[n], Holds = new bool[n], Met = new bool[n],
+            At = new int[16], Done = new int[16], High = new int[16], Found = new bool[16],
+        };
+        Array.Fill(walk.Height, -1);
+        bool reads = walk.Run(arity);
+        open = walk.Open;
+        text = walk.Text;
+        return reads;
+    }
+
+    private ref struct HeadWalk
+    {
+        public ReadOnlySpan<Cell> Cells;
+        public ReadOnlySpan<int> Arities;
+        // By block start: its height once walked, -1 before and -2 while it
+        // is; whether it holds a variable; and the variables met.
+        public int[] Height;
+        public bool[] Holds, Met;
+        // The blocks being walked: where each starts, how many of its cells
+        // are done, its height so far and whether a variable was found.
+        public int[] At, Done, High;
+        public bool[] Found;
+        public bool Open, Text;
+        private int _top, _h;
+        private bool _v;
+
+        public bool Run(int arity)
+        {
+            int deepest = 0;
+            for (int i = 1; i <= arity; i++)
+            {
+                if (Look(Cells[i]) == -1) return false;
+                while (_top > 0)
+                {
+                    int q = At[_top - 1];
+                    Cell block = Cells[q];
+                    // A structure's arguments, a list's two cells, a string's tail.
+                    bool list = block.Tag != Tag.Functor && block.Tag != Tag.Pstr;
+                    int count = block.Tag == Tag.Pstr ? 1 : list ? 2 : Arities[q];
+                    if (Done[_top - 1] == count)
+                    {
+                        Height[q] = _h = High[_top - 1];
+                        Holds[q] = _v = Found[_top - 1];
+                        if (--_top > 0) Merge();
+                        continue;
+                    }
+                    int k = Done[_top - 1]++;
+                    int child = block.Tag == Tag.Pstr ? TermImage.PstrBlockEnd(q, block) - 1 : list ? q + k : q + 1 + k;
+                    int looked = Look(Cells[child]);
+                    if (looked == -1) return false;
+                    if (looked == 1) Merge();
+                }
+                if (_h > deepest) deepest = _h;
+            }
+            return deepest <= MaxDepth;
+        }
+
+        // The cell's height and whether it holds a variable (1); or its
+        // block entered (0); or a head no module reads (-1).
+        private int Look(Cell x)
+        {
+            _h = 0;
+            _v = false;
+            int q;
             switch (x.Tag)
             {
                 case Tag.Atom:
                 case Tag.Int:
-                    break;
+                    return 1;
                 case Tag.Str:
-                {
-                    int q = x.AsHeapIndex;
-                    for (int k = arities[q]; k >= 1; k--) Push(ref walk, ref top, q + k);
-                    break;
-                }
                 case Tag.Lis:
-                    Push(ref walk, ref top, x.AsHeapIndex + 1);
-                    Push(ref walk, ref top, x.AsHeapIndex);
+                    q = x.AsHeapIndex;
                     break;
                 case Tag.Ref:
-                {
-                    int p = x.AsHeapIndex;
-                    Tag named = cells[p].Tag;
-                    if (named == Tag.Float) break;
-                    if (named == Tag.Pstr) { open = text = true; break; }
-                    if (named != Tag.Ref) return false;
-                    for (int k = 0; k < variables; k++)
-                        if (seen[k] == p) return false;
-                    if (variables == seen.Length) Array.Resize(ref seen, variables * 2);
-                    seen[variables++] = p;
-                    open = true;
-                    break;
-                }
+                    q = x.AsHeapIndex;
+                    Tag named = Cells[q].Tag;
+                    if (named == Tag.Float) return 1;
+                    if (named == Tag.Pstr) { Open = Text = true; break; }
+                    if (named != Tag.Ref || Met[q]) return -1;
+                    Met[q] = true;
+                    Open = _v = true;
+                    return 1;
                 default:
-                    return false;
+                    return -1;
             }
+            if (Height[q] == -2) return -1;
+            if (Height[q] >= 0)
+            {
+                if (Holds[q]) return -1;
+                _h = Height[q];
+                return 1;
+            }
+            if (_top == At.Length)
+            {
+                Array.Resize(ref At, _top * 2);
+                Array.Resize(ref Done, _top * 2);
+                Array.Resize(ref High, _top * 2);
+                Array.Resize(ref Found, _top * 2);
+            }
+            Height[q] = -2;
+            At[_top] = q;
+            Done[_top] = 0;
+            High[_top] = 0;
+            Found[_top++] = false;
+            return 0;
         }
-        return true;
 
-        static void Push(ref int[] stack, ref int top, int at)
+        // The cell just done, into the block it is of: a level deeper, but
+        // for a list's tail and a string's, which go on at the same level.
+        private void Merge()
         {
-            if (top == stack.Length) Array.Resize(ref stack, top * 2);
-            stack[top++] = at;
+            Cell block = Cells[At[_top - 1]];
+            bool level = block.Tag == Tag.Functor || (block.Tag != Tag.Pstr && Done[_top - 1] == 1);
+            int up = level ? _h + 1 : _h;
+            if (up > High[_top - 1]) High[_top - 1] = up;
+            if (_v) Found[_top - 1] = true;
         }
     }
 

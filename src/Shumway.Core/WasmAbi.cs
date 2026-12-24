@@ -682,11 +682,19 @@ public static class WasmAbi
     public const int FactEnds = 36;
     public const int FactTerms = 40;
     /// <summary>For a table with a row no module reads (a clause with a
-    /// body, a fact the host unifies from its whole head), zero for
-    /// another: by row, whether a module reads it (i32), and its place in
-    /// clause order (i64), which a call's candidates are taken in.</summary>
+    /// body), or one read another way than by its ground blocks, zero for
+    /// another table: by row, what a module is told of it (i32, the bits
+    /// below; zero for a row it does not read), and its place in clause
+    /// order (i64), which a call's candidates are taken in.</summary>
     public const int FactFlags = 44;
     public const int FactSeq = 48;
+    /// <summary>A row's flags: it has a string, which a module reads for a
+    /// call that compares none; it is copied whole, an argument's term
+    /// being no block of its own; and, shifted, where its image starts in
+    /// the terms.</summary>
+    public const int FactRowText = 2;
+    public const int FactRowWhole = 4;
+    public const int FactRowImage = 3;
     /// <summary>Then, an argument each, the hash of the rows by that
     /// argument: the addresses of its keys (i64), of each key's first row
     /// (i32, -1 an empty slot), of how many live rows it has (i32) and of

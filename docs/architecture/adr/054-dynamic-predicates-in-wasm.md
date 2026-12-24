@@ -295,11 +295,13 @@ module now reads that table.
    argument the cell a variable takes (the argument's own, or the root of
    its term in that array) and where the term's block ends. A row is read
    by a module when its terms are of atoms, integers, floats, strings and
-   variables and the host unifies it from its blocks: not a rule, not a row
-   with one variable twice, not one whose arguments share a term, not an
-   integer past a cell, not a term deeper than the host hashes
+   variables: not a rule, not a row with one variable twice, not an integer
+   past a cell, not a term deeper than the host hashes
    (`WasmAbi.FactMaxDepth`). Such a row is the host's alone (rule 7), and
-   the table's other rows are read. A variable the row has once is read: an
+   the table's other rows are read. A row whose arguments share a term has
+   a term that is no block of its own: its image is copied whole, once, and
+   each argument is its part of that copy. A variable in a shared term is
+   one variable twice. A variable the row has once is read: an
    argument that is one has no value in the arrays, and inside a term it is
    the cell that names itself. A row with a string is read by a call that
    compares no string: each of its arguments an atom, an integer, or an
@@ -430,6 +432,7 @@ of each figure). A million calls, but for the rows that say 50,000.
 | by one key, a rule after the facts | 5.6 s | 0.49 s |
 | by one key, rows with a variable after the facts | 4.6 s | 0.46 s |
 | a text by one key | 4.1 s | 0.44 s |
+| a term two arguments share, by one key | 4.7 s | 0.53 s |
 | two texts and a term with a text by one key | 5.0 s | 0.54 s |
 | 20 solutions a call and a rule after them, 50,000 calls | 2.4 s | 2.0 s |
 

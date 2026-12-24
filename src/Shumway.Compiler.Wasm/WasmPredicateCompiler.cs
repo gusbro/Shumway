@@ -5800,6 +5800,10 @@ public static class WasmPredicateCompiler
         // variable no other argument is. Such a call reads a row with a
         // string, of which each variable takes a copy and no more is asked.
         private const uint LFSimple = LKPE;
+        // A row copied whole, where an argument's term is not a block of its
+        // own: one past where its image starts, zero for another row and
+        // negative once the copy is made; and what moved that copy.
+        private const uint LFWhole = LKPB0, LFDelta = LKPE0;
 
         private void FGet(uint l) => Op(new LocalGet(l));
         private void FSet(uint l) => Op(new LocalSet(l));
@@ -6223,13 +6227,14 @@ public static class WasmPredicateCompiler
         }
 
         // Whether the row is the host's for this call: one no module reads
-        // (FactFlags zero), or one with a string (two) under a call that is
-        // not simple.
+        // (FactFlags zero), or one with a string (its bit) under a call that
+        // is not simple.
         private void EmitFactIsHosts(uint row)
         {
             FElement(() => FField(LFDesc, WasmAbi.FactFlags), row, 2); Op(new Int32Load()); FSet(LT2);
             FGet(LT2); Op(new Int32EqualZero());
-            FGet(LT2); FConst(2); Op(new Int32Equal());
+            FGet(LT2); FConst(WasmAbi.FactRowText); Op(new Int32And());
+            FConst(0); Op(new Int32NotEqual());
             FGet(LFSimple); Op(new Int32EqualZero());
             Op(new Int32And());
             Op(new Int32Or());
@@ -6264,6 +6269,50 @@ public static class WasmPredicateCompiler
             }
             CloseNested();
             CloseNested();
+            if (_factMixed)
+            {
+                // A row copied whole takes its image, from where it starts to
+                // the end every term of it has (LFSlot the last one's).
+                EmitFactWhole();
+                FGet(LFWhole);
+                OpenIf();
+                {
+                    FField(LFDesc, WasmAbi.FactEnds);
+                    FGet(LFFirst); FGet(LFArity); Op(new Int32Multiply()); FConst(2); Op(new Int32ShiftLeft());
+                    Op(new Int32Add()); FSet(LT1);
+                    FConst(0); FSet(LFSlot);
+                    FConst(0); FSet(LFI);
+                    int ended = _extraDepth; OpenBlock();
+                    int ends = _extraDepth; OpenLoop();
+                    {
+                        FGet(LFI); FGet(LFArity); Op(new Int32GreaterThanOrEqualSigned());
+                        FBranchIf(ended);
+                        FElement(() => FGet(LT1), LFI, 2); Op(new Int32Load()); FSet(LT2);
+                        FGet(LT2);
+                        OpenIf();
+                        FGet(LT2); FSet(LFSlot);
+                        CloseNested();
+                        FBump(LFI);
+                        FBranch(ends);
+                    }
+                    CloseNested();
+                    CloseNested();
+                    FGet(LFSlot); FGet(LFWhole); Op(new Int32Subtract()); FConst(1); Op(new Int32Add()); FSet(LT0);
+                }
+                CloseNested();
+            }
+        }
+
+        // LFWhole for row LFFirst (WasmAbi.FactRowWhole): asked with the room
+        // of the row's terms, which comes before they are unified.
+        private void EmitFactWhole()
+        {
+            FElement(() => FField(LFDesc, WasmAbi.FactFlags), LFFirst, 2); Op(new Int32Load()); FSet(LT2);
+            FGet(LT2); FConst(WasmAbi.FactRowImage); Op(new Int32ShiftRightUnsigned()); FConst(1); Op(new Int32Add());
+            FConst(0);
+            FGet(LT2); FConst(WasmAbi.FactRowWhole); Op(new Int32And());
+            Op(new Select());
+            FSet(LFWhole);
         }
 
         // LFCells and LFSlot = where row LFFirst has its values and their blocks' ends.
@@ -6285,7 +6334,34 @@ public static class WasmPredicateCompiler
         /// before.</summary>
         private void EmitFactCopyBlock()
         {
+            if (_factMixed)
+            {
+                // A row copied whole: its image once, for every term of it.
+                FGet(LFWhole); FConst(0); Op(new Int32LessThanSigned());
+                OpenIf();
+                FGet(LFDelta); FSet(LT0);
+                OpenElse();
+                EmitFactCopyCells();
+                FGet(LFWhole);
+                OpenIf();
+                FGet(LT0); FSet(LFDelta);
+                FConst(-1); FSet(LFWhole);
+                CloseNested();
+                CloseNested();
+            }
+            else EmitFactCopyCells();
+        }
+
+        private void EmitFactCopyCells()
+        {
             FElement(() => FGet(LFCells), LFI, 3); Op(new Int64Load()); Op(new Int32WrapInt64()); FSet(LT1);
+            if (_factMixed)
+            {
+                FGet(LFWhole);
+                OpenIf();
+                FGet(LFWhole); FConst(1); Op(new Int32Subtract()); FSet(LT1);
+                CloseNested();
+            }
             FGet(LH); FGet(LT1); Op(new Int32Subtract()); FSet(LT0);
             int copied = _extraDepth; OpenBlock();
             int copy = _extraDepth; OpenLoop();

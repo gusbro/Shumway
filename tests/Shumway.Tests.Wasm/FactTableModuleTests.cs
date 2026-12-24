@@ -112,6 +112,7 @@ public sealed class FactTableModuleTests
         ground_loop(0) :- !.
         ground_loop(I) :- K is I mod 50, s(I, p(K, q(I)), _), I1 is I - 1, ground_loop(I1).
         heap_kept(D) :- statistics(global_stack, [A|_]), ground_loop(200), statistics(global_stack, [B|_]), D is B - A.
+        heap_whole(D) :- statistics(global_stack, [A|_]), term_of(400, _, _), statistics(global_stack, [B|_]), D is B - A.
         terms_of(T, L) :- findall(N, s(N, T, _), L).
         by_float(W, L) :- findall(N, s(N, _, W), L).
         pairs_of(K, L) :- findall(N-X, s(N, p(K, q(X)), _), L).
@@ -740,11 +741,12 @@ public sealed class FactTableModuleTests
     }
 
     // A row no module reads is the host's, and the table's other rows stay
-    // the modules': a term two arguments share, a rule. A call that comes
-    // to that row first is the host's; one that comes to it after others
-    // goes on in the host from there, in clause order.
+    // the modules': a rule, a term with a variable that two arguments
+    // share. A call that comes to that row first is the host's; one that
+    // comes to it after others goes on in the host from there, in clause
+    // order.
     [Theory]
-    [InlineData("X = f(a, b), assertz(s(400, X, k(X))).", "all_s(L), length(L, 201), last(L, f(a, b)-k(f(a, b))).")]
+    [InlineData("X = f(a, _), assertz(s(400, X, k(X))).", "all_s(L), length(L, 201), last(L, f(a, V)-k(f(a, W))), V == W.")]
     [InlineData("assertz((s(400, x, y) :- fail)).", "all_s(L), length(L, 200).")]
     public void ARowNoModuleReads_IsTheHostsAlone(string add, string every)
     {
@@ -787,6 +789,39 @@ public sealed class FactTableModuleTests
             Assert.True(engine.Query(@"assertz(s(400, ""text"", 1.0)).").Success);
         TermsTakenInModule(plain, tiered, @"all_s(L), length(L, 201), last(L, ""text""-1.0).", 1, 200);
         TermsTakenInModule(plain, tiered, @"term_of(400, T, W), T == ""text"", W =:= 1.0.", 1);
+    }
+
+    // A term two arguments of the row share: the row is copied whole, once,
+    // and each argument is its part of the copy, whatever the call binds.
+    [Fact]
+    public void ARowWhoseArgumentsShareATerm_IsCopiedWhole()
+    {
+        var (plain, tiered) = BothWithTerms();
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("X = f(a, [b, 1.5]), assertz(s(400, X, k(X, X))).").Success);
+        TermsTakenInModule(plain, tiered, "term_of(400, T, W), T == f(a, [b, 1.5]), W == k(T, T).", 1);
+        TermsTakenInModule(plain, tiered, "all_s(L), length(L, 201), last(L, f(a, [b, 1.5])-k(F, F)), F == f(a, [b, 1.5]).", 1, 200);
+        // Bound to a term with variables there: compared, then bound to the copy.
+        TermsTakenInModule(plain, tiered, "with_term(400, f(A, [B|_])), A == a, B == b.", 1);
+        TermsTakenInModule(plain, tiered, "term_of(400, f(A, _), k(P, Q)), A == a, P == Q, P = f(_, [_, Z]), Z =:= 1.5.", 1);
+        TermsTakenInModule(plain, tiered, @"\+ with_term(400, f(z, _)), \+ term_of(400, _, k(_, f(_, [c|_]))).", 2);
+        // One variable of the call in both arguments.
+        TermsTakenInModule(plain, tiered, @"\+ same_s(400, _).", 1);
+        // One copy of the row for both of its terms, as the host makes one.
+        const string heap = "assertz(s(0, x, y)), retract(s(0, x, y)), heap_whole(D).";
+        Assert.True(tiered.Query(heap).Success, "the tier");
+        Assert.Equal(plain.Query(heap).Bindings["D"].ToString(), tiered.Query(heap).Bindings["D"].ToString());
+    }
+
+    // A term deeper than the comparison follows: the host's row.
+    [Fact]
+    public void ARowDeeperThanTheComparisonGoes_IsTheHosts()
+    {
+        var (plain, tiered) = BothWithTerms();
+        TermsTakenInModule(plain, tiered, "term_of(57, T, _), T == p(7, q(57)).", 1);
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("nested(70, T), assertz(s(401, T, 1.0)).").Success);
+        TermsLeftToTheHost(plain, tiered, "term_of(401, T, _), nonvar(T).");
     }
 
     // A fact with an integer past a cell is a row of no table: the host
