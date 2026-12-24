@@ -6019,9 +6019,9 @@ public static class WasmPredicateCompiler
         /// has fewer: LFChain, LFNext, LFBest and LFArg. Branches to
         /// <paramref name="slow"/> when the host has not built that hash, to
         /// <paramref name="fail"/> when it holds no row under the key.</summary>
-        private void EmitFactKey(int slow, int fail, bool byFunctor)
+        private void EmitFactKey(int slow, int fail, int kind)
         {
-            int at = WasmAbi.FactArgs + (byFunctor ? WasmAbi.FactArgFunctors : 0);
+            int at = WasmAbi.FactArgs + kind * WasmAbi.FactArgFunctors;
             FGet(LFDesc); FGet(LFI); FConst(WasmAbi.FactArgBytes); Op(new Int32Multiply()); Op(new Int32Add());
             FSet(LT0);
             FField(LT0, at + WasmAbi.FactArgKeys); Op(new Int32EqualZero());
@@ -6078,7 +6078,7 @@ public static class WasmPredicateCompiler
                 FField(LT0, at + WasmAbi.FactArgWildNext); FSet(LFWildNext);
             }
             FGet(LFI);
-            if (byFunctor) { FConst(WasmAbi.FactCursorByFunctor); Op(new Int32Or()); }
+            if (kind != 0) { FConst(kind * WasmAbi.FactCursorByFunctor); Op(new Int32Or()); }
             FSet(LFArg);
             CloseNested();
         }
@@ -6735,7 +6735,7 @@ public static class WasmPredicateCompiler
                                     FGet(LFBest); FConst(1); Op(new Int32LessThanOrEqualSigned());
                                     FBranchIf(keyed);
                                     FGet(LC0); FSet(LC1);
-                                    EmitFactKey(slow, fail, byFunctor: false);
+                                    EmitFactKey(slow, fail, kind: 0);
                                     FBranch(keyed);
                                 }
                                 CloseNested();
@@ -6766,18 +6766,64 @@ public static class WasmPredicateCompiler
                                         Op(new Int64Constant(Cell.PayloadMask)); Op(new Int64And());
                                         Op(new Int64Constant((long)Tag.Str << Cell.TagShift)); Op(new Int64Or());
                                         FSet(LC1);
-                                        EmitFactKey(slow, fail, byFunctor: false);
+                                        EmitFactKey(slow, fail, kind: 0);
                                     }
                                     OpenElse();
                                     {
+                                        // LC1 the functor, LT1 where the
+                                        // first argument's cell is.
                                         TagOfC0(); FConst((int)Tag.Str); Op(new Int32Equal());
                                         OpenIf();
                                         FGet(LC0); Op(new Int32WrapInt64()); FSet(LT1);
                                         CellLoadDyn(LHeapB, LT1); FSet(LC1);
+                                        FGet(LT1); FConst(1); Op(new Int32Add()); FSet(LT1);
                                         OpenElse();
                                         Op(new Int64Constant((long)Tag.Lis << Cell.TagShift)); FSet(LC1);
+                                        FGet(LC0); Op(new Int32WrapInt64()); FSet(LT1);
                                         CloseNested();
-                                        EmitFactKey(slow, fail, byFunctor: true);
+                                        // By the functor and the first
+                                        // argument when that is an atom or an
+                                        // integer (FactRowTable.InnerKey), by
+                                        // the functor alone when it is not.
+                                        // LC0 is free: the argument is in
+                                        // its register.
+                                        CellLoadDyn(LHeapB, LT1); FSet(LC0);
+                                        int known = _extraDepth; OpenBlock();
+                                        int follow = _extraDepth; OpenLoop();
+                                        {
+                                            FGet(LC0); Op(new Int64Constant(Cell.TagShift)); Op(new Int64ShiftRightUnsigned());
+                                            Op(new Int32WrapInt64());
+                                            FBranchIf(known);
+                                            FGet(LC0); Op(new Int32WrapInt64()); FSet(LT1);
+                                            CellLoadDyn(LHeapB, LT1); FGet(LC0); Op(new Int64Equal());
+                                            FBranchIf(known);
+                                            CellLoadDyn(LHeapB, LT1); FSet(LC0);
+                                            FBranch(follow);
+                                        }
+                                        CloseNested();
+                                        CloseNested();
+                                        FConst(1);
+                                        FGet(LC0); Op(new Int64Constant(Cell.TagShift)); Op(new Int64ShiftRightUnsigned());
+                                        Op(new Int32WrapInt64());
+                                        Op(new Int32ShiftLeft());
+                                        FConst(1 << (int)Tag.Atom | 1 << (int)Tag.Int);
+                                        Op(new Int32And());
+                                        OpenIf();
+                                        {
+                                            FGet(LC1);
+                                            Op(new Int64Constant(unchecked((long)11400714819323198485UL))); Op(new Int64Multiply());
+                                            Op(new Int64Constant(29)); Op(new Int64RotateLeft());
+                                            FGet(LC0); Op(new Int64ExclusiveOr());
+                                            Op(new Int64Constant(unchecked((long)11400714819323198485UL))); Op(new Int64Multiply());
+                                            Op(new Int64Constant(29)); Op(new Int64RotateLeft());
+                                            Op(new Int64Constant(Cell.PayloadMask)); Op(new Int64And());
+                                            Op(new Int64Constant((long)Tag.Str << Cell.TagShift)); Op(new Int64Or());
+                                            FSet(LC1);
+                                            EmitFactKey(slow, fail, kind: WasmAbi.FactInnerKind);
+                                        }
+                                        OpenElse();
+                                        EmitFactKey(slow, fail, kind: 1);
+                                        CloseNested();
                                     }
                                     CloseNested();
                                     FBranch(keyed);
@@ -7026,7 +7072,7 @@ public static class WasmPredicateCompiler
                     FGet(LFDesc);
                     FGet(LFArg); FConst(WasmAbi.FactCursorByFunctor - 1); Op(new Int32And());
                     FConst(WasmAbi.FactArgBytes); Op(new Int32Multiply()); Op(new Int32Add());
-                    FGet(LFArg); FConst(8); Op(new Int32ShiftRightUnsigned()); FConst(1); Op(new Int32And());
+                    FGet(LFArg); FConst(8); Op(new Int32ShiftRightUnsigned()); FConst(3); Op(new Int32And());
                     FConst(WasmAbi.FactArgFunctors); Op(new Int32Multiply());
                     Op(new Int32Add());
                     FSet(LT0);

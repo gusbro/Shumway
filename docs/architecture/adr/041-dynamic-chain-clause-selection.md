@@ -217,12 +217,16 @@ no clause code run for a fact.
    hash of the rows by that argument, built the first time one does. An
    atom or an integer is keyed by its cell; a ground structure or list by a
    hash of the whole term; a call's argument that is not ground goes by its
-   functor. A row whose argument holds a variable has no key of the whole
-   term, and a variable, a float or a string none at all: those rows are
-   candidates of every key. The call takes the bound argument with the
-   fewest candidates and unifies them in clause order. An attributed
-   variable is unified as a clause's head unifies it: its goals wake when
-   the call returns.
+   functor and its first argument together when that argument is an atom
+   or an integer, and by its functor alone when it is not. A row whose
+   argument holds a variable has no key of the whole term; one whose
+   argument's first argument is a variable none by that either; and a
+   variable, a float or a string none at all: those rows are candidates of
+   every key they have none of. The key by the first argument is held once
+   the table has a row that is not of atoms and integers. The call takes
+   the bound argument with the fewest candidates and unifies them in clause
+   order. An attributed variable is unified as a clause's head unifies it:
+   its goals wake when the call returns.
 3. **Atoms and integers.** A table whose rows hold nothing else compares
    cells and unifies nothing.
 4. **Solutions.** A call with one candidate leaves no choice point. With
