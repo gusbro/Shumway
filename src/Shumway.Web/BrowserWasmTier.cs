@@ -415,7 +415,7 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
                 AttrModuleBase: AttrModuleAddress(),
                 AttrModuleCount: _engine.WasmAttrModuleCount,
                 FindallRingBase: FindallRingAddress(),
-                FindallRingLimit: _engine.WasmFindallRingView.Length,
+                FindallRingLimit: WasmAbi.FindallRingEntries,
                 GlobalWriteBase: GlobalWriteRingAddress(),
                 GlobalWriteLimit: _engine.WasmGlobalWriteRingView.Length / WasmAbi.GlobalWriteEntryLongs,
                 FunctorReverseBase: FunctorReverseAddress(out int funRevMask),

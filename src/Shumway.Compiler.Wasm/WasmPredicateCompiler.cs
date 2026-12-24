@@ -397,7 +397,12 @@ public static class WasmPredicateCompiler
         private int TermsIndex => _parts.Count + 13;
         private int MixedIndex => _parts.Count + 14;
         private const int FactHelpers = 5;
-        private int HelperCount => _facts ? 8 + FactHelpers : 8;    // K+2 .. K+9, or .. K+14
+        // A module with members: K+10 a solution that is a term laid beside
+        // findall's ring, K+11 a call's terms copied back to the heap.
+        private int SolutionIndex => _parts.Count + 10;
+        private int SolutionsBackIndex => _parts.Count + 11;
+        private const int FindallHelpers = 2;
+        private int HelperCount => 8 + (_facts ? FactHelpers : FindallHelpers);  // K+2 .. K+11, or .. K+14
 
         // What the fact code being emitted reads: a table of atoms and
         // integers, one with terms, or one with a row no module reads
@@ -1504,6 +1509,11 @@ public static class WasmPredicateCompiler
                     Kind = ExternalKind.Function, Index = UseHelper(FactIndex), Name = WasmAbi.FactsCallExport,
                 });
             }
+            else
+            {
+                module.Functions.Add(new Function { Type = 2 });
+                module.Functions.Add(new Function { Type = 1 });
+            }
             if (_cps)
             {
                 // The world registers these in its table right after run, at
@@ -1774,6 +1784,24 @@ public static class WasmPredicateCompiler
                 Code = BuildUnwindExtraBody(),
             },
             7 => BuildParkAttvarBody(),
+            8 when !_facts => new FunctionBody
+            {
+                Locals =
+                [
+                    new Local { Count = 10, Type = WebAssemblyValueType.Int32 },
+                    new Local { Count = 2, Type = WebAssemblyValueType.Int64 },
+                ],
+                Code = BuildSolutionBody(),
+            },
+            9 when !_facts => new FunctionBody
+            {
+                Locals =
+                [
+                    new Local { Count = 5, Type = WebAssemblyValueType.Int32 },
+                    new Local { Count = 2, Type = WebAssemblyValueType.Int64 },
+                ],
+                Code = BuildSolutionsBackBody(),
+            },
             8 => BuildFactCallBody(terms: false, mixed: false),
             9 => new FunctionBody
             {
@@ -11517,7 +11545,7 @@ public static class WasmPredicateCompiler
 
         /// <summary>findall's collect loop, parked for the host in the ring
         /// WasmAbi.FindallRingBase names: '$findall_push' opens a buffer (a
-        /// zero entry) and '$findall_record_s' of an atom or an integer is
+        /// functor cell) and '$findall_record_s' of an atom or an integer is
         /// the cell itself. Anything else, or no room, is the request, after
         /// which the host has drained what was parked before it.</summary>
         private void EmitInlineFindall(WasmFindallForm form, int pc, Action exit)
@@ -11539,7 +11567,29 @@ public static class WasmPredicateCompiler
                 Op(new LocalGet(LT0)); Op(new Int32Constant((int)Tag.Atom)); Op(new Int32NotEqual());
                 Op(new LocalGet(LT0)); Op(new Int32Constant((int)Tag.Int)); Op(new Int32NotEqual());
                 Op(new Int32And());
-                Op(new BranchIf(0));                        // a compound, a variable -> $slow
+                OpenIf();
+                {
+                    // A term is laid beside the ring, and its entry is the
+                    // cell that names the copy. One with a variable, or
+                    // with no room left, is the request.
+                    Op(new LocalGet(LC0));
+                    Op(new LocalGet(0));
+                    Op(new WebAssembly.Instructions.Call(UseHelper(SolutionIndex)));
+                    Op(new LocalSet(LT1));
+                    Op(new LocalGet(LT1));
+                    Op(new Int32EqualZero());
+                    Op(new BranchIf(1));                    // -> $slow
+                    LoadSlot32(WasmAbi.FindallRingBase);
+                    Op(new LocalGet(LT1));
+                    Op(new Int32Constant(WasmAbi.FindallRingEntries - 1));
+                    Op(new Int32Add());
+                    Op(new Int32Constant(3));
+                    Op(new Int32ShiftLeft());
+                    Op(new Int32Add());
+                    Op(new Int64Load());
+                    Op(new LocalSet(LC0));
+                }
+                CloseNested();
             }
             LoadSlot32(WasmAbi.FindallRingBase);
             LoadSlot32(WasmAbi.FindallRingTop);
@@ -11547,7 +11597,13 @@ public static class WasmPredicateCompiler
             Op(new Int32ShiftLeft());
             Op(new Int32Add());
             if (form == WasmFindallForm.Record) Op(new LocalGet(LC0));
-            else Op(new Int64Constant(0));
+            else
+            {
+                // The buffer's entry says where the call's terms start.
+                Op(new Int64Constant((long)Tag.Functor << Cell.TagShift));
+                LoadSlot64(WasmAbi.FindallImageTop);
+                Op(new Int64Or());
+            }
             Op(new Int64Store());
             StoreSlot64(WasmAbi.FindallRingTop, () =>
             {
@@ -11725,7 +11781,7 @@ public static class WasmPredicateCompiler
         }
 
         /// <summary><c>'$findall_collect'(List)</c> of a call that is still
-        /// all in the ring: its buffer's zero entry and every solution after
+        /// all in the ring: its buffer's entry and every solution after
         /// it. The list is laid out as the host's collect lays it, a pair per
         /// solution, and the entries are taken back off the ring, so the host
         /// never sees the call. A call whose buffer the host already holds (a
@@ -11750,7 +11806,7 @@ public static class WasmPredicateCompiler
             Op(new LocalGet(LDa));
             Op(new LocalSet(LAtHome));                      // the variable
 
-            // The innermost buffer still parked: the last zero entry.
+            // The innermost buffer still parked: the last entry that opens one.
             LoadSlot32(WasmAbi.FindallRingTop);
             Op(new LocalSet(LKT));
             OpenBlock();                                    // $found
@@ -11769,7 +11825,10 @@ public static class WasmPredicateCompiler
                 Op(new Int32ShiftLeft());
                 Op(new Int32Add());
                 Op(new Int64Load());
-                Op(new Int64EqualZero());
+                Op(new Int64Constant(Cell.TagShift));
+                Op(new Int64ShiftRightUnsigned());
+                Op(new Int64Constant((long)Tag.Functor));
+                Op(new Int64Equal());
                 Op(new BranchIf(1));                        // -> $found
                 Op(new Branch(0));
             }
@@ -11783,14 +11842,60 @@ public static class WasmPredicateCompiler
             Op(new Int32Constant(1));
             Op(new Int32Subtract());
             Op(new LocalSet(LKH));
+
+            // The call's terms beside the ring: from where its buffer's
+            // entry says (LKBar) to the top, LKEB cells.
+            LoadSlot32(WasmAbi.FindallRingBase);
+            Op(new LocalGet(LKT));
+            Op(new Int32Constant(3));
+            Op(new Int32ShiftLeft());
+            Op(new Int32Add());
+            Op(new Int64Load());
+            Op(new Int32WrapInt64());
+            Op(new LocalSet(LKBar));
+            LoadSlot32(WasmAbi.FindallImageTop);
+            Op(new LocalGet(LKBar));
+            Op(new Int32Subtract());
+            Op(new LocalSet(LKEB));
+
             Op(new LocalGet(LH));
             Op(new LocalGet(LKH));
             Op(new Int32Constant(1));
             Op(new Int32ShiftLeft());
             Op(new Int32Add());
+            Op(new LocalGet(LKEB));
+            Op(new Int32Add());
             LoadSlot32(WasmAbi.HeapWatermark);
             Op(new Int32GreaterThanOrEqualSigned());
             Op(new BranchIf(0));                            // -> $slow
+
+            // The terms go after the list's pairs, and an entry that names
+            // one is moved by LAtKey to name it there.
+            Op(new LocalGet(LH));
+            Op(new LocalGet(LKH));
+            Op(new Int32Constant(1));
+            Op(new Int32ShiftLeft());
+            Op(new Int32Add());
+            Op(new LocalGet(LKBar));
+            Op(new Int32Subtract());
+            Op(new Int64ExtendInt32Signed());
+            Op(new LocalSet(LAtKey));
+            Op(new LocalGet(LKEB));
+            OpenIf();
+            {
+                Op(new LocalGet(LKBar));
+                Op(new Int64ExtendInt32Unsigned());
+                Op(new LocalGet(LH));
+                Op(new LocalGet(LKH));
+                Op(new Int32Constant(1));
+                Op(new Int32ShiftLeft());
+                Op(new Int32Add());
+                Op(new Int64ExtendInt32Unsigned());
+                Op(new LocalGet(0));
+                Op(new WebAssembly.Instructions.Call(UseHelper(SolutionsBackIndex)));
+                Op(new LocalSet(LT0));
+            }
+            CloseNested();
 
             Op(new Int64Constant(nil));
             Op(new LocalSet(LU0));                          // the list
@@ -11825,6 +11930,15 @@ public static class WasmPredicateCompiler
                         Op(new Int32ShiftLeft());
                         Op(new Int32Add());
                         Op(new Int64Load());
+                        Op(new LocalSet(LC0));
+                        EmitNamesATerm(LC0);
+                        OpenIf();
+                        Op(new LocalGet(LC0));
+                        Op(new LocalGet(LAtKey));
+                        Op(new Int64Add());
+                        Op(new LocalSet(LC0));
+                        CloseNested();
+                        Op(new LocalGet(LC0));
                     });
                     Op(new LocalGet(LKStop));
                     Op(new Int32Constant(1));
@@ -11859,16 +11973,20 @@ public static class WasmPredicateCompiler
                 Op(new Int32Constant(1));
                 Op(new Int32ShiftLeft());
                 Op(new Int32Add());
+                Op(new LocalGet(LKEB));
+                Op(new Int32Add());
                 Op(new LocalSet(LH));
             }
             CloseNested();
 
-            // The call is the module's now: off the ring, then the list bound.
+            // The call is the module's now: off the ring, its terms with
+            // it, then the list bound.
             StoreSlot64(WasmAbi.FindallRingTop, () =>
             {
                 Op(new LocalGet(LKT));
                 Op(new Int64ExtendInt32Signed());
             });
+            StoreSlotFromI32Local(WasmAbi.FindallImageTop, LKBar);
             Op(new LocalGet(LAtHome));
             Op(new LocalSet(LDa));
             EmitBindDa(pc, () => Op(new LocalGet(LU0)));
@@ -15850,6 +15968,226 @@ public static class WasmPredicateCompiler
         // A packed string is the one shape it steps aside for: its tail may
         // be an unbound variable reached through a representation only the
         // engine unpacks.
+
+        /// <summary>Whether the ring entry in <paramref name="cell"/> names
+        /// a term laid beside the ring: a structure, a list or a float.</summary>
+        private void EmitNamesATerm(uint cell)
+        {
+            Op(new Int32Constant(1));
+            Op(new LocalGet(cell));
+            Op(new Int64Constant(60));
+            Op(new Int64ShiftRightUnsigned());
+            Op(new Int32WrapInt64());
+            Op(new Int32ShiftLeft());
+            Op(new Int32Constant(TermCells));
+            Op(new Int32And());
+        }
+
+        // A bit a tag whose cell names a block: Str, Lis and Float.
+        private const int TermCells = 1 << (int)Tag.Str | 1 << (int)Tag.Lis | 1 << (int)Tag.Float;
+
+        /// <summary>K+10: lays the term a findall solution is in the cells
+        /// after the ring and answers the index of its first cell plus one,
+        /// or zero for a solution that is the host's: one with an unbound
+        /// or attributed variable, a string or a big integer, or with no
+        /// room left. The first cell names the term, and every heap index
+        /// in the copy counts from the cells' start. The copy is taken a
+        /// block at a time behind a scan of the cells already laid, so it
+        /// needs no stack; a part two places share is copied twice, and a
+        /// term with a cycle runs out of room.</summary>
+        private static List<Instruction> BuildSolutionBody()
+        {
+            const uint ROOT = 0, MB = 1;
+            const uint IMG = 2, FREE = 3, SCAN = 4, HEAPB = 5, FTABB = 6, P = 7, N = 8, START = 9,
+                       TAG = 10, FROM = 11;
+            const uint X = 12, Y = 13;
+
+            var code = new List<Instruction>();
+            void O(Instruction x) => code.Add(x);
+            void LG(uint n) => O(new LocalGet(n));
+            void LSet(uint n) => O(new LocalSet(n));
+            void I32(int v) => O(new Int32Constant(v));
+            void I64(long v) => O(new Int64Constant(v));
+            void OIf() => O(new If(BlockType.Empty));
+            void OEnd() => O(new End());
+            void SlotToI32(int slot, uint local)
+            {
+                LG(MB); O(new Int64Load { Offset = WasmAbi.ByteOffset(slot) });
+                O(new Int32WrapInt64()); LSet(local);
+            }
+            void Ret(int v) { I32(v); O(new Return()); }
+            void Addr(uint baseLocal, uint idxLocal)
+            {
+                LG(baseLocal); LG(idxLocal); I32(3); O(new Int32ShiftLeft()); O(new Int32Add());
+            }
+            void TagIs(Tag tag) { LG(TAG); I32((int)tag); O(new Int32Equal()); }
+
+            SlotToI32(WasmAbi.FindallRingBase, IMG);
+            LG(IMG); I32(WasmAbi.FindallRingEntries * 8); O(new Int32Add()); LSet(IMG);
+            SlotToI32(WasmAbi.FindallImageTop, START);
+            SlotToI32(WasmAbi.HeapBase, HEAPB);
+            SlotToI32(WasmAbi.FunctorTableBase, FTABB);
+            // With the cells full the first one lands on the cell past
+            // them, which the area has for it, and its block finds no room.
+            LG(START); I32(1); O(new Int32Add()); LSet(FREE);
+            Addr(IMG, START); LG(ROOT); O(new Int64Store());
+            LG(START); LSet(SCAN);
+
+            O(new Block(BlockType.Empty));
+            O(new Loop(BlockType.Empty));
+            {
+                LG(SCAN); LG(FREE); O(new Int32GreaterThanOrEqualSigned());
+                O(new BranchIf(1));
+                Addr(IMG, SCAN); O(new Int64Load()); LSet(X);
+                // What the cell is bound to, and no variable.
+                O(new Block(BlockType.Empty));
+                O(new Loop(BlockType.Empty));
+                {
+                    LG(X); I64(60); O(new Int64ShiftRightUnsigned()); O(new Int32WrapInt64()); LSet(TAG);
+                    LG(TAG); O(new BranchIf(1));
+                    LG(X); O(new Int32WrapInt64()); LSet(P);
+                    Addr(HEAPB, P); O(new Int64Load()); LSet(Y);
+                    LG(Y); LG(X); O(new Int64Equal());
+                    OIf(); Ret(0); OEnd();
+                    LG(Y); LSet(X);
+                    O(new Branch(0));
+                }
+                OEnd(); OEnd();
+
+                // The cells of the block the cell names (N of them, from
+                // heap index FROM), and the cell that names their copy.
+                I32(0); LSet(N);
+                TagIs(Tag.Str);
+                OIf();
+                {
+                    LG(X); O(new Int32WrapInt64()); LSet(FROM);
+                    LG(FTABB);
+                    Addr(HEAPB, FROM); O(new Int64Load());
+                    I64(Cell.PayloadMask); O(new Int64And()); O(new Int32WrapInt64());
+                    I32(3); O(new Int32ShiftLeft()); O(new Int32Add());
+                    O(new Int64Load()); O(new Int32WrapInt64());
+                    I32(1); O(new Int32Add()); LSet(N);
+                    I64((long)Tag.Str << Cell.TagShift);
+                    LG(FREE); O(new Int64ExtendInt32Unsigned()); O(new Int64Or()); LSet(X);
+                }
+                O(new Else());
+                {
+                    TagIs(Tag.Lis);
+                    OIf();
+                    {
+                        LG(X); O(new Int32WrapInt64()); LSet(FROM);
+                        I32(2); LSet(N);
+                        I64((long)Tag.Lis << Cell.TagShift);
+                        LG(FREE); O(new Int64ExtendInt32Unsigned()); O(new Int64Or()); LSet(X);
+                    }
+                    O(new Else());
+                    {
+                        TagIs(Tag.Float);
+                        OIf();
+                        {
+                            // The float's other half is one cell, an integer's.
+                            LG(X); O(new Int32WrapInt64()); LSet(FROM);
+                            I32(1); LSet(N);
+                            LG(X); I64(~0xFFFFFFFFL); O(new Int64And());
+                            LG(FREE); O(new Int64ExtendInt32Unsigned()); O(new Int64Or()); LSet(X);
+                        }
+                        O(new Else());
+                        {
+                            I32(1); LG(TAG); O(new Int32ShiftLeft());
+                            I32(1 << (int)Tag.Atom | 1 << (int)Tag.Int | 1 << (int)Tag.Functor);
+                            O(new Int32And()); O(new Int32EqualZero());
+                            OIf(); Ret(0); OEnd();
+                        }
+                        OEnd();
+                    }
+                    OEnd();
+                }
+                OEnd();
+
+                LG(FREE); LG(N); O(new Int32Add()); I32(WasmAbi.FindallImageCells);
+                O(new Int32GreaterThanSigned());
+                OIf(); Ret(0); OEnd();
+                O(new Block(BlockType.Empty));
+                O(new Loop(BlockType.Empty));
+                {
+                    LG(N); O(new Int32EqualZero()); O(new BranchIf(1));
+                    Addr(IMG, FREE);
+                    Addr(HEAPB, FROM); O(new Int64Load());
+                    O(new Int64Store());
+                    LG(FREE); I32(1); O(new Int32Add()); LSet(FREE);
+                    LG(FROM); I32(1); O(new Int32Add()); LSet(FROM);
+                    LG(N); I32(1); O(new Int32Subtract()); LSet(N);
+                    O(new Branch(0));
+                }
+                OEnd(); OEnd();
+
+                Addr(IMG, SCAN); LG(X); O(new Int64Store());
+                LG(SCAN); I32(1); O(new Int32Add()); LSet(SCAN);
+                O(new Branch(0));
+            }
+            OEnd(); OEnd();
+
+            LG(MB); LG(FREE); O(new Int64ExtendInt32Unsigned());
+            O(new Int64Store { Offset = WasmAbi.ByteOffset(WasmAbi.FindallImageTop) });
+            LG(START); I32(1); O(new Int32Add());
+            O(new End());
+            return code;
+        }
+
+        /// <summary>K+11: copies the cells after the ring from the first
+        /// argument to their top onto the heap at the second, each heap
+        /// index in them moved to where its block lands.</summary>
+        private static List<Instruction> BuildSolutionsBackBody()
+        {
+            const uint FROMA = 0, DESTA = 1, MB = 2;
+            const uint IMG = 3, HEAPB = 4, I = 5, D = 6, TOP = 7;
+            const uint X = 8, DELTA = 9;
+
+            var code = new List<Instruction>();
+            void O(Instruction x) => code.Add(x);
+            void LG(uint n) => O(new LocalGet(n));
+            void LSet(uint n) => O(new LocalSet(n));
+            void I32(int v) => O(new Int32Constant(v));
+            void SlotToI32(int slot, uint local)
+            {
+                LG(MB); O(new Int64Load { Offset = WasmAbi.ByteOffset(slot) });
+                O(new Int32WrapInt64()); LSet(local);
+            }
+            void Addr(uint baseLocal, uint idxLocal)
+            {
+                LG(baseLocal); LG(idxLocal); I32(3); O(new Int32ShiftLeft()); O(new Int32Add());
+            }
+
+            SlotToI32(WasmAbi.FindallRingBase, IMG);
+            LG(IMG); I32(WasmAbi.FindallRingEntries * 8); O(new Int32Add()); LSet(IMG);
+            SlotToI32(WasmAbi.HeapBase, HEAPB);
+            SlotToI32(WasmAbi.FindallImageTop, TOP);
+            LG(FROMA); O(new Int32WrapInt64()); LSet(I);
+            LG(DESTA); O(new Int32WrapInt64()); LSet(D);
+            LG(DESTA); LG(FROMA); O(new Int64Subtract()); LSet(DELTA);
+            O(new Block(BlockType.Empty));
+            O(new Loop(BlockType.Empty));
+            {
+                LG(I); LG(TOP); O(new Int32GreaterThanOrEqualSigned());
+                O(new BranchIf(1));
+                Addr(IMG, I); O(new Int64Load()); LSet(X);
+                I32(1);
+                LG(X); O(new Int64Constant(60)); O(new Int64ShiftRightUnsigned()); O(new Int32WrapInt64());
+                O(new Int32ShiftLeft());
+                I32(TermCells); O(new Int32And());
+                O(new If(BlockType.Empty));
+                LG(X); LG(DELTA); O(new Int64Add()); LSet(X);
+                O(new End());
+                Addr(HEAPB, D); LG(X); O(new Int64Store());
+                LG(I); I32(1); O(new Int32Add()); LSet(I);
+                LG(D); I32(1); O(new Int32Add()); LSet(D);
+                O(new Branch(0));
+            }
+            O(new End()); O(new End());
+            I32(1);
+            O(new End());
+            return code;
+        }
 
         private static List<Instruction> BuildGroundBody()
         {
