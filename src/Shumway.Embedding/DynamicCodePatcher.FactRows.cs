@@ -44,9 +44,7 @@ internal sealed partial class DynamicCodePatcher
     /// answered, 0 no clause matches, -1 not taken.</summary>
     internal int FactCallByFid(Activation engine, int fid)
     {
-        // ADR-015: under arity_compat a call sees each clause as it is when
-        // the call reaches it, which the chain gives and a table does not.
-        if (!FactTables || engine.ImmediateView) return -1;
+        if (!FactTables) return -1;
         // ADR-049: the site of a compiled caller is no goal boundary. The
         // goals a binding before it woke run where the call is dispatched,
         // ahead of any clause, and the call is asked again there.
@@ -80,7 +78,9 @@ internal sealed partial class DynamicCodePatcher
             engine.FactNotTaken = fid;
             return -1;
         }
+        int top = engine.StackTop;
         int answered = rows.Call(engine);
+        if (rows.TookALiveChoicePoint()) Held(state, fid, top);
         if (answered > 0) FactCallsAnswered++;
         else if (answered == 0) FactCallsFailed++;
         else { FactCallsDeclined++; engine.FactNotTaken = fid; }
@@ -95,6 +95,8 @@ internal sealed partial class DynamicCodePatcher
     /// leaves the predicate its snapshot, which answers every call.</summary>
     internal bool FactTableAnswers(Activation engine, int fid)
     {
+        // Under arity_compat no module reads a table (ADR-015): the
+        // predicate keeps its snapshot, whose calls move to the chain.
         if (!FactTables || engine.ImmediateView) return false;
         if (engine.HostChainTable is not DynChainTable table || !table.Chains.TryGetValue(fid, out var state))
             return false;
@@ -111,7 +113,7 @@ internal sealed partial class DynamicCodePatcher
     /// a call the table does not take runs its chain from there.</param>
     internal Func<Activation, bool>? FactDispatch(Activation engine, int fid, int entry)
     {
-        if (!FactTables || engine.ImmediateView) return null;
+        if (!FactTables) return null;
         if (engine.HostChainTable is not DynChainTable table || !table.Chains.TryGetValue(fid, out var state))
             return null;
         // An empty predicate keeps the dispatch's own answer: this would be a
@@ -150,9 +152,8 @@ internal sealed partial class DynamicCodePatcher
     // would pay at every refill.
     private FactRowTable? TableFor(Activation engine, DynChainState state, int fid)
     {
-        // A debugger stops at a clause, which a row has none of; and under
-        // arity_compat the chain answers (ADR-015).
-        if (engine.Debug is not null || engine.ImmediateView) return null;
+        // A debugger stops at a clause, which a row has none of.
+        if (engine.Debug is not null) return null;
         if (state.Rows is { } rows) return rows;
         if (++state.CallsWithoutTable * 2 < state.LiveCount) return null;
         state.CallsWithoutTable = 0;
@@ -161,6 +162,15 @@ internal sealed partial class DynamicCodePatcher
         var built = state.Rows = E.Modes.AllModesDeterministic(fid) ? FactRowTable.NotATable() : FactRowTable.Build(state, fid);
         if (engine.HostChainTable is DynChainTable host) host.FactImage.Add(fid, state);
         return built;
+    }
+
+    // ADR-015: a call under arity_compat left a choice point over the
+    // table, at or above `top`. A change to the predicate walks the stack
+    // from the floor to move it onto the chain (MoveCallsToChain).
+    private void Held(DynChainState state, int fid, int top)
+    {
+        state.TableCursors = true;
+        (state.Floor ??= E.HeldFloorOf(fid)).Lower(top);
     }
 
     // The call at an enter_dynamic answered from the chain's table: the
@@ -179,7 +189,9 @@ internal sealed partial class DynamicCodePatcher
         }
         // A row's choice point comes back to where the call returns.
         engine.BuiltinReturnPc = engine.Cp;
+        int top = engine.StackTop;
         int answered = rows.Call(engine);
+        if (rows.TookALiveChoicePoint()) Held(state, fid, top);
         if (answered > 0) { FactCallsAnswered++; return done; }
         if (answered == 0) { FactCallsFailed++; return -1; }
         FactCallsDeclined++;
@@ -237,6 +249,15 @@ internal sealed class FactRowTable
 {
     private bool _usable, _atomic = true;
     private int _arity, _count, _entered, _dead, _codeRows;
+    // A call under arity_compat left a choice point since this was last asked.
+    private bool _tookLive;
+
+    internal bool TookALiveChoicePoint()
+    {
+        if (!_tookLive) return false;
+        _tookLive = false;
+        return true;
+    }
     // The live rows in place, and those of them that are clauses with a
     // body whose head keys nothing: such a clause may match any call.
     private int _live, _anyCall;
@@ -1266,7 +1287,8 @@ internal sealed class FactRowTable
             int row = NextMatch(engine, key, ref probe, test: false);
             if (row < 0) return 0;
             int after = NextMatch(engine, key, ref probe, test: false);
-            if (after >= 0) Arm(engine, in probe, key, after);
+            if (engine.ImmediateView) ArmLive(engine, in probe, key, row, after);
+            else if (after >= 0) Arm(engine, in probe, key, after);
             return UnifyRow(engine, in probe, row, tested: true) ? 1 : 0;
         }
         int any = Classify(engine, key, ref probe);
@@ -1277,6 +1299,7 @@ internal sealed class FactRowTable
         int first = NextMatch(engine, key, ref probe, test: false);
         if (first < 0) return 0;
         if (_code[first]) return -1;
+        if (engine.ImmediateView) return AnswerLive(engine, key, ref probe, in start, first);
         int second = NextMatch(engine, key, ref probe, test: false);
         if (second < 0) return UnifyRow(engine, in probe, first, tested: false) ? 1 : 0;
         if (_codeRows != 0)
@@ -1296,6 +1319,54 @@ internal sealed class FactRowTable
         second = NextMatch(engine, key, ref probe, test: true);
         if (second >= 0) Arm(engine, in probe, key, second);
         return UnifyRow(engine, in probe, first, tested: true) ? 1 : 0;
+    }
+
+    // ADR-015, under arity_compat. Whether the call leaves a choice point is
+    // the chain's rule and not the table's: one stays when a later clause can
+    // match the call's first argument, whatever the other arguments say, and
+    // the clause is fixed as the call enters this one. With a clause with a
+    // body in the table the choice point is on the chain at that clause;
+    // with facts alone it is a cursor over the rows, which a change to the
+    // predicate moves onto the chain there (MoveCallsToChain).
+    private int AnswerLive(Activation engine, ReadOnlySpan<long> key, ref Probe probe, in Probe start, int first)
+    {
+        if (_codeRows != 0)
+        {
+            if (FixedNext(engine, first) is { } rest)
+            {
+                engine.CurrentViewGen = Cell.PayloadMask;
+                engine.PushChoicePoint(_arity, rest.EntryAddr);
+            }
+            return UnifyRow(engine, in probe, first, tested: false) ? 1 : 0;
+        }
+        probe = start;
+        first = NextMatch(engine, key, ref probe, test: true);
+        if (first < 0) return 0;
+        int second = NextMatch(engine, key, ref probe, test: true);
+        ArmLive(engine, in probe, key, first, second);
+        return UnifyRow(engine, in probe, first, tested: true) ? 1 : 0;
+    }
+
+    // The clause a call under arity_compat tries after the one of `row`: the
+    // next live one that can match the call's first argument, as the chain's
+    // selection names it (DynChainState.NextCandidate). Asked before the row
+    // is unified, with the first argument as the call has it.
+    private DynChainEntry? FixedNext(Activation engine, int row)
+    {
+        var entry = _entries[row];
+        if (entry.Owner is not { } chain || engine.CurrentProgram is not { } prog) return entry.NextLive;
+        Cell a0 = engine.GetRegister(0);
+        if (a0.Tag == Tag.Ref) a0 = engine.GetHeap(engine.Deref(a0.AsHeapIndex));
+        if (a0.Tag == Tag.Ref || DynFirstArgKey.OfCall(engine, a0) is not { } callKey) return entry.NextLive;
+        return chain.NextCandidate(callKey, entry, Cell.PayloadMask, prog);
+    }
+
+    private void ArmLive(Activation engine, in Probe probe, ReadOnlySpan<long> key, int row, int next)
+    {
+        if (FixedNext(engine, row) is not { } fixedNext) return;
+        var cursor = new RowCursor(this, probe, key.ToArray(), next, engine.BuiltinReturnPc) { Fixed = fixedNext };
+        engine.ArmBuiltinChoicePoint(cursor.Resume, _arity, more: true, isResume: false);
+        _tookLive = true;
     }
 
     private void Arm(Activation engine, in Probe probe, ReadOnlySpan<long> key, int next)
@@ -1344,8 +1415,14 @@ internal sealed class FactRowTable
         /// call in flight onto the chain.</summary>
         internal DynChainEntry NextClause => _table._entries[_next];
 
+        /// <summary>Under arity_compat (ADR-015), the clause the call had
+        /// fixed as its next when it entered the row it is in; null for a
+        /// call under the logical view.</summary>
+        internal DynChainEntry? Fixed;
+
         private bool Step(Activation engine, int _)
         {
+            if (Fixed is not null) return StepLive(engine);
             int row = _next;
             _next = _table.NextMatch(engine, _key, ref _probe, test: true);
             engine.ArmBuiltinChoicePoint(Resume, _table._arity, more: _next >= 0, isResume: true);
@@ -1353,7 +1430,34 @@ internal sealed class FactRowTable
             engine.ResumeAtReturnPc(_returnPc);
             return true;
         }
+
+        // The predicate has not changed since the call took its last row,
+        // or the call would be on the chain: the row the table looked ahead
+        // to is its next, and with none the choice point was the chain's
+        // rule alone.
+        private bool StepLive(Activation engine)
+        {
+            int row = _next;
+            if (row < 0)
+            {
+                engine.ArmBuiltinChoicePoint(Resume, _table._arity, more: false, isResume: true);
+                return false;
+            }
+            _next = _table.NextMatch(engine, _key, ref _probe, test: true);
+            var fixedNext = _table.FixedNext(engine, row);
+            engine.ArmBuiltinChoicePoint(Resume, _table._arity, more: fixedNext is not null, isResume: true);
+            if (fixedNext is not null) Fixed = fixedNext;
+            if (!_table.UnifyRow(engine, in _probe, row, tested: true)) return false;
+            engine.ResumeAtReturnPc(_returnPc);
+            return true;
+        }
     }
+
+    /// <summary>ADR-015: for the choice point of a call under arity_compat
+    /// that retries through <paramref name="retry"/> over a fact table, the
+    /// clause it had fixed as its next; null for any other.</summary>
+    internal static DynChainEntry? FixedNextOf(Delegate? retry)
+        => retry?.Target is RowCursor cursor ? cursor.Fixed : null;
 
     /// <summary>The clause the call whose choice point retries through
     /// <paramref name="retry"/> tries next; null when the choice point is

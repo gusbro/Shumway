@@ -1194,6 +1194,9 @@ internal sealed class DynChainState
     /// calls of the predicate in code that holds its clauses.</summary>
     public List<DynChainSnapshot>? Retired;
     public HeldFloor? Floor;
+    /// <summary>ADR-015: a call under arity_compat has left a choice point
+    /// over this chain's fact table at some time.</summary>
+    public bool TableCursors;
 
     public void RetireSnapshot()
     {
@@ -1573,6 +1576,8 @@ internal sealed class DynChainState
     {
         // A snapshot holds a range of clause order, and this clause is inside it.
         ChainChanged();
+        // So does the table of facts, whose rows are in clause order.
+        Rows = null;
         // Between its neighbours in the chain, the retired ones included:
         // they are still in their groups, in this order.
         long before = Entries[position - 1].Seq;
@@ -1590,6 +1595,7 @@ internal sealed class DynChainState
         prevLive.NextLive = e;
         nextLive.PrevLive = e;
         LiveCount++;
+        if (e.Clause.Kind != ClauseKind.Fact) LiveRules++;
         LiveChanges++;
         if (VerifiedCount > position) VerifiedCount = position;
     }

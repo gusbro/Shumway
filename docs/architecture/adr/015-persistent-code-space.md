@@ -926,13 +926,14 @@ logical update view:
   does not see it. Under `arity_compat` it may (below).
 - A replacement retires the old clause as `retract` does. The reference names
   the new clause from then on.
-- A clause at either end goes through `asserta` or `assertz`. Code that is
-  not a plain chain (the indexed layout, a stale chain) is rebuilt from the
-  store first.
+- A clause at either end goes through `asserta` or `assertz`. A stale chain
+  is rebuilt from the store first.
 - In the chain's index (ADR-041) the clause takes the place between its two
   neighbours in clause order, in the group of its key, and the snapshot index
   of the chain is dropped. When no place is left between the two, the chain
   is numbered again.
+- The chain's table of facts holds its rows in clause order: it is dropped
+  too, and the predicate's calls build another.
 
 Tests: `ReplaceClauseTests`, `ArityDatabaseTests`,
 `InsertedClauseSelectionTests`.
@@ -949,6 +950,9 @@ each clause as it is when the call reaches it:
   match the call's first argument. A clause added after the call entered the
   last such clause is not visited, nor is one put right after the clause the
   call is in.
+- Only the first argument counts. A call bound in another argument leaves
+  the choice point its first argument leaves, and goes on to a clause added
+  meanwhile after one that could not match it.
 
 What Arity/Prolog32 prints for each case:
 
@@ -958,6 +962,8 @@ What Arity/Prolog32 prints for each case:
 | `q(a,1). q(b,1).` and `q(a,X), write(X), X < 3, Y is X+1, assertz(q(a,Y)), fail` | `1` |
 | `r(1). r(2). r(3).` and `retract(r(X)), write(X), X == 1, assertz(r(4)), fail` | `1 2 3 4` |
 | `c(1). c(2).` and `clause(c(X), true), write(X), X < 3, Y is X+1, assertz(c(Y)), fail` | `1 2 2 3 3` |
+| `o(1,a). o(1,b).` and `o(X,a), write(X), X < 3, Y is X+1, assertz(o(Y,a)), fail` | `1 2` |
+| `s(a,x,1). s(a,y,1).` and `s(a,x,N), write(N), N < 3, M is N+1, assertz(s(a,x,M)), fail` | `1 2` |
 
 Under the `arity_compat` flag the engine does the same, for every dynamic
 predicate of the activation, the engine libraries' included. Without the flag
@@ -970,9 +976,8 @@ nothing changes.
   `check_visible` passes every live clause, whenever it was added, and no
   retracted one. `check_visible` itself does not change, and choice points
   carry the value as they carry any view.
-- **The chain.** The chain, the selection by the first argument (ADR-041) and
-  the indexed layout already fix the next entry when a call enters one, and
-  the patches of `assertz`, `retract` and a clause put between two others
+- **The chain.** The chain and the selection by the first argument (ADR-041)
+  already fix the next entry when a call enters one, and the patches of `assertz`, `retract` and a clause put between two others
   reach the code the call walks. With the view above they follow the rule. A
   clause put between two others, by `replace/2` or the positional assert, is
   seen by a call that has not reached the clause before it.
@@ -985,8 +990,7 @@ nothing changes.
   live chain, each at the entry of the clause it would try next, or the first
   entry still linked after it. The move is the retargeting of ADR-049 (points
   14 and 16): the cursor or address of a choice point names a clause of the
-  code it was compiled from, and the clause names its entry in the chain, in
-  the plain layout and in the indexed one. A snapshot compiled in parts, past
+  code it was compiled from, and the clause names its entry in the chain. A snapshot compiled in parts, past
   the limits of one method, is moved as one compiled in one method: a choice
   point of a part names the part and a cursor of its own, read as the cursor
   of the whole, and the one at the end of a part names the first clause of the
@@ -999,19 +1003,26 @@ nothing changes.
   now. An index retired while a call is in it is moved as the current one. A
   new call already leaves that code once the predicate changes (the
   snapshot's guard, ADR-023; `Outside`, ADR-041).
-- **Code built again.** The store builds the indexed layout of a predicate
-  again, as a plain chain, when it cannot take a change in place: a first
-  argument of a kind it has no switch for, or a clause put between two
-  others. The old code stays in the buffer with the clauses it had. Under the
-  flag the rebuild moves the choice points of the calls in the old code onto
-  the new chain, over the whole stack. Every entry of the old code jumps to
-  the body of its clause, and the body names the clause. A choice point about
-  to try a removed clause goes on past the last clause before it that is
-  still there.
+- **Fact tables.** A fact table (ADR-041) answers a call by its keys on
+  any argument, and knows nothing of the rule above. Under the flag:
+  - Whether the call leaves a choice point is the chain's answer: one stays
+    when a later clause can match the call's first argument, also when the
+    table has no other row for the call. The clause is asked for before the
+    row is unified, with the first argument as the call has it.
+  - The choice point is a cursor over the rows that keeps that clause. While
+    the predicate does not change, a retry takes the row the table looked
+    ahead to, and fails at once with none.
+  - A change to the predicate moves the cursor's choice point onto the
+    chain at the clause it had fixed, as it moves a call in a snapshot.
+  - A table with a clause that has a body leaves the choice point on the
+    chain, at that clause, from the start.
+  - No module reads a table: the image's directory is withheld from the
+    modules of an activation under the flag. A predicate keeps the snapshot
+    of ADR-054, and until it has one its calls leave for the host's table.
 - **The floor.** A change does not walk the whole stack. For each predicate
   the engine keeps the lowest stack position where a call into the snapshot
-  index or the IL snapshot may have left a choice point: an entry into that
-  code lowers it to the top of the stack, and a walk raises it to the lowest
+  index, the IL snapshot or a fact table may have left a choice point: an
+  entry into that code lowers it to the top of the stack, and a walk raises it to the lowest
   choice point that stays there. With no call in that code a change walks
   nothing. A wasm module calls another without passing through C#, so for a
   predicate with a module the walk goes over the whole stack. A bundle's IL
@@ -1026,7 +1037,9 @@ nothing changes.
   of its predicate linked (addendum on unlinking dead entries).
 
 Cost: an OR at each `enter_dynamic`, a test of the mode at each entry into
-the snapshot index or the IL snapshot, and on each change of a predicate with
+the snapshot index or the IL snapshot and at each call a fact table answers,
+the choice point the first argument asks for where the table alone would
+leave none, and on each change of a predicate with
 a call in that code a walk of the choice points above the floor. A bundle's
 snapshot costs nothing at a call, and a copy of the list of its clauses at
 load. Without the flag a change costs a test of the flag. A goal such as

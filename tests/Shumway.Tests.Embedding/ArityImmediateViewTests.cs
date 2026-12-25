@@ -130,27 +130,61 @@ public sealed class ArityImmediateViewTests
         nested :- lvl(0).
         nested.
 
+        :- dynamic(o/2).
+        o(1, a). o(1, b).
+        other :- o(X, a), write(X), write(' '), X < 3, Y is X + 1, assertz(o(Y, a)), fail.
+        other.
+        other_quiet :- o(X, a), write(X), write(' '), fail.
+        other_quiet.
+
+        :- dynamic(o3/3).
+        o3(a, x, 1). o3(a, y, 1).
+        other_keyed :- o3(a, x, N), write(N), write(' '), N < 3, M is N + 1, assertz(o3(a, x, M)), fail.
+        other_keyed.
+
+        :- dynamic(w3/2).
+        w3(k, 1). w3(z, 0). w3(k, 2). w3(z, 0). w3(k, 3).
+        walked :- w3(k, N), write(N), write(' '), fail.
+        walked.
+        walked_then_added :- w3(k, N), write(N), write(' '), N == 2, assertz(w3(k, 9)), fail.
+        walked_then_added.
+
+        :- dynamic(fr/2).
+        fr(1, a). fr(1, b).
+        fr(X, _) :- X == never.
+        before_a_rule :- fr(X, a), write(X), write(' '), X < 3, Y is X + 1, assertz(fr(Y, a)), fail.
+        before_a_rule.
+
         warm :- ( s(_), fail ; true ), ( d(_), fail ; true ), ( h(_), fail ; true ),
             ( n(_), fail ; true ), ( r2(_), fail ; true ), ( v(_), fail ; true ),
-            ( r3(_), fail ; true ), ( t(_, _), fail ; true ).
+            ( r3(_), fail ; true ), ( t(_, _), fail ; true ),
+            ( w3(k, _), fail ; true ), ( w3(k, _), fail ; true ), ( w3(k, _), fail ; true ),
+            ( fr(_, _), fail ; true ), ( fr(_, _), fail ; true ).
         ";
 
     private static int Fid(string name, int arity)
         => FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
 
-    // Tier-0, or Tier-1 with each predicate compiled at its first call.
+    // Tier-0 over the chain; Tier-0 with the calls answered from the fact
+    // tables; or Tier-1 with each predicate compiled at its first call.
     private static (PrologEngine Engine, StringWriter Out) Engine(string tier, bool arity)
     {
         var output = new StringWriter();
         var e = new PrologEngine { Out = output, Warnings = new StringWriter(), Error = new StringWriter() };
-        if (tier == "interpreted") e.IlPromotion.Threshold = 0;
+        if (tier == "interpreted")
+        {
+            e.IlPromotion.Threshold = 0;
+            e.FactTables = false;
+        }
+        else if (tier == "table") e.IlPromotion.Threshold = 0;
         else
         {
             e.IlPromotion.Threshold = 1;
             e.IlPromotion.BackgroundCompilation = false;
-            // The compiled snapshot is the subject: with the fact tables on,
-            // a predicate of facts alone has none (ADR-023).
-            e.FactTables = false;
+            // The compiled snapshot is the subject of "compiled": with the
+            // fact tables on, a predicate of facts alone has none (ADR-023).
+            // In "site" the callers are compiled and ask the tables.
+            if (tier == "compiled") e.FactTables = false;
         }
         if (arity) Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
         e.ConsultString(Program);
@@ -174,7 +208,12 @@ public sealed class ArityImmediateViewTests
     private static void Prints(string tier, string goal, string arity, string standard)
     {
         var (a, aOut) = Engine(tier, arity: true);
-        Assert.Equal(arity, Printed(a, aOut, goal));
+        long answered = a.FactCallsAnswered;
+        string printed = Printed(a, aOut, goal);
+        Assert.True(arity == printed, $"{goal} under arity_compat: expected \"{arity}\", printed \"{printed}\"");
+        // ANTI-VACUITY: in its tier a fact table answered the goal's call.
+        if (tier is "table" or "site")
+            Assert.True(a.FactCallsAnswered > answered, $"no call was answered from a fact table: {goal} answered {a.FactCallsAnswered - answered} failed {a.FactCallsFailed} declined {a.FactCallsDeclined}");
         var (s, sOut) = Engine(tier, arity: false);
         Assert.Equal(standard, Printed(s, sOut, goal));
     }
@@ -285,6 +324,8 @@ public sealed class ArityImmediateViewTests
 
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void CallsOneInAnother_EachSeesAClauseAddedAtTheEnd(string tier)
         => Prints(tier, "nested", arity: NestedArity, standard: NestedStandard);
@@ -390,8 +431,14 @@ public sealed class ArityImmediateViewTests
 
     [Theory]
     [InlineData("interpreted", "chain")]
+    [InlineData("table", "chain")]
+    [InlineData("site", "chain")]
     [InlineData("interpreted", "indexed")]
+    [InlineData("table", "indexed")]
+    [InlineData("site", "indexed")]
     [InlineData("interpreted", "images")]
+    [InlineData("table", "images")]
+    [InlineData("site", "images")]
     [InlineData("compiled", "chain")]
     [InlineData("compiled", "indexed")]
     [InlineData("compiled", "images")]
@@ -421,12 +468,16 @@ public sealed class ArityImmediateViewTests
 
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void AClauseAddedAtTheEnd_IsSeenByTheCallRunning(string tier)
         => Prints(tier, "grow", arity: "1 2 3 4 5 ", standard: "1 2 ");
 
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void TheNextClause_IsFixedWhenTheCallReachesTheOneBefore(string tier)
     {
@@ -439,15 +490,58 @@ public sealed class ArityImmediateViewTests
 
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void AClauseAddedAtTheFront_IsNotSeen(string tier)
         => Prints(tier, "front", arity: "1 2 ", standard: "1 2 ");
 
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void ARemovedClause_IsNotSeen(string tier)
         => Prints(tier, "removed", arity: "1 3 ", standard: "1 2 3 ");
+
+    // A call bound in another argument than the first: the choice point
+    // it leaves is the one the first argument leaves, whatever the other
+    // says. After its first clause the call goes on over one that cannot
+    // match and takes the clause added meanwhile; the one added after that
+    // came when it was in the last clause. Arity/Prolog32 prints both.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
+    public void ACallBoundInAnotherArgument_LeavesTheChoicePointOfItsFirst(string tier)
+    {
+        Prints(tier, "other", arity: "1 2 ", standard: "1 ");
+        Prints(tier, "other_keyed", arity: "1 2 ", standard: "1 ");
+        Prints(tier, "before_a_rule", arity: "1 2 ", standard: "1 ");
+    }
+
+    // With no change while the call runs, the two views print the same:
+    // a choice point with no row left fails, and one with rows walks them.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
+    [InlineData("compiled")]
+    public void ACallNoChangeReaches_WalksItsRows(string tier)
+    {
+        Prints(tier, "other_quiet", arity: "1 ", standard: "1 ");
+        Prints(tier, "walked", arity: "1 2 3 ", standard: "1 2 3 ");
+    }
+
+    // The clause fixed as the next moves on with the call: a change after
+    // its second row sends it on from the third.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
+    [InlineData("compiled")]
+    public void AChangeAfterSomeRows_SendsTheCallOnFromItsNextClause(string tier)
+        => Prints(tier, "walked_then_added", arity: "1 2 3 9 ", standard: "1 2 3 ");
 
     [Theory]
     [InlineData("interpreted")]
@@ -463,6 +557,8 @@ public sealed class ArityImmediateViewTests
 
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void TheMode_TakesEffectAtTheNextCall(string tier)
     {
@@ -473,6 +569,8 @@ public sealed class ArityImmediateViewTests
 
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void AClausePutBetweenTwoOthers_IsSeenWhenTheCallHasNotReachedTheOneBefore(string tier)
     {
@@ -503,6 +601,8 @@ public sealed class ArityImmediateViewTests
     // Its entry stays linked, and leads to the clauses after it.
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void AClauseRemovedWhenTheCallTriesItNext_LeadsToAClauseAddedAfter(string tier)
     {
@@ -515,6 +615,8 @@ public sealed class ArityImmediateViewTests
 
     [Theory]
     [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
     [InlineData("compiled")]
     public void ACall_OverAPredicateCalledOften_SeesAClauseAddedAtTheEnd(string tier)
     {
@@ -526,12 +628,26 @@ public sealed class ArityImmediateViewTests
     // between two others, while a call is over the predicate.
     [Theory]
     [InlineData("interpreted", "rebuilt", "1 2 3 4 5 6 7 8 9 10 5 foo 11 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("table", "rebuilt", "1 2 3 4 5 6 7 8 9 10 5 foo 11 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("site", "rebuilt", "1 2 3 4 5 6 7 8 9 10 5 foo 11 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
     [InlineData("interpreted", "rebuilt_keyed", "a b c ", "a b ")]
+    [InlineData("table", "rebuilt_keyed", "a b c ", "a b ")]
+    [InlineData("site", "rebuilt_keyed", "a b c ", "a b ")]
     [InlineData("interpreted", "rebuilt_removed", "1 2 4 5 6 7 8 9 10 5 foo ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("table", "rebuilt_removed", "1 2 4 5 6 7 8 9 10 5 foo ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("site", "rebuilt_removed", "1 2 4 5 6 7 8 9 10 5 foo ", "1 2 3 4 5 6 7 8 9 10 5 ")]
     [InlineData("interpreted", "rebuilt_after_removed", "1 3 4 5 6 7 8 9 10 5 foo ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("table", "rebuilt_after_removed", "1 3 4 5 6 7 8 9 10 5 foo ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("site", "rebuilt_after_removed", "1 3 4 5 6 7 8 9 10 5 foo ", "1 2 3 4 5 6 7 8 9 10 5 ")]
     [InlineData("interpreted", "rebuilt_keyed_removed", "a c ", "a b ")]
+    [InlineData("table", "rebuilt_keyed_removed", "a c ", "a b ")]
+    [InlineData("site", "rebuilt_keyed_removed", "a c ", "a b ")]
     [InlineData("interpreted", "placed", "1 2 12 3 4 5 6 7 8 9 10 5 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("table", "placed", "1 2 12 3 4 5 6 7 8 9 10 5 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("site", "placed", "1 2 12 3 4 5 6 7 8 9 10 5 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
     [InlineData("interpreted", "replaced_next_laid", "1 77 3 4 5 6 7 8 9 10 5 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("table", "replaced_next_laid", "1 77 3 4 5 6 7 8 9 10 5 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
+    [InlineData("site", "replaced_next_laid", "1 77 3 4 5 6 7 8 9 10 5 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
     [InlineData("compiled", "rebuilt", "1 2 3 4 5 6 7 8 9 10 5 foo 11 ", "1 2 3 4 5 6 7 8 9 10 5 ")]
     [InlineData("compiled", "rebuilt_keyed", "a b c ", "a b ")]
     [InlineData("compiled", "rebuilt_removed", "1 2 4 5 6 7 8 9 10 5 foo ", "1 2 3 4 5 6 7 8 9 10 5 ")]

@@ -24,12 +24,27 @@ internal sealed partial class DynamicCodePatcher
             || !table.Chains.TryGetValue(fid, out var chain))
             return 0;
         var indexes = IndexesOf(engine, chain);
-        if (indexes is null && code is null) return 0;
+        if (indexes is null && code is null && !chain.TableCursors) return 0;
         Dictionary<Clause, int>? positions = null;
         int stays = int.MaxValue;
         int moved = engine.RetargetChoicePoints((b, bp, del, cursor) =>
         {
             int at;
+            // A call over a fact table goes on at the clause it had fixed as
+            // its next. A clause of another predicate is not among this
+            // chain's: its call stays.
+            if (FactRowTable.FixedNextOf(del) is { } fixedNext)
+            {
+                if (positions is null)
+                {
+                    positions = new Dictionary<Clause, int>(ReferenceEqualityComparer.Instance);
+                    for (int i = 0; i < chain.Entries.Count; i++) positions[chain.Entries[i].Clause] = i;
+                }
+                at = positions.TryGetValue(fixedNext.Clause, out int next)
+                    ? LiveEntryFrom(engine, prog, chain, next) : -1;
+                if (at < 0 && b < stays) stays = b;
+                return (at, -1);
+            }
             if (del is null && !Activation.IsResumeMarker(bp))
             {
                 if (!InAny(indexes, bp)) return (-1, -1);

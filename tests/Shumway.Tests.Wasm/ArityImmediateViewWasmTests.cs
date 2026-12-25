@@ -48,6 +48,48 @@ public sealed class ArityImmediateViewWasmTests
         return output.ToString();
     }
 
+    private const string Table = """
+        :- dynamic(t/2).
+        fill(0) :- !.
+        fill(N) :- K is N mod 50, assertz(t(N, K)), N1 is N - 1, fill(N1).
+        look(0, S, S) :- !.
+        look(N, S0, S) :- t(N, K), S1 is S0 + K, N1 is N - 1, look(N1, S1, S).
+        seen(N) :- t(N, X), write(X), write(' '), X == 1, assertz(t(N, 2)), fail.
+        seen(_).
+        two(N) :- assertz(t(N, 1)), assertz(t(N, 5)).
+        """;
+
+    // With the fact tables on, no module reads one under arity_compat:
+    // until the predicate has a snapshot its calls leave for the host,
+    // whose table answers them and follows the view. Without the flag the
+    // module reads the table itself, and the call keeps the two rows it
+    // began with.
+    [Theory]
+    [InlineData(false, "1 5 ")]
+    [InlineData(true, "1 5 2 ")]
+    public void ACallFromAModule_OverAFactTable_SeesEachClauseAsItIs(bool mode, string printed)
+    {
+        var (e, _) = TieredEngine.Build(Table);
+        var output = new StringWriter();
+        e.Out = output;
+        if (mode) Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
+        // The host answers until it has built the table, and seen/1 runs
+        // before so that its module is the caller.
+        Assert.True(e.Query("fill(1000), look(1000, 0, S), S =:= 24500.").Success);
+        for (int n = 2000; n < 2003; n++) Assert.True(e.Query($"two({n}), seen({n}).").Success);
+        Assert.True(e.Query("two(3000).").Success);
+
+        long answered = e.FactCallsAnswered, inModule = e.FactCallsInModule;
+        output.GetStringBuilder().Clear();
+        Assert.True(e.Query("seen(3000).").Success);
+        Assert.Equal(printed, output.ToString());
+        Assert.True(e.Query("look(1000, 0, S), S =:= 24500.").Success);
+        // ANTI-VACUITY: the table answered each call, and those of look/3
+        // inside its module only without the flag.
+        Assert.Equal((mode ? 0 : 1000, 1001),
+            ((int)(e.FactCallsInModule - inModule), (int)(e.FactCallsAnswered - answered)));
+    }
+
     [Theory]
     [InlineData("grow", "s", "1 2 3 4 5 ", "1 2 ")]
     [InlineData("removed", "d", "1 3 ", "1 2 3 ")]

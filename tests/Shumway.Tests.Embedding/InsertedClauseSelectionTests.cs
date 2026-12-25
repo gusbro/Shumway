@@ -86,6 +86,36 @@ public sealed class InsertedClauseSelectionTests
         }
     }
 
+    // The table of facts holds its rows in clause order, and the inserted
+    // clause is inside it: the predicate is left without the table, until
+    // its calls build another.
+    [Fact]
+    public void ATableOfFactsBuiltBefore_IsNotAskedForTheInsertedClause()
+    {
+        var e = Engine();
+        Holds(e, "fill, warm, of(5, Before), Before == [a, b, c].");
+        long answered = e.FactCallsAnswered;
+        Holds(e, "of(5, Again), Again == [a, b, c].");
+        // ANTI-VACUITY: the table answered before the insertion.
+        Assert.True(e.FactCallsAnswered > answered, "no call was answered from a fact table");
+        Holds(e, @"assert(t(5, x), 14), of(5, L), L == [a, x, b, c], t(5, x), \+ t(5, nope).");
+    }
+
+    // The chain counts its clauses with a body, which says whether a table
+    // of facts alone answers the predicate's calls.
+    [Fact]
+    public void ARuleInsertedInTheMiddle_IsCountedAmongTheRules()
+    {
+        var e = Engine();
+        int Rules() => e.DynChains.Chains[FunctorTable.Intern(AtomTable.Intern("t", permanent: true).Id, 2)].LiveRules;
+        Holds(e, "fill.");
+        Assert.Equal(0, Rules());
+        Holds(e, "assert((t(5, r) :- true), 14), of(5, L), L == [a, r, b, c].");
+        Assert.Equal(1, Rules());
+        Holds(e, "retract((t(5, r) :- true)), of(5, L), L == [a, b, c].");
+        Assert.Equal(0, Rules());
+    }
+
     // Each insertion at one spot halves the room left there: past it the
     // chain is numbered again, and the order holds.
     [Fact]

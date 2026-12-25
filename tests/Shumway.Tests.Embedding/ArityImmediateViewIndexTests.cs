@@ -43,6 +43,8 @@ public sealed class ArityImmediateViewIndexTests
             var output = new StringWriter();
             var e = new PrologEngine { Out = output, Warnings = new StringWriter(), Error = new StringWriter() };
             e.IlPromotion.Threshold = 0;
+            // The index is the subject: a fact table answers before it.
+            e.FactTables = false;
             if (arity) Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
             e.ConsultString(Program);
             Assert.True(e.Query(goal + ".").Success, goal);
