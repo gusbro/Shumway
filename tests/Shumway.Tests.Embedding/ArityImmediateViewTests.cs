@@ -149,6 +149,22 @@ public sealed class ArityImmediateViewTests
         walked_then_added :- w3(k, N), write(N), write(' '), N == 2, assertz(w3(k, 9)), fail.
         walked_then_added.
 
+        :- dynamic(rl/2).
+        rl(1, a). rl(1, b).
+        rl(9, c) :- true.
+        rule_last :- rl(X, a), write(X), write(' '), X < 3, Y is X + 1, assertz(rl(Y, a)), fail.
+        rule_last.
+
+        :- dynamic(hs/2).
+        hs(p(1), 1). hs(p(2), 2).
+        sub :- hs(p(1), X), write(X), write(' '), X < 4, assertz(hs(p(1), 4)), fail.
+        sub.
+
+        :- dynamic(ys/3).
+        ys(a, b, 1). ys(a, c, 2). ys(a, d, 3).
+        sib :- ys(a, b, X), write(X), write(' '), X < 4, assertz(ys(a, b, 4)), fail.
+        sib.
+
         :- dynamic(fr/2).
         fr(1, a). fr(1, b).
         fr(X, _) :- X == never.
@@ -159,7 +175,9 @@ public sealed class ArityImmediateViewTests
             ( n(_), fail ; true ), ( r2(_), fail ; true ), ( v(_), fail ; true ),
             ( r3(_), fail ; true ), ( t(_, _), fail ; true ),
             ( w3(k, _), fail ; true ), ( w3(k, _), fail ; true ), ( w3(k, _), fail ; true ),
-            ( fr(_, _), fail ; true ), ( fr(_, _), fail ; true ).
+            ( fr(_, _), fail ; true ), ( fr(_, _), fail ; true ),
+            ( rl(_, a), fail ; true ), ( rl(_, a), fail ; true ), ( o(_, a), fail ; true ),
+            ( hs(p(2), _), fail ; true ), ( ys(a, c, _), fail ; true ).
         ";
 
     private static int Fid(string name, int arity)
@@ -252,6 +270,11 @@ public sealed class ArityImmediateViewTests
         wl(_) :- assertz(w(k9, r(9, x))), fail.
         wide :- wl(0).
         wide.
+        :- dynamic(rl/2).
+        rl(1, a). rl(1, b).
+        rl(9, c) :- true.
+        rule_last :- rl(X, a), write(X), write(' '), X < 3, Y is X + 1, assertz(rl(Y, a)), fail.
+        rule_last.
         ";
 
     private static (PrologEngine Engine, StringWriter Out) Bundled(bool arity, bool stripWam)
@@ -265,6 +288,7 @@ public sealed class ArityImmediateViewTests
             EntryPoints = new PredicateRef[]
             {
                 new("grow", 0), new("front", 0), new("removed", 0), new("nested", 0), new("wide", 0),
+                new("rule_last", 0),
             },
             IncludeCompiledIl = true,
             StripWam = stripWam,
@@ -282,15 +306,16 @@ public sealed class ArityImmediateViewTests
         Assert.True(e.IlPromotion.IsPromoted(Fid("t", 2)), "t/2 has no compiled code");
         Assert.True(e.IlPromotion.IsPromoted(Fid("w", 2)), "w/2 has no compiled code");
         // w/2 has an image in each fact, and an index: a choice point of
-        // its code names a node of one of the chains of its bytecode, twenty
-        // nodes in all with its rule.
+        // its code names a node of one of the chains of its bytecode. With
+        // its rule they are twenty nodes, and ten under arity_compat, where
+        // the bundle's snapshot indexes the first argument alone.
         Shumway.Compiler.Il.IlPersistedEntry? w = null;
         foreach (var entry in bundle.Entries)
             if (entry.CompiledIlEntries is { Length: > 0 } table)
                 foreach (var pe in Shumway.Compiler.Il.IlPersistedEntryCodec.Decode(table))
                     if (pe.Name == "w") w = pe;
         Assert.True(w is { IndexGraph: not null, Parts: null }, "w/2 is not indexed in the bundle");
-        Assert.Equal(20, w!.SnapshotAlternatives!.Length / 2);
+        Assert.Equal(arity ? 10 : 20, w!.SnapshotAlternatives!.Length / 2);
         return (e, output);
     }
 
@@ -305,12 +330,27 @@ public sealed class ArityImmediateViewTests
         Assert.Equal("1 3 ", Printed(a, aOut, "removed"));
         Assert.Equal(NestedArityBeforeARule, Printed(a, aOut, "nested"));
         Assert.Equal(NestedArityBeforeARule, Printed(a, aOut, "wide"));
+        Assert.Equal("1 2 ", Printed(a, aOut, "rule_last"));
         var (s, sOut) = Bundled(arity: false, stripWam);
         Assert.Equal("1 2 ", Printed(s, sOut, "grow"));
         Assert.Equal("1 2 ", Printed(s, sOut, "front"));
         Assert.Equal("1 2 3 ", Printed(s, sOut, "removed"));
         Assert.Equal(NestedStandard, Printed(s, sOut, "nested"));
         Assert.Equal(NestedStandard, Printed(s, sOut, "wide"));
+        Assert.Equal("1 ", Printed(s, sOut, "rule_last"));
+    }
+
+    // The flag set by a goal, with the snapshot compiled before it: what was
+    // compiled for the logical view leaves the calls made under the flag.
+    [Fact]
+    public void ASnapshotCompiledBeforeTheFlag_LeavesTheCallsMadeUnderIt()
+    {
+        var (e, output) = Engine("compiled", arity: false);
+        Assert.True(e.Query("warm, warm.").Success);
+        // ANTI-VACUITY: the predicate ran compiled before the flag.
+        Assert.True(e.IlPromotion.IsPromoted(Fid("rl", 2)), "rl/2 has no compiled code");
+        Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
+        Assert.Equal("1 2 ", Printed(e, output, "rule_last"));
     }
 
     // Three calls of t/2 open, one in another; the innermost adds a clause.
@@ -513,11 +553,40 @@ public sealed class ArityImmediateViewTests
     [InlineData("interpreted")]
     [InlineData("table")]
     [InlineData("site")]
+    [InlineData("compiled")]
     public void ACallBoundInAnotherArgument_LeavesTheChoicePointOfItsFirst(string tier)
     {
         Prints(tier, "other", arity: "1 2 ", standard: "1 ");
         Prints(tier, "other_keyed", arity: "1 2 ", standard: "1 ");
         Prints(tier, "before_a_rule", arity: "1 2 ", standard: "1 ");
+    }
+
+    // The first argument is told apart by its functor and no deeper, and
+    // the clauses of one first argument are not told apart by another.
+    // Arity/Prolog32 prints both.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
+    [InlineData("compiled")]
+    public void ClausesOfOneFirstArgument_AreNotToldApartByAnythingElse(string tier)
+    {
+        Prints(tier, "sub", arity: "1 4 ", standard: "1 ");
+        Prints(tier, "sib", arity: "1 4 ", standard: "1 ");
+    }
+
+    // A predicate with a rule, which no fact table answers alone: its
+    // compiled snapshot indexes the first argument alone under the flag.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("compiled")]
+    public void APredicateWithARule_LeavesTheChoicePointOfItsFirstArgument(string tier)
+    {
+        var (a, aOut) = Engine(tier, arity: true);
+        Assert.Equal("1 2 ", Printed(a, aOut, "rule_last"));
+        var (s, sOut) = Engine(tier, arity: false);
+        Assert.Equal("1 ", Printed(s, sOut, "rule_last"));
     }
 
     // With no change while the call runs, the two views print the same:

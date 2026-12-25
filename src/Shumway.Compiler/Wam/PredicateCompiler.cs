@@ -68,6 +68,13 @@ public sealed class PredicateCompiler
     /// every existing caller (PrologEngine consult, tests).</summary>
     public bool EmitDebugInfo { get; set; } = true;
 
+    /// <summary>ADR-015: index the clauses by their first argument alone, by
+    /// its atom, integer, functor or being a list, with no switch inside a
+    /// bucket. The choice point a call leaves is then the one Arity/Prolog32
+    /// leaves: one stays while a later clause can match the first
+    /// argument.</summary>
+    public bool FirstArgumentOnly { get; set; }
+
     /// <summary>ADR-035 — debug codegen: every rule clause keeps a frame, and its
     /// last call becomes <see cref="Opcode.DebugLastCall"/> so last-call
     /// optimisation is a runtime switch. Set by the engine's consult path from
@@ -120,16 +127,18 @@ public sealed class PredicateCompiler
     /// to <paramref name="targets"/>[i], an absolute address the link leaves as
     /// it is (the jump is no dispatch site). Only the arguments in
     /// <paramref name="argMask"/> are indexed, one bit each; an argument past
-    /// the 32nd always is. Null when none of them has a key.</summary>
+    /// the 32nd always is. With <paramref name="firstArgumentOnly"/>, as
+    /// <see cref="FirstArgumentOnly"/> says. Null when none of them has a
+    /// key.</summary>
     public static CompiledPredicate? CompileIndexOver(
         IReadOnlyList<Clause> clauses, IReadOnlyList<int> targets, int functorId, int arity,
-        uint argMask = uint.MaxValue)
+        uint argMask = uint.MaxValue, bool firstArgumentOnly = false)
     {
         int n = clauses.Count;
         if (n == 0 || targets.Count != n) return null;
         var perArgInfo = new ArgInfo[arity][];
         var indexableArgs = new List<int>();
-        for (int k = 0; k < arity; k++)
+        for (int k = 0; k < (firstArgumentOnly ? Math.Min(arity, 1) : arity); k++)
         {
             if (k < 32 && (argMask & (1u << k)) == 0) continue;
             var infos = new ArgInfo[n];
@@ -155,7 +164,7 @@ public sealed class PredicateCompiler
             positions[i] = clauses[i].Position;
         }
         return CompileIndexed(leaves, clauses, perArgInfo, indexableArgs, functorId, arity,
-            clauses[0].Position, positions, emitDebugInfo: false);
+            clauses[0].Position, positions, emitDebugInfo: false, nested: !firstArgumentOnly);
     }
 
     /// <summary>Collapse each `cut; deallocate_proceed` and `cut; proceed`
@@ -316,7 +325,7 @@ public sealed class PredicateCompiler
         var indexableArgs = new List<int>();
         if (!isDynamic)
         {
-            for (int k = 0; k < arity; k++)
+            for (int k = 0; k < (FirstArgumentOnly ? Math.Min(arity, 1) : arity); k++)
             {
                 var infos = new ArgInfo[clauses.Count];
                 bool keyed = false;
@@ -332,7 +341,7 @@ public sealed class PredicateCompiler
 
         return indexableArgs.Count > 0
             ? CompileIndexed(compiledClauses, clauses, perArgInfo, indexableArgs, functorId, arity,
-                             clauses[0].Position, clausePositions, EmitDebugInfo)
+                             clauses[0].Position, clausePositions, EmitDebugInfo, nested: !FirstArgumentOnly)
             : CompileTryMeElseChain(compiledClauses, functorId, arity,
                                     clauses[0].Position, clausePositions, isDynamic, failStubAddr,
                                     EmitDebugInfo);
@@ -1124,7 +1133,8 @@ public sealed class PredicateCompiler
         int arity,
         Shumway.Compiler.Lexer.SourcePosition position,
         IReadOnlyList<Shumway.Compiler.Lexer.SourcePosition> clausePositions,
-        bool emitDebugInfo = true)
+        bool emitDebugInfo = true,
+        bool nested = true)
     {
         int metaDbgInfoSize = emitDebugInfo ? MetaDbgInfoSize : 0;
         int n = compiledClauses.Count;
@@ -1167,7 +1177,7 @@ public sealed class PredicateCompiler
         // buckets) is replaced by a nested SubSwitch. The bucketed arg itself is
         // never a useful sibling discriminator (all clauses share its key), so it
         // is excluded from the sibling set.
-        for (int li = 0; li < levels.Length; li++)
+        for (int li = 0; nested && li < levels.Length; li++)
         {
             var lvl = levels[li];
             // A value bucket at level li is reached with the earlier cascade args

@@ -25,7 +25,11 @@ public sealed class ArityImmediateViewWasmTests
         ix(1, a). ix(2, a). ix(3, a). ix(4, a). ix(5, a). ix(6, a). ix(7, a). ix(5, b). ix(8, a). ix(9, a).
         keyed :- ix(5, Y), write(Y), write(' '), Y == a, assertz(ix(5, c)), fail.
         keyed.
-        warm :- ( s(_), fail ; true ), ( d(_), fail ; true ), ( ix(3, _), fail ; true ).
+        :- dynamic(o/2).
+        o(1, a). o(1, b).
+        other :- o(X, a), write(X), write(' '), X < 3, Y is X + 1, assertz(o(Y, a)), fail.
+        other.
+        warm :- ( s(_), fail ; true ), ( d(_), fail ; true ), ( ix(3, _), fail ; true ), ( o(_, a), fail ; true ).
         """;
 
     private static int Fid(string name, int arity)
@@ -41,7 +45,7 @@ public sealed class ArityImmediateViewWasmTests
         e.FactTables = false;
         if (arity) Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
         Assert.True(e.Query("warm.").Success);
-        var (name, ar) = held == "ix" ? ("ix", 2) : (held, 1);
+        var (name, ar) = held is "ix" or "o" ? (held, 2) : (held, 1);
         Assert.True(e.IlPromotion.Wasm!.HasShadow(Fid(name, ar)), $"{held} runs no module of its snapshot");
         output.GetStringBuilder().Clear();
         Assert.True(e.Query(goal + ".").Success, goal);
@@ -94,6 +98,9 @@ public sealed class ArityImmediateViewWasmTests
     [InlineData("grow", "s", "1 2 3 4 5 ", "1 2 ")]
     [InlineData("removed", "d", "1 3 ", "1 2 3 ")]
     [InlineData("keyed", "ix", "a b c ", "a b ")]
+    // Bound in its second argument alone: the module's snapshot leaves the
+    // choice point the first argument leaves.
+    [InlineData("other", "o", "1 2 ", "1 ")]
     public void ACallInTheModule_SeesEachClauseAsItIs(string goal, string held, string arity, string standard)
     {
         Assert.Equal(arity, Printed(goal, arity: true, held));

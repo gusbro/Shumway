@@ -168,7 +168,13 @@ public sealed partial class PrologEngine
                 if (entry.HeadFids[i] == fid) own.Add(entry.Clauses[i]);
         if (own.Count == 0) return null;
         var store = new List<Clause>(ClausesInStore(fid));
-        var snap = new Shumway.Compiler.Wam.PredicateCompiler { EmitDebugInfo = _flags.EmitDebugInfo }
+        // ADR-015: under arity_compat the snapshot leaves the choice points
+        // the chain leaves, which the first argument alone decides.
+        var snap = new Shumway.Compiler.Wam.PredicateCompiler
+            {
+                EmitDebugInfo = _flags.EmitDebugInfo,
+                FirstArgumentOnly = _flags.ArityCompat,
+            }
             .Compile(own, _literalPools.Strings, _literalPools.Floats, _literalPools.BigInts,
                 isDynamic: false, failStubAddr: 0,
                 imageLiterals: _literalPools.Images);

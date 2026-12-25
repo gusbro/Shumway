@@ -953,6 +953,8 @@ each clause as it is when the call reaches it:
 - Only the first argument counts. A call bound in another argument leaves
   the choice point its first argument leaves, and goes on to a clause added
   meanwhile after one that could not match it.
+- The first argument is told apart by its atom, its integer, its functor or
+  its being a list, and no deeper: `p(1)` and `p(2)` are one.
 
 What Arity/Prolog32 prints for each case:
 
@@ -964,6 +966,8 @@ What Arity/Prolog32 prints for each case:
 | `c(1). c(2).` and `clause(c(X), true), write(X), X < 3, Y is X+1, assertz(c(Y)), fail` | `1 2 2 3 3` |
 | `o(1,a). o(1,b).` and `o(X,a), write(X), X < 3, Y is X+1, assertz(o(Y,a)), fail` | `1 2` |
 | `s(a,x,1). s(a,y,1).` and `s(a,x,N), write(N), N < 3, M is N+1, assertz(s(a,x,M)), fail` | `1 2` |
+| `h(p(1),1). h(p(2),2).` and `h(p(1),X), write(X), X < 4, assertz(h(p(1),4)), fail` | `1 4` |
+| `g(1,a). g(1,b). g(9,c) :- true.` and `g(X,a), write(X), X < 3, Y is X+1, assertz(g(Y,a)), fail` | `1 2` |
 
 Under the `arity_compat` flag the engine does the same, for every dynamic
 predicate of the activation, the engine libraries' included. Without the flag
@@ -983,6 +987,17 @@ nothing changes.
   seen by a call that has not reached the clause before it.
 - **A clause removed when the call tries it next.** Its entry stays linked
   and leads to the clauses after it, one added later included.
+  Arity/Prolog32 stops such a call with an error.
+- **What the compiled code indexes.** The IL snapshot of ADR-023, the wasm
+  module of ADR-054 and the snapshot index of ADR-041 index every argument
+  calls bind, and switch again inside a group of clauses. A call bound in
+  its second argument would then leave no choice point where the rule above
+  leaves one. Under the flag they are compiled to index the first argument
+  alone, with no switch inside a group, so a call leaves the choice points
+  the chain leaves; a bundle linked under the flag bakes its snapshots so.
+  When the flag changes, the snapshots compiled for the other value leave
+  new calls, as after a change to the predicate, and an index built for the
+  other value is retired where a call would enter it.
 - **Code that does not follow the chain.** The snapshot index of ADR-041, the
   IL snapshot of ADR-023 and the wasm module of ADR-054 keep, for a call
   already in them, the clauses the call began with. Under the flag a change

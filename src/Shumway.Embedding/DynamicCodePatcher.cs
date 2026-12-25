@@ -721,6 +721,13 @@ internal sealed partial class DynamicCodePatcher
         // since: the snapshot does not hold it, and the call is selected on
         // the chain.
         var snapshot = state.Snapshot;
+        // ADR-015: an index built for the other view reads other arguments.
+        if (snapshot is not null && snapshot.FirstOnly != engine.ImmediateView)
+        {
+            state.RetireSnapshot();
+            state.SnapshotRefused = false;
+            snapshot = null;
+        }
         bool usable = snapshot is not null && snapshot.UsableBy(engine);
         if (usable && (state.Outside == 0 || !MayMatchOutside(engine, state)))
         {

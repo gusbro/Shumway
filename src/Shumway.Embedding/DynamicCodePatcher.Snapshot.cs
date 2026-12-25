@@ -72,8 +72,13 @@ internal sealed partial class DynamicCodePatcher
         if (clauses.Count < SnapshotMinClauses) return null;
 
         int arity = FunctorTable.Lookup(fid).Arity;
+        // ADR-015: under arity_compat the first argument alone says which
+        // clause a call tries next, so the index reads no other.
+        bool firstOnly = engine.ImmediateView;
         uint unindexed = state.UnseenArgs(fid);
-        var index = PredicateCompiler.CompileIndexOver(clauses, targets, fid, arity, state.BoundArgs);
+        // No call that binds another argument has it built again.
+        if (firstOnly) unindexed &= 1;
+        var index = PredicateCompiler.CompileIndexOver(clauses, targets, fid, arity, state.BoundArgs, firstOnly);
         if (index is null)
         {
             state.SnapshotRefused = true;
@@ -106,7 +111,7 @@ internal sealed partial class DynamicCodePatcher
             host._adoptedTables.RemoveAll(t => placed.Contains(t.Table));
         }
         var snapshot = new DynChainSnapshot(host, table, start, start + link.Bytecode.Length,
-            tableBase, placed.Count > 0 ? placed[0] : null, atoms, Forget, unindexed);
+            tableBase, placed.Count > 0 ? placed[0] : null, atoms, Forget, unindexed, firstOnly);
         released = snapshot;
         state.SnapshotBuilt(snapshot);
         if (DynSelDiag && (SelDiagFid == 0 || fid == SelDiagFid)) SnapBuilt++;
@@ -163,10 +168,16 @@ internal sealed class DynChainSnapshot
     /// when it was built: a call that binds one has it built again.</summary>
     public readonly uint Unindexed;
 
+    /// <summary>ADR-015: built for a call under arity_compat, it indexes the
+    /// first argument alone.</summary>
+    public readonly bool FirstOnly;
+
     public DynChainSnapshot(PrologEngine host, DynChainTable table, int entry, int end,
-        int tableBase, SwitchTable? firstTable, int[] atoms, System.Action forget, uint unindexed)
+        int tableBase, SwitchTable? firstTable, int[] atoms, System.Action forget, uint unindexed,
+        bool firstOnly)
     {
         Unindexed = unindexed;
+        FirstOnly = firstOnly;
         _host = host;
         _table = table;
         Entry = entry;

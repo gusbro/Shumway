@@ -1474,6 +1474,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         // What is compiled while arity_compat is on is compiled for it: its
         // calls to the mode's predicates fail where they stand.
         IlPromotion.BuiltinGuardProvider = () => _flags.ArityCompat ? ArityPredicates.IsGuarded : null;
+        _flags.ArityCompatChanged = DropCodeOverDynamicClauses;
         Shumway.Compiler.Il.IlBuiltinGuard.ErrorIsFailure ??= static (engine, raised)
             => engine.Host is PrologEngine host && host.BuiltinErrorFails(engine, raised);
         IlPromotion.PromotabilityChanged = () =>

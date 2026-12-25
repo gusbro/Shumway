@@ -58,7 +58,20 @@ public sealed class PrologFlags
     /// directive indicators (<c>:- public foo/8:far.</c>,
     /// <c>:- public f/2:system(...)</c> — the annotation after the
     /// <c>:</c> is accepted and ignored).</summary>
-    public bool ArityCompat { get; set; }
+    public bool ArityCompat
+    {
+        get => _arityCompat;
+        set
+        {
+            if (_arityCompat == value) return;
+            _arityCompat = value;
+            ArityCompatChanged?.Invoke();
+        }
+    }
+    private bool _arityCompat;
+
+    /// <summary>Called when <see cref="ArityCompat"/> changes value.</summary>
+    public System.Action? ArityCompatChanged { get; set; }
 
     /// <summary>Digit separators (<c>1_000</c>, <c>1_ 000</c>,
     /// <c>1_ /*c*/ 000</c>) — see <c>Lexer.DigitSeparators</c> for the shape.

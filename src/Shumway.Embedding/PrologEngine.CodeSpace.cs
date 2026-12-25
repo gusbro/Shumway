@@ -903,6 +903,15 @@ public sealed partial class PrologEngine
         if (looked && floor is not null) floor.Value = lowest;
     }
 
+    // ADR-015: the snapshot of a dynamic predicate indexes every argument,
+    // and under arity_compat the first alone. When the flag changes, what
+    // was compiled for the other value leaves new calls, as after a change
+    // to the predicate. The index of ADR-041 is checked where it is used.
+    private void DropCodeOverDynamicClauses()
+    {
+        foreach (int fid in _dynStore.Functors.ToArray()) InvalidateIlForFunctor(fid);
+    }
+
     private readonly Dictionary<int, HeldFloor> _heldFloors = new();
 
     internal HeldFloor HeldFloorOf(int functorId)
