@@ -194,6 +194,28 @@ public sealed class DynamicDispatchIndexTests
         Assert.True(e.Query("call_det(t(a), true).").Success);
     }
 
+    /// <summary>A float unifies with a float or a variable alone: a call
+    /// with another first argument has no clause with a float among its
+    /// candidates, and a call with a float has those and no other. Asserted
+    /// clauses and a source's, which are kept differently.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFloatIsACandidateOfAFloatAlone(bool asserted)
+    {
+        var e = new PrologEngine { Out = new StringWriter() };
+        e.FactTables = false;
+        e.ConsultString(asserted
+            ? ":- dynamic(t/2). :- initialization((assertz(t(a, 1)), assertz(t(1.5, 2)), assertz(t(b, 3)), assertz(t(2.5, 4))))."
+            : ":- dynamic(t/2). t(a, 1). t(1.5, 2). t(b, 3). t(2.5, 4).");
+        Assert.True(e.Query("call_det(t(a, X), true), X == 1.").Success);
+        Assert.True(e.Query("call_det(t(b, X), true), X == 3.").Success);
+        Assert.True(e.Query("call_det(t(2.5, X), true), X == 4.").Success);
+        Assert.True(e.Query("call_det(t(1.5, X), false), X == 2.").Success);
+        Assert.False(e.Query("t(3.5, _).").Success);
+        Assert.Equal("[1,2,3,4]", All(e, "t(_, X)", "X"));
+    }
+
     private static string All(PrologEngine e, string goal, string v)
         => "[" + string.Join(",",
             e.QueryAll($"{goal}.").Select(s => s[v]!.ToString())) + "]";

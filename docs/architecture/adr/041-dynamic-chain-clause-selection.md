@@ -43,8 +43,10 @@ live-linked and mid-query-consulted ones included:
 
 1. **Per-entry first-arg key.** Every chain entry record in the per-engine
    `DynChainTable` gains the clause's first-argument key, known at clause
-   compile time: `Atom(id)` / `Int(v)` / `Struct(fid)` / `List` / `Var`
-   (catch-all). The key rides the SAME registration/mutation paths the table
+   compile time: `Atom(id)` / `Int(v)` / `Struct(fid)` / `List` / `Float` /
+   `Var` (catch-all). Every float has the one key `Float`: a float unifies
+   with a float or a variable alone, and which float is not told apart. A
+   big integer or a rational has the catch-all. The key rides the SAME registration/mutation paths the table
    already maintains (append / prepend / retract), so it stays correct
    under every mutation.
 

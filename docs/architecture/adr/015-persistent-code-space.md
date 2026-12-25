@@ -953,8 +953,9 @@ each clause as it is when the call reaches it:
 - Only the first argument counts. A call bound in another argument leaves
   the choice point its first argument leaves, and goes on to a clause added
   meanwhile after one that could not match it.
-- The first argument is told apart by its atom, its integer, its functor or
-  its being a list, and no deeper: `p(1)` and `p(2)` are one.
+- The first argument is told apart by its atom, its integer, its functor,
+  or its being a list or a float, and no deeper: `p(1)` and `p(2)` are one,
+  and so are `2.5` and `3.5`.
 
 What Arity/Prolog32 prints for each case:
 
@@ -968,6 +969,8 @@ What Arity/Prolog32 prints for each case:
 | `s(a,x,1). s(a,y,1).` and `s(a,x,N), write(N), N < 3, M is N+1, assertz(s(a,x,M)), fail` | `1 2` |
 | `h(p(1),1). h(p(2),2).` and `h(p(1),X), write(X), X < 4, assertz(h(p(1),4)), fail` | `1 4` |
 | `g(1,a). g(1,b). g(9,c) :- true.` and `g(X,a), write(X), X < 3, Y is X+1, assertz(g(Y,a)), fail` | `1 2` |
+| `e(a,1). e(1.5,2).` and `e(a,X), write(X), X < 4, assertz(e(a,4)), fail` | `1` |
+| `f(a,1). f(2.5,2). f(3.5,3).` and `f(2.5,X), write(X), X < 4, assertz(f(2.5,4)), fail` | `2 4` |
 
 Under the `arity_compat` flag the engine does the same, for every dynamic
 predicate of the activation, the engine libraries' included. Without the flag
@@ -997,7 +1000,15 @@ nothing changes.
   the chain leaves; a bundle linked under the flag bakes its snapshots so.
   When the flag changes, the snapshots compiled for the other value leave
   new calls, as after a change to the predicate, and an index built for the
-  other value is retired where a call would enter it.
+  other value is retired where a call would enter it. The index of compiled
+  code puts a clause whose first argument is a float among the candidates
+  of every call, which the chain does not (ADR-041): under the flag a
+  predicate with such a clause has no snapshot and no index, and the chain
+  and the fact tables answer its calls.
+- **Not followed.** Arity/Prolog32 holds an integer past its range as a
+  float, unifies `1` with `1.0`, and tells two strings apart as first
+  arguments. Here an integer is keyed by its value at any size, `1` and
+  `1.0` do not unify, and a string is a list (ADR-047), keyed as one.
 - **Code that does not follow the chain.** The snapshot index of ADR-041, the
   IL snapshot of ADR-023 and the wasm module of ADR-054 keep, for a call
   already in them, the clauses the call began with. Under the flag a change

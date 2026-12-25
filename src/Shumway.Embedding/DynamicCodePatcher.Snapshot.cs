@@ -73,8 +73,15 @@ internal sealed partial class DynamicCodePatcher
 
         int arity = FunctorTable.Lookup(fid).Arity;
         // ADR-015: under arity_compat the first argument alone says which
-        // clause a call tries next, so the index reads no other.
+        // clause a call tries next, so the index reads no other. It puts a
+        // clause with a float among the candidates of every call, which the
+        // chain does not: such a predicate has no index.
         bool firstOnly = engine.ImmediateView;
+        if (firstOnly && state.HasFloatKeys)
+        {
+            state.SnapshotRefused = true;
+            return null;
+        }
         uint unindexed = state.UnseenArgs(fid);
         // No call that binds another argument has it built again.
         if (firstOnly) unindexed &= 1;

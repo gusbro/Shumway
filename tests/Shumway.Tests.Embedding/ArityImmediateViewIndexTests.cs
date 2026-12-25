@@ -37,6 +37,12 @@ public sealed class ArityImmediateViewIndexTests
         warm_sub(N) :- ( sx(p(2), _), fail ; true ), ( sx(k3, _), fail ; true ), N1 is N - 1, warm_sub(N1).
         sub :- warm_sub(200), sx(p(1), X), write(X), write(' '), X < 4, assertz(sx(p(1), 4)), fail.
         sub.
+        :- dynamic(fx/2).
+        fx(a, 1). fx(1.5, 2). fx(k1, 0). fx(k2, 0). fx(k3, 0). fx(k4, 0). fx(k5, 0). fx(k6, 0). fx(k7, 0).
+        warm_float(0) :- !.
+        warm_float(N) :- ( fx(_, 0), fail ; true ), ( fx(k5, _), fail ; true ), N1 is N - 1, warm_float(N1).
+        float_after :- warm_float(40), fx(a, X), write(X), write(' '), X < 4, assertz(fx(a, 4)), fail.
+        float_after.
         warm_second(0) :- !.
         warm_second(N) :- ( ix(_, b), fail ; true ), N1 is N - 1, warm_second(N1).
         second :- warm_second(40), ix(X, b), write(X), write(' '), X == 5, assertz(ix(11, b)), fail.
@@ -113,6 +119,20 @@ public sealed class ArityImmediateViewIndexTests
         Assert.Equal("a b ", bound.Printed);
         Assert.True(bound.Calls > 0, "no call went through the index");
         Assert.Equal(0, bound.Retired);
+    }
+
+    // The index tries a clause with a float for every call, so under the
+    // flag such a predicate has none, and the chain selects its clauses.
+    [Fact]
+    public void APredicateWithAFloatFirstArgument_HasNoIndexUnderTheFlag()
+    {
+        var run = Printed("float_after", arity: true, held: "fx");
+        Assert.Equal("1 ", run.Printed);
+        Assert.Equal(0, run.Calls);
+        var standard = Printed("float_after", arity: false, held: "fx");
+        Assert.Equal("1 ", standard.Printed);
+        // ANTI-VACUITY: without the flag the calls went through an index.
+        Assert.True(standard.Calls > 0, "no call went through the index");
     }
 
     // The flag set by a goal, with the index built before it.

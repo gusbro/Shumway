@@ -167,6 +167,11 @@ public sealed partial class PrologEngine
             for (int i = 0; i < entry.Clauses.Count; i++)
                 if (entry.HeadFids[i] == fid) own.Add(entry.Clauses[i]);
         if (own.Count == 0) return null;
+        // ADR-015: compiled code tries a clause with a float as its first
+        // argument for every call, and under arity_compat that leaves a
+        // choice point the chain does not. Such a predicate has no snapshot.
+        if (_flags.ArityCompat && DynChains.Chains.TryGetValue(fid, out var chainOfFid) && chainOfFid.HasFloatKeys)
+            return null;
         var store = new List<Clause>(ClausesInStore(fid));
         // ADR-015: under arity_compat the snapshot leaves the choice points
         // the chain leaves, which the first argument alone decides.

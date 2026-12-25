@@ -1174,6 +1174,11 @@ internal sealed class DynChainState
 
     /// <summary>Whether a call keyed <paramref name="callKey"/>, with this
     /// view, may match a clause added since the snapshot was built.</summary>
+    /// <summary>ADR-015: whether a clause of the chain has a float for its
+    /// first argument, which the index of compiled code cannot tell from a
+    /// variable.</summary>
+    public bool HasFloatKeys => _byKey.ContainsKey(DynFirstArgKey.AFloat);
+
     public bool HasOutside(DynFirstArgKey callKey, long view)
         => (_byKey.TryGetValue(callKey, out var keyed) && keyed.HasOutside(_snapLo, _snapHi, view))
            || _matchAnything.HasOutside(_snapLo, _snapHi, view);
@@ -2292,7 +2297,11 @@ internal sealed class DynChainEntry
 internal readonly record struct DynFirstArgKey(byte Kind, long Value)
 {
     public const byte AnythingKind = 0, AtomKind = 1, IntKind = 2,
-                      ListKind = 3, StructKind = 4;
+                      ListKind = 3, StructKind = 4, FloatKind = 5;
+
+    /// <summary>Every float: one unifies with a float or a variable alone,
+    /// and which float is not told apart.</summary>
+    public static readonly DynFirstArgKey AFloat = new(FloatKind, 0);
 
     public static readonly DynFirstArgKey Anything = new(AnythingKind, 0);
     public bool MatchesEverything => Kind == AnythingKind;
@@ -2314,6 +2323,8 @@ internal readonly record struct DynFirstArgKey(byte Kind, long Value)
                 return new(AtomKind, AtomTable.Intern(a.Name).Id);
             case IntTerm i:
                 return new(IntKind, i.Value);
+            case FloatTerm:
+                return AFloat;
             case CompoundTerm { Functor: ".", Args.Length: 2 }:
                 return new(ListKind, 0);
             case CompoundTerm cc:
@@ -2325,7 +2336,7 @@ internal readonly record struct DynFirstArgKey(byte Kind, long Value)
                     ((long)AtomTable.Intern(cc.Functor).Id << 32)
                     | (uint)cc.Args.Length);
             default:
-                return Anything;    // var / float / bigint / unkeyed head shapes
+                return Anything;    // var / bigint / unkeyed head shapes
         }
     }
 
@@ -2351,21 +2362,27 @@ internal readonly record struct DynFirstArgKey(byte Kind, long Value)
                 return new(StructKind, ((long)aid << 32) | (uint)ar);
             }
             case Tag.Ref:
-                // A variable or a float keys nothing; a packed string is a list.
-                return cells[a.AsHeapIndex].Tag == Tag.Pstr ? new(ListKind, 0) : Anything;
+                // A variable keys nothing; a packed string is a list.
+                return cells[a.AsHeapIndex].Tag switch
+                {
+                    Tag.Pstr => new(ListKind, 0),
+                    Tag.Float => AFloat,
+                    _ => Anything,
+                };
             default:
                 return Anything;
         }
     }
 
     /// <summary>The key a CALL's first argument selects, or null when the
-    /// argument's tag proves nothing -- a float or a bigint keys no clause, so
-    /// every entry stays a candidate and the selection has to decline.</summary>
+    /// argument's tag proves nothing -- a bigint keys no clause, so every
+    /// entry stays a candidate and the selection has to decline.</summary>
     public static DynFirstArgKey? OfCall(Activation engine, Cell callArg)
         => callArg.Tag switch
         {
             Tag.Atom => new DynFirstArgKey(AtomKind, callArg.AsAtomId),
             Tag.Int => new DynFirstArgKey(IntKind, callArg.AsInt),
+            Tag.Float => AFloat,
             Tag.Lis => new DynFirstArgKey(ListKind, 0),
             // An empty packed string is [], an atom to a clause: no key says so.
             Tag.Pstr when callArg.AsPstrLength > 0 => new DynFirstArgKey(ListKind, 0),

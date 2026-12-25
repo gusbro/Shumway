@@ -165,6 +165,21 @@ public sealed class ArityImmediateViewTests
         sib :- ys(a, b, X), write(X), write(' '), X < 4, assertz(ys(a, b, 4)), fail.
         sib.
 
+        :- dynamic(fa/2).
+        fa(a, 1). fa(1.5, 2).
+        float_after :- fa(a, X), write(X), write(' '), X < 4, assertz(fa(a, 4)), fail.
+        float_after.
+
+        :- dynamic(fo/2).
+        fo(a, 1). fo(1.5, 2). fo(b, 3).
+        float_call :- fo(1.5, X), write(X), write(' '), X < 4, assertz(fo(1.5, 4)), fail.
+        float_call.
+
+        :- dynamic(ff/2).
+        ff(a, 1). ff(2.5, 2). ff(3.5, 3).
+        floats :- ff(2.5, X), write(X), write(' '), X < 4, assertz(ff(2.5, 4)), fail.
+        floats.
+
         :- dynamic(fr/2).
         fr(1, a). fr(1, b).
         fr(X, _) :- X == never.
@@ -177,7 +192,8 @@ public sealed class ArityImmediateViewTests
             ( w3(k, _), fail ; true ), ( w3(k, _), fail ; true ), ( w3(k, _), fail ; true ),
             ( fr(_, _), fail ; true ), ( fr(_, _), fail ; true ),
             ( rl(_, a), fail ; true ), ( rl(_, a), fail ; true ), ( o(_, a), fail ; true ),
-            ( hs(p(2), _), fail ; true ), ( ys(a, c, _), fail ; true ).
+            ( hs(p(2), _), fail ; true ), ( ys(a, c, _), fail ; true ),
+            ( fa(zz, _), fail ; true ), ( fo(zz, _), fail ; true ), ( ff(zz, _), fail ; true ).
         ";
 
     private static int Fid(string name, int arity)
@@ -573,6 +589,37 @@ public sealed class ArityImmediateViewTests
     {
         Prints(tier, "sub", arity: "1 4 ", standard: "1 ");
         Prints(tier, "sib", arity: "1 4 ", standard: "1 ");
+    }
+
+    // A float is a first argument of its own kind: a clause with one is no
+    // candidate of a call with an atom, nor a clause with an atom of a call
+    // with a float, and two floats are not told apart. Arity/Prolog32
+    // prints the three.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
+    [InlineData("compiled")]
+    public void AFloatFirstArgument_IsACandidateOfAFloatAlone(string tier)
+    {
+        Prints(tier, "float_after", arity: "1 ", standard: "1 ");
+        Prints(tier, "float_call", arity: "2 ", standard: "2 ");
+        Prints(tier, "floats", arity: "2 4 ", standard: "2 ");
+    }
+
+    // Compiled code tries a clause with a float for every call, so under
+    // the flag such a predicate has no snapshot, and has one without it.
+    [Fact]
+    public void APredicateWithAFloatFirstArgument_HasNoSnapshotUnderTheFlag()
+    {
+        var (a, _) = Engine("compiled", arity: true);
+        Assert.True(a.Query("warm, warm.").Success);
+        Assert.False(a.IlPromotion.IsPromoted(Fid("fa", 2)), "fa/2 was compiled under the flag");
+        // ANTI-VACUITY: another predicate of the same tier was.
+        Assert.True(a.IlPromotion.IsPromoted(Fid("ys", 3)), "ys/3 was not compiled");
+        var (s, _) = Engine("compiled", arity: false);
+        Assert.True(s.Query("warm, warm.").Success);
+        Assert.True(s.IlPromotion.IsPromoted(Fid("fa", 2)), "fa/2 was not compiled");
     }
 
     // A predicate with a rule, which no fact table answers alone: its
