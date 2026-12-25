@@ -40,6 +40,33 @@ public static class ArithEvalStack
     [ThreadStatic] private static bool[]? _b;
     [ThreadStatic] private static int _top;
 
+    // The evaluation in progress raised and answers err (AnswersErr). The slot
+    // that raised is boxed, so every operator that consumes it takes its slow
+    // half and leaves a boxed slot, and the terminator (PopCellBoxed or
+    // CmpBoxed) clears this and answers err or fails. What the slow halves
+    // compute meanwhile is discarded. The fast lanes never look at it.
+    [ThreadStatic] private static bool _err;
+
+    /// <summary>Whether an evaluation that raised <paramref name="re"/> answers
+    /// the atom <c>err</c> instead (<see cref="Activation.ArithmeticAnswersErr"/>).
+    /// What is the machine's and not the expression's still raises: a
+    /// system_error, and an area or a number that cannot grow
+    /// (<see cref="ErrorOrigin.Engine"/>).</summary>
+    public static bool AnswersErr(Activation engine, PrologRuntimeException re)
+        => engine.ArithmeticAnswersErr && re.Kind != "system_error"
+           && re.Origin != ErrorOrigin.Engine;
+
+    /// <summary>The atom <c>err</c>, which <c>is/2</c> binds when
+    /// <see cref="AnswersErr"/> holds.</summary>
+    public static Cell ErrCell => ErrAtom.Value;
+
+    // Apart, so ArithEvalStack itself has no static initializer to run in
+    // front of its fast lanes.
+    private static class ErrAtom
+    {
+        internal static readonly Cell Value = Cell.Atom(AtomTable.Intern("err", permanent: true).Id);
+    }
+
     /// <summary>The shared evaluation stack holds no partial operands — the
     /// state between arithmetic goals. The wake drain (ADR-049) runs nested
     /// Prolog, which may itself evaluate arithmetic on this same static stack,
@@ -66,14 +93,15 @@ public static class ArithEvalStack
         int aKind, int aVal, int bKind, int bVal)
         => OperandUnbound(engine, aKind, aVal) || OperandUnbound(engine, bKind, bVal);
 
-    /// <summary>An evaluation that raises drops its operands. No Prolog goal
-    /// runs inside an evaluation, so every one starts on an empty stack; an
-    /// operand left behind would make each later start look mid-expression
-    /// (<see cref="IsEmpty"/> false, the wake check skipped) and grow the
-    /// stack once per caught error.</summary>
+    /// <summary>An evaluation that raises drops its operands and its err mark.
+    /// No Prolog goal runs inside an evaluation, so every one starts on an
+    /// empty stack; an operand left behind would make each later start look
+    /// mid-expression (<see cref="IsEmpty"/> false, the wake check skipped)
+    /// and grow the stack once per caught error.</summary>
     private static void Abandon(PrologRuntimeException re)
     {
         _top = 0;
+        _err = false;
         re.StampBuiltin("is", 2);
     }
 
@@ -173,6 +201,7 @@ public static class ArithEvalStack
     private static void PushEvalSlow(Activation engine, Cell cell)
     {
         try { Push(ArithmeticEvaluator.Evaluate(engine, cell)); }
+        catch (PrologRuntimeException re) when (AnswersErr(engine, re)) { _err = true; PushBoxed(default); }
         catch (PrologRuntimeException re) { Abandon(re); throw; }
     }
 
@@ -181,7 +210,7 @@ public static class ArithEvalStack
     /// operands are in the int lane and the op is integer-closed within 60
     /// bits; otherwise escalates to the <see cref="Number"/> path.</summary>
     [MethodImpl(HelperImpl.FixedInline)]
-    public static void Bin(int op, bool preferRationals = false)
+    public static void Bin(Activation engine, int op)
     {
         int ai = _top - 2, bi = _top - 1;
         if (!_b![ai] && !_b[bi] && TryFastBin(op, _i![ai], _i[bi], out long r))
@@ -190,15 +219,20 @@ public static class ArithEvalStack
             _top--;
             return;
         }
-        BinSlow(op, ai, bi, preferRationals);
+        BinSlow(engine, op, ai, bi);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void BinSlow(int op, int ai, int bi, bool preferRationals)
+    private static void BinSlow(Activation engine, int op, int ai, int bi)
     {
         Escalate(ai);
         Escalate(bi);
-        try { _n![ai] = ArithmeticEvaluator.ApplyBin((ArithmeticEvaluator.BinOp)op, _n[ai], _n[bi], preferRationals); }
+        try
+        {
+            _n![ai] = ArithmeticEvaluator.ApplyBin((ArithmeticEvaluator.BinOp)op,
+                _n[ai], _n[bi], engine.PreferRationals);
+        }
+        catch (PrologRuntimeException re) when (AnswersErr(engine, re)) { _err = true; }
         catch (PrologRuntimeException re) { Abandon(re); throw; }
         _b![ai] = true;
         _top--;
@@ -206,7 +240,7 @@ public static class ArithEvalStack
 
     /// <summary>Applies a unary operator to the top stack entry (a_eval_un).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Un(int op)
+    public static void Un(Activation engine, int op)
     {
         int ai = _top - 1;
         if (!_b![ai] && TryFastUn(op, _i![ai], out long r))
@@ -214,14 +248,15 @@ public static class ArithEvalStack
             _i![ai] = r;
             return;
         }
-        UnSlow(op, ai);
+        UnSlow(engine, op, ai);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void UnSlow(int op, int ai)
+    private static void UnSlow(Activation engine, int op, int ai)
     {
         Escalate(ai);
         try { _n![ai] = ArithmeticEvaluator.ApplyUn((ArithmeticEvaluator.UnOp)op, _n[ai]); }
+        catch (PrologRuntimeException re) when (AnswersErr(engine, re)) { _err = true; }
         catch (PrologRuntimeException re) { Abandon(re); throw; }
     }
 
@@ -261,6 +296,9 @@ public static class ArithEvalStack
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static Cell PopCellBoxed(Activation engine, int ai)
     {
+        if (_err) { _err = false; return ErrCell; }
+        // What ToCell raises is the machine's (a heap that cannot grow): it
+        // raises under AnswersErr too.
         try { return _n![ai].ToCell(engine); }
         catch (PrologRuntimeException re) { Abandon(re); throw; }
     }
@@ -280,6 +318,7 @@ public static class ArithEvalStack
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool CmpBoxed(int rel, int ai, int bi)
     {
+        if (_err) { _err = false; return false; }   // a comparison with err fails
         Escalate(ai);
         Escalate(bi);
         return ArithmeticEvaluator.ApplyRel((ArithmeticEvaluator.RelOp)rel, _n![ai], _n[bi]);
@@ -341,6 +380,7 @@ public static class ArithEvalStack
                     aInt ? new Number(ai) : an, bInt ? new Number(bi) : bn,
                     engine.PreferRationals).ToCell(engine);
         }
+        catch (PrologRuntimeException re) when (AnswersErr(engine, re)) { result = ErrCell; }
         catch (PrologRuntimeException re) { Abandon(re); throw; }
         return Deliver(engine, tKind, tVal, result);
     }
@@ -392,6 +432,7 @@ public static class ArithEvalStack
             return ArithmeticEvaluator.ApplyRel((ArithmeticEvaluator.RelOp)rel,
                 aInt ? new Number(ai) : an, bInt ? new Number(bi) : bn);
         }
+        catch (PrologRuntimeException re) when (AnswersErr(engine, re)) { return false; }
         catch (PrologRuntimeException re) { Abandon(re); throw; }
     }
 

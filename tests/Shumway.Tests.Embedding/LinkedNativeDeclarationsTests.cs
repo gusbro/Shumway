@@ -4,24 +4,22 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>A module the linker compiles again, for a cut it found redundant
-/// or a call it unfolded, starts from its clauses: what its directives
-/// declared has to come from the object. The functions it named
+/// <summary>A module the linker compiles again, to make a local entry point
+/// public or for a call it unfolded, starts from its clauses: what its
+/// directives declared has to come from the object. The functions it named
 /// <c>:- native</c>, the prototypes of its <c>:- c</c> regions and its native
 /// blocks do: its clauses already call the blocks by name.</summary>
 public sealed class LinkedNativeDeclarationsTests
 {
-    // The cut that ends positive/1 prunes nothing: the linker, which looks
-    // at every module's clauses for such cuts, compiles the module again
-    // without it.
+    // go/2 is local: linked as the entry point, it is made public, and the
+    // module compiled again from its clauses.
     private const string Module = @"
         :- native twice/1.
         :- c.
         int twice(int);
         :- prolog.
-        :- public go/2.
         go(In, Out) :- integer(In), positive(In), { r: int; r = 'twice'(In); Out is r }.
-        positive(X) :- X > 0, !.
+        positive(X) :- X > 0.
         ";
 
     [Fact]
@@ -39,7 +37,7 @@ public sealed class LinkedNativeDeclarationsTests
         Assert.True(linked.Success, string.Join("; ", linked.Diagnostics.Select(d => d.Message)));
         var entry = linked.Bundle!.Entries.Single(e => e.ModuleName == "nat");
         // Compiled again, or the rest says nothing.
-        Assert.Contains(linked.Diagnostics, d => d.Code == "lto_cut_elision");
+        Assert.NotEqual(compiled.Object!.Bytecode, entry.CompiledBytecode);
 
         Assert.Contains(new PredicateRef("twice", 1), entry.NativeFunctions);
         Assert.False(string.IsNullOrEmpty(entry.NativeDecls), "the prototypes of the :- c region");
@@ -61,8 +59,9 @@ public sealed class LinkedNativeDeclarationsTests
             EntryPoints = new[] { new PredicateRef("go", 2) },
         });
         Assert.True(linked.Success, string.Join("; ", linked.Diagnostics.Select(d => d.Message)));
-        Assert.Contains(linked.Diagnostics, d => d.Code == "lto_cut_elision");
-        Assert.NotEmpty(linked.Bundle!.Entries.Single(e => e.ModuleName == "nat").NativeBlocks);
+        var entry = linked.Bundle!.Entries.Single(e => e.ModuleName == "nat");
+        Assert.NotEqual(compiled.Object!.Bytecode, entry.CompiledBytecode);
+        Assert.NotEmpty(entry.NativeBlocks);
 
         var engine = new PrologEngine();
         engine.UseNativeInterop(typeof(Interop));

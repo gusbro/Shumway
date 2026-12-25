@@ -65,6 +65,8 @@ public sealed class WasmFloatArithmeticTests(
         modv(A, B, R) :- R is A mod B.
         errdiv(A, B, R) :- catch(X is A / B, error(E, _), true),
                            ( var(E) -> R = X ; R = err(E) ).
+        mulp(A, B, R) :- R is A * B + 1.0.
+        evalt(T, R) :- R is T.
         """;
 
     internal static PrologEngine BuildPlain()
@@ -186,6 +188,15 @@ public sealed class WasmFloatArithmeticTests(
         // division by zero: the error, not an infinity
         "errdiv(1.0, 0.0, R), R = err(evaluation_error(zero_divisor)).",
         "errdiv(1, 0, R), R = err(evaluation_error(zero_divisor)).",
+        // a result past the largest float: the error, not an infinity, in
+        // one operation, in an expression and in a term evaluated whole.
+        // The catch is the query's, so the arithmetic runs in the module.
+        "catch(mul(1.0e308, 10.0, _), error(E, _), true), E == evaluation_error(float_overflow).",
+        "catch(mul(1.0e308, 10, _), error(E, _), true), E == evaluation_error(float_overflow).",
+        "catch(mulp(1.0e308, 10.0, _), error(E, _), true), E == evaluation_error(float_overflow).",
+        "catch(evalt(1.0e308 * 10.0, _), error(E, _), true), E == evaluation_error(float_overflow).",
+        "catch(evalt(-1.0e308 - 1.0e308, _), error(E, _), true), E == evaluation_error(float_overflow).",
+        "mul(1.0e300, 10.0, R), R > 9.0e300.",
     };
 
     [Theory]

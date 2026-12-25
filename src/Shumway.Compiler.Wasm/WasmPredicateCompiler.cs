@@ -14025,6 +14025,7 @@ public static class WasmPredicateCompiler
                         _ => (Instruction)new Float64Divide(),
                     });
                     AEvalStoreF64(0);
+                    AEvalDeoptUnlessFinite(0, ins.Pc);
                     EmitDeliverFloat(LA(0), (packed >> 16) & 0xFF, ins.I3, ins.Pc);
                 }
                 else
@@ -15262,6 +15263,21 @@ public static class WasmPredicateCompiler
             Op(new LocalSet(LAK(k)));
         }
 
+        /// <summary>Deopts at <paramref name="pc"/> unless the float in slot
+        /// <paramref name="k"/> is finite: a result that overflowed to an
+        /// infinity is float_overflow, which the host raises.</summary>
+        private void AEvalDeoptUnlessFinite(int k, int pc)
+        {
+            AEvalAsF64(k);
+            Op(new Float64Absolute());
+            Op(new Float64Constant(double.PositiveInfinity));
+            Op(new Float64LessThan());
+            Op(new Int32EqualZero());
+            OpenIf();
+            EmitDeopt(pc, 26);
+            CloseNested();
+        }
+
         /// <summary>True on the wasm stack when either slot holds a float.</summary>
         private void AEvalEitherIsFloat(int a, int b)
         {
@@ -15480,9 +15496,9 @@ public static class WasmPredicateCompiler
             AEvalEitherIsFloat(lo, hi);
             OpenIf();
             {
-                // f64: no overflow lane and no 60-bit fit to check. Division
-                // by zero is the one case that still belongs to the host --
-                // ISO says evaluation_error, not an infinity.
+                // f64: no 60-bit fit to check. Division by zero and a result
+                // that overflows to an infinity belong to the host -- ISO
+                // says evaluation_error, not an infinity.
                 if (ins.I0 == 3)
                 {
                     AEvalAsF64(hi);
@@ -15504,6 +15520,7 @@ public static class WasmPredicateCompiler
                         _ => (Instruction)new Float64Divide(),
                     });
                     AEvalStoreF64(lo);
+                    AEvalDeoptUnlessFinite(lo, _aevalStart);
                 }
                 else
                 {
@@ -17063,8 +17080,8 @@ public static class WasmPredicateCompiler
                     OIf();
                     {
                         // Mixed or float: the four the module does on
-                        // doubles, and a zero divisor is the engine's, not
-                        // an infinity.
+                        // doubles. A zero divisor and a result that
+                        // overflows are the engine's, not an infinity.
                         LG(T0); I32(3); O(new Int32Equal());
                         OIf();
                         {
@@ -17093,7 +17110,12 @@ public static class WasmPredicateCompiler
                         OElse();
                         LG(FA); LG(FB); O(new Float64Divide());
                         OEnd(); OEnd(); OEnd();
-                        O(new Int64ReinterpretFloat64()); LSet(VA);
+                        LSet(FA);
+                        LG(FA); O(new Float64Absolute());
+                        O(new Float64Constant(double.PositiveInfinity));
+                        O(new Float64LessThan()); O(new Int32EqualZero());
+                        OIf(); Decline(); OEnd();
+                        LG(FA); O(new Int64ReinterpretFloat64()); LSet(VA);
                         I32(1); LSet(KA);
                     }
                     OElse();

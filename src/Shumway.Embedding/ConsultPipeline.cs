@@ -4124,6 +4124,9 @@ internal sealed class ConsultPipeline
         IReadOnlyList<Clause> clauses, HashSet<int>? discontiguous, HashSet<int>? multifile)
     {
         bool warnOnly = E.Flags.DiscontiguousCheck == "warning";
+        // Arity loads a predicate's clauses where the text has them, in its
+        // order: under arity_compat a split is neither an error nor a warning.
+        bool accepted = E.Flags.ArityCompat;
         // A module-qualified head (`prolog:message(X) --> …`) is a multifile
         // contribution to another module's predicate — inherently scattered
         // among a file's own clauses (SWI hook idiom). All of them share the
@@ -4159,6 +4162,7 @@ internal sealed class ConsultPipeline
                 // their clauses among helpers (format.pl, clpz.pl).
                 && !PrologEngine.IsGlobalHookFunctor(fid))
             {
+                if (accepted) continue;
                 var (atomId, arity) = FunctorTable.Lookup(fid);
                 string functorName = AtomTable.GetById(atomId)?.Name ?? "?";
                 string message =

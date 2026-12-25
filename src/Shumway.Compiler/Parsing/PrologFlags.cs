@@ -73,6 +73,16 @@ public sealed class PrologFlags
     /// <summary>Called when <see cref="ArityCompat"/> changes value.</summary>
     public System.Action? ArityCompatChanged { get; set; }
 
+    /// <summary>The <c>arithmetic_errors</c> flag, which exists under
+    /// <c>arity_compat</c> only: <c>err</c>, the default the mode turns on,
+    /// makes an evaluation that raises answer the atom <c>err</c> as Arity
+    /// does; <c>error</c> keeps the ISO errors.</summary>
+    public string ArithmeticErrors { get; set; } = "err";
+
+    /// <summary>Whether arithmetic answers <c>err</c>: the mode is on and its
+    /// <c>arithmetic_errors</c> flag says so.</summary>
+    public bool ArithmeticAnswersErr => ArityCompat && ArithmeticErrors == "err";
+
     /// <summary>Digit separators (<c>1_000</c>, <c>1_ 000</c>,
     /// <c>1_ /*c*/ 000</c>) — see <c>Lexer.DigitSeparators</c> for the shape.
     /// On by default: the older standard lexes <c>1_000</c> as the integer 1
@@ -153,16 +163,18 @@ public sealed class PrologFlags
     public string Unknown { get; set; } = "error";
 
     /// <summary>Turns <c>arity_compat</c> on with the defaults Arity programs
-    /// assume: an undefined predicate fails and double-quoted text is a code
-    /// list. Every place that turns the mode on goes through here (the
-    /// builtin, a reader's directive, <c>shumway-compile --arity</c>, a
-    /// bundle's load), so they cannot disagree; a later
-    /// <c>set_prolog_flag</c> of either still overrides.</summary>
+    /// assume: an undefined predicate fails, double-quoted text is a code
+    /// list and arithmetic that raises answers <c>err</c>. Every place that
+    /// turns the mode on goes through here (the builtin, a reader's
+    /// directive, <c>shumway-compile --arity</c>, a bundle's load), so they
+    /// cannot disagree; a later <c>set_prolog_flag</c> of any of them still
+    /// overrides.</summary>
     public void TurnOnArityCompat()
     {
         ArityCompat = true;
         Unknown = "fail";
         DoubleQuotes = DoubleQuotesMode.Codes;
+        ArithmeticErrors = "err";
     }
 
     /// <summary>ISO <c>occurs_check</c> flag. <c>false</c> (the

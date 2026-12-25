@@ -5,16 +5,16 @@
 Shipped (default on) ([Phase 33](../../history/phase-33-closure.md)).
 Amended for attributed variables: a cut is elided only when nothing before it
 binds (see Soundness, Attributed variables), so the deep-cut elision described
-below no longer applies.
+below no longer applies. Amended again for where it runs: with nothing but
+comparisons before the cut, one module decides as the whole program would, so
+the module compiler elides and the linker closure is gone (see Soundness,
+Where it runs now).
 
-Intra-module elision plus the linker whole-program closure. A sound,
-mode-independent, cut-aware **determinism fixpoint** used to elide a cut that
-provably prunes nothing — dropping the cut, its `get_level`, and (where the cut
-was the sole reason) the environment frame, and turning `Head :- …, call, !.`
-into a clean tail call eligible for LCO / Tier-1 self-tail loops. Tier-agnostic:
-it removes work from both Tier-0 bytecode and Tier-1 IL. The **whole-program
-(linker-closure)** extension that unblocks cross-module-callee candidates
-**shipped too** (`ShmoLinker.WholeProgramCutElision`; see Implementation notes).
+Elision when a module is compiled: by a consult, and by `shumway-compile` into
+an object. A sound, mode-independent, cut-aware **determinism fixpoint** used to
+elide a cut that provably prunes nothing: it drops the cut, its `get_level`, and
+the environment frame where the cut was its only reason. Tier-agnostic: it
+removes work from both Tier-0 bytecode and Tier-1 IL.
 
 ## Implementation notes (2026-07-09)
 
@@ -235,6 +235,21 @@ before `execute`, the clause still has its entry barrier; if no wake is
 pending, no attributed variable is live, the callee provably creates none, and
 (with a frame) no choice point sits above the saved level, the call runs as a
 tail call; otherwise the clause builds its frame there and runs the real cut.
+
+### Where it runs now
+
+A cut is elided only after arithmetic comparisons, and a comparison leaves no
+choice point in any module. So whether a cut goes depends on its clause alone
+and on the clause being its predicate's last in the module: the whole-program
+fixpoint never decides otherwise than the module does.
+
+- `shumway-compile` elides when it compiles a module, as a consult does. A
+  debuggable build keeps every cut (ADR-035).
+- The linker closure is gone. It decoded every module's clauses, ran the
+  fixpoint over them, and compiled again each module with such a cut; that was
+  the only way a linked program got the elision.
+- An object compiled before keeps its cut through the link. The cut prunes
+  nothing, so the program does the same.
 
 ## Implementation plan
 

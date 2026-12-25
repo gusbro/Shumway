@@ -325,8 +325,9 @@ calling the library's: a consult binds a call when it reads it.
 Every way of turning the mode on goes through
 `PrologFlags.TurnOnArityCompat`: the flag, the directive in a file,
 `shumway-compile --arity` and the load of a bundle compiled under it. It
-sets `double_quotes` to `codes` and `unknown` to `fail`, and an engine under
-the mode opens its files with `eof_action(eof_code)`. A host that goes on to
+sets `double_quotes` to `codes`, `unknown` to `fail` and `arithmetic_errors`
+to `err`, and an engine under the mode opens its files with
+`eof_action(eof_code)`. A host that goes on to
 consult standard files sets the flag off after loading the bundle.
 
 Under the flag:
@@ -368,9 +369,23 @@ of the library's own builtins. The errors are `instantiation_error`,
 `representation_error`, and a `permission_error` that is not about a file or
 a stream.
 
-What still raises: arithmetic, a syntax error whose setting is on, a file or
-stream error the settings do not cover, a resource error, and a ball the
-program throws.
+What still raises: a syntax error whose setting is on, a file or stream error
+the settings do not cover, a resource error, and a ball the program throws.
+
+Arithmetic answers `err`, as Arity's does. An evaluation that raises gives
+the atom instead: `is/2` binds it, arithmetic on it gives it again, and a
+comparison with it fails, so `A < B` and `A >= B` both fail when `B` is
+`err`. A system error and what is the machine's, an area or a number that
+cannot grow (`ErrorOrigin.Engine`), still raise; a result the evaluator
+finds too large is an overflow and answers `err`. The flag
+`arithmetic_errors`, which exists under the mode only, set to `error` keeps
+the standard's errors. It holds for all code that runs under the flag, the
+prelude and the engine's libraries too, so a loop there that stops on a
+comparison checks that its count is a number (`tab/1` does). The decision is
+taken where the error is raised, in the slow halves of `ArithEvalStack` and
+in the builtins `is/2` and the comparisons, from the activation's
+`ArithmeticAnswersErr`, which is read only once an evaluation has raised.
+The wasm tier hands such an evaluation to Tier-0.
 
 The flag decides, not the module the call is in. The call fails where it
 stands, on every tier:

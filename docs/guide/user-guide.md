@@ -1211,7 +1211,7 @@ shumway-link -o app.shum \
 | `-dl, --dynlib <lib>` | Link against a library bundle (one linked with `--library`) without linking its code in. A call the inputs leave undefined is looked up in the library; the bundle records what it uses, and when it loads it attaches the library, checks that it still offers those predicates, and loads the modules that define them. `<lib>` is a `.shum` file, or a name found as `<lib>.shum` in the `-L` directories; at load the bundle finds it next to itself or on the library search path. Repeatable. A source with `:- ensure_loaded(bundle(<lib>))` is linked the same way without the option: the compiler records the directive in its `.shmo`, and the link finds `<lib>.shum` in the `-L` directories (under `--consult`, the file the consult attached). See [ADR-075](../architecture/adr/075-dynamic-library-bundles.md). |
 | `--consult` | Compile `.pl` inputs **through the consult pipeline** (directives and `term_expansion` / `goal_expansion` hooks run, `use_module` dependencies load) instead of file-at-a-time: the linker equivalent of `shumway-compile --consult`. Needed when a source uses a library's operators or generates clauses at load time; every module the load brings in is linked. Without it, each `.pl` is compiled on its own and the linker finds its libraries. When a file needs `--consult`, the linker says so: the cases are listed under Step 1. A `.pl` that defines an expansion hook or a clause for another module is refused. |
 | `-s, --strip` | Remove the embedded Prolog source and the clause terms from every bundle entry. Bytecode preserved, so the program runs the same; `clause/2` and `listing/1` no longer see its static predicates. Useful for size analysis / IP-protection. Without it, a release bundle (no source) still ships each module's clause terms, so `clause/2` and `listing/1` answer exactly as they do on the consulted source. A `.shmo` always carries the clause terms: it is an *intermediate* build artifact, like an object file with embedded IR, and the linker uses them for cross-module optimization (e.g. the meta-wrapper unfold). |
-| `-m, --map <path>` | Write a C-toolchain-style audit file describing what landed in the bundle: per-module sizes, exported / dynamic predicate lists, local-shadows-public listing, dropped modules, totals, and the notes of the link by kind: predicates with no clauses in the sources that were linked as dynamic, modules pulled from each library archive, modules recompiled without redundant cuts. |
+| `-m, --map <path>` | Write a C-toolchain-style audit file describing what landed in the bundle: per-module sizes, exported / dynamic predicate lists, local-shadows-public listing, dropped modules, totals, and the notes of the link by kind: predicates with no clauses in the sources that were linked as dynamic, modules pulled from each library archive. |
 | `-i, --with-compiled-il` | Persist a Tier-1 IL assembly inside the bundle: each predicate switches from its bytecode to that IL once it is hot, with no IL generation at run time. By default the IL uses the **region** layout with the dead-region prune applied: a predicate and its local closure share one IL method, and each absorbed-only predicate drops its standalone IL. |
 | `--no-region-prune` | With `--with-compiled-il`: emit one standalone IL method per predicate instead of the default pruned region layout. Mainly for inspecting the generated code; bundles are larger and typically slower. |
 | `--strip-wam` | Implies `--with-compiled-il`. Drop the redundant WAM bodies of the predicates the bundle runs as IL: standalone-IL predicates (each has its own IL delegate) and, under the default region prune, the region-absorbed members too (each is reachable by functor id through its region method's member-entry cursor). The bundle then ships IL, not WAM, except for those whose bytecode the IL continues in when a delayed goal wakes (`freeze/2`, `when/2`, `dif/2`, constraints). JIT-only (the IL must load, not for Native AOT). |
@@ -1556,7 +1556,8 @@ Everything above the last goal directive before that clause stays loaded,
 and the goals up there have already run.
 
 Under `arity_compat` goal directives do not run. The load warns about each
-one and goes on.
+one and goes on. The clauses of a predicate need not be together: all of
+them load, in the order of the text, with no error and no warning.
 
 ### Standard order of terms
 
@@ -1637,8 +1638,9 @@ Under the flag this writes the numbers 1 to 5. Without it, it writes 1 and
 X + 1, assertz(p(Y)), fail` writes only 1: the call is in its last clause
 when it adds the new one.
 
-`retract/1`, `clause/2`, `clause/3` and `recorded/3` see the clauses the
-same way. A clause that `assert/2` puts at a position follows the same rule.
+`retract/1`, `clause/2` and `clause/3` see the clauses the same way, and
+`recorded/3` and `retrieveh/3` the terms recorded under a key or in a hash
+table. A clause that `assert/2` puts at a position follows the same rule.
 A clause that `replace/2` puts in place of another is seen by a call that
 has not entered the old one yet. `restore/0` keeps the clauses a predicate
 starts with in common with the state it goes back to, so a call running in

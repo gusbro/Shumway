@@ -7,7 +7,8 @@ namespace Shumway.Tests.Wasm;
 /// others: under <c>arity_compat</c> a predicate of Arity's called from a
 /// module fails where the standard has it raise an error for an argument it
 /// cannot take, the failure takes the choice point before it, and
-/// arithmetic still raises.</summary>
+/// arithmetic under <c>arithmetic_errors</c> set to <c>error</c> still
+/// raises.</summary>
 public sealed class ArityNeverRaisesWasmTests
 {
     private const string Corpus = """
@@ -57,11 +58,12 @@ public sealed class ArityNeverRaisesWasmTests
     }
 
     [Fact]
-    public void TheFailure_IsAFailure_AndArithmeticStillRaises()
+    public void TheFailure_IsAFailure_AndArithmeticUnderTheErrorSettingRaises()
     {
         var e = Tier(arity: true);
         HoldsTwice(e, "findall(X, after(X), L), L == [3].");
         HoldsTwice(e, @"\+ guarded.");
+        Assert.True(e.Query("set_prolog_flag(arithmetic_errors, error).").Success);
         HoldsTwice(e, "catch((arithmetic, fail), error(type_error(evaluable, _), _), true).");
     }
 

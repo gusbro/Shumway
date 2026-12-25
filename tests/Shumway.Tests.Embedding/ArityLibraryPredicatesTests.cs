@@ -127,6 +127,10 @@ public sealed class ArityLibraryPredicatesTests
     [InlineData("float_text(3.14159, T, fixed(2)), T == '3.14', float_text(2.6, U, fixed(0)), U == '3'.")]
     [InlineData("float_text(7, T, general), T == '7', float_text(N, '1.5', general), N =:= 1.5.")]
     [InlineData("list_text([0'a, 0'b], T), T == ab, list_text(L, cd), L == [0'c, 0'd].")]
+    // A text argument that is not an atom, a number included, fails.
+    [InlineData(@"\+ int_text(0, 1), \+ int_text(1, 1), \+ int_text(0, f(x)), \+ int_text(1.5, 2), int_text(0, '0').")]
+    [InlineData(@"\+ float_text(2.6, 3, fixed(0)), \+ float_text(1.5, 2, fixed(2)), \+ float_text(1.5, 2, general).")]
+    [InlineData(@"\+ list_text(_, 1), \+ list_text([48], 1), \+ list_text(_, _), \+ list_text([0'a|_], _), \+ list_text(abc, _).")]
     [InlineData("atom_string(A, $E11$), A == 'E11', atom_string(abc, S), S == $abc$, atom_string(ab, $ab$).")]
     [InlineData(@"\+ atom_string(41, _), \+ atom_string(_, 41), \+ atom_string(_, _), \+ atom_string(ab, cd).")]
     [InlineData(@"string_length([], L), L == 2, string_length('[]', M), M == 2, string_length(abc, N), N == 3.")]

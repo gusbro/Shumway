@@ -5,7 +5,9 @@ namespace Shumway.Embedding;
 /// <summary>The predicates of Arity/Prolog32, as its help file lists them.
 /// Arity has no exceptions (ADR-040): under <c>arity_compat</c> one of these
 /// fails where the standard has it raise an error for an argument it cannot
-/// take. Its arithmetic is not here: <c>is/2</c> and the comparisons raise.</summary>
+/// take. Its arithmetic is not here: it answers <c>err</c> where it raised
+/// (<c>ArithEvalStack.AnswersErr</c>), or raises under
+/// <c>arithmetic_errors</c> set to <c>error</c>.</summary>
 internal static class ArityPredicates
 {
     private static readonly HashSet<string> Listed = new(StringComparer.Ordinal)

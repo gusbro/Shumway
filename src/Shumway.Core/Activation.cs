@@ -72,6 +72,12 @@ public sealed partial class Activation
     /// thread, so no ThreadStatic (engines stay thread-agile).</summary>
     public bool PreferRationals { get; set; }
 
+    /// <summary>Under <c>arity_compat</c> with <c>arithmetic_errors</c> at
+    /// <c>err</c>: an arithmetic evaluation that raises answers the atom
+    /// <c>err</c> instead, so <c>is/2</c> binds it and a comparison fails.
+    /// Read only once an evaluation has raised.</summary>
+    public bool ArithmeticAnswersErr { get; set; }
+
     // ----- Attributed-variable storage -----
     // Maps the heap home index of an attributed variable to its
     // attribute record — itself a map from a module's atom id to the

@@ -133,11 +133,25 @@ nothing else defines is dynamic: `assert/1`, `retract/1` and `abolish/1` work
 on it, and after an `abolish/1` the next consult brings it back dynamic. A
 name the engine or the program already defines keeps what it is. The program
 the host loads (`ConsultFile`, `ConsultString`, a bundle) is the compiled
-program, and stays static.
+program, and stays static. The clauses of a predicate need not be together
+in the text: all of them load, in the order of the text, with no error and
+no warning.
 
 A call to a dynamic predicate sees each clause as it is when the call reaches
 it, as in Arity's interpreter. The user guide has the rule and examples:
 [A dynamic predicate that changes while a call runs](user-guide.md#a-dynamic-predicate-that-changes-while-a-call-runs).
+
+Arithmetic that cannot be evaluated answers the atom `err`, as in Arity: an
+expression that is not ground, a name that is not an evaluable function, a
+division by zero, an overflow, or an argument outside the domain of its
+function. `X is foo + 1` binds `X` to `err`, arithmetic on `err` gives `err`,
+and every comparison with it fails, so `1 < foo` and `1 > foo` both fail.
+Nothing is raised for a `catch/3` to see. This holds in every predicate that
+runs while the flag is on, those of the engine's libraries too, and `tab/1`
+fails on a count that is not a number. Running out of memory still raises.
+The flag `arithmetic_errors`, which exists only while `arity_compat` is on,
+decides it: `err`, the default, or `error`, which keeps the standard's
+errors. Turning `arity_compat` on sets it back to `err`.
 
 ## Introspection after a redefinition
 

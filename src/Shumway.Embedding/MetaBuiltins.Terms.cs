@@ -252,7 +252,22 @@ public static partial class MetaBuiltins
                 host.UseArityStreamDefaults(false);
             }
             // ADR-015, amendment of 2026-12-07: from the next call on.
-            if (live is not null) live.ImmediateView = valueName == "true";
+            if (live is not null)
+            {
+                live.ImmediateView = valueName == "true";
+                live.ArithmeticAnswersErr = host.Flags.ArithmeticAnswersErr;
+            }
+            return true;
+        }
+        if (flagName == "arithmetic_errors" && host.Flags.ArityCompat)
+        {
+            // Exists under arity_compat only; without the mode the name is
+            // unknown, as below.
+            if (valueName != "err" && valueName != "error")
+                throw new ShumwayPrologException(
+                    IsoError.DomainError("flag_value", FlagValuePair()));
+            host.Flags.ArithmeticErrors = valueName;
+            if (live is not null) live.ArithmeticAnswersErr = host.Flags.ArithmeticAnswersErr;
             return true;
         }
         if (flagName == "occurs_check")
@@ -502,6 +517,9 @@ public static partial class MetaBuiltins
             case "arity_compat":
                 return UnifyAtom(engine, 1, host.Flags.ArityCompat ? "true" : "false");
 
+            case "arithmetic_errors" when host.Flags.ArityCompat:
+                return UnifyAtom(engine, 1, host.Flags.ArithmeticErrors);
+
             case "compile_mode":
                 return UnifyAtom(engine, 1, host.Flags.EmitDebugInfo ? "debug" : "release");
 
@@ -559,13 +577,15 @@ public static partial class MetaBuiltins
         "integer_rounding_function",
         "double_quotes", "unknown", "occurs_check", "char_conversion",
         "debug", "dialect", "library_dialect", "version_data", "argv", "pid",
-        "implicit_dynamic", "arity_compat", "lenient_escapes", "encoding",
+        "implicit_dynamic", "arity_compat", "arithmetic_errors", "lenient_escapes", "encoding",
         "compile_mode", "debug_lco", "prefer_rationals", "answer_max_depth",
         "tabling", "verbose", "cwd_scope",
     };
 
     private static bool PrologFlagUnify(Activation engine, PrologEngine host, int idx)
     {
+        // A flag of the mode alone is not there without it.
+        if (EnumerableFlags[idx] == "arithmetic_errors" && !host.Flags.ArityCompat) return false;
         if (!UnifyAtom(engine, 0, EnumerableFlags[idx])) return false;
         // Register 0's variable is now bound to the flag name, so
         // re-entering the builtin takes the bound-name switch and

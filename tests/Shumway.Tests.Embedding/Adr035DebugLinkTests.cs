@@ -9,8 +9,8 @@ namespace Shumway.Tests.Embedding;
 
 /// <summary>
 /// ADR-035 — the linker preserves a <see cref="ShmoBuildMode.Debuggable"/> object's debug-shape
-/// WAM end to end: the two whole-program LTO passes (meta-wrapper unfold, redundant-cut elision)
-/// skip it, and a local <c>--entry</c>/<c>--goal</c> is promoted to public without shifting the
+/// WAM end to end: it keeps its redundant cuts, the meta-wrapper unfold skips it, and a local
+/// <c>--entry</c>/<c>--goal</c> is promoted to public without shifting the
 /// source lines the debug stop sites are keyed to.
 /// </summary>
 [Collection("debugger")]
@@ -30,22 +30,20 @@ public sealed class Adr035DebugLinkTests
     }
 
     [Fact]
-    public void CutElisionLto_SkipsADebuggableObject_KeepingItsWamVerbatim()
+    public void ADebuggableObject_KeepsItsRedundantCut_AndItsWamVerbatim()
     {
-        // run/0's single-clause trailing cut prunes nothing, so the whole-program cut-elision
-        // pass would elide it for a Release/Debug object. A Debuggable object keeps every cut
-        // (debug codegen disables the intra-module elision, and the linker must not re-add it),
-        // so its linked bytecode is byte-identical to the .shmo it came from.
+        // run/1's trailing cut prunes nothing, so a Release object has none (ADR-030). A
+        // Debuggable object keeps every cut, so the user can stand on it, and its linked
+        // bytecode is byte-identical to the .shmo it came from.
         const string prog =
-            ":- public run/0.\n" +
-            "run :- helper, !.\n" +
-            "helper.\n";
+            ":- public run/1.\n" +
+            "run(X) :- X > 0, !.\n";
         var obj = ShmoCompiler.CompileSource(prog, "m", ShmoBuildMode.Debuggable);
 
         byte[] bytes = ShmoLinker.Link(new LinkConfig
         {
             Objects = new[] { obj },
-            EntryPoints = new[] { new PredicateRef("run", 0) },   // public → no promotion
+            EntryPoints = new[] { new PredicateRef("run", 1) },   // public → no promotion
             BakePrelude = false,
             IncludeCompiledIl = false,
         }).Bytes!;
@@ -53,8 +51,10 @@ public sealed class Adr035DebugLinkTests
         var entry = BundleReader.FromBytes(bytes).Entries.Single(e => e.ModuleName == "m");
         Assert.Equal(obj.Bytecode, entry.CompiledBytecode);   // passed through untouched
 
+        var run = DecodeEntryPredicate(bytes, "m", "run", 1);
+        Assert.Contains(Disassembler.Iterate(run.Bytecode, 0, run.Bytecode.Length),
+            i => i.Mnemonic.Contains("cut"));
         // And the debug side tables rode along.
-        var run = DecodeEntryPredicate(bytes, "m", "run", 0);
         Assert.NotEmpty(run.DebugStops);
     }
 

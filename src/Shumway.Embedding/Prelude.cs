@@ -1176,15 +1176,18 @@ internal static class Prelude
             ;   fail
             ).
 
-        % ===== single-threaded mutex + message queues (SWI compat) =====
-        % Shumway is single-threaded, so a mutex is a no-op and with_mutex/2 just
-        % runs the goal, committing to its first solution (as SWI does). A message
-        % queue is a FIFO buffer backed by dynamic facts — assertz appends,
-        % retract removes the oldest match. thread_get_message/2 FAILS on an empty
-        % queue (there is no other thread to wait for) rather than blocking.
+        % ===== single-threaded mutex + message queues =====
+        % One thread, so a mutex is a no-op and with_mutex/2 runs its goal
+        % once, as the reference systems do. A message queue is a FIFO of
+        % dynamic facts that exists from its creation to its destruction, and
+        % the predicates raise the reference systems' errors on it.
+        % thread_get_message/2 takes the first message that unifies and leaves
+        % no alternative: a loop that drains a queue by failure and sends to it
+        % again must not get back what it sent. Where the reference systems
+        % wait for a message, it fails: there is no other thread to send one.
         %
         % NO `%!` DOC LINES HERE, DELIBERATELY. These exist so a program written
-        % for SWI keeps working; they are not part of the surface this engine
+        % for those systems keeps working; they are not part of the surface this engine
         % offers, and a "Threads" section in the predicate reference would
         % advertise concurrency it does not have. A program that wants a queue
         % within one thread is better served by the database directly.
@@ -1202,25 +1205,81 @@ internal static class Prelude
         mutex_destroy(_).
 
         :- dynamic('$mq_msg'/2).
+        :- dynamic('$mq_queue'/1).
         :- dynamic('$mq_ctr'/1).
         :- public message_queue_create/1.
-        message_queue_create(Q) :- ( var(Q) -> '$mq_fresh_id'(Q) ; true ).
+        message_queue_create(Q) :-
+            (   var(Q) -> '$mq_fresh_id'(Q)
+            ;   atom(Q) -> '$mq_absent'(Q, message_queue_create/1)
+            ;   throw(error(type_error(message_queue, Q), message_queue_create/1))
+            ),
+            assertz('$mq_queue'(Q)).
         :- public message_queue_create/2.
-        message_queue_create(Q, _Options) :- message_queue_create(Q).
+        message_queue_create(Q, Options) :-
+            (   nonvar(Q) -> throw(error(type_error(variable, Q), message_queue_create/2))
+            ;   true
+            ),
+            '$mq_options'(Options, Options, message_queue_create/2),
+            (   '$mq_alias'(Options, none, alias(A))
+            ->  (   var(A) -> throw(error(instantiation_error, message_queue_create/2))
+                ;   atom(A) -> '$mq_absent'(A, message_queue_create/2)
+                ;   throw(error(type_error(atom, A), message_queue_create/2))
+                ),
+                Q = A
+            ;   '$mq_fresh_id'(Q)
+            ),
+            assertz('$mq_queue'(Q)).
         '$mq_fresh_id'(Q) :-
             ( retract('$mq_ctr'(N0)) -> N is N0 + 1 ; N = 1 ),
             assertz('$mq_ctr'(N)),
-            number_codes(N, Cs), atom_codes(A, Cs), atom_concat('$mq_q_', A, Q).
+            number_codes(N, Cs), atom_codes(A, Cs), atom_concat('$mq_q_', A, Q0),
+            ( '$mq_queue'(Q0) -> '$mq_fresh_id'(Q) ; Q = Q0 ).
+        '$mq_absent'(Q, PI) :-
+            (   '$mq_queue'(Q)
+            ->  throw(error(permission_error(create, message_queue, Q), PI))
+            ;   true
+            ).
+        % the last alias option names the queue
+        '$mq_alias'([], Alias, Alias).
+        '$mq_alias'([O|Os], Alias0, Alias) :-
+            ( O = alias(_) -> '$mq_alias'(Os, O, Alias) ; '$mq_alias'(Os, Alias0, Alias) ).
+        % a proper list of bound options; the reference systems ignore the
+        % ones they do not know, and so does this
+        '$mq_options'(Os, All, PI) :-
+            (   var(Os) -> throw(error(instantiation_error, PI))
+            ;   Os == [] -> true
+            ;   Os = [O|Rest]
+            ->  ( var(O) -> throw(error(instantiation_error, PI)) ; '$mq_options'(Rest, All, PI) )
+            ;   throw(error(type_error(list, All), PI))
+            ).
+        '$mq_exists'(Q, PI) :-
+            (   var(Q) -> throw(error(instantiation_error, PI))
+            ;   '$mq_queue'(Q) -> true
+            ;   atom(Q) -> throw(error(existence_error(message_queue, Q), PI))
+            ;   throw(error(type_error(message_queue, Q), PI))
+            ).
         :- public thread_send_message/2.
-        thread_send_message(Q, M) :- assertz('$mq_msg'(Q, M)).
+        thread_send_message(Q, M) :-
+            '$mq_exists'(Q, thread_send_message/2),
+            assertz('$mq_msg'(Q, M)).
         :- public thread_send_message/3.
-        thread_send_message(Q, M, _Opts) :- assertz('$mq_msg'(Q, M)).
+        thread_send_message(Q, M, Options) :-
+            '$mq_exists'(Q, thread_send_message/3),
+            '$mq_options'(Options, Options, thread_send_message/3),
+            assertz('$mq_msg'(Q, M)).
         :- public thread_get_message/2.
-        thread_get_message(Q, M) :- retract('$mq_msg'(Q, M)).
+        thread_get_message(Q, M) :-
+            '$mq_exists'(Q, thread_get_message/2),
+            retract('$mq_msg'(Q, M)), !.
         :- public thread_peek_message/2.
-        thread_peek_message(Q, M) :- '$mq_msg'(Q, M), !.
+        thread_peek_message(Q, M) :-
+            '$mq_exists'(Q, thread_peek_message/2),
+            '$mq_msg'(Q, M), !.
         :- public message_queue_destroy/1.
-        message_queue_destroy(Q) :- retractall('$mq_msg'(Q, _)).
+        message_queue_destroy(Q) :-
+            '$mq_exists'(Q, message_queue_destroy/1),
+            retractall('$mq_msg'(Q, _)),
+            retractall('$mq_queue'(Q)).
 
         % ===== must_be/2, print_message/2 (SWI/SICStus compat) =====
         %
@@ -2154,7 +2213,10 @@ internal static class Prelude
             call(Call).
 
         %! tab(+N) | Input / output | Writes N spaces to the current output stream.
-        tab(N) :- ( N =< 0 -> true ; write(' '), N1 is N - 1, tab(N1) ).
+        % The count is evaluated once, and must be a number: under
+        % arity_compat a count that answers err would never reach 0.
+        tab(N) :- Count is N, number(Count), '$tab'(Count).
+        '$tab'(N) :- ( N =< 0 -> true ; write(' '), N1 is N - 1, '$tab'(N1) ).
 
         %! findall(?Template, :Goal, -List, ?Tail) | Findall & aggregation | Like findall/3 but the result is a difference list ending in Tail.
         findall(Template, Goal, List, Tail) :-

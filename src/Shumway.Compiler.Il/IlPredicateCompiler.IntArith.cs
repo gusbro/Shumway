@@ -692,13 +692,13 @@ public sealed partial class IlPredicateCompiler
                 break;
             }
             case Opcode.AEvalBin:
-                emit.LoadConstant(BytecodeIO.ReadInt32(code, pc + 1));
                 emit.LoadArgument(0);
-                EmitHelperCall(emit, PreferRationalsGetter);
+                emit.LoadConstant(BytecodeIO.ReadInt32(code, pc + 1));
                 EmitHelperCall(emit, ArithBinMethod);
                 _arithDepth--;
                 break;
             case Opcode.AEvalUn:
+                emit.LoadArgument(0);
                 emit.LoadConstant(BytecodeIO.ReadInt32(code, pc + 1));
                 EmitHelperCall(emit, ArithUnMethod);
                 break;

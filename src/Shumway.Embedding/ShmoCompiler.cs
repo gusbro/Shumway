@@ -1069,6 +1069,8 @@ public static class ShmoCompiler
         // doesn't carry its own — matching the <module>.pl the load path materialises for
         // display. Plain Debug (source-retention only) stays release-shape.
         bool debugBuild = buildMode == ShmoBuildMode.Debuggable;
+        // ADR-030: the module alone decides which trailing cuts go, so they go
+        // here, as in a consult; the linker takes this code as it is.
         var moduleCompiler = new ModuleCompiler
         {
             EmitDebugInfo = buildMode != ShmoBuildMode.Release,
@@ -1076,6 +1078,7 @@ public static class ShmoCompiler
             DebugFileId = debugBuild
                 ? Shumway.Core.DebugSiteTable.InternFile(moduleName + ".pl")
                 : 0,
+            ElideRedundantCuts = !debugBuild,
         };
         var module = moduleCompiler.Compile(rewritten);
         byte[] bytecode = CompiledModuleCodec.Encode(module);

@@ -178,7 +178,6 @@ public static class ShmoBundleMap
     {
         "arity_implicit_dynamic" => "Predicates with no clauses in the sources, linked as dynamic",
         "library_member_pulled" => "Modules pulled from library archives",
-        "lto_cut_elision" => "Modules recompiled without their redundant trailing cuts",
         _ => code,
     };
 

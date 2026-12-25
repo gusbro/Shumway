@@ -5,14 +5,13 @@ using Xunit;
 namespace Shumway.Tests.Embedding;
 
 /// <summary>
-/// ADR-030 linker closure — the whole-program determinism fixpoint at link
-/// time, over a last clause ending in a trailing top-level <c>!</c> whose
-/// prefix calls a cross-module callee. A call can bind an attributed variable
-/// passed to it, so the cut stays even when the callee is det (ADR-030,
-/// Attributed variables); every test checks the observable behaviour of the
-/// linked program.
+/// ADR-030: a last clause ending in a trailing top-level <c>!</c> after a call
+/// keeps the cut, the callee in another module or not. A call can bind an
+/// attributed variable passed to it, so the cut stays even when the callee is
+/// det (ADR-030, Attributed variables). Every test checks the observable
+/// behaviour of the linked program.
 /// </summary>
-public class Adr030LinkerClosureTests
+public class Adr030CrossModuleCutTests
 {
     private static LinkResult Link(params (string Module, string Source)[] mods) =>
         ShmoLinker.Link(new LinkConfig
@@ -29,9 +28,6 @@ public class Adr030LinkerClosureTests
         return e;
     }
 
-    private static bool Elided(LinkResult r) =>
-        r.Diagnostics.Any(d => d.Message.Contains("redundant trailing cut"));
-
     [Fact]
     public void CrossModuleDetCallee_TrailingCutKept_SemanticsIntact()
     {
@@ -43,7 +39,6 @@ public class Adr030LinkerClosureTests
                 + "main(X, R) :- check(X), R = pos, !.\n"),
             ("b", ":- public check/1.\n"
                 + "check(X) :- X > 0.\n"));
-        Assert.False(Elided(r));
         var e = Load(r);
         Assert.True(e.Query("main(5, R), R == pos.").Success);
         Assert.Single(e.QueryAll("main(5, R)."));
@@ -55,9 +50,8 @@ public class Adr030LinkerClosureTests
     [Fact]
     public void CrossModuleNondetCallee_TrailingCutKept()
     {
-        // b:pick/1 is nondet — the fixpoint must not prove it det: the last
-        // clause's trailing cut commits to pick's first solution and must stay
-        // (eliding it would leak a second answer for a free X).
+        // b:pick/1 is nondet: the last clause's trailing cut commits to pick's
+        // first solution (eliding it would leak a second answer for a free X).
         var r = Link(
             ("a", ":- public main/2.\n"
                 + "main(X, R) :- X == z, !, R = zed.\n"
@@ -65,7 +59,6 @@ public class Adr030LinkerClosureTests
             ("b", ":- public pick/1.\n"
                 + "pick(one).\n"
                 + "pick(two).\n"));
-        Assert.False(Elided(r));
         var e = Load(r);
         Assert.Single(e.QueryAll("main(X, R)."));       // committed to pick(one)
         Assert.True(e.Query("main(X, R), X == one, R == got.").Success);
@@ -83,7 +76,6 @@ public class Adr030LinkerClosureTests
             ("b", ":- public outer/1.\n"
                 + "outer(X) :- inner(X).\n"
                 + "inner(X) :- X > 10.\n"));
-        Assert.False(Elided(r));
         var e = Load(r);
         Assert.True(e.Query("main(50, R), R == big.").Success);
         Assert.Single(e.QueryAll("main(50, R)."));
@@ -94,8 +86,7 @@ public class Adr030LinkerClosureTests
     [Fact]
     public void DynamicCallee_NeverDet_TrailingCutKept()
     {
-        // b:flag/1 is dynamic — resolvable by name but its clause set changes at
-        // runtime, so it never enters the det set and the cut stays.
+        // b:flag/1 is dynamic: the cut commits to its first clause.
         var r = Link(
             ("a", ":- public main/2.\n"
                 + "main(X, R) :- X == z, !, R = zed.\n"
@@ -104,7 +95,6 @@ public class Adr030LinkerClosureTests
                 + ":- dynamic flag/1.\n"
                 + "flag(on).\n"
                 + "flag(off).\n"));
-        Assert.False(Elided(r));
         var e = Load(r);
         Assert.Single(e.QueryAll("main(X, R)."));       // committed to flag(on)
         Assert.True(e.Query("main(X, R), X == on.").Success);
@@ -113,8 +103,7 @@ public class Adr030LinkerClosureTests
     [Fact]
     public void IntraModuleGuard_ThroughTheLinker_Behaves()
     {
-        // Single-module sanity through the link + recompile path: the local det
-        // callee's trailing cut elides (the intra rule, now applied at link).
+        // The same in one module: the cut after the local call stays.
         var r = Link(
             ("a", ":- public main/2.\n"
                 + "local(X) :- X > 0.\n"

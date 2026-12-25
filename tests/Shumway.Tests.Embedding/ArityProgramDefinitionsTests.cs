@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Shumway.Embedding;
 using Xunit;
@@ -27,12 +28,31 @@ public sealed class ArityProgramDefinitionsTests
             IncludeCompiledIl = compiledIl,
         });
 
+    // A link is the slow part of these tests, and a few links serve most of
+    // them: each is made once.
+    private static readonly Dictionary<string, LinkResult> s_links = new();
+
+    private static LinkResult LinkOnce(string key, System.Func<LinkResult> link)
+    {
+        lock (s_links)
+        {
+            if (!s_links.TryGetValue(key, out var linked)) s_links[key] = linked = link();
+            return linked;
+        }
+    }
+
+    private static LinkResult DefsAndUses(bool compiledIl)
+        => LinkOnce($"defs, uses, il={compiledIl}",
+            () => Link(compiledIl, "ask", 2, Compile("defs", Defs), Compile("uses", Uses)));
+
     // An engine that loads the bundle, or one that starts from it, as an
     // executable does: that one runs on the prelude the bundle carries.
+    // Each reads the bundle from the bytes, so a link shared between tests
+    // shares no bundle between engines.
     private static PrologEngine Load(LinkResult linked, bool startFromIt = false)
     {
         Assert.True(linked.Success, string.Join("; ", linked.Diagnostics.Select(d => d.Message)));
-        var bundle = linked.Bytes is { } bytes ? BundleReader.FromBytes(bytes) : linked.Bundle!;
+        var bundle = BundleReader.FromBytes(linked.Bytes!);
         if (startFromIt) return PrologEngine.FromBundle(bundle);
         var engine = new PrologEngine();
         engine.LoadBundle(bundle);
@@ -83,7 +103,8 @@ public sealed class ArityProgramDefinitionsTests
     [InlineData("meta_select")]
     public void APredicateAModuleKeepsToItself_RunsInThatModule(string call)
     {
-        var engine = Load(Link(false, "own", 2, Compile("own", Own), Compile("other", Other)));
+        var engine = Load(LinkOnce("own, other",
+            () => Link(false, "own", 2, Compile("own", Own), Compile("other", Other))));
         Assert.Equal("mine", Ask(engine, $"own({call}, R)."));
     }
 
@@ -94,11 +115,11 @@ public sealed class ArityProgramDefinitionsTests
     [InlineData("select", "[]")]
     public void APredicateAModuleKeepsToItself_IsNotAnotherModules(string call, string enginesAnswer)
     {
-        var linked = ShmoLinker.Link(new LinkConfig
+        var linked = LinkOnce("own, other, both entry points", () => ShmoLinker.Link(new LinkConfig
         {
             Objects = new[] { Compile("own", Own).Object!, Compile("other", Other).Object! },
             EntryPoints = new[] { new PredicateRef("own", 2), new PredicateRef("other", 2) },
-        });
+        }));
         var engine = Load(linked);
         Assert.True(engine.Query($"other({call}, R), R == {enginesAnswer}.").Success,
             $"other({call}, R) did not give the engine's {enginesAnswer}");
@@ -245,7 +266,7 @@ public sealed class ArityProgramDefinitionsTests
 
     private static void ThePrograms(bool compiledIl, bool startFromIt, string call, string expected)
     {
-        var engine = Load(Link(compiledIl, "ask", 2, Compile("defs", Defs), Compile("uses", Uses)), startFromIt);
+        var engine = Load(DefsAndUses(compiledIl), startFromIt);
         Assert.Equal(expected, Ask(engine, $"ask({call}, R)."));
         // And once everything that can be is compiled.
         Assert.True(engine.Query("compile_all.").Success);
@@ -283,8 +304,8 @@ public sealed class ArityProgramDefinitionsTests
     public void APredicateThePreludeDoesNotCall_IsTheProgramsToo(
         bool compiledIl, bool startFromIt, string call, string expected)
     {
-        var engine = Load(Link(compiledIl, "ask", 2,
-            Compile("defs", DefsThePreludeDoesNotCall), Compile("uses", UsesOfThose)), startFromIt);
+        var engine = Load(LinkOnce($"not called, il={compiledIl}", () => Link(compiledIl, "ask", 2,
+            Compile("defs", DefsThePreludeDoesNotCall), Compile("uses", UsesOfThose))), startFromIt);
         Assert.Equal(expected, Ask(engine, $"ask({call}, R)."));
         Assert.True(engine.Query("compile_all.").Success);
         Assert.Equal(expected, Ask(engine, $"ask({call}, R)."));
@@ -293,7 +314,7 @@ public sealed class ArityProgramDefinitionsTests
     [Fact]
     public void AReplacedPredicate_ReportsAsThePrograms()
     {
-        var engine = Load(Link(false, "ask", 2, Compile("defs", Defs), Compile("uses", Uses)));
+        var engine = Load(DefsAndUses(compiledIl: false));
         string properties = Ask(engine, "ask(properties, R).");
         Assert.Contains("redefined", properties);
         Assert.DoesNotContain("built_in", properties);
@@ -302,7 +323,7 @@ public sealed class ArityProgramDefinitionsTests
     [Fact]
     public void TheLinkerSaysWhatTheProgramReplaces()
     {
-        var linked = Link(false, "ask", 2, Compile("defs", Defs), Compile("uses", Uses));
+        var linked = DefsAndUses(compiledIl: false);
         Assert.True(linked.Success);
         var notes = linked.Diagnostics.Where(d => d.Code == "replaces_engine_predicate").ToList();
         Assert.Contains(notes, n => n.Message.Contains("select/3") && n.Message.Contains("'defs'"));
