@@ -795,7 +795,19 @@ public static class WasmAbi
     /// (<see cref="FindallImageCells"/>).</summary>
     public const int FindallImageTop = 107;
 
-    public const int SlotCount = 108;
+    /// <summary>As <see cref="CleanupReach"/>, for a cut that owes the host
+    /// anything: a cleanup, or a choice point of the host's side stack to
+    /// drop. The module's cut tests this one, and looks at which of the two it
+    /// is only when it reaches it.</summary>
+    public const int CutReach = 108;
+
+    /// <summary>The lowest barrier a cut of the module reached with a choice
+    /// point of the side stack above it, staged as int.MaxValue. The host drops
+    /// the entries above it at the next sync
+    /// (Activation.ReconcileIlChoicePointsToB).</summary>
+    public const int LowestCut = 109;
+
+    public const int SlotCount = 110;
     public const int SlotSize = 8;
     public const int ByteSize = SlotCount * SlotSize;
 

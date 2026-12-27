@@ -14725,14 +14725,29 @@ public static class WasmPredicateCompiler
             {
                 // A cut that reaches a setup_call_cleanup handler runs the
                 // cleanup before the next goal: the interpreter's cut does
-                // both (WasmAbi.CleanupReach).
+                // both (WasmAbi.CleanupReach). One that passes choice points of
+                // the host's side stack notes how far down it went, and the
+                // host drops them at the next sync. CutReach is both tests in
+                // one, so a cut that owes neither makes a single compare.
                 Op(new LocalGet(LT0));
                 Op(new Int32Constant(1));
                 Op(new Int32Add());
+                Op(new LocalTee(LT1));
+                LoadSlot32(WasmAbi.CutReach);
+                Op(new Int32LessThanSigned());
+                OpenIf();
+                Op(new LocalGet(LT1));
                 LoadSlot32(WasmAbi.CleanupReach);
                 Op(new Int32LessThanSigned());
                 OpenIf();
                 EmitDeopt(pc, 16);
+                CloseNested();
+                Op(new LocalGet(LT0));
+                LoadSlot32(WasmAbi.LowestCut);
+                Op(new Int32LessThanSigned());
+                OpenIf();
+                StoreSlotFromI32Local(WasmAbi.LowestCut, LT0);
+                CloseNested();
                 CloseNested();
                 // The extra-trail top the barrier's choice point saved:
                 // stack[barrier + 1 + arity + 5], with arity at stack[barrier].

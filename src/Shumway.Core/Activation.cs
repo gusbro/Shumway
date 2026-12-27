@@ -956,7 +956,11 @@ public sealed partial class Activation
     /// recorded earlier, discarding every newer one, exactly as a backtrack into it would
     /// (minus taking the alternative). Only for the debugger's rewind, which has validated
     /// the target with <see cref="IsChoicePointInChain"/> first.</summary>
-    public void SetB(int b) => _b = b;
+    public void SetB(int b)
+    {
+        DropIlChoicePointsAbove(b);
+        _b = b;
+    }
 
     /// <summary>ADR-035 D5+ — the debugger moved the next-statement pointer during a stop.
     /// The interpreter's dispatch loop holds the stopped instruction in locals (pc,

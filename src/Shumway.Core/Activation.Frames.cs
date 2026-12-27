@@ -649,6 +649,11 @@ public sealed partial class Activation
             open.RemoveRange(f.SnapAllSolutions, open.Count - f.SnapAllSolutions);
             _topSolutions = open.Count > 0 ? open[^1] : null;
         }
+        // Before the recovery goal pushes a choice point: a frame of its own at
+        // the address of a dead entry would resume that entry's goal. What a
+        // hook raises is dropped, the ball in flight wins.
+        _wasmLowestCut = int.MaxValue;
+        DropIlChoicePointsAbove(f.SnapB);
         _b = f.SnapB;
         // ADR-033 — drop guard-continuation entries the guarded goal pushed.
         _guardContTop = f.SnapGuardContTop;
@@ -1134,32 +1139,7 @@ public sealed partial class Activation
         // point. Cheap no-op when nothing is registered.
         if (HasCleanupHandlers) FireCleanupsAbove(barrier);
 
-        // Drop IL CP stack entries above the
-        // barrier before _b moves. Each entry's Key is its frame's
-        // stack-B position; the entries are pushed in monotonic _b
-        // order so any stale ones sit at the top of _ilCpStack —
-        // pop them down to the first <= barrier. Replaces the
-        // foreach-over-dict-Keys loop (which was 5.31%
-        // self-time on Activation.Cut in Blint with user IL active,
-        // plus a List<int> allocation per cut that hit any IL CP).
-        if (_ilCpTop > 0 && _ilCpStack[_ilCpTop - 1].Key > barrier)
-        {
-            do
-            {
-                // fire the optional cleanup hook before
-                // dropping the entry. Non-det foreign predicates
-                // register iter.Dispose here so a generator's
-                // try / finally / using runs deterministically when
-                // Prolog `!` cuts past the CP.
-                var onPrune = _ilCpStack[_ilCpTop - 1].OnPrune;
-                if (onPrune is not null) onPrune();
-                _ilCpStack[_ilCpTop - 1].Del = null!;     // release delegate
-                _ilCpStack[_ilCpTop - 1].OnPrune = null;  // release callback
-                _ilCpStack[_ilCpTop - 1].CpsAlt = null;
-                _ilCpTop--;
-            } while (_ilCpTop > 0 && _ilCpStack[_ilCpTop - 1].Key > barrier);
-            ResetCutQuickFloor();
-        }
+        DropIlChoicePointsAbove(barrier)?.Throw();
 
         _b = barrier;
 
