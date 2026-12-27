@@ -699,9 +699,8 @@ public sealed partial class Activation
     /// <summary>
     /// Pushes an environment frame with <paramref name="numPermanents"/> Y slots onto the
     /// stack, saving the current <see cref="E"/> as CE and <see cref="Cp"/> as CP. The Y
-    /// slots are initialised to a self-pointing REF as an "uninitialised" marker; the
-    /// compiler guarantees each Y is written by an instruction (e.g. <c>get_variable</c>)
-    /// before any read, so this marker is never actually dereferenced. After the call
+    /// slots hold no term until their first store; the compiler guarantees each Y is
+    /// written by an instruction (e.g. <c>get_variable</c>) before any read. After the call
     /// <see cref="E"/> points at the new frame.
     /// </summary>
     // Out of line: the interpolated string would make every Allocate set up

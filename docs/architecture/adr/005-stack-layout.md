@@ -59,15 +59,16 @@ When `allocate N` is executed for a clause with `N` permanent variables:
 Stack offset (from envBase = _e):
   envBase + 0: CE (long, index of caller's environment)
   envBase + 1: CP (long, code address to return to)
-  envBase + 2: Y1 (Cell)
-  envBase + 3: Y2 (Cell)
+  envBase + 2: N (number of permanent variables, long)
+  envBase + 3: Y1 (Cell)
+  envBase + 4: Y2 (Cell)
   ...
-  envBase + 1 + N: Yn (Cell)
+  envBase + 2 + N: Yn (Cell)
 ```
 
 `CE` and `CP` are stored as raw `long` values in cells. The interpreter knows the layout and accesses these slots without consulting tags. (They are not interpreted as Prolog values; their tag bits, if examined, would look like ATOM or some other meaningless tag, but the interpreter never reads them as cells.)
 
-The variable slots `Y1..Yn` start unbound (REF self-pointing). They are written by `get_variable Y i, Aj` or similar instructions in the clause body.
+The variable slots `Y1..Yn` hold nothing until their first store, a `get_variable Y i, Aj` or similar instruction. The compiler sees to it that every path to a read of a slot has stored it before.
 
 ### Choice point frame layout
 
@@ -112,10 +113,11 @@ public void Allocate(int numPermanents)
     int newE = _stackTop;
     _stack[newE + 0] = new Cell(_e);     // CE = current E
     _stack[newE + 1] = new Cell(_cp);    // CP = current CP
-    // Y1..Yn left as unbound; they're set by subsequent get_variable instructions
+    _stack[newE + 2] = Cell.RawInt(numPermanents);
+    // A mark for the collector, never read: the first store replaces it.
     for (int i = 0; i < numPermanents; i++)
-        _stack[newE + 2 + i] = Cell.UnboundVar(newE + 2 + i);
-    _stackTop = newE + 2 + numPermanents;
+        _stack[newE + 3 + i] = Cell.RawInt(0);
+    _stackTop = newE + 3 + numPermanents;
     _e = newE;
 }
 ```

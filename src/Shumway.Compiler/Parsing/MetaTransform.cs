@@ -897,7 +897,7 @@ public static class MetaTransform
         // ping-pong infinitely.
         if (branchLeft is CompoundTerm ite && ite.Functor == "->" && ite.Args.Length == 2)
         {
-            Term cond = TransformGoal(ite.Args[0], ref counter, helpers, cutK: null);
+            Term cond = TransformCondition(ite.Args[0], ref counter, helpers);
             Term then = TransformGoal(ite.Args[1], ref counter, helpers, cutK);
             Term recursedRightIte = TransformGoal(right, ref counter, helpers, cutK);
             // Clause 1: '$shum_disj_N'(...) :- A, !, B.
@@ -927,7 +927,7 @@ public static class MetaTransform
         // to the host via the threaded cutK, exactly as in the -> case.
         if (branchLeft is CompoundTerm sc && sc.Functor == "*->" && sc.Args.Length == 2)
         {
-            Term scCond = TransformGoal(sc.Args[0], ref counter, helpers, cutK: null);
+            Term scCond = TransformCondition(sc.Args[0], ref counter, helpers);
             Term scThen = TransformGoal(sc.Args[1], ref counter, helpers, cutK);
             Term recursedRightSc = TransformGoal(right, ref counter, helpers, cutK);
             string kVar = $"$SoftB_{counter++}";
@@ -1058,6 +1058,14 @@ public static class MetaTransform
             innerGoal.Position));
         return WithPosition(BuildHelperHead(), innerGoal.Position);
     }
+
+    // ISO 7.8.8: a cut in a condition is local to it. In the helper's first
+    // clause it would take the second, the else branch, with it.
+    private static Term TransformCondition(Term condition, ref int counter, List<Clause> helpers)
+        => TransformGoal(
+            GoalHasLocalCut(condition)
+                ? SynthesizeCutBarrierHelper(condition, ref counter, helpers) : condition,
+            ref counter, helpers, cutK: null);
 
     private static Term SynthesizeNegationHelper(
         Term innerGoal, ref int counter, List<Clause> helpers)

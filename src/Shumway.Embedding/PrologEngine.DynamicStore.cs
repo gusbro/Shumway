@@ -4085,7 +4085,7 @@ public sealed partial class PrologEngine
         ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunkLength, compiledClause.Bytecode,
             Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
         // If this was the first ever clause, the new chunk is also the tail.
-        if (chain.TailNextAddr < 0)
+        if (chain.TailNextAddr < 0 && chain.Entries.Count == 1)
             chain.TailNextAddr = chunkAddr + NextOperandLocal;
 
         // keep the persistent-buffer reference in sync
@@ -4383,6 +4383,7 @@ public sealed partial class PrologEngine
         // predicate's bytecode). Lengths are filled in retroactively
         // when the next chunk's start is seen.
         int currentChunkStart = -1;
+        int inlineAlternatives = 0;
 
         // Locate the trampoline (enter_dynamic; execute <chain-head>),
         // if any. The trampoline structure was emitted by paso-4's
@@ -4407,7 +4408,15 @@ public sealed partial class PrologEngine
         while (pc < end)
         {
             var info = Shumway.Core.OpcodeTable.Get(program[pc]);
+            // A soft cut compiled inline has a try_me_else and a trust_me of
+            // its own inside its clause, no link of the chain.
             if (info.Op == Shumway.Core.Opcode.TryMeElse
+                && Shumway.Core.BytecodeIO.ReadInt32(program, pc + 5)
+                    == Shumway.Core.OpcodeTable.InlineIteCpArity)
+                inlineAlternatives++;
+            else if (info.Op == Shumway.Core.Opcode.TrustMe && inlineAlternatives > 0)
+                inlineAlternatives--;
+            else if (info.Op == Shumway.Core.Opcode.TryMeElse
                 || info.Op == Shumway.Core.Opcode.RetryMeElse)
             {
                 // a new chain instruction marks a chunk
