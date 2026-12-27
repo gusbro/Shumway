@@ -717,10 +717,12 @@ public sealed partial class Activation
                 _registers[t] = tc.Tag == Tag.AttVar ? Cell.Ref(ptr + 1) : tc;
                 return true;
             }
-            if (fc.Tag == Tag.Ref && fc.AsHeapIndex == home)
+            // A bare ATTVAR, which exists only at its home, is the general
+            // path's to store.
+            if (fc.Tag == Tag.Ref && fc.AsHeapIndex == home && _registers[v].Tag != Tag.AttVar)
             {
-                // Write: store the value cell verbatim (unify_value_x write
-                // semantics — UnifyArgCell's write arm), tail fresh.
+                // Write: store the value cell (unify_value_x write semantics —
+                // UnifyArgCell's write arm), tail fresh.
                 // occurs_check (the flag): here the bind comes after the
                 // store, so the pre-bind test is the classic one — does the
                 // variable about to be bound occur in the head value?
@@ -827,12 +829,15 @@ public sealed partial class Activation
         {
             int home = Deref(regCell.AsHeapIndex);
             Cell fc = _heap[home];
-            if (fc.Tag == Tag.Ref && fc.AsHeapIndex == home)
+            Cell va = _registers[a], vb = _registers[b];
+            // As GetListValXVarXSlow.
+            if (fc.Tag == Tag.Ref && fc.AsHeapIndex == home
+                && va.Tag != Tag.AttVar && vb.Tag != Tag.AttVar)
             {
                 int f = AllocateHeap(3);
                 _heap[f] = Cell.Functor(functorId);
-                _heap[f + 1] = _registers[a];
-                _heap[f + 2] = _registers[b];
+                _heap[f + 1] = va;
+                _heap[f + 2] = vb;
                 Bind(home, Cell.Str(f));
                 return true;
             }

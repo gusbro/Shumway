@@ -1627,7 +1627,9 @@ public sealed partial class IlPredicateCompiler
                         int slot2 = BytecodeIO.ReadInt32(code, pc2 + 1);
                         if (TryEmitGetList(emit, op1 == Opcode.UnifyVariableX
                                 ? ListWindow.VarXVarX : ListWindow.ValXVarX,
-                            arg, slot1, slot2, failLabel))
+                            arg, slot1, slot2, failLabel,
+                            mayHoldBareCell: jumpLabels is { Count: > 0 } || iteElseLabels is { Count: > 0 }
+                                || !ReadFromATerm(code, start, pc, slot1)))
                         {
                             pc = pc2 + 5;
                             continue;

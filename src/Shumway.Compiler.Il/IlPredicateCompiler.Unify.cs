@@ -436,12 +436,52 @@ public sealed partial class IlPredicateCompiler
 
     private enum ListWindow { Plain, VarXVarX, ValXVarX }
 
+    /// <summary>Whether the straight code from <paramref name="start"/> leaves
+    /// in register <paramref name="reg"/> what a unify_variable_x read from a
+    /// term or wrote there: never the bare cell of an attributed variable,
+    /// which an argument register may hold. False for any instruction not
+    /// known to leave the register alone, and past a bounded walk.</summary>
+    private static bool ReadFromATerm(byte[] code, int start, int pc, int reg)
+    {
+        bool read = false;
+        int left = 32;
+        for (int p = start; p < pc;)
+        {
+            if (left-- == 0) return false;
+            var op = (Opcode)code[p];
+            switch (op)
+            {
+                case Opcode.UnifyVariableX:
+                    if (BytecodeIO.ReadInt32(code, p + 1) == reg) read = true;
+                    break;
+                case Opcode.GetVariableX:
+                    if (BytecodeIO.ReadInt32(code, p + 1) == reg) read = false;
+                    break;
+                case Opcode.GetList or Opcode.GetStructure or Opcode.GetVariableY or Opcode.GetNil
+                    or Opcode.GetAtom or Opcode.GetInteger or Opcode.GetConstant
+                    or Opcode.UnifyValueX or Opcode.UnifyValueY or Opcode.UnifyVariableY or Opcode.UnifyVoid
+                    or Opcode.UnifyNil or Opcode.UnifyAtom or Opcode.UnifyInteger or Opcode.UnifyConstant
+                    or Opcode.Allocate or Opcode.AllocateGetLevel or Opcode.GetLevel:
+                    break;
+                default:
+                    read = false;
+                    break;
+            }
+            int size = op == Opcode.Meta ? 6 : OpcodeTable.Get((byte)op).Size;
+            if (size <= 0) return false;
+            p += size;
+        }
+        return read;
+    }
+
     /// <summary>A get_list at a region site: <paramref name="window"/> says
     /// whether the two unify instructions after it are part of it (the fused
     /// forms) and <paramref name="s1"/>, <paramref name="s2"/> are their
-    /// registers. False when the region does not take this form.</summary>
+    /// registers. <paramref name="mayHoldBareCell"/>: X[s1] may hold the cell of
+    /// an attributed variable, which the helper stores as a reference to it. False when the
+    /// region does not take this form.</summary>
     private static bool TryEmitGetList(IlEmit emit, ListWindow window,
-        int arg, int s1, int s2, IlLabel failLabel)
+        int arg, int s1, int s2, IlLabel failLabel, bool mayHoldBareCell = true)
     {
         var rf = RegisterFileOf(emit);
         if (!InlineUnify || rf is null) return false;
@@ -550,6 +590,16 @@ public sealed partial class IlPredicateCompiler
             emit.LoadArgument(0);
             EmitHelperCall(emit, EngineOccursModeGetter);
             emit.BranchIfTrue(slow);
+            if (mayHoldBareCell)
+            {
+                emit.LoadLocal(regs);
+                emit.LoadConstant(s1);
+                emit.LoadElement<Cell>();
+                emit.LoadField(CellDataField);
+                emit.StoreLocal(c);
+                EmitTagIs(emit, c, Tag.AttVar);
+                emit.BranchIfTrue(slow);
+            }
         }
         EmitLoadEngineField(emit, EngHeapTop);
         emit.StoreLocal(p);

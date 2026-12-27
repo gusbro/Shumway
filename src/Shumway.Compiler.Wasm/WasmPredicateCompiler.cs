@@ -7790,7 +7790,7 @@ public static class WasmPredicateCompiler
                 Op(new Int64And());
                 Op(new Int32WrapInt64());
                 Op(new LocalSet(LT0));
-                CellStoreDyn(LHeapB, LT1, 1, () => CellLoadDyn(LHeapB, LT0));
+                CellStoreDyn(LHeapB, LT1, 1, () => LoadCopied(() => CellLoadDyn(LHeapB, LT0)));
 
                 // cursor = deref(heap[cursor.payload + 1])
                 CellLoadDyn(LHeapB, LT0, 1);
@@ -7813,7 +7813,7 @@ public static class WasmPredicateCompiler
             Op(new Int32ShiftLeft());
             Op(new Int32Add());
             Op(new LocalSet(LT1));
-            CellStoreDyn(LHeapB, LT1, 0, () => RegLoad(1));
+            CellStoreDyn(LHeapB, LT1, 0, () => LoadCopied(() => RegLoad(1)));
 
             // L3 is the cell at start -- which is already the first pair's
             // LIS -- not Lis(start). Lis() takes a head index, so building
@@ -11250,7 +11250,7 @@ public static class WasmPredicateCompiler
                     Op(new Int64ExtendInt32Unsigned());
                     Op(new Int64Or());
                 });
-                CellStoreDyn(LHeapB, LH, 1, () => { ByteAddr(LSrtA, LT1); Op(new Int64Load()); });
+                CellStoreDyn(LHeapB, LH, 1, () => LoadCopied(() => { ByteAddr(LSrtA, LT1); Op(new Int64Load()); }));
                 Op(new LocalGet(LH)); Op(new Int32Constant(2)); Op(new Int32Add()); Op(new LocalSet(LH));
                 Op(new LocalGet(LT1)); Op(new Int32Constant(1)); Op(new Int32Add()); Op(new LocalSet(LT1));
                 Op(new Branch(0));                          // -> $build
@@ -11568,7 +11568,7 @@ public static class WasmPredicateCompiler
             CellStoreDyn(LHeapB, LH, 1, () => TaggedI32(LKT, Tag.Functor));
             CellStoreDyn(LHeapB, LH, 2, () => TaggedI32(LAtMod, Tag.Atom));
             CellStoreDyn(LHeapB, LH, 3, () => { Op(new LocalGet(LAtVal)); Op(new Int64ExtendInt32Unsigned()); });
-            CellStoreDyn(LHeapB, LH, 4, () => RegLoad(2));
+            CellStoreDyn(LHeapB, LH, 4, () => LoadCopied(() => RegLoad(2)));
             CellStoreDyn(LHeapB, LH, 5, () => { Op(new LocalGet(LKBR)); Op(new Int64ExtendInt32Unsigned()); });
             Op(new LocalGet(LH)); Op(new Int32Constant(6)); Op(new Int32Add());
             Op(new LocalSet(LH));
