@@ -3368,11 +3368,10 @@ public sealed partial class PrologEngine
     /// <summary>Registers every helper-shaped compiled predicate for on-demand
     /// cross-activation materialization. First compile wins (ids are minted once,
     /// so a fid's bytecode never legitimately changes). Each helper is also
-    /// registered under its bare (unmangled) functor: goal-as-data references —
-    /// the '$shum_catchrec_N'(RecVars) recovery term '$catch_begin' stores, a
-    /// meta-called collect-loop goal — carry the bare name, which normally
-    /// resolves through the map's bare aliases but must resolve here too when
-    /// the asking activation never linked the helper.</summary>
+    /// registered under its bare (unmangled) functor, which the recovery goal
+    /// of a catch/3 has in a bundle linked before it carried its module: it
+    /// normally resolves through the map's bare aliases but must resolve here
+    /// too when the asking activation never linked the helper.</summary>
     private void RegisterLateHelpers(
         IEnumerable<Shumway.Compiler.Wam.CompiledPredicate> preds)
     {

@@ -2646,9 +2646,8 @@ public sealed partial class PrologEngine
     /// functor name, or -1. Normally the first '$'; for a module whose own
     /// name starts with '$' ("$prelude") the first '$' is the module's, and
     /// only helper-shaped locals ('$'-leading bare name — the '$$' seam) are
-    /// recognised: an inline-catch '$shum_catchrec_N' recovery term carries the
-    /// bare name and must resolve, while other '$'-module locals stay
-    /// unaliased.</summary>
+    /// recognised (see <see cref="KeepsBareAlias"/>), while other '$'-module
+    /// locals stay unaliased.</summary>
     private static int ModuleSeparatorIndex(string mangledName)
     {
         int dollar = mangledName.IndexOf('$');
@@ -2662,7 +2661,10 @@ public sealed partial class PrologEngine
     /// are reachable from everywhere; so do those of a library without a module
     /// directive loaded from its bundle, which are user's as its source's are
     /// (amendment); so does a compiler-generated helper (<c>m$'$shum_neg_3'</c>),
-    /// whose callers name it unqualified. Any other module's local is private:
+    /// for the bundles linked when the recovery goal of a catch/3 named its
+    /// helper bare: a clause compiled now names every helper with its module,
+    /// since two modules may have a helper of one number. Any other module's
+    /// local is private:
     /// an alias would let a runtime call/1 anywhere reach it.</summary>
     private bool KeepsBareAlias(string mangledName, int dollar)
         => (dollar + 1 < mangledName.Length && mangledName[dollar + 1] == '$')

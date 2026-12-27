@@ -1345,6 +1345,7 @@ public static class MetaTransform
     ///       Goal', '$catch_end'.
     /// </code>
     /// plus a recovery helper <c>'$shum_catchrec_N'(RecVars) :- Recovery'.</c>
+    /// The recovery term takes its module's name with the calls (ModuleRewrite).
     ///
     /// <para>Goal' is compiled inline in the goal helper, so it runs in the
     /// live engine with full backtracking. <c>'$catch_begin'</c> pushes a
