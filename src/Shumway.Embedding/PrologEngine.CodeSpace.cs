@@ -478,6 +478,14 @@ public sealed partial class PrologEngine
             EndDeferredLoad(depth, adopt: true);
     }
 
+    /// <summary>For a host that reads the linked program outside a query: the
+    /// program is linked, and what the last loads brought is part of it. Only a
+    /// query's setup does either.</summary>
+    internal void LinkProgramNow()
+    {
+        if (_staticLink is null || _deferredLoads is not null) Query("true.");
+    }
+
     // The deferred marks of a stale program, made.
     private void CancelDeferredLoads()
     {

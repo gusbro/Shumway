@@ -386,9 +386,9 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
     /// <see cref="CompileAllOnConsult"/>, the batch. Called by the host
     /// after a consult and after each query completes (a query may consult).
     /// Cheap when nothing changed: one int compare. The static link only
-    /// exists after a query setup, so when a consult just invalidated it
-    /// this runs one trivial query to rebuild it — that throwaway goal, not
-    /// the user's next real one, pays for the compile.</summary>
+    /// exists after a query setup, and what a consult brought joins it at
+    /// one, so after a consult this runs one trivial query — that throwaway
+    /// goal, not the user's next real one, pays for the compile.</summary>
     /// <summary>How many ticks got past the early-out and actually
     /// reconciled. The tick runs after every query, and its work is O(all
     /// installed predicates) with a bytecode hash each: a tick that runs when
@@ -410,9 +410,10 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
     {
         // Only a change to the static program can add candidates or move
         // code, and a consult is what changes it: it invalidates the link,
-        // and the next query builds a new one. Anything else is a reference
-        // compare.
+        // and the next query builds a new one, or its loads wait for that
+        // query to adopt them. Anything else is a reference compare.
         if (engine._staticLink is not null
+            && engine._deferredLoads is null
             && ReferenceEquals(engine._staticLink, _lastLink)
             && engine.StaticProgramVersion == _lastVersion
             && _pendingBatch.Count == 0
@@ -421,7 +422,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
             || (CompileAllOnConsult && BatchPromoter is not null)
             || ilStore.PendingWasmModules.Count > 0;
         if (!anythingToDo) return 0;
-        if (engine._staticLink is null) engine.Query("true.");
+        engine.LinkProgramNow();
         InstallPendingBundles(engine);
         _lastLink = engine._staticLink;
         _lastVersion = engine.StaticProgramVersion;
@@ -475,6 +476,8 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
     {
         if (BatchPromoter is null) return -1;
         if (engine._staticLink is null) return -1;
+        // What a load replaced must not be compiled in its place.
+        engine.LinkProgramNow();
         var already = new HashSet<int>(ilStore.PromotedFunctorIds());
         var candidates = new List<(CompiledPredicate, int)>();
         foreach (var (addr, pred) in engine.LinkedStatics())
@@ -504,7 +507,7 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
     public int PromoteAllStaticsIndividually(PrologEngine engine)
     {
         if (Promoter is null) return -1;
-        if (engine._staticLink is null) engine.Query("true.");
+        engine.LinkProgramNow();
         if (engine._staticLink is null) return -1;
         var already = new HashSet<int>(ilStore.PromotedFunctorIds());
         int installed = 0;

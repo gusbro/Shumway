@@ -184,9 +184,10 @@ public sealed class HostSession : IDisposable
     }
 
     /// <summary>Begins a query. Engine thread. Throws what the reader throws
-    /// for text that is not a goal.</summary>
+    /// for text that is not a goal. An open query is over.</summary>
     public void StartQuery(string queryText)
     {
+        if (_run is not null) EndRun();
         // A fresh query gets a fresh input stream: an end of file answered to
         // the last one must not be the first thing this one reads.
         Input.Reset();
@@ -242,8 +243,8 @@ public sealed class HostSession : IDisposable
     }
 
     /// <summary>Asks the running query to stop. Any thread. It only sets the
-    /// token, which the engine observes at its next safe point; whoever
-    /// finishes the run disposes it. Returns whether a query was open.</summary>
+    /// token, which the engine observes at its next safe point; the engine
+    /// thread disposes the run. Returns whether a query was open.</summary>
     public bool CancelRun()
     {
         QueryRun? run = _run;
@@ -254,14 +255,23 @@ public sealed class HostSession : IDisposable
     }
 
     /// <summary><see cref="CancelRun"/>, and the abandoned query's unpainted
-    /// output goes with it: what Stop means. Any thread.</summary>
+    /// output goes with it: what Stop means. A query that waits with an
+    /// answer shown ends now, its cleanup goals included. Any thread.</summary>
     public bool Cancel()
     {
+        QueryRun? open = _run;
         bool wasOpen = CancelRun();
         Output.Drop();
         // A goal waiting for input is not at a safe point: it is let go, and
         // reads nothing more.
         Input.EndInput();
+        // After the step in progress, if there is one: it ends the run itself.
+        if (open is not null)
+            _ = OnEngine(() =>
+            {
+                if (ReferenceEquals(_run, open)) EndRun();
+                return true;
+            });
         return wasOpen;
     }
 
