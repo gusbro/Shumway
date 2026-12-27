@@ -2188,8 +2188,11 @@ public sealed partial class IlPredicateCompiler
                 // dispatch dance. The callee's own proceed (= return
                 // true) is exactly what the caller needs at the
                 // tail-call site, so suppressProceedReturn stays false.
+                // Never a dynamic predicate's snapshot (ADR-034): nothing here
+                // tests that it is still the program's.
                 if (calleeMap is not null
                     && calleeMap.TryGetValue(siteFunctorId, out var calleePredX)
+                    && !calleePredX.IsDynamicSnapshot
                     && (IsLeafPredicate(calleePredX)
                         || (InlineLeafRules && IsInlinableLeafRule(calleePredX))))
                 {
