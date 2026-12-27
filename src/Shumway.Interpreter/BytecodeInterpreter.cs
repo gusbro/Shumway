@@ -848,7 +848,7 @@ public sealed partial class BytecodeInterpreter
                         dbgProceed.OnExit(_engine);            // ADR-035 exit port
                         // A Set Next Statement during the stop moved P: honour it
                         // instead of returning through the stale continuation.
-                        if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                        if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     }
                     int returnPc = _engine.Cp;
                     if (returnPc == WakeReturnCp) { WakeReturn(); break; }   // ADR-049
@@ -916,7 +916,7 @@ public sealed partial class BytecodeInterpreter
                     _engine.Debug?.OnBreak(_engine, pc);
                     // Set Next Statement during the stop: the pending instruction (held in
                     // the locals pc/opByte) is abandoned; the loop re-enters at the moved P.
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     goto dispatch;
                 }
 
@@ -927,7 +927,7 @@ public sealed partial class BytecodeInterpreter
                 case Opcode.DebugPort:
                 {
                     _engine.Debug?.OnInlineGoal(_engine);
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     _engine.SetPc(pc + 1); inClause = true;
                     break;
                 }
@@ -1056,7 +1056,7 @@ public sealed partial class BytecodeInterpreter
                     int numLivePerms = ReadI32(code, codeArr, pc + 5);
                     Shumway.Core.Profiler.Call(functorId);
                     _engine.Debug?.OnCallFunctor(_engine, functorId, false);   // ADR-035
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     _engine.TrimEnv(numLivePerms);
                     _engine.SetCp(pc + 9);  // CallIl is 9 bytes, same as Call
                     _engine.SetB0(_engine.B);
@@ -1112,7 +1112,7 @@ public sealed partial class BytecodeInterpreter
                     }
                     Shumway.Core.Profiler.Call(target);
                     _engine.Debug?.OnCallAddress(_engine, target, false);   // ADR-035
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     _engine.TrimEnv(numLivePerms);
                     _engine.SetCp(pc + 9);  // CallBytecode is 9 bytes, same as Call
                     _engine.SetB0(_engine.B);
@@ -1160,7 +1160,7 @@ public sealed partial class BytecodeInterpreter
                     }
                     Shumway.Core.Profiler.Call(functorId);
                     _engine.Debug?.OnCallFunctor(_engine, functorId, true);   // ADR-035
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     _engine.SetB0(_engine.B);  // tail call still enters a new procedure
                     _engine.MaybeCollectHeapAtCall(functorId);
                     if (!ilFn(_engine, 0))
@@ -1205,7 +1205,7 @@ public sealed partial class BytecodeInterpreter
                     }
                     Shumway.Core.Profiler.Call(target);
                     _engine.Debug?.OnCallAddress(_engine, target, true);   // ADR-035
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     _engine.SetB0(_engine.B);
                     // ADR-035 D5+ — SNS re-enter by a chosen clause (tail form; Cp is the
                     // caller's continuation, already correct for a tail call).
@@ -1271,6 +1271,7 @@ public sealed partial class BytecodeInterpreter
                     if (_engine.TakeDebugPcRedirect())
                     {
                         Shumway.Core.Profiler.BuiltinExit(builtinId);
+                        RunRewoundCleanups();
                         inClause = false; continue;   // SNS during the stop: skip the builtin
                     }
                     Shumway.Core.Diagnostics.BuiltinTally.Note(builtinId, _engine.CellsAllocated);
@@ -1363,7 +1364,7 @@ public sealed partial class BytecodeInterpreter
                     }
                     _engine.Deallocate();
                     _engine.Debug?.OnExit(_engine);            // ADR-035 exit port
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     int returnPc = _engine.Cp;
                     if (returnPc == WakeReturnCp) { WakeReturn(); break; }   // ADR-049
                     if (returnPc < 0) return InterpreterResult.Halted;
@@ -1420,7 +1421,7 @@ public sealed partial class BytecodeInterpreter
                     FlushPendingCleanups(code);   // setup_call_cleanup on cut
                     _engine.Deallocate();
                     _engine.Debug?.OnExit(_engine);            // ADR-035 exit port
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     int retPc = _engine.Cp;
                     if (retPc == WakeReturnCp) { WakeReturn(); break; }   // ADR-049
                     if (retPc < 0) return InterpreterResult.Halted;
@@ -1441,7 +1442,7 @@ public sealed partial class BytecodeInterpreter
                     _engine.Cut((int)_engine.GetY(cpSlot).Data);
                     FlushPendingCleanups(code);   // setup_call_cleanup on cut
                     _engine.Debug?.OnExit(_engine);            // ADR-035 exit port
-                    if (_engine.TakeDebugPcRedirect()) { inClause = false; continue; }
+                    if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); inClause = false; continue; }
                     int rpc = _engine.Cp;
                     if (rpc == WakeReturnCp) { WakeReturn(); break; }   // ADR-049
                     if (rpc < 0) return InterpreterResult.Halted;
@@ -2691,6 +2692,7 @@ public sealed partial class BytecodeInterpreter
                     if (_engine.TakeDebugPcRedirect())
                     {
                         Shumway.Core.Profiler.BuiltinExit(builtinId);
+                        RunRewoundCleanups();
                         inClause = false; continue;   // SNS during the stop: skip the builtin
                     }
                     // Not try/finally: a finally here costs a runtime stack
@@ -3241,13 +3243,13 @@ public sealed partial class BytecodeInterpreter
                 _engine, Activation.DecodeResumeMarker(target).FunctorId, tailCall);
             // SNS during the stop: P was moved and must not be overwritten with the
             // callee; the outer loop re-enters at the redirected position.
-            if (_engine.TakeDebugPcRedirect()) return;
+            if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); return; }
             _engine.SetPc(target);
             return;
         }
 
         _engine.Debug?.OnCallAddress(_engine, target, tailCall);     // ADR-035 call port
-        if (_engine.TakeDebugPcRedirect()) return;                   // SNS during the stop
+        if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); return; }   // SNS during the stop
 
         // ADR-035 D5+ — Set Next Statement onto a sibling clause's head: this dispatch is
         // the re-run of the caller's call after the rewind, and it enters the chosen

@@ -48,6 +48,19 @@ public sealed partial class BytecodeInterpreter
         return Run(code, address);
     }
 
+    /// <summary>ADR-035 D5+: the debugger moved P. A move back may have left
+    /// scopes of setup_call_cleanup/3, whose cleanups run before the goal it
+    /// moved to.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void RunRewoundCleanups()
+    {
+        if (!_engine.HasPendingCleanups) return;
+        _engine.DebugClauseEntryHeld = true;
+        try { FlushPendingCleanupsSlow(_engine.GetProgramView()); }
+        finally { _engine.DebugClauseEntryHeld = false; }
+    }
+
     /// <summary>setup_call_cleanup/3 teardown: enqueue every still-live handler
     /// (the query is over, or the caller stopped asking with choice points still
     /// live) and run their cleanups. Called from the query driver's finally. A
@@ -939,7 +952,7 @@ public sealed partial class BytecodeInterpreter
         // ADR-035 call port: a builtin that is a goal built at run time is a
         // goal of the program, as it is at a call_builtin site.
         _engine.Debug?.OnCallBuiltin(_engine, builtinId, false);
-        if (_engine.TakeDebugPcRedirect()) return true;   // SNS during the stop: skip the builtin
+        if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); return true; }   // SNS during the stop: skip the builtin
         try { ok = builtin.Impl(_engine); }
         catch (PrologRuntimeException re)
         { re.StampBuiltin(builtin.Name, builtin.Arity); throw; }
