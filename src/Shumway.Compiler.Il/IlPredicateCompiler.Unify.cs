@@ -786,7 +786,9 @@ public sealed partial class IlPredicateCompiler
 
     /// <summary><c>put_value Ya, A0; put_value Yb, A1; call_builtin ==/2</c> (or
     /// <c>\==/2</c>): the two slots compared as they are. The argument registers
-    /// are written only when the code after the call may read them.</summary>
+    /// are written only when the code after the call may read them. The goal
+    /// waits for what the head woke, as at the builtin's own call: a wake runs
+    /// it from its first put, where no argument register is live.</summary>
     private static bool TryEmitSlotIdentity(IlEmit emit, byte[] code, int pc,
         int end, IReadOnlyList<CallSite> callSites, IlLabel failLabel, out int next)
     {
@@ -801,6 +803,11 @@ public sealed partial class IlPredicateCompiler
         if (entry.Arity != 2 || entry.Name is not ("==" or "\\==")) return false;
         int slotA = BytecodeIO.ReadInt32(code, pc + 1), slotB = BytecodeIO.ReadInt32(code, pc2 + 1);
         int after = pc3 + OpcodeTable.Get(Opcode.CallBuiltin).Size;
+        if (!SkipWakeTest())
+        {
+            EmitWakePoint(emit, 0, failLabel, pc);   // ADR-049
+            WakeTested();
+        }
 
         var a = emit.DeclareLocal<Cell>($"ident_a_{NextLabelSeq()}");
         var b = emit.DeclareLocal<Cell>($"ident_b_{NextLabelSeq()}");
