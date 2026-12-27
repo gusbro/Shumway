@@ -50,7 +50,7 @@ public sealed partial class BytecodeInterpreter
     /// no nested C# driver frames to unwind), resolve it to the recovery's
     /// address and jump, skipping .NET exception construction + EH dispatch.
     /// Returns true when handled (Pc set to the recovery).</summary>
-    private bool TryInlineThrow(int frameFloor)
+    private bool TryInlineThrow(ProgramView code, int frameFloor)
     {
         if (_engine.InlineThrowResolver is not { } resolve) return false;
         if (_engine.CatchFrameCount <= frameFloor) return false;
@@ -70,6 +70,7 @@ public sealed partial class BytecodeInterpreter
         }
         Shumway.Core.Profiler.Note("throw_inline_hit");
         _engine.SetPc(recovery);
+        FlushPendingCleanups(code);   // as RunRecovery
         return true;
     }
 
@@ -1245,7 +1246,7 @@ public sealed partial class BytecodeInterpreter
                     int builtinId = ReadI32(code, codeArr, pc + 1);
                     // Cheap throw (see CallBuiltin).
                     if (builtinId == ThrowBuiltinId
-                        && TryInlineThrow(dispatchCatchFloor))
+                        && TryInlineThrow(code, dispatchCatchFloor))
                         break;
                     var entry = Shumway.Builtins.BuiltinsRegistry.GetById(builtinId);
                     // fail/0 backtracks here. A debug session takes the
@@ -2659,7 +2660,7 @@ public sealed partial class BytecodeInterpreter
                     // jump instead of a .NET exception (clpz's
                     // with_local_attributes throws once per propagation).
                     if (builtinId == ThrowBuiltinId
-                        && TryInlineThrow(dispatchCatchFloor))
+                        && TryInlineThrow(code, dispatchCatchFloor))
                         break;
                     // thread the offending builtin's identity
                     // so a thrown error term reports the right culprit.

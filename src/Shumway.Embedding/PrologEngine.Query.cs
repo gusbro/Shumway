@@ -216,7 +216,7 @@ public sealed partial class PrologEngine
                 if (CatchDiag)
                     Console.Error.WriteLine(
                         $"[CATCH-RESUME] ball={ex.Term} addr=0x{addr:X}");
-                step = () => interp.Run(program, addr);
+                step = () => interp.RunRecovery(program, addr);
             }
             catch (PrologRuntimeException ex)
             {
@@ -225,7 +225,7 @@ public sealed partial class PrologEngine
                 int addr = TryCatch(engine, new Ball(ball), out _,
                     lowMemory: ex.Kind == "resource_error");
                 if (addr >= 0)
-                    step = () => interp.Run(program, addr);
+                    step = () => interp.RunRecovery(program, addr);
                 else
                     // The host gets the ball catch/3 would have unified with,
                     // whether or not a catch/3 was on the way.

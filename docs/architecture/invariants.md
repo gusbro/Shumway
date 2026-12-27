@@ -140,6 +140,8 @@ honest (`../design/cell-layout-detail.md` §Validation rules):
   before the goal after the cut, in every tier**: the interpreter after each
   cut instruction, Tier-1 IL inside `NeckCut` and `CutToLevel`, a wasm
   module by stepping aside to the interpreter's cut (`WasmAbi.CleanupReach`).
+  A scope that an exception leaves runs its cleanup before the recovery goal
+  of the `catch/3` that takes it (`RunRecovery`).
 - **Whatever lowers B without backtracking drops the side-stack entries above
   it** (`DropIlChoicePointsAbove`): a cut, the unwind of a caught exception,
   the debugger's rewind, the end of a query. An entry is known by the stack

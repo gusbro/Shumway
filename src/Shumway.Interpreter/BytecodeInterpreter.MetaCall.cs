@@ -38,6 +38,16 @@ public sealed partial class BytecodeInterpreter
         FlushPendingCleanupsSlow(code);
     }
 
+    /// <summary>Goes on at the recovery goal of the catch/3 the machine was
+    /// unwound to, after the cleanups of the scopes the exception left: the
+    /// recovery goal finds closed what they close.</summary>
+    public InterpreterResult RunRecovery(ProgramView code, int address)
+    {
+        _engine.SetPc(address);
+        FlushPendingCleanups(code);
+        return Run(code, address);
+    }
+
     /// <summary>setup_call_cleanup/3 teardown: enqueue every still-live handler
     /// (the query is over, or the caller stopped asking with choice points still
     /// live) and run their cleanups. Called from the query driver's finally. A
@@ -69,13 +79,18 @@ public sealed partial class BytecodeInterpreter
         // Each drain runs the entries queued when it began; a scope its
         // cleanups discard is queued anew and run by the next round, or at
         // once by a cut inside the cleanup.
-        while (_engine.BeginCleanupDrain())
+        _engine.HoldCells(savedRegs, regCount);
+        try
         {
-            bool ok;
-            try { ok = RunGoalInEngine(code, drainAddr); }
-            finally { _engine.EndCleanupDrain(); }
-            if (ok && _engine.B > savedB) _engine.Cut(savedB);   // once-semantics
+            while (_engine.BeginCleanupDrain())
+            {
+                bool ok;
+                try { ok = RunGoalInEngine(code, drainAddr); }
+                finally { _engine.EndCleanupDrain(); }
+                if (ok && _engine.B > savedB) _engine.Cut(savedB);   // once-semantics
+            }
         }
+        finally { _engine.ReleaseCells(); }
         for (int i = 0; i < regCount; i++) _engine.SetRegister(i, savedRegs[i]);
     }
 
@@ -1158,11 +1173,17 @@ public sealed partial class BytecodeInterpreter
         _engine.SetPc(target);
 
         InterpreterResult result;
+        bool recovering = false;
         try
         {
             while (true)
             {
-                try { result = Dispatch(code); break; }
+                try
+                {
+                    if (recovering) FlushPendingCleanups(code);   // as RunRecovery
+                    result = Dispatch(code);
+                    break;
+                }
                 catch (TopLevelFailure) { result = InterpreterResult.Failed; break; }
                 catch (Exception ex) when (ResolveNestedCatch(ex, entryCatchFrames, out int recovery))
                 {
@@ -1175,6 +1196,7 @@ public sealed partial class BytecodeInterpreter
                     // rethrows via the filter and unwinds this driver too, which
                     // is then correct — the outer rollback discards us wholesale.
                     _engine.SetPc(recovery);
+                    recovering = true;
                 }
             }
         }
