@@ -944,15 +944,19 @@ public sealed partial class BytecodeInterpreter
         // goal, tail-jump so the goal returns to the clause's caller.
         // Setting Cp to the Proceed sitting right after this
         // CallBuiltin would spin — Proceed does not advance Cp.
+        // A Deallocate alone does not make it the final goal: it stands
+        // before the Execute of a last goal with no arguments to load.
         Opcode following = (Opcode)code[pc + 9];
-        if (following == Opcode.Deallocate)
+        bool tail = following == Opcode.Proceed;
+        if (following == Opcode.Deallocate && (Opcode)code[pc + 10] == Opcode.Proceed)
+        {
             _engine.Deallocate();              // last goal, frame: pop it
-        else if (following != Opcode.Proceed)
-            _engine.SetCp(pc + 9);             // non-last: resume after the call
+            tail = true;
+        }
+        if (!tail) _engine.SetCp(pc + 9);      // non-last: resume after the call
         _engine.SetB0(_engine.B);
-        // Cp untouched (Deallocate / Proceed follows) => the goal returns
-        // straight to our caller: a tail call, for the debug ports (ADR-035).
-        bool tail = following == Opcode.Deallocate || following == Opcode.Proceed;
+        // tail: Cp untouched => the goal returns straight to our caller, a
+        // tail call for the debug ports too (ADR-035).
         if (Activation.CpPushRing is { } jr)
             jr[Activation.CpPushRingPos++ & (Activation.CpPushRingSize - 1)]
                 = ((long)-4 << 32) | (uint)address;
