@@ -269,6 +269,37 @@ main :- current_prolog_flag(argv, A), writeq(A), nl.
         Assert.Contains("[foo,--,'bar baz']", runStdout);
     }
 
+    // What the program wrote to a stream it did not close is in the file,
+    // also when an initialization goal ends the program. Opt-in like the
+    // test above.
+    [Theory]
+    [InlineData("main :- open('out.txt', write, S), write(S, hello), halt(4).\n", 4)]
+    [InlineData("main :- open('out.txt', write, S), write(S, hello).\n", 0)]
+    [InlineData("main.\n:- initialization((open('out.txt', write, S), write(S, hello), halt(4))).\n", 4)]
+    public void Cli_Exe_LeavesItsFilesWhole(string clauses, int status)
+    {
+        if (Environment.GetEnvironmentVariable("SHUMWAY_RUN_EXE_TESTS") != "1") return;
+        if (!File.Exists(LinkExe) || !File.Exists(CompileExe)) return;
+
+        using var dir = new TempDir();
+        string written = Path.Combine(dir.Path, "out.txt");
+        string pl = Path.Combine(dir.Path, "app.pl");
+        File.WriteAllText(pl, ":- module(app).\n:- public main/0.\n"
+            + clauses.Replace("out.txt", written.Replace('\\', '/')));
+        string shmo = Path.Combine(dir.Path, "app.shmo");
+        string shum = Path.Combine(dir.Path, "app.shum");
+        string exe = Path.Combine(dir.Path, "app");
+
+        Assert.Equal(0, RunCli(CompileExe, out _, out _, 30_000, "-o", shmo, pl));
+        int linkExit = RunCli(LinkExe, out _, out string linkStderr, 120_000,
+            "-o", shum, "--goal", "main", "--exe", exe, shmo);
+        Assert.True(linkExit == 0, "linker failed: " + linkStderr);
+
+        string producedExe = OperatingSystem.IsWindows() ? exe + ".exe" : exe;
+        Assert.Equal(status, RunCli(producedExe, out _, out _, 10_000));
+        Assert.Equal("hello", File.ReadAllText(written));
+    }
+
     // abort/0 with no top level to return to: the cleanups run and the
     // executable exits with status 1. Opt-in like the test above.
     [Fact]

@@ -427,6 +427,7 @@ internal static class Program
 {{
     public static int Main(string[] args)
     {{
+        PrologEngine started = null;
         try
         {{
             // Fast startup: a bare engine loads the bundle's baked, precompiled
@@ -434,6 +435,7 @@ internal static class Program
             // compiling the ~780-line prelude at runtime; falls back to
             // consulting it if the bundle carries none.
             {engineConstruction}
+            started = engine;
             // SHUMWAY_IL_PROMOTE=N[,callsPerByte] sets the Tier-1 promotion
             // threshold (0 runs Tier-0 only); SHUMWAY_IL_DEBUG=1 injects
             // post-opcode WAM-semantics assertions in the IL.
@@ -476,6 +478,11 @@ internal static class Program
         {{
             System.Console.Error.WriteLine(""shumway: error: "" + ex.Message);
             return 2;
+        }}
+        finally
+        {{
+            // What the program wrote to streams it did not close.
+            if (started != null) started.CloseStreams();
         }}
     }}
 

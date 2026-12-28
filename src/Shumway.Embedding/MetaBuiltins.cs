@@ -704,25 +704,25 @@ public static partial class MetaBuiltins
         // reads until a target code; tab/2 is the handle-taking form
         // of the prelude's tab/1.
         BuiltinsRegistry.Register("see", 1, See1,
-            Io, "see(+File)",
-            "Opens File for reading and makes it the current input stream. "
-            + "An already-open see-stream is closed first.");
+            Io, "see(+FileOrStream)",
+            "Makes a file, an open stream or its alias, or `user`, the terminal, "
+            + "the current input. A file already open for reading goes on where it was.");
         BuiltinsRegistry.Register("seeing", 1, Seeing1,
             Io, "seeing(?File)",
             "Unifies File with the name of the current input stream's "
-            + "file (or `user` when current input is user_input).");
+            + "file, `user` for the terminal, or the stream when it has no file.");
         BuiltinsRegistry.Register("seen", 0, Seen0,
             Io, "seen",
             "Closes the current input stream (if not user_input) and "
             + "reverts current input to user_input.");
         BuiltinsRegistry.Register("tell", 1, Tell1,
-            Io, "tell(+File)",
-            "Opens File for writing and makes it the current output stream. "
-            + "An already-open tell-stream is closed first.");
+            Io, "tell(+FileOrStream)",
+            "Makes a file, an open stream or its alias, or `user`, the terminal, "
+            + "the current output. A file already open for writing goes on where it was.");
         BuiltinsRegistry.Register("telling", 1, Telling1,
             Io, "telling(?File)",
             "Unifies File with the name of the current output stream's "
-            + "file (or `user` when current output is user_output).");
+            + "file, `user` for the terminal, or the stream when it has no file.");
         BuiltinsRegistry.Register("told", 0, Told0,
             Io, "told",
             "Closes the current output stream (if not user_output) and "
