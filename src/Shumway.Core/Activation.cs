@@ -952,12 +952,6 @@ public sealed partial class Activation
     /// emitted IL.</summary>
     public void SetB0(int b0) => _b0 = b0;
 
-    /// <summary>ADR-035 D5+ (Set Next Statement) — restore <c>B</c> to a choice point
-    /// recorded earlier, discarding every newer one, exactly as a backtrack into it would
-    /// (minus taking the alternative). Only for the debugger's rewind, which has validated
-    /// the target with <see cref="IsChoicePointInChain"/> first.</summary>
-    public void SetB(int b) => _b = b;
-
     /// <summary>ADR-035 D5+ — the debugger moved the next-statement pointer during a stop.
     /// The interpreter's dispatch loop holds the stopped instruction in locals (pc,
     /// opByte): without this flag it would execute that instruction anyway when the stop

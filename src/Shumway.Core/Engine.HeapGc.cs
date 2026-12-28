@@ -680,6 +680,30 @@ public sealed partial class Activation
     public void EnterGcInhibit() => _gcInhibit++;
     public void ExitGcInhibit() => _gcInhibit--;
 
+    private System.Collections.Generic.List<(Cell[] Cells, int Count)>? _heldCells;
+
+    /// <summary>Makes the first <paramref name="count"/> cells of an array of
+    /// the caller's roots of the collector, which moves them in place, until the
+    /// matching <see cref="ReleaseCells"/>. For a run of a goal in the middle of
+    /// another: what the caller saved of the interrupted one. Nests.</summary>
+    public void HoldCells(Cell[] cells, int count) => (_heldCells ??= new()).Add((cells, count));
+
+    public void ReleaseCells() => _heldCells!.RemoveAt(_heldCells.Count - 1);
+
+    private void MarkHeldCells()
+    {
+        if (_heldCells is null) return;
+        foreach (var (cells, count) in _heldCells)
+            for (int i = 0; i < count; i++) GcMarkReferents(cells[i]);
+    }
+
+    private void RelocateHeldCells(GcForwarding forward)
+    {
+        if (_heldCells is null) return;
+        foreach (var (cells, count) in _heldCells)
+            for (int i = 0; i < count; i++) cells[i] = RelocateCell(cells[i], forward);
+    }
+
     public int HeapGcCount { get; private set; }
 
     /// <summary>How many times the collector ran, whether or not it found
@@ -850,6 +874,7 @@ public sealed partial class Activation
             if ((uint)attvarHome < (uint)oldTop) GcMarkCell(attvarHome);
         }
         MarkCleanupRoots();
+        MarkHeldCells();
     }
 
     /// <summary>Relocates every external holder's heap indices. Runs in the
@@ -880,6 +905,7 @@ public sealed partial class Activation
         }
 
         RelocateCleanupRoots(c => RelocateCell(c, forward));
+        RelocateHeldCells(forward);
 
         // call_residue_vars snapshots observe by raw address and deliberately
         // do not retain, so they are relocated but never marked.
@@ -999,6 +1025,7 @@ public sealed partial class Activation
         Drain();
         int hWake = _gcMarkCount - h0; h0 = _gcMarkCount;
         MarkCleanupRoots();
+        MarkHeldCells();
         Drain();
         int hClean = _gcMarkCount - h0;
         int cHolders = _gcMarkCount - c0; c0 = _gcMarkCount;

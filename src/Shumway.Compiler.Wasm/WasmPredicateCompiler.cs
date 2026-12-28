@@ -7790,7 +7790,7 @@ public static class WasmPredicateCompiler
                 Op(new Int64And());
                 Op(new Int32WrapInt64());
                 Op(new LocalSet(LT0));
-                CellStoreDyn(LHeapB, LT1, 1, () => CellLoadDyn(LHeapB, LT0));
+                CellStoreDyn(LHeapB, LT1, 1, () => LoadCopied(() => CellLoadDyn(LHeapB, LT0)));
 
                 // cursor = deref(heap[cursor.payload + 1])
                 CellLoadDyn(LHeapB, LT0, 1);
@@ -7813,7 +7813,7 @@ public static class WasmPredicateCompiler
             Op(new Int32ShiftLeft());
             Op(new Int32Add());
             Op(new LocalSet(LT1));
-            CellStoreDyn(LHeapB, LT1, 0, () => RegLoad(1));
+            CellStoreDyn(LHeapB, LT1, 0, () => LoadCopied(() => RegLoad(1)));
 
             // L3 is the cell at start -- which is already the first pair's
             // LIS -- not Lis(start). Lis() takes a head index, so building
@@ -11250,7 +11250,7 @@ public static class WasmPredicateCompiler
                     Op(new Int64ExtendInt32Unsigned());
                     Op(new Int64Or());
                 });
-                CellStoreDyn(LHeapB, LH, 1, () => { ByteAddr(LSrtA, LT1); Op(new Int64Load()); });
+                CellStoreDyn(LHeapB, LH, 1, () => LoadCopied(() => { ByteAddr(LSrtA, LT1); Op(new Int64Load()); }));
                 Op(new LocalGet(LH)); Op(new Int32Constant(2)); Op(new Int32Add()); Op(new LocalSet(LH));
                 Op(new LocalGet(LT1)); Op(new Int32Constant(1)); Op(new Int32Add()); Op(new LocalSet(LT1));
                 Op(new Branch(0));                          // -> $build
@@ -11568,7 +11568,7 @@ public static class WasmPredicateCompiler
             CellStoreDyn(LHeapB, LH, 1, () => TaggedI32(LKT, Tag.Functor));
             CellStoreDyn(LHeapB, LH, 2, () => TaggedI32(LAtMod, Tag.Atom));
             CellStoreDyn(LHeapB, LH, 3, () => { Op(new LocalGet(LAtVal)); Op(new Int64ExtendInt32Unsigned()); });
-            CellStoreDyn(LHeapB, LH, 4, () => RegLoad(2));
+            CellStoreDyn(LHeapB, LH, 4, () => LoadCopied(() => RegLoad(2)));
             CellStoreDyn(LHeapB, LH, 5, () => { Op(new LocalGet(LKBR)); Op(new Int64ExtendInt32Unsigned()); });
             Op(new LocalGet(LH)); Op(new Int32Constant(6)); Op(new Int32Add());
             Op(new LocalSet(LH));
@@ -14725,14 +14725,29 @@ public static class WasmPredicateCompiler
             {
                 // A cut that reaches a setup_call_cleanup handler runs the
                 // cleanup before the next goal: the interpreter's cut does
-                // both (WasmAbi.CleanupReach).
+                // both (WasmAbi.CleanupReach). One that passes choice points of
+                // the host's side stack notes how far down it went, and the
+                // host drops them at the next sync. CutReach is both tests in
+                // one, so a cut that owes neither makes a single compare.
                 Op(new LocalGet(LT0));
                 Op(new Int32Constant(1));
                 Op(new Int32Add());
+                Op(new LocalTee(LT1));
+                LoadSlot32(WasmAbi.CutReach);
+                Op(new Int32LessThanSigned());
+                OpenIf();
+                Op(new LocalGet(LT1));
                 LoadSlot32(WasmAbi.CleanupReach);
                 Op(new Int32LessThanSigned());
                 OpenIf();
                 EmitDeopt(pc, 16);
+                CloseNested();
+                Op(new LocalGet(LT0));
+                LoadSlot32(WasmAbi.LowestCut);
+                Op(new Int32LessThanSigned());
+                OpenIf();
+                StoreSlotFromI32Local(WasmAbi.LowestCut, LT0);
+                CloseNested();
                 CloseNested();
                 // The extra-trail top the barrier's choice point saved:
                 // stack[barrier + 1 + arity + 5], with arity at stack[barrier].

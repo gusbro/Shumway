@@ -265,7 +265,10 @@ public sealed partial class ClauseCompiler
                 && Shumway.Compiler.InlineIte.IsEligible(d))
                 inlineItes.Add(i);
         if (inlineItes.Count > 0)
+        {
             ForceIteVarsPermanent(goals, inlineItes, permanents);
+            NoteLastGoals(goals);
+        }
 
         int cutSlot = needsDeepCut ? permanents.Count : -1;
         int iteBarrierBase = permanents.Count + (needsDeepCut ? 1 : 0);
@@ -469,7 +472,7 @@ public sealed partial class ClauseCompiler
                 {
                     // ADR-025 — inline if-then-else / disjunction in the host clause.
                     CompileInlineIte(state, iteGoal, isLast, needFrame,
-                        iteBarrierSlot is not null && iteBarrierSlot.TryGetValue(i, out int slot) ? slot : -1);
+                        iteBarrierSlot is not null && iteBarrierSlot.TryGetValue(i, out int slot) ? slot : -1, i);
                 }
                 else
                 {
@@ -512,6 +515,46 @@ public sealed partial class ClauseCompiler
             debugHeadArgs: DebugCodegen && headArgs.Length > 0 ? headArgs : null);
     }
 
+    /// <summary>The last goal each variable of the body occurs in.</summary>
+    private void NoteLastGoals(List<Term> goals)
+    {
+        _lastGoal = Emptied(_lastGoal);
+        for (int i = 0; i < goals.Count; i++)
+        {
+            _walk.Reset();
+            _walk.Push(goals[i]);
+            while (_walk.Count > 0)
+            {
+                Term t = _walk.Pop();
+                if (t is VarTerm v) _lastGoal[v.Name] = i;
+                else if (t is CompoundTerm c)
+                    for (int k = 0; k < c.Args.Length; k++) _walk.Push(c.Args[k]);
+            }
+        }
+    }
+
+    /// <summary>At the end of one path of the inline construct at
+    /// <paramref name="goalIndex"/>: a fresh cell for each variable of the
+    /// other path that this one left without and a later goal uses.</summary>
+    private void GiveCells(CompileState s, Term otherPath, int goalIndex)
+    {
+        int scratch = -1;
+        _walk.Reset();
+        _walk.Push(otherPath);
+        while (_walk.Count > 0)
+        {
+            Term t = _walk.Pop();
+            if (t is VarTerm { Name: not "_" } v)
+            {
+                if (_lastGoal[v.Name] <= goalIndex || !s.YsInitialized.Add(v.Name)) continue;
+                if (scratch < 0) scratch = s.Xs.AllocateAnonymousSlot();
+                s.Emitter.EmitPutVariableY(s.Ys[v.Name], scratch);
+            }
+            else if (t is CompoundTerm c)
+                for (int k = c.Args.Length - 1; k >= 0; k--) _walk.Push(c.Args[k]);
+        }
+    }
+
     /// <summary>ADR-025 — adds every named variable occurring inside an inline
     /// ITE goal to <paramref name="permanents"/> (first-occurrence order kept).</summary>
     private static void ForceIteVarsPermanent(
@@ -550,7 +593,8 @@ public sealed partial class ClauseCompiler
     /// clause-local and recorded as dispatch sites for the predicate/link
     /// shifts.</summary>
     private void CompileInlineIte(
-        CompileState s, CompoundTerm disj, bool isLast, bool hasFrame, int barrierSlot)
+        CompileState s, CompoundTerm disj, bool isLast, bool hasFrame, int barrierSlot,
+        int goalIndex)
     {
         bool isIte = disj.Args[0] is CompoundTerm { Functor: "->", Args.Length: 2 };
         // ADR-037 — ( Cond *-> Then ; Else ): same inline shape as ->, committed
@@ -587,8 +631,12 @@ public sealed partial class ClauseCompiler
         // runtime only one branch executes: the else branch must be emitted as if
         // starting from the try-point state (else a variable first bound in the
         // then branch would be read as "already initialized" on the else path —
-        // an uninitialized-slot read), and after the join only variables
-        // initialized on both paths may be assumed initialized.
+        // an uninitialized-slot read). A variable one path binds and the other
+        // does not, when a goal after the join uses it, gets its cell at the end
+        // of the path that does not. The join cannot take its first use there
+        // for a first occurrence: that would drop the binding, and write the
+        // slot after the condition's choice points, which find it so when they
+        // are retried.
         var initAtTry = new HashSet<string>(s.YsInitialized);
         if (hasCond)
         {
@@ -627,7 +675,7 @@ public sealed partial class ClauseCompiler
         }
 
         EmitBranch(FlattenConjunction(thenPart));
-        var initAfterThen = new HashSet<string>(s.YsInitialized);
+        if (!isLast) GiveCells(s, elsePart, goalIndex);
         int jumpPos = -1;
         if (!isLast)
         {
@@ -642,8 +690,10 @@ public sealed partial class ClauseCompiler
         EmitBranch(FlattenConjunction(elsePart));
         if (!isLast)
         {
+            GiveCells(s, disj.Args[0], goalIndex);
             s.Emitter.PatchInt32(jumpPos + 1, s.Emitter.Position);  // End:
-            s.YsInitialized.IntersectWith(initAfterThen);   // join: both-paths only
+            // The join: what a path initialised and no later goal uses may
+            // stand in the set, since nothing asks for it again.
         }
     }
 

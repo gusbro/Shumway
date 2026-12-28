@@ -2132,28 +2132,62 @@ public sealed partial class Activation
     [System.Diagnostics.Conditional("SHUMWAY_DIAG")]
     private static void CountLocalResume(int outcome) => DiagLocalResumes[outcome]++;
 
-    /// <summary>Drop IL choice-point entries the current <c>_b</c> has moved
-    /// below. The wasm tier owns the memory-side choice-point stack and cuts,
-    /// trusts and backtracks over it without touching this managed parallel
-    /// stack -- so after a chain runs, an entry can name a B the wasm has
-    /// already buried, and TopChoicePointIsIl would then miss the real IL CP
-    /// under it and read its sentinel bp as a bytecode address (SetPc(-1), a
-    /// silent false success). Cut prunes these the same way when it lowers
-    /// _b; a wasm chain needs the equivalent on return. Entries are pushed in
-    /// monotonic _b order, so the stale ones sit on top.</summary>
+    /// <summary>Drops the side-stack entries above <paramref name="barrier"/>
+    /// and runs their prune hooks. Whatever lowers B without backtracking into
+    /// the choice points it passes goes through here: a later frame takes the
+    /// address of a dropped one, and an entry left behind would answer for it.
+    /// Every entry is dropped whatever a hook raises; the first exception is
+    /// returned for the caller to raise.</summary>
+    private System.Runtime.ExceptionServices.ExceptionDispatchInfo? DropIlChoicePointsAbove(int barrier)
+        // The entries are in the order of their keys, so the top one decides.
+        => _ilCpTop == 0 || _ilCpStack[_ilCpTop - 1].Key <= barrier ? null : DropIlChoicePoints(barrier);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private System.Runtime.ExceptionServices.ExceptionDispatchInfo? DropIlChoicePoints(int barrier)
+    {
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? raised = null;
+        do
+        {
+            ref var top = ref _ilCpStack[--_ilCpTop];
+            Action? onPrune = top.OnPrune;
+            top.Del = null!;
+            top.OnPrune = null;
+            top.CpsAlt = null;
+            if (onPrune is null) continue;
+            try { onPrune(); }
+            catch (Exception e)
+            { raised ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e); }
+        } while (_ilCpTop > 0 && _ilCpStack[_ilCpTop - 1].Key > barrier);
+        ResetCutQuickFloor();
+        return raised;
+    }
+
+    /// <summary>The query is over: the choice points nobody will ask for
+    /// another solution release what they hold, as at a cut.</summary>
+    public void DropChoicePointsAtTeardown() => DropIlChoicePointsAbove(-1);
+
+    /// <summary>What a wasm module's cuts owe the side stack, which only the
+    /// host can write: called after every sync from a module, before the host
+    /// reads or pushes a choice point. An entry above the lowest cut is dead
+    /// even with a key at or below B, since the module may have pushed a choice
+    /// point at the same address after the cut.</summary>
     public void ReconcileIlChoicePointsToB()
     {
-        while (_ilCpTop > 0 && _ilCpStack[_ilCpTop - 1].Key > _b)
-        {
-            var onPrune = _ilCpStack[_ilCpTop - 1].OnPrune;
-            if (onPrune is not null) onPrune();
-            _ilCpStack[_ilCpTop - 1].Del = null!;
-            _ilCpStack[_ilCpTop - 1].OnPrune = null;
-            _ilCpStack[_ilCpTop - 1].CpsAlt = null;
-            _ilCpTop--;
-        }
-        ResetCutQuickFloor();
+        int floor = Math.Min(_b, _wasmLowestCut);
+        _wasmLowestCut = int.MaxValue;
+        DropIlChoicePointsAbove(floor)?.Throw();
     }
+
+    private int _wasmLowestCut = int.MaxValue;
+
+    /// <summary>How many choice points the side stack holds. Diagnostic.</summary>
+    public int SideStackDepth => _ilCpTop;
+
+    /// <summary>WasmAbi.CutReach: one more than the lowest barrier a module's
+    /// cut reaches with nothing owed to the host, for a cleanup or for the side
+    /// stack; zero with neither.</summary>
+    private int WasmCutReach
+        => Math.Max(WasmCleanupReach, _ilCpTop == 0 ? 0 : _ilCpStack[_ilCpTop - 1].Key + 1);
 
     /// <summary>Pops the topmost IL choice point, restoring engine state
     /// (heap top, trails, registers, …) the same way <c>TrustMe</c> would

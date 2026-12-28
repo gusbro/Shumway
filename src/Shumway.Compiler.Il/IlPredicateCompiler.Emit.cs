@@ -1627,7 +1627,9 @@ public sealed partial class IlPredicateCompiler
                         int slot2 = BytecodeIO.ReadInt32(code, pc2 + 1);
                         if (TryEmitGetList(emit, op1 == Opcode.UnifyVariableX
                                 ? ListWindow.VarXVarX : ListWindow.ValXVarX,
-                            arg, slot1, slot2, failLabel))
+                            arg, slot1, slot2, failLabel,
+                            mayHoldBareCell: jumpLabels is { Count: > 0 } || iteElseLabels is { Count: > 0 }
+                                || !ReadFromATerm(code, start, pc, slot1)))
                         {
                             pc = pc2 + 5;
                             continue;
@@ -2186,8 +2188,11 @@ public sealed partial class IlPredicateCompiler
                 // dispatch dance. The callee's own proceed (= return
                 // true) is exactly what the caller needs at the
                 // tail-call site, so suppressProceedReturn stays false.
+                // Never a dynamic predicate's snapshot (ADR-034): nothing here
+                // tests that it is still the program's.
                 if (calleeMap is not null
                     && calleeMap.TryGetValue(siteFunctorId, out var calleePredX)
+                    && !calleePredX.IsDynamicSnapshot
                     && (IsLeafPredicate(calleePredX)
                         || (InlineLeafRules && IsInlinableLeafRule(calleePredX))))
                 {

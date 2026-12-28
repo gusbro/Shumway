@@ -157,8 +157,7 @@ public sealed partial class DebugService
     {
         if (_portMarks.Count >= PortMarkCapacity) _portMarks.RemoveAt(0);
         _portMarks.Add(new PortMark(
-            outer, sitePc, env, outer.BindingTrailTop, outer.ExtraTrailTop,
-            outer.HeapTop, outer.B, outer.B0, outer.HeapGcCount));
+            outer, sitePc, env, outer.TakeMark(), outer.HeapGcCount));
     }
 
     /// <summary>ADR-035 D5+ — the source lines Set Next Statement would accept at the
@@ -273,10 +272,10 @@ public sealed partial class DebugService
 
     private bool MarkIsValid(Activation outer, PortMark m)
         => m.GcCount == outer.HeapGcCount
-           && m.BindingTrailTop <= outer.BindingTrailTop
-           && m.ExtraTrailTop <= outer.ExtraTrailTop
-           && m.HeapTop <= outer.HeapTop
-           && outer.IsChoicePointInChain(m.B);
+           && m.State.BindingTrailTop <= outer.BindingTrailTop
+           && m.State.ExtraTrailTop <= outer.ExtraTrailTop
+           && m.State.HeapTop <= outer.HeapTop
+           && outer.IsChoicePointInChain(m.State.B);
 
     /// <summary>Diagnostic: every recorded mark of the current stop's activation with its
     /// site/line and, when invalid, which validity leg failed. Test/diag surface only.</summary>
@@ -292,12 +291,12 @@ public sealed partial class DebugService
             int site = _engine.SiteAtOrBefore(m.P);
             int line = site >= 0 ? Shumway.Core.DebugSiteTable.Get(site).Line : -1;
             string why = m.GcCount != outer.HeapGcCount ? "gc " : "";
-            if (m.BindingTrailTop > outer.BindingTrailTop) why += "btrail ";
-            if (m.ExtraTrailTop > outer.ExtraTrailTop) why += "xtrail ";
-            if (m.HeapTop > outer.HeapTop) why += "heap ";
-            if (!outer.IsChoicePointInChain(m.B)) why += "B-not-in-chain ";
-            text.Append($"line {line} P={m.P} E={m.E} B={m.B} bt={m.BindingTrailTop} " +
-                $"ht={m.HeapTop} gc={m.GcCount} {(why.Length == 0 ? "OK" : "DEAD: " + why)}\n");
+            if (m.State.BindingTrailTop > outer.BindingTrailTop) why += "btrail ";
+            if (m.State.ExtraTrailTop > outer.ExtraTrailTop) why += "xtrail ";
+            if (m.State.HeapTop > outer.HeapTop) why += "heap ";
+            if (!outer.IsChoicePointInChain(m.State.B)) why += "B-not-in-chain ";
+            text.Append($"line {line} P={m.P} E={m.E} B={m.State.B} bt={m.State.BindingTrailTop} " +
+                $"ht={m.State.HeapTop} gc={m.GcCount} {(why.Length == 0 ? "OK" : "DEAD: " + why)}\n");
         }
         text.Append($"now: E={outer.E} B={outer.B} bt={outer.BindingTrailTop} " +
             $"ht={outer.HeapTop} gc={outer.HeapGcCount} marks={_portMarks.Count}\n");
@@ -319,10 +318,7 @@ public sealed partial class DebugService
 
     private void RestoreMark(Activation outer, PortMark mark, int targetPc)
     {
-        outer.SetB(mark.B);
-        outer.UnwindTrails(mark.BindingTrailTop, mark.ExtraTrailTop);
-        outer.SetHeapTop(mark.HeapTop);
-        outer.SetB0(mark.B0);
+        outer.RewindTo(mark.State);
         outer.RedirectPc(targetPc);
         FrameStateChanged = true;
     }
@@ -901,7 +897,7 @@ public sealed partial class DebugService
             if (!ReferenceEquals(m.Engine, engine)) continue;
             _portMarks[i] = m with
             {
-                HeapTop = relocBoundary(m.HeapTop),
+                State = m.State with { HeapTop = relocBoundary(m.State.HeapTop) },
                 GcCount = engine.HeapGcCount,
             };
         }

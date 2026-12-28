@@ -910,8 +910,7 @@ public sealed partial class DebugService : IDebugSession
     /// unwinding the two trails to the recorded tops restores every binding made since —
     /// the trail is the note-taking; no goal re-executes, no side effect repeats.</summary>
     private readonly record struct PortMark(
-        Activation Engine, int P, int E, int BindingTrailTop, int ExtraTrailTop,
-        int HeapTop, int B, int B0, int GcCount);
+        Activation Engine, int P, int E, Activation.MachineMark State, int GcCount);
 
     private readonly List<PortMark> _portMarks = new();
     private const int PortMarkCapacity = 8192;
@@ -946,8 +945,8 @@ public sealed partial class DebugService : IDebugSession
             var top = marks[^1];
             if (!ReferenceEquals(top.Engine, engine)
                 || top.E > engine.E
-                || top.BindingTrailTop > engine.BindingTrailTop
-                || top.ExtraTrailTop > engine.ExtraTrailTop)
+                || top.State.BindingTrailTop > engine.BindingTrailTop
+                || top.State.ExtraTrailTop > engine.ExtraTrailTop)
             {
                 marks.RemoveAt(marks.Count - 1);
                 continue;
@@ -956,8 +955,7 @@ public sealed partial class DebugService : IDebugSession
         }
         if (marks.Count >= PortMarkCapacity) marks.RemoveAt(0);   // oldest target lost
         marks.Add(new PortMark(
-            engine, engine.P, engine.E, engine.BindingTrailTop, engine.ExtraTrailTop,
-            engine.HeapTop, engine.B, engine.B0, engine.HeapGcCount));
+            engine, engine.P, engine.E, engine.TakeMark(), engine.HeapGcCount));
     }
 
     /// <summary>ADR-035 D5+ — move the next-statement pointer of the top frame.
@@ -1217,8 +1215,7 @@ public sealed partial class DebugService : IDebugSession
 
         // The transaction marks. Success keeps bindings (they are trailed against the
         // program's own older choice points); failure and error restore everything.
-        int savedB = outer.B, savedB0 = outer.B0, savedH = outer.HeapTop;
-        int savedBindingTop = outer.BindingTrailTop, savedExtraTop = outer.ExtraTrailTop;
+        var saved = outer.TakeMark();
         bool ok;
         try
         {
@@ -1227,12 +1224,12 @@ public sealed partial class DebugService : IDebugSession
         }
         catch (Exception ex)
         {
-            RestoreOnFrameMarks(outer, savedB, savedB0, savedBindingTop, savedExtraTop, savedH);
+            outer.RewindTo(saved);
             return "error: " + ex.Message + " [frame restored]";
         }
         if (!ok)
         {
-            RestoreOnFrameMarks(outer, savedB, savedB0, savedBindingTop, savedExtraTop, savedH);
+            outer.RewindTo(saved);
             return "false [frame unchanged]";
         }
 
@@ -1272,15 +1269,6 @@ public sealed partial class DebugService : IDebugSession
                 result += "\n" + string.Join(",\n", residLines);
         }
         return result;
-    }
-
-    private static void RestoreOnFrameMarks(
-        Activation outer, int b, int b0, int bindingTop, int extraTop, int heapTop)
-    {
-        outer.SetB(b);
-        outer.UnwindTrails(bindingTop, extraTop);
-        outer.SetHeapTop(heapTop);
-        outer.SetB0(b0);
     }
 
     /// <summary>Renders the residual goals a wrapped evaluation projected
