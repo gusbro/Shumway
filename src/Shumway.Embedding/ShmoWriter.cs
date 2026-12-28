@@ -191,6 +191,11 @@ public static class ShmoWriter
         bw.Write((uint)obj.DynamicLibraries.Count);
         foreach (string lib in obj.DynamicLibraries) WriteLengthPrefixedUtf8(bw, lib);
 
+        // ADR-056 — its meta_predicate templates, and whether its compile knew
+        // those of the modules it calls.
+        BundleWriter.WriteTerms(bw, obj.MetaPredicates);
+        bw.Write(obj.KnewItsCallees);
+
         // The predicates the module asserts clauses to.
         bw.Write((uint)obj.Asserted.Count);
         foreach (var p in obj.Asserted)

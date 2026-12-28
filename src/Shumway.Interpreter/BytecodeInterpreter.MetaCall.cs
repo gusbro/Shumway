@@ -819,8 +819,7 @@ public sealed partial class BytecodeInterpreter
             // locally resolves to Source$name before the bare-global namespace.
             var importMap = _engine.CurrentImportMap;
             if (importMap is not null
-                && importMap.TryGetValue(
-                    ((long)resolutionModule << 32) | (uint)functorId, out int importedFid)
+                && importMap.TryGet(resolutionModule, functorId, out int importedFid)
                 && addresses.TryGetValue(importedFid, out int importedAddr))
             {
                 _engine.PublishMetaResolution(
@@ -838,8 +837,7 @@ public sealed partial class BytecodeInterpreter
         if ((resolutionModule < 0 || resolutionModule == PreludeModuleAtomId)
             && addresses is not null
             && _engine.CurrentImportMap is { } userImports
-            && userImports.TryGetValue(
-                ((long)UserModuleAtomId << 32) | (uint)functorId, out int userImportedFid)
+            && userImports.TryGet(UserModuleAtomId, functorId, out int userImportedFid)
             && addresses.TryGetValue(userImportedFid, out int userImportedAddr))
         {
             if (routeCacheable)

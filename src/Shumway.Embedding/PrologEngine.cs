@@ -498,6 +498,31 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// <c>meta_predicate</c> template, by functor id.</summary>
     internal readonly Dictionary<int, HashSet<string>> _metaPredicateDeclarers = new();
 
+    /// <summary>The templates <paramref name="module"/> declared.</summary>
+    internal List<Term> MetaTemplatesOf(string module)
+    {
+        var templates = new List<Term>();
+        foreach (var (fid, declarers) in _metaPredicateDeclarers)
+            if (declarers.Contains(module) && _metaPredicateTemplates.TryGetValue(fid, out Term? t))
+                templates.Add(t);
+        return templates;
+    }
+
+    /// <summary>A bundle's module declared <paramref name="templates"/>, as
+    /// the consult of its directives records them.</summary>
+    internal void RecordMetaTemplates(string module, IReadOnlyList<Term> templates)
+    {
+        foreach (Term t in templates)
+        {
+            if (t is not CompoundTerm c) continue;
+            int fid = FunctorTable.Intern(AtomTable.Intern(c.Functor, permanent: true).Id, c.Args.Length);
+            _metaPredicateTemplates[fid] = t;
+            if (!_metaPredicateDeclarers.TryGetValue(fid, out var declarers))
+                _metaPredicateDeclarers[fid] = declarers = new HashSet<string>();
+            declarers.Add(module);
+        }
+    }
+
     // An entry answers only while the template it was computed from is still
     // the declared one.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(int, string?), (Term? Template, int[]? Spec)>
@@ -1675,7 +1700,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         sub._modules.Clear();
         foreach (var (name, manifest) in _modules)
         {
-            var copy = new ModuleManifest(name);
+            var copy = new ModuleManifest(name) { NamedOnly = manifest.NamedOnly };
             copy.Clauses.AddRange(manifest.Clauses);
             copy.ShippedClauses.AddRange(manifest.ShippedClauses);
             copy.PublicFunctors.UnionWith(manifest.PublicFunctors);

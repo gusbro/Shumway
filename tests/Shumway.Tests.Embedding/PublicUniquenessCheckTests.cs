@@ -5,11 +5,10 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>ADR-008: a public predicate is unique across the engine, checked
-/// at a query's setup. The check reads the declarations of every module, so
-/// it runs at the first setup after a change of them: a query that follows
-/// no load checks nothing, and a duplicate a later load declares is still
-/// refused at the next query.</summary>
+/// <summary>ADR-008: a public predicate is unique across the engine. The load
+/// that would declare a second one is refused, and a query's setup checks the
+/// declarations of every module again: at the first setup after a change of
+/// them, so a query that follows no load checks nothing.</summary>
 public sealed class PublicUniquenessCheckTests : LoadInAGoalBase
 {
     private const string A = @":- module(a).
@@ -73,20 +72,16 @@ counter(0).");
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ADuplicateALaterLoadDeclares_IsRefusedAtTheNextQuery(bool loadedByAGoal)
+    public void ADuplicateALaterLoadDeclares_IsRefused_AndQueriesGoOn(bool loadedByAGoal)
     {
         var e = Loaded();
         Assert.True(e.Query("true.").Success);
-        if (loadedByAGoal)
+        var ex = Assert.ThrowsAny<Exception>(() =>
         {
-            // The goal may be refused itself, when a setup runs inside the load.
-            try { e.Query($"consult('{Dir}/clash.pl')."); }
-            catch (InvalidOperationException) { }
-        }
-        else e.ConsultString(Clash);
-        var ex = Assert.Throws<InvalidOperationException>(() => e.Query("true."));
+            if (loadedByAGoal) e.Query($"consult('{Dir}/clash.pl').");
+            else e.ConsultString(Clash);
+        });
         Assert.Contains("shared/1", ex.Message);
-        // And at each query until the program is put right.
-        Assert.Throws<InvalidOperationException>(() => e.Query("true."));
+        Assert.True(e.Query("findall(X, shared(X), L), L == [from_a].").Success);
     }
 }

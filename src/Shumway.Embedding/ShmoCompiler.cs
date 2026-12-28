@@ -618,7 +618,8 @@ public static class ShmoCompiler
             metaArgSpec: (fid, local) => fileMetaTemplates.TryGetValue(fid, out Term? t)
                 ? ModuleRewrite.MetaArgSpecOfTemplate(t,
                     system: Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _))
-                : ModuleRewrite.DefaultMetaArgSpec(fid, local));
+                : ModuleRewrite.DefaultMetaArgSpec(fid, local),
+            metaPredicates: fileMetaTemplates.Values.ToList());
         compiled.GoalsLeftOut = goalsLeftOut;
         return compiled;
     }
@@ -649,7 +650,6 @@ public static class ShmoCompiler
         HashSet<PredicateRef>? nativeSet = null,
         IReadOnlyList<ShmoOperatorDef>? operatorDefs = null,
         HashSet<PredicateRef>? multifileSet = null,
-        IReadOnlyList<ShmoNativeBlock>? nativeBlocks = null,
         bool isExportQualified = false,
         IReadOnlyCollection<PredicateRef>? exports = null,
         IReadOnlyList<ShmoImportEntry>? imports = null,
@@ -662,7 +662,10 @@ public static class ShmoCompiler
         Func<string, bool>? sourceOwnsDynamics = null,
         IReadOnlyList<ShmoFlagSetting>? flagSettings = null,
         IReadOnlyList<Term>? initializationGoals = null,
-        bool keepSource = false)
+        bool keepSource = false,
+        IReadOnlyList<Term>? metaPredicates = null,
+        bool knewItsCallees = false,
+        IReadOnlyList<ShmoNativeBlock>? compiledNativeBlocks = null)
     {
         // A clause for a predicate the prelude declares dynamic is a dynamic
         // clause here too (what the live consult does through its store),
@@ -721,7 +724,7 @@ public static class ShmoCompiler
         // unresolved call throws) and at link time by `--foreign-dll`.
         // An object's clauses already call its blocks by name: compiled again,
         // the module keeps the blocks they name.
-        var blocks = nativeBlocks is null ? new List<ShmoNativeBlock>() : new List<ShmoNativeBlock>(nativeBlocks);
+        var blocks = new List<ShmoNativeBlock>(compiledNativeBlocks ?? Array.Empty<ShmoNativeBlock>());
         if (NativeTransform.HasNativeBlock(rawClauses))
         {
             var cDecls = string.IsNullOrEmpty(nativeDecls)
@@ -1047,6 +1050,7 @@ public static class ShmoCompiler
             MetaArgSpec = metaSpec,
             QualifiedStaticResolver = qualifiedResolver,
             OwnsDynamics = isExportQualified && !arityCompat,
+            DefinesIsoNames = arityCompat,
             IsOwnDynamic = dynamicFids.Contains,
             IsVisibleGlobal = isVisibleGlobal,
             SourceOwnsDynamics = sourceOwnsDynamics,
@@ -1177,7 +1181,8 @@ public static class ShmoCompiler
         // is an intermediate artifact; IP stripping applies to .shum/exe.
         var clauseTerms = new List<byte[]>(staticInput.Count);
         foreach (var clause in staticInput)
-            clauseTerms.Add(TermCodec.EncodeClause(clause));
+            clauseTerms.Add(buildMode == ShmoBuildMode.Release
+                ? TermCodec.EncodeClause(clause) : TermCodec.EncodeDebugClause(clause));
 
         var obj = new ShmoObject(
             moduleName: moduleName,
@@ -1202,8 +1207,10 @@ public static class ShmoCompiler
             dialect: dialect,
             flags: flagSettings,
             initializationGoals: initializationGoals,
-            dynamicLibraries: dynamicLibraries)
+            dynamicLibraries: dynamicLibraries,
+            metaPredicates: metaPredicates)
         {
+            KnewItsCallees = knewItsCallees,
             Asserted = asserted,
         };
         obj.DynamicSnapshotBytecode = dynamicSnapshotBytecode;
@@ -1518,7 +1525,7 @@ public static class ShmoCompiler
 
     // Built on first use: compiling the prelude is not free, and only a
     // condition that names neither a builtin nor this file's predicate asks.
-    private static readonly Lazy<HashSet<PredicateRef>> PreludePublics = new(() =>
+    internal static readonly Lazy<HashSet<PredicateRef>> PreludePublics = new(() =>
     {
         var publics = new HashSet<PredicateRef>();
         foreach (var d in ShmoLinker.PreludeObject.Defined)

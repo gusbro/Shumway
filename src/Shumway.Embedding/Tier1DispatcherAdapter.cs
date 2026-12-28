@@ -123,6 +123,12 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
                 foreach (var (addr, pred) in _predicatesByAddress)
                     if (_engine is null || !PrologEngine.IsUnlinkedEntry(_engine, addr))
                         _calleeMap[pred.FunctorId] = pred;
+                // Versions of one predicate: the entry names the last one.
+                if (StableEntries is { } stable)
+                    foreach (var (fid, entry) in stable)
+                        if (PrologEngine.IsUnlinkedEntry(_engine!, entry)) _calleeMap.Remove(fid);
+                        else if (_predicatesByAddress.TryGetValue(entry, out var last) && last.FunctorId == fid)
+                            _calleeMap[fid] = last;
                 if (BareAliases is { } aliases)
                     foreach (var (bare, target) in aliases)
                         if (_calleeMap.TryGetValue(target, out var pred)) _calleeMap.TryAdd(bare, pred);
@@ -207,6 +213,11 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
         return pc < _spanStarts[idx] + pred.Bytecode.Length ? pred : null;
     }
 
+    // The entry of each predicate a goal loaded again. The view maps several
+    // addresses to one: its entry, its versions, and those an earlier query
+    // left in the program.
+    private Dictionary<int, int>? StableEntries => (_engine?.HostChainTable as DynChainTable)?.StableEntries;
+
     public int AddressOfFunctor(int functorId)
     {
         if (_addressByFid is null)
@@ -214,6 +225,14 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
             _addressByFid = new Dictionary<int, int>(_predicatesByAddress.Count);
             foreach (var (addr, pred) in _predicatesByAddress)
                 _addressByFid[pred.FunctorId] = addr;
+            // Versions of one predicate: the code is where the entry jumps to.
+            if (StableEntries is { } stable && _engine!.CurrentProgram is { } program)
+                foreach (var (fid, entry) in stable)
+                {
+                    int at = BytecodeIO.ReadInt32(program, entry + 1);
+                    if (_predicatesByAddress.TryGetValue(at, out var last) && last.FunctorId == fid)
+                        _addressByFid[fid] = at;
+                }
         }
         return _addressByFid.TryGetValue(functorId, out int a) ? a : -1;
     }
@@ -222,8 +241,7 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
     // version: a later load retargets the jump and the version's bytes are
     // recycled, so a call site never names a version.
     public int EntryOfFunctor(int functorId)
-        => _engine?.HostChainTable is DynChainTable { StableEntries: { } stable }
-           && stable.TryGetValue(functorId, out int entry)
+        => StableEntries is { } stable && stable.TryGetValue(functorId, out int entry)
             ? entry : AddressOfFunctor(functorId);
 
     // The store's eviction stamp this cache was built against. Eviction cannot reach

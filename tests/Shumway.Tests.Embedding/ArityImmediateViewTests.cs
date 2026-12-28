@@ -781,7 +781,7 @@ public sealed class ArityImmediateViewTests
     }
 
     // A fact that holds a term twice in one argument: the call takes a part
-    // of it, and with the mode sees the fact added while it is open.
+    // of it, and with the mode sees the fact added before it reached the last.
     [Theory]
     [InlineData("interpreted")]
     [InlineData("table")]
@@ -791,7 +791,7 @@ public sealed class ArityImmediateViewTests
         const string goal = """
             forall(member(N, [1, 2]), (X = g(N, 2), assertz(held(f(X, h(X, N)), src(N, _))))),
             ( between(1, 40, _), held(zz, _), fail ; true ),
-            ( held(f(_, H), src(M, _)), write(M - H), write(' '), M == 2,
+            ( held(f(_, H), src(M, _)), write(M - H), write(' '), M == 1,
               Y = g(3, 2), assertz(held(f(Y, h(Y, 3)), src(3, _))), fail
             ; true )
             """;

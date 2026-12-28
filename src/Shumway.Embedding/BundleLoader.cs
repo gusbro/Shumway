@@ -233,6 +233,94 @@ internal sealed class BundleLoader
         E._arityProgramLoaded = true;
     }
 
+    // Nothing linked these: what a member imports whole from another module,
+    // here or loaded, and the meta-predicates it calls there, are resolved as
+    // a link does.
+    private IReadOnlyList<ShmoObject> ResolveMembers(IReadOnlyList<ShmoObject> members)
+    {
+        var exports = new Dictionary<string, IReadOnlyList<PredicateRef>>(StringComparer.Ordinal);
+        var reExports = new Dictionary<string, IReadOnlyList<ShmoImportEntry>>(StringComparer.Ordinal);
+        var metas = new LinkMetaTemplates();
+        foreach (var member in members)
+            foreach (var dep in member.LibraryDeps)
+            {
+                if (exports.ContainsKey(dep.LibName)
+                    || !E._modules.TryGetValue(dep.LibName, out var loaded) || !loaded.IsExportQualified)
+                    continue;
+                var offered = new List<PredicateRef>(loaded.ExportFunctors.Count);
+                var from = new List<ShmoImportEntry>();
+                foreach (int fid in loaded.ExportFunctors)
+                {
+                    if (E.ExportProvider(dep.LibName, fid) is not { } provider) continue;
+                    var (name, arity) = Shumway.Core.FunctorTable.Lookup(fid);
+                    var p = new PredicateRef(Shumway.Core.AtomTable.GetById(name)?.Name ?? "", arity);
+                    offered.Add(p);
+                    if (provider != dep.LibName) from.Add(new ShmoImportEntry(p, provider));
+                }
+                exports[dep.LibName] = offered;
+                reExports[dep.LibName] = from;
+                metas.Add(dep.LibName, exportQualified: true, Array.Empty<ShmoDefinedPredicate>(),
+                    E.MetaTemplatesOf(dep.LibName));
+            }
+        return ShmoLinker.ResolveImportAllDeps(members, exports, reExports, metas,
+            (severity, _, message, _) => { if (severity != LinkSeverity.Info) E.Warn("warning: " + message); });
+    }
+
+    // A text that is consulted imports what is loaded by then: the modules of
+    // the bundle it imports from come before it, as when its file was the one
+    // consulted. The order is the bundle's for the rest.
+    private IReadOnlyList<BundleEntry> ImportedFirst(IReadOnlyList<BundleEntry> entries)
+    {
+        bool consults = false;
+        var byModule = new Dictionary<string, BundleEntry>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            byModule.TryAdd(entry.ModuleName, entry);
+            consults |= entry.Imports.Count > 0 && !LoadsFromBytecode(entry);
+        }
+        if (!consults) return entries;
+        var ordered = new List<BundleEntry>(entries.Count);
+        var seen = new HashSet<BundleEntry>();
+        var pending = new Stack<(BundleEntry Entry, int Next)>();
+        foreach (var root in entries)
+        {
+            if (!seen.Add(root)) continue;
+            pending.Push((root, 0));
+            while (pending.Count > 0)
+            {
+                var (entry, next) = pending.Pop();
+                if (next == entry.Imports.Count) { ordered.Add(entry); continue; }
+                pending.Push((entry, next + 1));
+                if (byModule.TryGetValue(entry.Imports[next].Source, out var source) && seen.Add(source))
+                    pending.Push((source, 0));
+            }
+        }
+        return ordered;
+    }
+
+    // Before any module of the bundle comes in: a public predicate two of them
+    // declare, or one of them and a module of the engine. A module consulted
+    // from its text is checked by its consult.
+    private void RefuseSecondPublicOwners(IReadOnlyList<BundleEntry> entries)
+    {
+        var owners = new Dictionary<int, string>();
+        foreach (var entry in entries)
+        {
+            if (!LoadsFromBytecode(entry)) continue;
+            var publics = new List<int>();
+            foreach (var d in entry.Defined)
+                if (d.Visibility == PredicateVisibility.Public)
+                    publics.Add(Shumway.Core.FunctorTable.Intern(
+                        Shumway.Core.AtomTable.Intern(d.Indicator.Name, permanent: true).Id, d.Indicator.Arity));
+            E.RefuseSecondPublicOwner(entry.ModuleName, publics, multifile: null,
+                replaces: _ => E._arityProgramLoaded);
+            foreach (int fid in publics)
+                if (!owners.TryAdd(fid, entry.ModuleName) && owners[fid] != entry.ModuleName)
+                    throw new InvalidOperationException(
+                        PrologEngine.SecondPublicOwner(entry.ModuleName, owners[fid], fid));
+        }
+    }
+
     // The RequiresUnreferencedCode call below (RegisterForeignAssembly) is reached
     // only for a bundle that declares foreign assemblies — a deployment that must
     // ship those DLLs beside the bundle anyway, and therefore cannot rely on
@@ -303,9 +391,6 @@ internal sealed class BundleLoader
         IReadOnlyList<BundleEntry> effectiveEntries = bundle.Entries;
         if (bundle.ArchiveMembers.Count > 0)
         {
-            var combined = new List<BundleEntry>(
-                bundle.Entries.Count + bundle.ArchiveMembers.Count);
-            combined.AddRange(bundle.Entries);
             var members = new List<ShmoObject>(bundle.ArchiveMembers.Count);
             foreach (var member in bundle.ArchiveMembers)
             {
@@ -314,6 +399,12 @@ internal sealed class BundleLoader
                 // librarian archives keep the per-object flag — any Arity
                 // member switches the runtime to Arity call semantics.
                 if (shmo.ArityCompat) { ApplyArityRuntimeFlags(); arityCode = true; }
+            }
+            LoadMissingLibraries(members, bundleDir);
+            var combined = new List<BundleEntry>(
+                bundle.Entries.Count + bundle.ArchiveMembers.Count);
+            combined.AddRange(bundle.Entries);
+            foreach (var shmo in ResolveMembers(members))
                 combined.Add(new BundleEntry(
                     shmo.ModuleName, shmo.Source,
                     compiledBytecode: shmo.Bytecode,
@@ -330,9 +421,8 @@ internal sealed class BundleLoader
                     exports: shmo.Exports,
                     imports: shmo.Imports,
                     dialect: shmo.Dialect,
-                    clauseTerms: shmo.ClauseTerms));
-            }
-            LoadMissingLibraries(members, bundleDir);
+                    clauseTerms: shmo.ClauseTerms,
+                    metaPredicates: shmo.MetaPredicates));
             effectiveEntries = combined;
         }
         // A bundle may bake a precompiled `$prelude` entry (shumway-link
@@ -346,6 +436,8 @@ internal sealed class BundleLoader
             effectiveEntries = effectiveEntries
                 .Where(e => e.ModuleName != Prelude.ModuleName).ToList();
         }
+        RefuseSecondPublicOwners(effectiveEntries);
+        effectiveEntries = ImportedFirst(effectiveEntries);
         foreach (var entry in effectiveEntries)
         {
             // replay the entry's `:- op/3` definitions before loading it.
@@ -1967,6 +2059,8 @@ internal sealed class BundleLoader
             // its code, compiled without the flag, expects.
             manifest.OwnsDynamics = !compiledUnderArity;
         }
+        // ADR-056: what a goal built at run time hands to them takes its module.
+        E.RecordMetaTemplates(entry.ModuleName, entry.MetaPredicates);
         foreach (var ex in entry.Exports)
             manifest.ExportFunctors.Add(Shumway.Core.FunctorTable.Intern(
                 Shumway.Core.AtomTable.Intern(ex.Name, permanent: true).Id, ex.Arity));
@@ -2010,7 +2104,10 @@ internal sealed class BundleLoader
                 && E._preludeFunctors.Contains(fid))
                 E.NoteReplacedByProgram(fid);
             if (d.Visibility == PredicateVisibility.Public)
+            {
                 manifest.PublicFunctors.Add(fid);
+                E.NotePublicOwner(entry.ModuleName, fid);
+            }
             else if (d.Visibility == PredicateVisibility.Dynamic)
             {
                 manifest.DynamicFunctors.Add(fid);

@@ -19,6 +19,9 @@ it already asked about it (the fifth amendment at the end).
 Amended 2026-12-04: an `assertz` the consult sees is keyed as it runs, and
 the consult's mark is not a definition (the sixth amendment at the end).
 
+Amended 2026-12-28: a file is loaded or not by its path, and two modules may
+import each other (the seventh amendment at the end).
+
 ## Implementation status
 
 All four components are implemented and tested:
@@ -821,3 +824,43 @@ qualified with the text's module, written and built at run time. A static
 import keeps its calls and refuses the assert; a name nothing imports is
 still marked. Each point has a red counter-proof: without point 1 the
 `:- module/2` cases fail, without point 2 the cases read before the import.
+
+## Seventh amendment (2026-12-28): what is loaded is a file, and modules may import each other
+
+### Context
+
+`use_module(File)` asked whether a module of the file's name existed, before
+it looked for the file. A module exists as soon as something names it, a
+clause `M:Head` of another file (ADR-055) or an `assertz(M:Clause)`, and a
+file may declare a module of another name. In each case the file was skipped
+without a message.
+
+Of two modules that import each other, the one loaded second imported nothing:
+the other had declared its exports and had no clause yet, and an export
+without a clause was taken for one that is not the module's.
+
+### Decision
+
+1. `use_module(File)` finds the file first. One that is loaded, by whatever
+   route, is imported and not loaded again, unless it changed on disk. The
+   module of the name is taken without looking for a file only when it came in
+   a bundle or was consulted from a string. A module that exists because
+   something named it is not loaded.
+2. A file whose module is loaded from another file of the same name, in
+   another directory, is not loaded, and a warning says which one is in use:
+   it would replace the module its importers have.
+3. A module that is loading offers what its `module/2` line lists. Each
+   import taken from it is recorded, and settled when the last clause of the
+   file is in: the predicate is the module's, or comes from the module it
+   imports it from, or is one every module sees and is not imported.
+4. A link follows a re-export as a consult does: the predicate is imported
+   from the module that defines it. The members of an archive that nothing
+   linked are resolved when the archive is loaded.
+
+### Tests
+
+`ModuleFilesTests`: a module named before its file is loaded, a file whose
+module has another name, a file consulted and then imported, two files of one
+name; cycles of two and three modules in both orders, on both tiers, loaded by
+a goal and loaded again; re-exports linked from objects, from an archive and
+against a library.

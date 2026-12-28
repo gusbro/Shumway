@@ -277,7 +277,8 @@ public sealed class ShmoObject
         ShumwayVersion? generatorVersion = null,
         IReadOnlyList<ShmoFlagSetting>? flags = null,
         IReadOnlyList<Shumway.Compiler.Ast.Term>? initializationGoals = null,
-        IReadOnlyList<string>? dynamicLibraries = null)
+        IReadOnlyList<string>? dynamicLibraries = null,
+        IReadOnlyList<Shumway.Compiler.Ast.Term>? metaPredicates = null)
     {
         GeneratorVersion = generatorVersion ?? ShumwayVersion.Current;
         ModuleName = moduleName;
@@ -303,6 +304,7 @@ public sealed class ShmoObject
         Flags = flags ?? System.Array.Empty<ShmoFlagSetting>();
         InitializationGoals = initializationGoals ?? System.Array.Empty<Shumway.Compiler.Ast.Term>();
         DynamicLibraries = dynamicLibraries ?? System.Array.Empty<string>();
+        MetaPredicates = metaPredicates ?? System.Array.Empty<Shumway.Compiler.Ast.Term>();
     }
 
     /// <summary>ADR-075, decision 3: the library bundles this module attaches
@@ -367,14 +369,24 @@ public sealed class ShmoObject
     /// Compiled through the consult they ran then, and none travel.</summary>
     public IReadOnlyList<Shumway.Compiler.Ast.Term> InitializationGoals { get; }
 
+    /// <summary>ADR-056: the templates this module's <c>meta_predicate</c>
+    /// directives declared. The link gives them to the modules that call it,
+    /// and the load to the engine.</summary>
+    public IReadOnlyList<Shumway.Compiler.Ast.Term> MetaPredicates { get; }
+
+    /// <summary>Compiled through a consult, which knew the declarations of
+    /// every module it calls: the link has none to add.</summary>
+    internal bool KnewItsCallees { get; init; }
+
     /// <summary>This object with the recipe of its build (ADR-076).</summary>
     public ShmoObject WithRecipe(BundleRecipe recipe)
         => new ShmoObject(ModuleName, Source, Bytecode, Defined, EnsureLinked, CallGraph,
             QualifiedRefs, BuildMode, DynamicSeeds, ClauseTerms, ArityCompat, NativeBlocks,
             NativeFunctions, NativeDecls, Operators, IsExportQualified, Exports, Imports,
-            LibraryDeps, Dialect, GeneratorVersion, Flags, InitializationGoals, DynamicLibraries)
+            LibraryDeps, Dialect, GeneratorVersion, Flags, InitializationGoals, DynamicLibraries, MetaPredicates)
         {
             DynamicSnapshotBytecode = DynamicSnapshotBytecode,
+            KnewItsCallees = KnewItsCallees,
             Recipe = recipe,
             RecipeRules = BundleRecipe.CurrentRules,
             Asserted = Asserted,
@@ -388,9 +400,10 @@ public sealed class ShmoObject
         return new ShmoObject(ModuleName, Source, Bytecode, Defined, EnsureLinked, CallGraph,
             QualifiedRefs, BuildMode, DynamicSeeds, ClauseTerms, ArityCompat, NativeBlocks,
             NativeFunctions, NativeDecls, Operators, IsExportQualified, Exports, Imports,
-            LibraryDeps, Dialect, GeneratorVersion, Flags, goals, DynamicLibraries)
+            LibraryDeps, Dialect, GeneratorVersion, Flags, goals, DynamicLibraries, MetaPredicates)
         {
             DynamicSnapshotBytecode = DynamicSnapshotBytecode,
+            KnewItsCallees = KnewItsCallees,
             Recipe = Recipe,
             RecipeRules = RecipeRules,
             Asserted = Asserted,

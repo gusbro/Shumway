@@ -85,4 +85,22 @@ public sealed class ArityOwnClosuresTests
         Assert.True(engine.Query("te(L), L == [uno, dos].").Success);
         Assert.True(engine.Query("predicate_property(maplist(_, _, _), meta_predicate(_)).").Success);
     }
+
+    // A closure naming an ISO predicate goes to a meta-predicate of another
+    // module. It names the caller's own predicate when the caller has one, and
+    // the builtin when the meta-predicate's module is the one that does.
+    [Theory]
+    [InlineData("atom_length(_, callers).", "", "callers")]
+    [InlineData("", "atom_length(_, callees).", "3")]
+    [InlineData("atom_length(_, callers).", "atom_length(_, callees).", "callers")]
+    [InlineData("", "", "3")]
+    public void AClosureOfAnIsoName_IsTheOneItsCallerHas(string callers, string callees, string expected)
+    {
+        var engine = Linked(new[] { "ask/1", "keep/1" },
+            ("caller", $":- public ask/1.\n:- extrn apply_it/3:far.\nask(R) :- apply_it(atom_length, abc, R).\n{callers}\n"),
+            ("callee", ":- public apply_it/3.\n:- public keep/1.\n:- meta_predicate(apply_it(2, ?, ?)).\n"
+                + $"apply_it(G, A, R) :- call(G, A, R).\nkeep(R) :- atom_length(abc, R).\n{callees}\n"));
+        Assert.True(engine.Query($"ask(R), R == {expected}.").Success, $"ask(R) did not give {expected}");
+        Assert.True(engine.Query($"keep(R), R == {(callees.Length > 0 ? "callees" : "3")}.").Success);
+    }
 }

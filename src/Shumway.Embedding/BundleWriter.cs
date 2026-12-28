@@ -175,7 +175,8 @@ public static class BundleWriter
                     dialect: effective[i].Dialect,
                     clauseTerms: effective[i].ClauseTerms,
                     flags: effective[i].Flags,
-                    initializationGoals: effective[i].InitializationGoals);
+                    initializationGoals: effective[i].InitializationGoals,
+                    metaPredicates: effective[i].MetaPredicates);
             }
             for (int i = 0; i < effective.Length; i++)
             {
@@ -369,7 +370,8 @@ public static class BundleWriter
                     operators: e.Operators,
                     isExportQualified: e.IsExportQualified,
                     exports: e.Exports, imports: e.Imports,
-                    dialect: e.Dialect, clauseTerms: e.ClauseTerms, flags: e.Flags));
+                    dialect: e.Dialect, clauseTerms: e.ClauseTerms, flags: e.Flags,
+                    metaPredicates: e.MetaPredicates));
             else if (!string.IsNullOrEmpty(e.Source))
                 sources.Add((e.ModuleName, e.Source));
         }
@@ -968,6 +970,8 @@ public static class BundleWriter
             bw.Write((uint)enc.Length);
             bw.Write(enc);
         }
+        // ADR-056 — the module's meta_predicate templates.
+        WriteTerms(bw, entry.MetaPredicates);
     }
 
     /// <summary>Per-entry <c>:- op/3</c> definitions,
@@ -1000,9 +1004,12 @@ public static class BundleWriter
     /// <summary>Per-entry <c>:- initialization/1</c> goals, run at LoadBundle.
     /// Shared by both .shum writers and the .shmo writer.</summary>
     internal static void WriteInitializationGoals(BinaryWriter bw, IReadOnlyList<Shumway.Compiler.Ast.Term> goals)
+        => WriteTerms(bw, goals);
+
+    internal static void WriteTerms(BinaryWriter bw, IReadOnlyList<Shumway.Compiler.Ast.Term> terms)
     {
-        bw.Write((uint)goals.Count);
-        foreach (var goal in goals) TermCodec.WriteTerm(bw, goal);
+        bw.Write((uint)terms.Count);
+        foreach (var term in terms) TermCodec.WriteTerm(bw, term);
     }
 
     internal static void WriteNativeBlocks(BinaryWriter bw,

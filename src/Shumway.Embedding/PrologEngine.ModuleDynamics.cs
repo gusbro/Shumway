@@ -81,6 +81,7 @@ public sealed partial class PrologEngine
         {
             IsExportQualified = true,
             OwnsDynamics = !_flags.ArityCompat,
+            NamedOnly = true,
         };
         _modules[module] = m;
         _staticHeadFunctorsCache = null;
@@ -145,6 +146,7 @@ public sealed partial class PrologEngine
             BareCalls = BareCallsOf(module),
             ScopesOperators = scopesOperators ?? IsExportQualifiedModule(module),
             OwnsDynamics = ownsDynamics,
+            DefinesIsoNames = _flags.ArityCompat,
             IsVisibleGlobal = ownsDynamics ? IsVisibleGlobalFunctor : null,
             SourceOwnsDynamics = ownsDynamics ? ModuleOwnsDynamics : null,
             // Live: a predicate asserted into the module after this context

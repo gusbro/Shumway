@@ -122,6 +122,7 @@ internal sealed class ConsultPipeline
         // prolog_load_context(file, _) / (source, _).
         string? prevLoadFile = E._currentLoadFile;
         try { E._currentLoadFile = E._directory.FullPath(path); } catch { E._currentLoadFile = path; }
+        var loading = new LoadingFile(E._currentLoadFile);
         // ADR-035 — stop sites compiled during this consult are stamped with this
         // file, so a debugger can map a breakpoint in foo.pl back to them.
         int prevFile = E._debugFileId;
@@ -151,6 +152,7 @@ internal sealed class ConsultPipeline
         try
         {
             string fullPath = E._directory.FullPath(path);
+            E._loadingFiles.Add(loading);
             ConsultStringInner(
                 E._sourcesInMemory is { } inMemory && inMemory.TryGetValue(fullPath, out string? held)
                     ? held
@@ -158,10 +160,12 @@ internal sealed class ConsultPipeline
                 recordInHistory: true,
                 moduleNameFallback: moduleNameFallback ?? intoModule,
                 reconsult: reconsult,
-                intoModule: intoModule is not null);
+                intoModule: intoModule is not null,
+                file: loading);
         }
         finally
         {
+            E._loadingFiles.Remove(loading);
             E._consultBaseDir = prevBase;
             E._debugFileId = prevFile;
             E._currentLoadFile = prevLoadFile;
@@ -541,7 +545,7 @@ internal sealed class ConsultPipeline
                     : HeadContext.GlobalLibrary);
                 if (list.Count == 0) continue;
                 if (!E._modules.TryGetValue(tgt, out var tm))
-                    E._modules[tgt] = tm = new ModuleManifest(tgt);
+                    E._modules[tgt] = tm = new ModuleManifest(tgt) { NamedOnly = true };
                 // A predicate another source defined in tgt is redefined, as
                 // SICStus does: its clauses go. A multifile (or dynamic) one
                 // never gets here, it accumulates in the dynamic store.
@@ -1951,7 +1955,7 @@ internal sealed class ConsultPipeline
 
     internal void ConsultStringInner(string source, bool recordInHistory,
         string? moduleNameFallback = null, bool reconsult = false,
-        bool librarySource = false, bool intoModule = false)
+        bool librarySource = false, bool intoModule = false, LoadingFile? file = null)
     {
         // A dialect shim / compat library consult: its predicates are library
         // surface, not the user's program — record their functors like the
@@ -1990,7 +1994,7 @@ internal sealed class ConsultPipeline
             _contiguity = new ContiguityState();
             try
             {
-                ConsultStringLocked(source, recordInHistory, moduleNameFallback, reconsult, intoModule);
+                ConsultStringLocked(source, recordInHistory, moduleNameFallback, reconsult, intoModule, file);
             }
             finally
             {
@@ -2040,7 +2044,7 @@ internal sealed class ConsultPipeline
     }
 
     private void ConsultStringLocked(string source, bool recordInHistory,
-        string? moduleNameFallback, bool reconsult, bool intoModule = false)
+        string? moduleNameFallback, bool reconsult, bool intoModule, LoadingFile? file)
     {
         // Save-state record every user-visible consult so
         // SaveState can serialize it. The prelude (auto-loaded by the
@@ -2187,6 +2191,8 @@ internal sealed class ConsultPipeline
         var exports = new HashSet<int>();
         Dictionary<int, string>? pendingImports = null;
         List<string>? pendingImportedModules = null;
+        // What those took from a file that is still loading.
+        List<(LoadingFile File, AwaitedImport Import)>? pendingAwaited = null;
         List<string>? pendingAttachedLibraries = null;
         var clauses = new List<Clause>();
         // ADR-055: the clauses this source defines for another module
@@ -2373,6 +2379,7 @@ internal sealed class ConsultPipeline
         staticTurnedDynamic = null;
         pendingImports = null;
         pendingImportedModules = null;
+        pendingAwaited = null;
         pendingAttachedLibraries = null;
         pendingMultifileKeys = null;
         metaTemplatesChanged = null;
@@ -2553,6 +2560,8 @@ internal sealed class ConsultPipeline
                     foreach (var (n, a) in moduleExports)
                         exports.Add(FunctorTable.Intern(
                             AtomTable.Intern(n, permanent: true).Id, a));
+                    // From here on a file it loads can import it (ADR-038).
+                    file?.Declare(name!, exports);
                 }
                 // ADR-046 — record the op(P,T,N) entries of the export list
                 // so a later use_module of this module can install them in
@@ -2857,6 +2866,30 @@ internal sealed class ConsultPipeline
             E._staticLink = null;
             E.InvalidatePersistent();
         }
+
+        // Before any clause is stored: a multifile predicate takes those of a
+        // text that is refused otherwise. Text that adds to a module has the
+        // module's declarations too.
+        ModuleManifest? addsTo = moduleCommitted
+            || !(moduleDirectiveSeen || (moduleName != PrologEngine.DefaultModuleName && !intoModule))
+            ? E._modules.GetValueOrDefault(moduleName) : null;
+        // ADR-059 (Arity amendment): the public predicates this text has
+        // clauses for, which are its own where the prelude has the name.
+        HashSet<int>? replaces = null;
+        if (E._flags.ArityCompat && !preludeSource && !librarySource)
+        {
+            replaces = new HashSet<int>();
+            foreach (var c in clauses)
+                if (c.Kind != ClauseKind.Directive && HeadFunctorIdOf(c) is int head && publics.Contains(head))
+                    replaces.Add(head);
+        }
+        E.RefuseSecondPublicOwner(moduleName, publics, fid =>
+            (addsTo is not null && PrologEngine.DeclaresMultifile(addsTo, moduleName, fid))
+            || (pendingMultifileKeys is not null
+                && (pendingMultifileKeys.Contains((moduleName, fid))
+                    || (ownsDynamics && pendingMultifileKeys.Contains(
+                        (moduleName, PrologEngine.MangleFunctor(moduleName, fid)))))),
+            replaces is null ? null : replaces.Contains);
 
         // Discontiguous enforcement: clauses for a given
         // functor must appear contiguously in source unless the
@@ -3240,7 +3273,17 @@ internal sealed class ConsultPipeline
             // so the filtered form does not filter ops — Scryer agrees).
             E.ApplyExportedOperators(src,
                 liveReader?.CurrentOperators ?? E._operators);
-            ModuleManifest srcManifest = E._modules[src];
+            // A file that is loading (this one was loaded from it) offers what
+            // its module/2 line lists.
+            IReadOnlyCollection<int> offered =
+                E.LoadingModule(src)?.Exports ?? E._modules[src].ExportFunctors;
+            void Import(int fid)
+            {
+                string? provider = E.ExportProvider(src, fid);
+                if (E.AwaitedOf(src, provider) is { } file)
+                    (pendingAwaited ??= new()).Add((file, new AwaitedImport("", src, fid, provider)));
+                if (provider is not null) (pendingImports ??= new()).TryAdd(fid, provider);
+            }
             // First import of a name wins: a later use_module of a different module
             // exporting the same name does not silently steal it (C-linker / SWI
             // conflict semantics). TryAdd is a no-op if the name is already bound.
@@ -3249,19 +3292,16 @@ internal sealed class ConsultPipeline
             // (builtin/prelude) — those get no mapping, so the call falls through.
             if (filter is null)
             {
-                foreach (int fid in srcManifest.ExportFunctors)
-                    if (E.ExportProvider(src, fid) is { } provider)
-                        (pendingImports ??= new()).TryAdd(fid, provider);
+                foreach (int fid in offered) Import(fid);
                 return;
             }
             foreach (var (n, a) in filter)
             {
                 int fid = FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a);
-                if (!srcManifest.ExportFunctors.Contains(fid))
+                if (!offered.Contains(fid))
                     throw new InvalidOperationException(
                         $"module '{src}' does not export {n}/{a}");
-                if (E.ExportProvider(src, fid) is { } provider)
-                    (pendingImports ??= new()).TryAdd(fid, provider);
+                Import(fid);
             }
         }
 
@@ -3334,6 +3374,9 @@ internal sealed class ConsultPipeline
         // The predicates of the module's previous load that this load does
         // not define: they go.
         HashSet<int>? removedHeads = null;
+        // The names its previous load made public and this one does not define
+        // as public.
+        List<int>? withdrawnPublics = null;
         // Those of its previous load, all of them.
         HashSet<int>? reloadedHeads = null;
         // In a goal: what the load imports into a module it adds to, where
@@ -3371,6 +3414,7 @@ internal sealed class ConsultPipeline
                 clauses.RemoveAll(c => IsReplacedDialectDefinition(moduleName, c));
             manifest.Clauses.AddRange(clauses);
             manifest.PublicFunctors.UnionWith(publics);
+            foreach (int fid in publics) E.NotePublicOwner(moduleName, fid);
             // ADR-040 — stamp the dialect this module is being loaded under (a
             // library pulled in under the swi/scryer dialect), for the runtime
             // dialect-sensitive builtin path.
@@ -3408,12 +3452,15 @@ internal sealed class ConsultPipeline
                     foreach (var c in manifest.Clauses)
                         if (c.Kind != ClauseKind.Directive) previousHeads.Remove(HeadFunctorIdOf(c));
                     if (previousHeads.Count > 0) removedHeads = previousHeads;
+                    foreach (int fid in previousManifest!.PublicFunctors)
+                        if (!publics.Contains(fid) || previousHeads.Contains(fid))
+                            (withdrawnPublics ??= new List<int>()).Add(fid);
                 }
             }
             // Record where this module's source came from (the .pl being
             // consulted, or null for an embedded-string load) so the
             // separate-compilation tool can date its .shmo for incremental rebuilds.
-            E._moduleSourceFile[moduleName] = E._currentLoadFile;
+            E._moduleSourceFile[moduleName] = file?.Path;
             // Attribute this consult's collected operators to this module.
             E.SetOpCollectionModule(moduleName);
             // A bare-global public landing under an existing top-level import
@@ -3424,6 +3471,7 @@ internal sealed class ConsultPipeline
             // command line, consult/1, embedding ConsultFile/ConsultString —
             // not as a use_module dependency) imports its exports into `user`,
             // so they are callable bare right after loading.
+            if (file is not null) file.Settled = true;   // user takes what is defined
             if (isExportQualified && E._useModuleLoadDepth == 0)
                 importedIntoUser = E.ImportAllExportsIntoUser(moduleName, relink: false);
         }
@@ -3444,11 +3492,13 @@ internal sealed class ConsultPipeline
                     if (c.Kind != ClauseKind.Directive) own.Add(HeadFunctorIdOf(c));
                 DropForeignDefinitions(existing, own, ForeignSourceKey(moduleName, isModuleSource: moduleSource));
             }
+            existing.NamedOnly = false;
             committedManifest = existing;
             consultBaseOffset = existing.Clauses.Count;
             addsOnly = true;
             existing.Clauses.AddRange(clauses);
             existing.PublicFunctors.UnionWith(publics);
+            foreach (int fid in publics) E.NotePublicOwner(moduleName, fid);
             if (moduleSource)
             {
                 if (pendingImports is not null)
@@ -3461,6 +3511,7 @@ internal sealed class ConsultPipeline
                         }
                 // An export this segment defines comes into user as the first
                 // segment's did: only a defined export is imported.
+                if (file is not null) file.Settled = true;
                 if (isExportQualified && E._useModuleLoadDepth == 0)
                     importedIntoUser = E.ImportAllExportsIntoUser(moduleName, relink: false);
             }
@@ -3503,6 +3554,18 @@ internal sealed class ConsultPipeline
                 }
         }
 
+        if (pendingAwaited is not null)
+            foreach (var (from, import) in pendingAwaited)
+                from.Awaited.Add(import with { Importer = moduleName });
+        // The last of the file's clauses are in: what the modules it loaded
+        // imported from it, by its module/2 line, is known now.
+        Dictionary<string, List<int>>? settledImports = null;
+        if (file is { Module: not null })
+        {
+            if (segmentGoal is null && segmentCondition is null) settledImports = E.SettleAwaitedImports(file);
+            else file.Settled = false;
+        }
+
         // ADR-055: the clauses this source defined for other modules.
         Dictionary<string, HashSet<int>>? touched;
         Dictionary<string, int>? foreignAddedFrom;
@@ -3529,6 +3592,13 @@ internal sealed class ConsultPipeline
             shadow.AddMetaPredicateCallers(metaTemplatesChanged, moduleName, consultBaseOffset);
         if (newImports is not null && moduleName == PrologEngine.DefaultModuleName)
             shadow.AddUserImportsElsewhere(newImports, reimports);
+        if (settledImports is not null)
+            foreach (var (importer, fids) in settledImports)
+            {
+                shadow.Add(importer, E._modules[importer].Clauses.Count, null, fids, null);
+                if (importer == PrologEngine.DefaultModuleName)
+                    shadow.AddUserImportsElsewhere(fids, reimports: null);
+            }
         // A module file loaded directly gave user its exports.
         if (importedIntoUser is not null) shadow.AddImportsIntoUser(importedIntoUser);
         if (foreignAddedFrom is not null)
@@ -3639,6 +3709,12 @@ internal sealed class ConsultPipeline
                     foreach (var other in others)
                         E.RelinkChangedDefinitionsLive(other, moduleName, removedHeads, touched);
             }
+            if (withdrawnPublics is not null)
+            {
+                E.UnlinkWithdrawnPublicsLive(liveEng, withdrawnPublics);
+                if (E.OtherLiveEnginesByTable(liveEng) is { } others)
+                    foreach (var other in others) E.UnlinkWithdrawnPublicsLive(other, withdrawnPublics);
+            }
             runningCodeError ??= shadow.LinkLive(liveEng);
         }
 
@@ -3658,6 +3734,8 @@ internal sealed class ConsultPipeline
         // What the load removed, and what it gave or took from another module.
         if (removedHeads is not null)
             foreach (int bare in removedHeads) Evict(moduleName, bare);
+        if (withdrawnPublics is not null)
+            foreach (int bare in withdrawnPublics) Evict(moduleName, bare);
         if (touched is not null)
             foreach (var (target, fids) in touched)
                 foreach (int bare in fids) Evict(target, bare);
@@ -3667,6 +3745,9 @@ internal sealed class ConsultPipeline
             foreach (var (fid, _) in pendingImports) Evict(moduleName, fid);
         if (importedIntoUser is not null)
             foreach (int fid in importedIntoUser) Evict(PrologEngine.DefaultModuleName, fid);
+        if (settledImports is not null)
+            foreach (var (importer, fids) in settledImports)
+                foreach (int fid in fids) Evict(importer, fid);
         // The callers of a name the load made local, and the dynamic ones.
         shadow.Evict(Evict);
         // A predicate this consult turned dynamic: what was compiled from its

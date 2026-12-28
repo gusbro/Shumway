@@ -224,11 +224,16 @@ applied to the program:
    own names. A module loaded from source is still as ADR-056 has it: a
    global dynamic of the name would take its private over, so the database
    refuses the name.
+   An ISO name is no exception: a closure that names one, handed to a
+   meta-predicate of another module, takes the module that wrote it
+   (ADR-056).
 2. **A public predicate the engine defines in Prolog is the program's**, for
    the whole program, in a call and in a meta-call. One declared
    `:- visible`, which is dynamic here, is the same. The prelude goes on
    calling its own: its predicate moves to the prelude's private name and
    the prelude's callers are linked to that one.
+   - The prelude's declaration is not a second owner of the name: the load
+     is not refused, as it is when two modules of the program declare it.
    - The `meta_predicate` declaration the prelude made for the name
      describes the prelude's predicate, not the program's.
    - Compiled code that came with the prelude is not offered for the

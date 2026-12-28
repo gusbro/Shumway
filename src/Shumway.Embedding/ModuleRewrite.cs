@@ -89,6 +89,10 @@ public static class ModuleRewrite
         /// unknown name stays bare.</summary>
         public bool OwnsDynamics { get; init; }
 
+        /// <summary>ADR-059 (Arity amendment): the program's modules may have
+        /// predicates of an ISO name, each its own.</summary>
+        public bool DefinesIsoNames { get; init; }
+
         /// <summary>What a module that owns its dynamics sees of the global
         /// namespace bare: the prelude, the <c>:- public</c> predicates, the
         /// global hooks. Null (nothing but builtins) for a compile without an
@@ -560,6 +564,7 @@ public static class ModuleRewrite
             AtomTable.Intern(c.Functor, permanent: true).Id, c.Args.Length);
         int[]? spec = ctx.LookupMetaArgSpec(fid, localModule);
         if (spec is null || spec.Length != c.Args.Length) return c;
+        bool shadowed = onlyWhereNeeded && !IsSystemCallee(c.Functor, c.Args.Length, fid, ctx);
         Term[]? args = null;
         for (int i = 0; i < spec.Length; i++)
         {
@@ -577,7 +582,7 @@ public static class ModuleRewrite
                     && (module == PrologEngine.DefaultModuleName || (onlyWhereNeeded && !ctx.OwnsDynamics)))
                     continue;
             }
-            else if (onlyWhereNeeded && !NeedsContext(a, code, ctx)) continue;
+            else if (onlyWhereNeeded && !(shadowed ? MayBeShadowed(a, code, ctx) : NeedsContext(a, code, ctx))) continue;
             args ??= (Term[])c.Args.Clone();
             args[i] = new CompoundTerm(":", new[] { (Term)new AtomTerm(module), a })
                 { Position = a.Position };
@@ -585,7 +590,41 @@ public static class ModuleRewrite
         return args is null ? c : new CompoundTerm(c.Functor, args) { Position = c.Position };
     }
 
-    /// <summary>False only for a closure that resolves the same from any
+    // Whether a call reaches a predicate of the system's: a builtin, or one
+    // the prelude declares a meta-predicate, and no import of that name.
+    private static bool IsSystemCallee(string name, int arity, int fid, Context ctx)
+        => (BuiltinsRegistry.TryGetByFunctor(fid, out _) || PreludeMetaTemplates.Value.ContainsKey(fid))
+           && !TryResolveImport(name, arity, ctx, out _);
+
+    // A closure handed to a predicate of another module: whatever name it
+    // has, that module may define it for itself, a builtin's included, and
+    // would run its own, but for an ISO name, which nobody defines (ADR-059)
+    // outside arity_compat.
+    // What is not a goal stays, and so does a control construct of nothing
+    // but those.
+    private static bool MayBeShadowed(Term a, int extra, Context ctx) => a switch
+    {
+        VarTerm => true,
+        AtomTerm at => !IsControlFlow(at.Name, 0) && (ctx.DefinesIsoNames || !IsIsoGoal(at.Name, extra)),
+        CompoundTerm ct when IsControlFlow(ct.Functor, ct.Args.Length) =>
+            MayBeShadowed(ct.Args[0], 0, ctx) || MayBeShadowed(ct.Args[1], 0, ctx),
+        CompoundTerm ct => ctx.DefinesIsoNames || !IsIsoGoal(ct.Functor, ct.Args.Length + extra),
+        _ => false,
+    };
+
+    // An ISO builtin with no goal among its arguments.
+    private static bool IsIsoGoal(string name, int arity)
+    {
+        if (MetaGoalPositions(name, arity) is not null) return false;
+        int fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+        if (PreludeMetaTemplates.Value.ContainsKey(fid)) return false;
+        PredicateKind? kind = BuiltinsRegistry.TryGetByFunctor(fid, out int id)
+            ? BuiltinsRegistry.GetById(id).Kind : PredicateDoc.KindOf(name, arity);
+        return kind is PredicateKind.Iso or PredicateKind.Control;
+    }
+
+    /// <summary>For a closure handed to a predicate of the system's. False
+    /// only for one that resolves the same from any
     /// module: one naming a global or builtin predicate, which is not a
     /// control construct and not a meta-predicate (whose own goal arguments
     /// may name this module's privates). user's locals are global. Anything

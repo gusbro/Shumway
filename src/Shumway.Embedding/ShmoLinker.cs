@@ -206,8 +206,12 @@ public static class ShmoLinker
         // it builds each importer's full import table and recompiles it so the
         // bare calls mangle to Source$pred. Two-arg filtered imports were already
         // resolved from source at compile time and pass through untouched.
-        linkInput = ResolveImportAllDeps(linkInput, dynlib.ExportsByModule, Emit);
-        linkInput = KeepProgramNamesFromArityLibrary(linkInput, Emit);
+        // ADR-056: and the meta-predicate declarations of the modules it calls.
+        var metas = new LinkMetaTemplates();
+        foreach (var e in dynlib.MetaPredicates)
+            metas.Add(e.Module, e.Qualified, e.Defined, e.Templates);
+        linkInput = ResolveImportAllDeps(linkInput, dynlib.ExportsByModule, dynlib.ImportsByModule, metas, Emit);
+        linkInput = KeepProgramNamesFromArityLibrary(linkInput, metas, Emit);
 
         // ----- 0. cross-module meta-wrapper unfold (the LTO pass) -----
         // V4 .shmo objects carry their raw static clauses (ClauseTerms). Detect
@@ -218,7 +222,7 @@ public static class ShmoLinker
         // terms. Runs before everything else so the reachability walk and the
         // bundle see the final call graph.
         IReadOnlyList<ShmoObject> objects = CrossModuleUnfold(
-            linkInput, Emit, out var ltoPublicWrappers);
+            linkInput, metas, Emit, out var ltoPublicWrappers);
 
         // ----- 1. Index objects, detect duplicate module names -----
         var byModule = new Dictionary<string, ShmoObject>();
@@ -965,120 +969,53 @@ public static class ShmoLinker
             foreach (var obj in objects)
             {
                 if (!reachedModules.Contains(obj.ModuleName)) continue;
-                // --strip drops the text and the clause terms. A debug build's code
-                // carries source positions as well, so it is compiled again as
-                // release, from the text it was compiled from; a release object's
-                // code, with text or not, is already that. A release object's
-                // text is carried as it was written; a debuggable one's gets, at
-                // its end, the declarations a load outside a debug session needs
-                // when it consults the text (BundleLoader), which move no line.
+                // --strip drops the text and the clause terms, and a debug build is
+                // compiled again as release: its code carries source positions as
+                // well. A release object's text is carried as it was written; a
+                // debuggable one's gets, at its end, the declarations a load outside
+                // a debug session needs when it consults the text (BundleLoader),
+                // which move no line.
                 string entrySource = config.StripSource ? "" : obj.Source;
                 byte[]? entryBytecode = obj.Bytecode.Length > 0 ? obj.Bytecode : null;
-                if (config.StripSource && !string.IsNullOrEmpty(obj.Source)
-                    && obj.BuildMode != ShmoBuildMode.Release)
-                {
-                    var restripped = ShmoCompiler.CompileSource(
-                        obj.Source, obj.ModuleName, ShmoBuildMode.Release);
-                    entryBytecode = restripped.Bytecode.Length > 0
-                        ? restripped.Bytecode : null;
-                }
+                bool asRelease = config.StripSource && !string.IsNullOrEmpty(obj.Source)
+                    && obj.BuildMode != ShmoBuildMode.Release;
 
-                // apply entry-point promotions for this module.
-                // Recompile via ShmoCompiler (which runs DCG / Meta /
-                // PhraseTransform) so the new bytecode matches the
-                // augmented source. The BundleWriter's own
-                // CompileEntryToBytes path uses bare ModuleCompiler and
-                // would NotSupportedException on any DCG rule.
+                // A local entry point becomes public, so its head is its plain name:
+                // what `--goal main` and a call/N at run time look for. The object is
+                // compiled again with it, and entryDefined below says so too.
                 HashSet<PredicateRef>? promotedToPublic = null;
-                // A debug build recompiles from its text, which holds the source
-                // positions its code carries (the clause terms do not); a release
-                // one from its clause terms below, text or not, since a module a
-                // consult compiled need not compile from its text alone.
-                if (promotionsByModule.TryGetValue(obj.ModuleName, out var promoted)
-                    && !string.IsNullOrEmpty(obj.Source)
-                    && obj.BuildMode != ShmoBuildMode.Release)
+                promotionsByModule.TryGetValue(obj.ModuleName, out var promoted);
+                if (asRelease || promoted is not null)
                 {
-                    // ADR-035 — append the `:- public` declarations after the source,
-                    // never prepend. ShmoCompiler collects visibility directives in a
-                    // first pass over all clauses regardless of position, so appending
-                    // declares the same visibility without shifting any existing line
-                    // number — a prepend moves every clause down N lines, which under a
-                    // debug build would slide the stop sites off the source the debugger
-                    // opens. The appended directive lines carry no stop sites of their own.
-                    var sb = new System.Text.StringBuilder();
-                    sb.Append(obj.Source);
-                    if (obj.Source[^1] != '\n') sb.Append('\n');
-                    foreach (var pr in promoted)
-                        sb.Append(":- public ").Append(pr.Name).Append('/')
-                          .Append(pr.Arity).Append(".\n");
-                    // Recompile in the object's own build mode so a Debuggable object
-                    // keeps its debug-shape WAM (release under --strip, as above).
-                    var recompiled = ShmoCompiler.CompileSource(
-                        sb.ToString(), obj.ModuleName,
-                        config.StripSource ? ShmoBuildMode.Release : obj.BuildMode);
-                    entryBytecode = recompiled.Bytecode.Length > 0
-                        ? recompiled.Bytecode : null;
-                    promotedToPublic = new HashSet<PredicateRef>(promoted);
-                    if (obj.BuildMode == ShmoBuildMode.Debuggable && !config.StripSource)
-                        entrySource = sb.ToString();
-                }
-                else if (promoted is not null && obj.ClauseTerms.Count > 0)
-                {
-                    // Release object: its ClauseTerms carry the raw static
-                    // clauses. Recompile from them with the local entry points
-                    // added to the public set, so each promoted predicate gets
-                    // a bare (un-mangled) head — callable by its plain name (a
-                    // `--goal main` entry, a runtime call/N) — without widening
-                    // any other local's visibility. The previous behaviour
-                    // skipped promotion entirely here (the guard required a
-                    // non-empty source), leaving the entry mangled `module$name`
-                    // while the bare-name query / entry goal missed it →
-                    // existence_error. We also mark the promoted entries Public
-                    // in entryDefined below so the source-less
-                    // LoadEntryFromBytecode registers them un-mangled, matching
-                    // the recompiled bytecode.
-                    var rPublic = new HashSet<PredicateRef>();
-                    var rDynamic = new HashSet<PredicateRef>();
-                    foreach (var d in obj.Defined)
+                    var robj = Recompile(obj, ClausesOf(obj), obj.Imports, metas, out int errors, promoted,
+                        asRelease ? ShmoBuildMode.Release : null);
+                    if (robj is not null)
                     {
-                        if (d.Visibility == PredicateVisibility.Public) rPublic.Add(d.Indicator);
-                        else if (d.Visibility == PredicateVisibility.Dynamic) rDynamic.Add(d.Indicator);
+                        entryBytecode = robj.Bytecode.Length > 0 ? robj.Bytecode : null;
+                        if (promoted is not null) promotedToPublic = new HashSet<PredicateRef>(promoted);
+                        if (promoted is not null && obj.BuildMode == ShmoBuildMode.Debuggable
+                            && entrySource.Length > 0)
+                        {
+                            // ADR-035: after the source, never before it, or every
+                            // stop site would name another line.
+                            var sb = new System.Text.StringBuilder(entrySource);
+                            if (entrySource[^1] != '\n') sb.Append('\n');
+                            foreach (var pr in promoted)
+                                sb.Append(":- public ").Append(pr.Name).Append('/')
+                                  .Append(pr.Arity).Append(".\n");
+                            entrySource = sb.ToString();
+                        }
                     }
-                    foreach (var pr in promoted) rPublic.Add(pr);
-                    var rawAll = new List<Shumway.Compiler.Ast.Clause>(obj.ClauseTerms.Count);
-                    foreach (var enc in obj.ClauseTerms)
-                        rawAll.Add(TermCodec.DecodeClause(enc));
-                    foreach (var seed in obj.DynamicSeeds)
-                        foreach (var enc in seed.EncodedClauses)
-                            rawAll.Add(TermCodec.DecodeClause(enc));
-                    var perrs = new List<ShmoCompileError>();
-                    var recompiled = ShmoCompiler.CompileFromParts(
-                        obj.ModuleName, "", rawAll, rPublic, rDynamic,
-                        new List<PredicateRef>(obj.EnsureLinked),
-                        new List<QualifiedPredicateRef>(), ShmoBuildMode.Release, perrs,
-                        arityCompat: obj.ArityCompat, nativeDecls: obj.NativeDecls, nativeSet: NativeSet(obj), nativeBlocks: obj.NativeBlocks,
-                        operatorDefs: obj.Operators,   // preserve op/3 defs
-                        flagSettings: obj.Flags,
-                        initializationGoals: obj.InitializationGoals,
-                        multifileSet: MultifileSeedSet(obj),
-                        // ADR-038 — carry the resolved import table (preserve mangling).
-                        isExportQualified: obj.IsExportQualified,
-                        exports: obj.Exports, imports: obj.Imports,
-                        libraryDeps: obj.LibraryDeps,
-                        dynamicLibraries: obj.DynamicLibraries);
-                    if (recompiled.Success && recompiled.Object is { } robj
-                        && robj.Bytecode.Length > 0)
-                    {
-                        entryBytecode = robj.Bytecode;
-                        promotedToPublic = new HashSet<PredicateRef>(promoted);
-                    }
-                    else
-                    {
+                    else if (promoted is not null)
                         Emit(LinkSeverity.Warning, "entry_promotion_failed",
-                            $"module {obj.ModuleName}: could not promote local entry "
-                            + "point(s) in a source-stripped object; the entry goal may "
-                            + "raise existence_error.", obj.ModuleName);
-                    }
+                            $"module {obj.ModuleName}: its entry point(s) could not be made "
+                            + $"public ({errors} error(s)); the entry goal may raise "
+                            + "existence_error.", obj.ModuleName);
+                    else
+                        Emit(LinkSeverity.Warning, "strip_recompile_failed",
+                            $"module {obj.ModuleName}: could not be compiled again as release "
+                            + $"({errors} error(s)); its debug code goes in the bundle.",
+                            obj.ModuleName);
                 }
 
                 // fold the implicit empty dynamics this
@@ -1142,6 +1079,7 @@ public static class ShmoLinker
                     exports: obj.Exports,
                     imports: obj.Imports,
                     dialect: obj.Dialect,
+                    metaPredicates: obj.MetaPredicates,
                     // What clause/2 and listing/1 read of a module loaded from
                     // its code, which every entry with code is; --strip drops them.
                     clauseTerms: config.StripSource ? null : obj.ClauseTerms));
@@ -1443,6 +1381,7 @@ public static class ShmoLinker
     /// un-unfolded are roots too) — sound and tiny.</param>
     private static IReadOnlyList<ShmoObject> CrossModuleUnfold(
         IReadOnlyList<ShmoObject> objects,
+        LinkMetaTemplates metas,
         Action<LinkSeverity, string, string, string?> emit,
         out List<(string Module, PredicateRef Pred)> publicWrappers)
     {
@@ -1533,40 +1472,14 @@ public static class ShmoLinker
             // here keeps the cascade behaviour identical to the previous code).
             var fullRewrite = Shumway.Compiler.Parsing.MetaWrapperUnfold.Apply(raw, full);
 
-            // Recompile from the rewritten clauses + the module's own metadata.
-            var publicSet = new HashSet<PredicateRef>();
-            var dynamicSet = new HashSet<PredicateRef>();
-            foreach (var d in obj.Defined)
-            {
-                if (d.Visibility == PredicateVisibility.Public) publicSet.Add(d.Indicator);
-                else if (d.Visibility == PredicateVisibility.Dynamic) dynamicSet.Add(d.Indicator);
-            }
+            // Compile again from the rewritten clauses.
             var rawAll = new List<Shumway.Compiler.Ast.Clause>(fullRewrite);
-            foreach (var seed in obj.DynamicSeeds)
-                foreach (var enc in seed.EncodedClauses)
-                    rawAll.Add(TermCodec.DecodeClause(enc));
-            var errors = new List<ShmoCompileError>();
-            var res = ShmoCompiler.CompileFromParts(
-                obj.ModuleName, obj.Source, rawAll, publicSet, dynamicSet,
-                new List<PredicateRef>(obj.EnsureLinked),
-                new List<QualifiedPredicateRef>(), obj.BuildMode, errors,
-                keepSource: !string.IsNullOrEmpty(obj.Source),
-                arityCompat: obj.ArityCompat, nativeDecls: obj.NativeDecls, nativeSet: NativeSet(obj), nativeBlocks: obj.NativeBlocks,
-                operatorDefs: obj.Operators,   // preserve op/3 defs
-                flagSettings: obj.Flags,
-                initializationGoals: obj.InitializationGoals,
-                multifileSet: MultifileSeedSet(obj),
-                // ADR-038 — carry the resolved import table so this recompile
-                // does not lose the import mangling.
-                isExportQualified: obj.IsExportQualified,
-                exports: obj.Exports, imports: obj.Imports,
-                libraryDeps: obj.LibraryDeps,
-                dynamicLibraries: obj.DynamicLibraries);
-            if (!res.Success || res.Object is null)
+            AddSeeds(obj, rawAll);
+            if (Recompile(obj, rawAll, obj.Imports, metas, out int errors) is not { } recompiled)
             {
                 emit(LinkSeverity.Warning, "lto_unfold_recompile_failed",
                     $"module {obj.ModuleName}: cross-module unfold recompile failed "
-                    + $"({errors.Count} error(s)); keeping the original object.",
+                    + $"({errors} error(s)); keeping the original object.",
                     obj.ModuleName);
                 result.Add(obj);
                 continue;
@@ -1574,7 +1487,7 @@ public static class ShmoLinker
             emit(LinkSeverity.Info, "lto_unfold",
                 $"module {obj.ModuleName}: cross-module meta-wrapper unfold applied; recompiled.",
                 obj.ModuleName);
-            result.Add(res.Object);
+            result.Add(recompiled);
         }
         return result;
     }
@@ -1921,6 +1834,9 @@ public static class ShmoLinker
 
         public readonly HashSet<string> Modules = new(StringComparer.Ordinal);
         public readonly Dictionary<string, IReadOnlyList<PredicateRef>> ExportsByModule = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, IReadOnlyList<ShmoImportEntry>> ImportsByModule = new(StringComparer.Ordinal);
+        public readonly List<(string Module, bool Qualified, IReadOnlyList<ShmoDefinedPredicate> Defined,
+            IReadOnlyList<Shumway.Compiler.Ast.Term> Templates)> MetaPredicates = new();
 
         public DynlibRegistry(IReadOnlyList<LinkDynamicLibrary> libraries)
         {
@@ -1934,13 +1850,22 @@ public static class ShmoLinker
         public void Add(LinkDynamicLibrary lib)
         {
             if (!AddUnread(lib.Name)) return;
-            foreach (var (module, qualified, defined, exports) in ModulesOf(lib.Library))
+            foreach (var (module, qualified, defined, exports, imports, templates) in ModulesOf(lib.Library))
             {
                 if (!Modules.Add(module)) continue;
+                if (templates.Count > 0) MetaPredicates.Add((module, qualified, defined, templates));
                 if (qualified)
                 {
                     _exports[module] = (lib.Name, new HashSet<PredicateRef>(exports));
-                    ExportsByModule[module] = exports;
+                    // One every module sees is not imported from it.
+                    var own = new HashSet<PredicateRef>();
+                    foreach (var d in defined) own.Add(d.Indicator);
+                    foreach (var i in imports) own.Add(i.Pred);
+                    var offered = new List<PredicateRef>(exports.Count);
+                    foreach (var p in exports)
+                        if (own.Contains(p) || !IsSystemPredicate(p)) offered.Add(p);
+                    ExportsByModule[module] = offered;
+                    ImportsByModule[module] = imports;
                 }
                 foreach (var d in defined)
                 {
@@ -1964,15 +1889,28 @@ public static class ShmoLinker
         }
 
         private static IEnumerable<(string Module, bool Qualified, IReadOnlyList<ShmoDefinedPredicate> Defined,
-            IReadOnlyList<PredicateRef> Exports)> ModulesOf(Bundle library)
+            IReadOnlyList<PredicateRef> Exports, IReadOnlyList<ShmoImportEntry> Imports,
+            IReadOnlyList<Shumway.Compiler.Ast.Term> Templates)> ModulesOf(Bundle library)
         {
             foreach (var e in library.Entries)
                 if (e.ModuleName != Prelude.ModuleName)
-                    yield return (e.ModuleName, e.IsExportQualified, e.Defined, e.Exports);
+                    yield return (e.ModuleName, e.IsExportQualified, e.Defined, e.Exports, e.Imports, e.MetaPredicates);
+            var members = new List<ShmoObject>(library.ArchiveMembers.Count);
+            var exports = new Dictionary<string, IReadOnlyList<PredicateRef>>(StringComparer.Ordinal);
             foreach (var member in library.ArchiveMembers)
             {
                 var o = ShmoReader.FromBytes(member.ShmoBytes);
-                yield return (o.ModuleName, o.IsExportQualified, o.Defined, o.Exports);
+                members.Add(o);
+                if (o.IsExportQualified) exports[o.ModuleName] = o.Exports;
+            }
+            foreach (var o in members)
+            {
+                // Nothing linked it: what it imports whole is still a name.
+                var imports = new List<ShmoImportEntry>(o.Imports);
+                foreach (var d in o.LibraryDeps)
+                    if (d.Filter is null && exports.TryGetValue(d.LibName, out var offered))
+                        foreach (var p in offered) imports.Add(new ShmoImportEntry(p, d.LibName));
+                yield return (o.ModuleName, o.IsExportQualified, o.Defined, o.Exports, imports, o.MetaPredicates);
             }
         }
 
@@ -2148,12 +2086,22 @@ public static class ShmoLinker
     /// here the linker has X's export surface, so for each module with such a dep
     /// it builds the full import table (its existing two-arg imports ∪ every export
     /// of each import-all library) and recompiles it from its clause terms so the
-    /// bare imported calls mangle to <c>Source$pred</c>.</summary>
-    private static IReadOnlyList<ShmoObject> ResolveImportAllDeps(
+    /// bare imported calls mangle to <c>Source$pred</c>. A predicate the
+    /// library re-exports is imported from the module that defines it, as a
+    /// consult imports it.</summary>
+    internal static IReadOnlyList<ShmoObject> ResolveImportAllDeps(
         IReadOnlyList<ShmoObject> input,
         IReadOnlyDictionary<string, IReadOnlyList<PredicateRef>> libraryExports,
+        IReadOnlyDictionary<string, IReadOnlyList<ShmoImportEntry>> libraryImports,
+        LinkMetaTemplates metas,
         Action<LinkSeverity, string, string, string?> emit)
     {
+        foreach (var o in input) metas.Add(o);
+        foreach (var o in input)
+            foreach (var d in o.LibraryDeps)
+                if (d.Baked && LibraryBundles.IsEngineLibrary(d.LibName))
+                    foreach (var e in LibraryBundles.Get(d.LibName).Entries)
+                        metas.Add(e.ModuleName, e.IsExportQualified, e.Defined, e.MetaPredicates);
         var exportsByModule = new Dictionary<string, IReadOnlyList<PredicateRef>>();
         foreach (var o in input)
             if (o.IsExportQualified)
@@ -2170,6 +2118,45 @@ public static class ShmoLinker
                     && BakedExportsOf(d.LibName) is { } baked)
                     exportsByModule[d.LibName] = baked;
 
+        // What each module defines, and where it imports the rest from.
+        var surfaces = new Dictionary<string, (HashSet<PredicateRef>? Defined, Dictionary<PredicateRef, string> From)>(
+            StringComparer.Ordinal);
+        var byName = new Dictionary<string, ShmoObject>(StringComparer.Ordinal);
+        foreach (var o in input) byName.TryAdd(o.ModuleName, o);
+        (HashSet<PredicateRef>? Defined, Dictionary<PredicateRef, string> From) SurfaceOf(string module)
+        {
+            if (surfaces.TryGetValue(module, out var known)) return known;
+            var from = new Dictionary<PredicateRef, string>();
+            HashSet<PredicateRef>? defined = null;
+            if (byName.TryGetValue(module, out var o))
+            {
+                defined = new HashSet<PredicateRef>();
+                foreach (var d in o.Defined) defined.Add(d.Indicator);
+                foreach (var i in o.Imports) from.TryAdd(i.Pred, i.Source);
+                foreach (var d in o.LibraryDeps)
+                    if (d.Filter is null && exportsByModule.TryGetValue(d.LibName, out var offered))
+                        foreach (var p in offered) from.TryAdd(p, d.LibName);
+            }
+            else if (libraryImports.TryGetValue(module, out var imports))
+                foreach (var i in imports) from.TryAdd(i.Pred, i.Source);
+            return surfaces[module] = (defined, from);
+        }
+        // The module that defines what `source` exports; null for a predicate
+        // every module sees, which is not imported.
+        string? ProviderOf(string source, PredicateRef p)
+        {
+            string cur = source;
+            for (var seen = new HashSet<string>(StringComparer.Ordinal); seen.Add(cur);)
+            {
+                var (defined, from) = SurfaceOf(cur);
+                if (defined is not null && defined.Contains(p)) return cur;
+                if (!from.TryGetValue(p, out string? next))
+                    return defined is not null && IsSystemPredicate(p) ? null : cur;
+                cur = next;
+            }
+            return source;
+        }
+
         var result = new List<ShmoObject>(input.Count);
         foreach (var obj in input)
         {
@@ -2177,23 +2164,43 @@ public static class ShmoLinker
             foreach (var d in obj.LibraryDeps)
                 if (d.Filter is null && (!d.Baked || exportsByModule.ContainsKey(d.LibName)))
                 { hasImportAll = true; break; }
-            if (!hasImportAll || obj.ClauseTerms.Count == 0) { result.Add(obj); continue; }
+            if (obj.ClauseTerms.Count == 0) { result.Add(obj); continue; }
 
-            var imports = new List<ShmoImportEntry>(obj.Imports);
+            var imports = new List<ShmoImportEntry>(obj.Imports.Count);
             var seen = new HashSet<PredicateRef>();
-            foreach (var e in obj.Imports) seen.Add(e.Pred);
             bool gained = false;
+            void Import(PredicateRef p, string from)
+            {
+                string? provider = ProviderOf(from, p);
+                if (provider == obj.ModuleName) provider = null;   // its own, back through a re-export
+                if (provider is not null) imports.Add(new ShmoImportEntry(p, provider));
+            }
+            foreach (var e in obj.Imports)
+            {
+                seen.Add(e.Pred);
+                int had = imports.Count;
+                Import(e.Pred, e.Source);
+                gained |= imports.Count == had || imports[had].Source != e.Source;
+            }
             foreach (var dep in obj.LibraryDeps)
             {
-                if (dep.Filter is not null) continue;
+                if (!hasImportAll || dep.Filter is not null) continue;
                 if (!exportsByModule.TryGetValue(dep.LibName, out var exports))
                     continue;   // unresolved library — reported by the check above
                 foreach (var p in exports)
-                    if (seen.Add(p)) { imports.Add(new ShmoImportEntry(p, dep.LibName)); gained = true; }
+                    if (seen.Add(p)) { Import(p, dep.LibName); gained = true; }
             }
-            if (!gained) { result.Add(obj); continue; }
-
-            var recompiled = RecompileWithImports(obj, imports, emit);
+            if (!gained && (obj.KnewItsCallees || !metas.CalledFrom(obj.ModuleName, imports, () => ClausesOf(obj))))
+            {
+                result.Add(obj);
+                continue;
+            }
+            var recompiled = Recompile(obj, ClausesOf(obj), imports, metas, out int errors);
+            if (recompiled is null)
+                emit(LinkSeverity.Warning, "import_resolve_recompile_failed",
+                    $"module {obj.ModuleName}: import-resolution recompile failed "
+                    + $"({errors} error(s)); keeping the original object.",
+                    obj.ModuleName);
             result.Add(recompiled ?? obj);
         }
         return result;
@@ -2205,7 +2212,8 @@ public static class ShmoLinker
     /// name without seeing the other modules: the import is taken out and
     /// the module compiled again.</summary>
     private static IReadOnlyList<ShmoObject> KeepProgramNamesFromArityLibrary(
-        IReadOnlyList<ShmoObject> input, Action<LinkSeverity, string, string, string?> emit)
+        IReadOnlyList<ShmoObject> input, LinkMetaTemplates metas,
+        Action<LinkSeverity, string, string, string?> emit)
     {
         bool anyImport = false;
         foreach (var o in input)
@@ -2255,7 +2263,12 @@ public static class ShmoLinker
                 result.Add(obj);
                 continue;
             }
-            result.Add(RecompileWithImports(obj, kept, emit) ?? obj);
+            var recompiled = Recompile(obj, ClausesOf(obj), kept, metas, out int errors);
+            if (recompiled is null)
+                emit(LinkSeverity.Warning, "import_resolve_recompile_failed",
+                    $"module {obj.ModuleName}: import-resolution recompile failed "
+                    + $"({errors} error(s)); keeping the original object.", obj.ModuleName);
+            result.Add(recompiled ?? obj);
             changed = true;
         }
         return changed ? result : input;
@@ -2339,6 +2352,13 @@ public static class ShmoLinker
         return result;
     }
 
+    private static bool IsSystemPredicate(PredicateRef p)
+    {
+        int fid = Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern(p.Name, permanent: true).Id, p.Arity);
+        if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)) return true;
+        return ShmoCompiler.PreludePublics.Value.Contains(p);
+    }
+
     /// <summary>The exports of an engine library baked as an export-qualified
     /// module, or null for a legacy one and for a name that is no engine
     /// library.</summary>
@@ -2351,11 +2371,29 @@ public static class ShmoLinker
         return null;
     }
 
-    // ADR-038 — recompile a module from its clause terms with a resolved import
-    // table, preserving its metadata (export-qualification, dynamics, ops, native).
-    private static ShmoObject? RecompileWithImports(
-        ShmoObject obj, IReadOnlyList<ShmoImportEntry> imports,
-        Action<LinkSeverity, string, string, string?> emit)
+    // The raw clauses of a module, static and dynamic.
+    private static List<Shumway.Compiler.Ast.Clause> ClausesOf(ShmoObject obj)
+    {
+        var clauses = new List<Shumway.Compiler.Ast.Clause>(obj.ClauseTerms.Count);
+        foreach (var enc in obj.ClauseTerms) clauses.Add(TermCodec.DecodeClause(enc));
+        AddSeeds(obj, clauses);
+        return clauses;
+    }
+
+    private static void AddSeeds(ShmoObject obj, List<Shumway.Compiler.Ast.Clause> clauses)
+    {
+        foreach (var seed in obj.DynamicSeeds)
+            foreach (var enc in seed.EncodedClauses)
+                clauses.Add(TermCodec.DecodeClause(enc));
+    }
+
+    /// <summary>A module compiled again from its clauses, all of them, with
+    /// the import table and the meta-predicate declarations the link has. The
+    /// rest of the object stays as it was: its dialect, operators, flags,
+    /// native blocks. Null when it does not compile.</summary>
+    private static ShmoObject? Recompile(ShmoObject obj, List<Shumway.Compiler.Ast.Clause> clauses,
+        IReadOnlyList<ShmoImportEntry> imports, LinkMetaTemplates metas, out int errorCount,
+        IReadOnlyCollection<PredicateRef>? promoted = null, ShmoBuildMode? mode = null)
     {
         var publicSet = new HashSet<PredicateRef>();
         var dynamicSet = new HashSet<PredicateRef>();
@@ -2364,19 +2402,17 @@ public static class ShmoLinker
             if (d.Visibility == PredicateVisibility.Public) publicSet.Add(d.Indicator);
             else if (d.Visibility == PredicateVisibility.Dynamic) dynamicSet.Add(d.Indicator);
         }
-        var rawAll = new List<Shumway.Compiler.Ast.Clause>();
-        foreach (var enc in obj.ClauseTerms)
-            rawAll.Add(TermCodec.DecodeClause(enc));
-        foreach (var seed in obj.DynamicSeeds)
-            foreach (var enc in seed.EncodedClauses)
-                rawAll.Add(TermCodec.DecodeClause(enc));
+        if (promoted is not null) publicSet.UnionWith(promoted);
         var errors = new List<ShmoCompileError>();
         var res = ShmoCompiler.CompileFromParts(
-            obj.ModuleName, obj.Source, rawAll, publicSet, dynamicSet,
+            obj.ModuleName, obj.Source, clauses, publicSet, dynamicSet,
             new List<PredicateRef>(obj.EnsureLinked),
-            new List<QualifiedPredicateRef>(), obj.BuildMode, errors,
-                keepSource: !string.IsNullOrEmpty(obj.Source),
-            arityCompat: obj.ArityCompat, nativeDecls: obj.NativeDecls, nativeSet: NativeSet(obj), nativeBlocks: obj.NativeBlocks,
+            new List<QualifiedPredicateRef>(), mode ?? obj.BuildMode, errors,
+            keepSource: !string.IsNullOrEmpty(obj.Source),
+            arityCompat: obj.ArityCompat,
+            nativeDecls: obj.NativeDecls,
+            nativeSet: NativeSet(obj),
+            compiledNativeBlocks: obj.NativeBlocks,
             operatorDefs: obj.Operators,
             flagSettings: obj.Flags,
             initializationGoals: obj.InitializationGoals,
@@ -2385,16 +2421,13 @@ public static class ShmoLinker
             exports: obj.Exports,
             imports: imports,
             libraryDeps: obj.LibraryDeps,
-            dynamicLibraries: obj.DynamicLibraries);
-        if (!res.Success || res.Object is null)
-        {
-            emit(LinkSeverity.Warning, "import_resolve_recompile_failed",
-                $"module {obj.ModuleName}: import-resolution recompile failed "
-                + $"({errors.Count} error(s)); keeping the original object.",
-                obj.ModuleName);
-            return null;
-        }
-        return res.Object;
+            dynamicLibraries: obj.DynamicLibraries,
+            dialect: obj.Dialect,
+            metaArgSpec: metas.SpecOf(obj.ModuleName, imports),
+            metaPredicates: obj.MetaPredicates,
+            knewItsCallees: obj.KnewItsCallees);
+        errorCount = errors.Count;
+        return res.Success ? res.Object : null;
     }
 
     private static string? ResolveLibraryFile(string libName, IReadOnlyList<string> dirs)

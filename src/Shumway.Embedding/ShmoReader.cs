@@ -270,6 +270,8 @@ public static class ShmoReader
         uint dynlibCount = br.ReadUInt32();
         var dynamicLibraries = new string[dynlibCount];
         for (uint i = 0; i < dynlibCount; i++) dynamicLibraries[i] = ReadLengthPrefixedUtf8(br);
+        var metaPredicates = BundleReader.ReadTerms(br);
+        bool knewItsCallees = br.ReadBoolean();
 
         // The predicates the module asserts clauses to.
         uint assertedCount = br.ReadUInt32();
@@ -288,8 +290,9 @@ public static class ShmoReader
             imports: imports, libraryDeps: libraryDeps, dialect: dialect,
             generatorVersion: generatorVersion, flags: flags,
             initializationGoals: initializationGoals,
-            dynamicLibraries: dynamicLibraries)
+            dynamicLibraries: dynamicLibraries, metaPredicates: metaPredicates)
         {
+            KnewItsCallees = knewItsCallees,
             Recipe = recipe,
             RecipeRules = rules,
             Asserted = asserted,
