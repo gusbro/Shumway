@@ -610,6 +610,8 @@ public sealed partial class Activation
         m[WasmAbi.AtomMarkerBase] = bases.AtomMarkerBase;
         m[WasmAbi.AtomMarkerLength] = bases.AtomMarkerLength;
         m[WasmAbi.CleanupReach] = WasmCleanupReach;
+        m[WasmAbi.CutReach] = WasmCutReach;
+        m[WasmAbi.LowestCut] = int.MaxValue;
         m[WasmAbi.AttrWriteBase] = bases.AttrWriteBase;
         m[WasmAbi.AttrWriteLimit] = bases.AttrWriteLimit;
         m[WasmAbi.AttrWriteTop] = 0;
@@ -754,5 +756,6 @@ public sealed partial class Activation
         _unifyPointer = (int)m[WasmAbi.UnifyPointer];
         CurrentViewGen = m[WasmAbi.ViewGen];
         _b0 = (int)m[WasmAbi.CutBarrier];
+        _wasmLowestCut = Math.Min(_wasmLowestCut, (int)m[WasmAbi.LowestCut]);
     }
 }

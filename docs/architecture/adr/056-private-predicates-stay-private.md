@@ -19,6 +19,9 @@ Amended 2026-11-26: an entry point names an export (the second amendment).
 Amended 2026-12-05: compiled code does not take the alias of a predicate
 of `user`'s (the third amendment).
 
+Amended 2026-12-27: the recovery goal of a `catch/3` names its helper with
+its module (point 4).
+
 ## Context
 
 A predicate that a `:- module` file does not export is private to that
@@ -59,7 +62,12 @@ same rule.
    use gave every module-local predicate an alias under its bare name, so
    `G = p(X), call(G)` reached a private from anywhere. Only two kinds of
    local keep one: those of `user`, which is the global module, and the
-   helpers the compiler generates, whose callers name them unqualified.
+   helpers the compiler generates. Nothing compiled now names a helper
+   bare: each file numbers its helpers from one, so two modules have
+   helpers of the same name, and the prelude is one of the modules. The
+   recovery goal of a `catch/3`, a term until something is thrown, was
+   the last to do so, and ran the helper of whichever module gave the
+   name first. The alias stays for the bundles linked before that.
 5. **A meta-argument carries its module.** What the aliases really served
    was a closure a module hands to a library predicate: `maplist(ok, L)`
    calls `ok` from maplist's clauses, which cannot see the module's

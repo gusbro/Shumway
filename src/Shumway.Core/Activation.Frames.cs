@@ -639,19 +639,7 @@ public sealed partial class Activation
         _heapTop = f.SnapHeapTop;
         AssignHb(f.SnapHb);
         if (AttrSweepEnabled) DebugSweepAttrTable("catch_unwind");
-        // Wakeups queued by the guarded goal reference heap cells the
-        // truncation above just discarded — drop them with it.
-        _pendingWakeups.Truncate(f.SnapPendingWakeups);
-        // And the findall/bagof/setof calls the guarded goal opened, which will
-        // not collect: a later call would record into one.
-        if (_allSolutions is { } open && open.Count > f.SnapAllSolutions)
-        {
-            open.RemoveRange(f.SnapAllSolutions, open.Count - f.SnapAllSolutions);
-            _topSolutions = open.Count > 0 ? open[^1] : null;
-        }
-        _b = f.SnapB;
-        // ADR-033 — drop guard-continuation entries the guarded goal pushed.
-        _guardContTop = f.SnapGuardContTop;
+        AbandonAbove(f.SnapB, f.SnapPendingWakeups, f.SnapAllSolutions, f.SnapGuardContTop);
         // The recovery goal runs as a fresh predicate activation, so its cut
         // barrier is the restored choice-point level.
         _b0 = f.SnapB;
@@ -661,12 +649,58 @@ public sealed partial class Activation
         Debug?.OnUnwind(this);   // ADR-035: the goals the ball left have no port
     }
 
+    // The rest of what the goals above choice point b had going, for whatever
+    // goes back to b without backtracking: the caller has restored the trails
+    // and the heap.
+    private void AbandonAbove(int b, int pendingWakeups, int allSolutions, int guardContTop)
+    {
+        // Wakeups those goals queued name heap cells that are gone.
+        _pendingWakeups.Truncate(pendingWakeups);
+        // The findall/bagof/setof calls they opened will not collect: a later
+        // call would record into one.
+        if (_allSolutions is { } open && open.Count > allSolutions)
+        {
+            open.RemoveRange(allSolutions, open.Count - allSolutions);
+            _topSolutions = open.Count > 0 ? open[^1] : null;
+        }
+        // Before anything pushes a choice point: a frame at the address of a
+        // dead entry would resume that entry's goal. What a hook raises is
+        // dropped: at a catch, the ball in flight wins.
+        _wasmLowestCut = int.MaxValue;
+        DropIlChoicePointsAbove(b);
+        _b = b;
+        // ADR-033 — drop guard-continuation entries those goals pushed.
+        _guardContTop = guardContTop;
+    }
+
+    /// <summary>ADR-035 D5+: where the debugger can put the machine back
+    /// to.</summary>
+    public readonly record struct MachineMark(
+        int B, int B0, int BindingTrailTop, int ExtraTrailTop, int HeapTop,
+        int PendingWakeups, int AllSolutions, int GuardContTop);
+
+    public MachineMark TakeMark() => new(
+        _b, _b0, _bindingTrailTop, _extraTrailTop, _heapTop,
+        _pendingWakeups.Count, _allSolutions?.Count ?? 0, _guardContTop);
+
+    /// <summary>Puts the machine back to <paramref name="mark"/>, which the
+    /// caller has validated, abandoning what the goals since then left as an
+    /// exception to a catch/3 there would. The cleanups of the scopes it leaves
+    /// are queued; the interpreter runs them before it goes on.</summary>
+    public void RewindTo(in MachineMark mark)
+    {
+        if (HasCleanupHandlers) FireCleanupsAbove(mark.B, heapIntact: false);
+        UnwindTrails(mark.BindingTrailTop, mark.ExtraTrailTop);
+        SetHeapTop(mark.HeapTop);
+        AbandonAbove(mark.B, mark.PendingWakeups, mark.AllSolutions, mark.GuardContTop);
+        _b0 = mark.B0;
+    }
+
     /// <summary>
     /// Pushes an environment frame with <paramref name="numPermanents"/> Y slots onto the
     /// stack, saving the current <see cref="E"/> as CE and <see cref="Cp"/> as CP. The Y
-    /// slots are initialised to a self-pointing REF as an "uninitialised" marker; the
-    /// compiler guarantees each Y is written by an instruction (e.g. <c>get_variable</c>)
-    /// before any read, so this marker is never actually dereferenced. After the call
+    /// slots hold no term until their first store; the compiler guarantees each Y is
+    /// written by an instruction (e.g. <c>get_variable</c>) before any read. After the call
     /// <see cref="E"/> points at the new frame.
     /// </summary>
     // Out of line: the interpolated string would make every Allocate set up
@@ -821,7 +855,11 @@ public sealed partial class Activation
         _debugClauseEntryEnter = enter;
     }
 
-    public bool DebugClauseEntryArmed => _debugClauseEntryPred >= 0;
+    public bool DebugClauseEntryArmed => _debugClauseEntryPred >= 0 && !DebugClauseEntryHeld;
+
+    /// <summary>Set while a goal other than the one the entry was armed for
+    /// runs: a cleanup, before the program goes on.</summary>
+    public bool DebugClauseEntryHeld { get; set; }
 
     /// <summary>The predicate a pending re-enter targets (-1 when none): while a stop
     /// holds one, its clause heads remain Set Next Statement targets — the user may
@@ -1134,32 +1172,7 @@ public sealed partial class Activation
         // point. Cheap no-op when nothing is registered.
         if (HasCleanupHandlers) FireCleanupsAbove(barrier);
 
-        // Drop IL CP stack entries above the
-        // barrier before _b moves. Each entry's Key is its frame's
-        // stack-B position; the entries are pushed in monotonic _b
-        // order so any stale ones sit at the top of _ilCpStack —
-        // pop them down to the first <= barrier. Replaces the
-        // foreach-over-dict-Keys loop (which was 5.31%
-        // self-time on Activation.Cut in Blint with user IL active,
-        // plus a List<int> allocation per cut that hit any IL CP).
-        if (_ilCpTop > 0 && _ilCpStack[_ilCpTop - 1].Key > barrier)
-        {
-            do
-            {
-                // fire the optional cleanup hook before
-                // dropping the entry. Non-det foreign predicates
-                // register iter.Dispose here so a generator's
-                // try / finally / using runs deterministically when
-                // Prolog `!` cuts past the CP.
-                var onPrune = _ilCpStack[_ilCpTop - 1].OnPrune;
-                if (onPrune is not null) onPrune();
-                _ilCpStack[_ilCpTop - 1].Del = null!;     // release delegate
-                _ilCpStack[_ilCpTop - 1].OnPrune = null;  // release callback
-                _ilCpStack[_ilCpTop - 1].CpsAlt = null;
-                _ilCpTop--;
-            } while (_ilCpTop > 0 && _ilCpStack[_ilCpTop - 1].Key > barrier);
-            ResetCutQuickFloor();
-        }
+        DropIlChoicePointsAbove(barrier)?.Throw();
 
         _b = barrier;
 

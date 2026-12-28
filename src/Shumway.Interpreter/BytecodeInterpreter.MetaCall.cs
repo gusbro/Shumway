@@ -38,6 +38,29 @@ public sealed partial class BytecodeInterpreter
         FlushPendingCleanupsSlow(code);
     }
 
+    /// <summary>Goes on at the recovery goal of the catch/3 the machine was
+    /// unwound to, after the cleanups of the scopes the exception left: the
+    /// recovery goal finds closed what they close.</summary>
+    public InterpreterResult RunRecovery(ProgramView code, int address)
+    {
+        _engine.SetPc(address);
+        FlushPendingCleanups(code);
+        return Run(code, address);
+    }
+
+    /// <summary>ADR-035 D5+: the debugger moved P. A move back may have left
+    /// scopes of setup_call_cleanup/3, whose cleanups run before the goal it
+    /// moved to.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void RunRewoundCleanups()
+    {
+        if (!_engine.HasPendingCleanups) return;
+        _engine.DebugClauseEntryHeld = true;
+        try { FlushPendingCleanupsSlow(_engine.GetProgramView()); }
+        finally { _engine.DebugClauseEntryHeld = false; }
+    }
+
     /// <summary>setup_call_cleanup/3 teardown: enqueue every still-live handler
     /// (the query is over, or the caller stopped asking with choice points still
     /// live) and run their cleanups. Called from the query driver's finally. A
@@ -69,13 +92,18 @@ public sealed partial class BytecodeInterpreter
         // Each drain runs the entries queued when it began; a scope its
         // cleanups discard is queued anew and run by the next round, or at
         // once by a cut inside the cleanup.
-        while (_engine.BeginCleanupDrain())
+        _engine.HoldCells(savedRegs, regCount);
+        try
         {
-            bool ok;
-            try { ok = RunGoalInEngine(code, drainAddr); }
-            finally { _engine.EndCleanupDrain(); }
-            if (ok && _engine.B > savedB) _engine.Cut(savedB);   // once-semantics
+            while (_engine.BeginCleanupDrain())
+            {
+                bool ok;
+                try { ok = RunGoalInEngine(code, drainAddr); }
+                finally { _engine.EndCleanupDrain(); }
+                if (ok && _engine.B > savedB) _engine.Cut(savedB);   // once-semantics
+            }
         }
+        finally { _engine.ReleaseCells(); }
         for (int i = 0; i < regCount; i++) _engine.SetRegister(i, savedRegs[i]);
     }
 
@@ -932,7 +960,7 @@ public sealed partial class BytecodeInterpreter
         // ADR-035 call port: a builtin that is a goal built at run time is a
         // goal of the program, as it is at a call_builtin site.
         _engine.Debug?.OnCallBuiltin(_engine, builtinId, false);
-        if (_engine.TakeDebugPcRedirect()) return true;   // SNS during the stop: skip the builtin
+        if (_engine.TakeDebugPcRedirect()) { RunRewoundCleanups(); return true; }   // SNS during the stop: skip the builtin
         try { ok = builtin.Impl(_engine); }
         catch (PrologRuntimeException re)
         { re.StampBuiltin(builtin.Name, builtin.Arity); throw; }
@@ -952,15 +980,19 @@ public sealed partial class BytecodeInterpreter
         // goal, tail-jump so the goal returns to the clause's caller.
         // Setting Cp to the Proceed sitting right after this
         // CallBuiltin would spin — Proceed does not advance Cp.
+        // A Deallocate alone does not make it the final goal: it stands
+        // before the Execute of a last goal with no arguments to load.
         Opcode following = (Opcode)code[pc + 9];
-        if (following == Opcode.Deallocate)
+        bool tail = following == Opcode.Proceed;
+        if (following == Opcode.Deallocate && (Opcode)code[pc + 10] == Opcode.Proceed)
+        {
             _engine.Deallocate();              // last goal, frame: pop it
-        else if (following != Opcode.Proceed)
-            _engine.SetCp(pc + 9);             // non-last: resume after the call
+            tail = true;
+        }
+        if (!tail) _engine.SetCp(pc + 9);      // non-last: resume after the call
         _engine.SetB0(_engine.B);
-        // Cp untouched (Deallocate / Proceed follows) => the goal returns
-        // straight to our caller: a tail call, for the debug ports (ADR-035).
-        bool tail = following == Opcode.Deallocate || following == Opcode.Proceed;
+        // tail: Cp untouched => the goal returns straight to our caller, a
+        // tail call for the debug ports too (ADR-035).
         if (Activation.CpPushRing is { } jr)
             jr[Activation.CpPushRingPos++ & (Activation.CpPushRingSize - 1)]
                 = ((long)-4 << 32) | (uint)address;
@@ -1162,11 +1194,17 @@ public sealed partial class BytecodeInterpreter
         _engine.SetPc(target);
 
         InterpreterResult result;
+        bool recovering = false;
         try
         {
             while (true)
             {
-                try { result = Dispatch(code); break; }
+                try
+                {
+                    if (recovering) FlushPendingCleanups(code);   // as RunRecovery
+                    result = Dispatch(code);
+                    break;
+                }
                 catch (TopLevelFailure) { result = InterpreterResult.Failed; break; }
                 catch (Exception ex) when (ResolveNestedCatch(ex, entryCatchFrames, out int recovery))
                 {
@@ -1179,7 +1217,10 @@ public sealed partial class BytecodeInterpreter
                     // rethrows via the filter and unwinds this driver too, which
                     // is then correct — the outer rollback discards us wholesale.
                     if (recovery != Activation.NestedCallFails)
+                    {
                         _engine.SetPc(recovery);
+                        recovering = true;
+                    }
                     else if (!TryBacktrack())
                     {
                         // The error is the failure of the call that raised it.

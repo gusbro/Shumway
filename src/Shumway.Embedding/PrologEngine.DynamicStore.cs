@@ -3464,11 +3464,10 @@ public sealed partial class PrologEngine
     /// <summary>Registers every helper-shaped compiled predicate for on-demand
     /// cross-activation materialization. First compile wins (ids are minted once,
     /// so a fid's bytecode never legitimately changes). Each helper is also
-    /// registered under its bare (unmangled) functor: goal-as-data references —
-    /// the '$shum_catchrec_N'(RecVars) recovery term '$catch_begin' stores, a
-    /// meta-called collect-loop goal — carry the bare name, which normally
-    /// resolves through the map's bare aliases but must resolve here too when
-    /// the asking activation never linked the helper.</summary>
+    /// registered under its bare (unmangled) functor, which the recovery goal
+    /// of a catch/3 has in a bundle linked before it carried its module: it
+    /// normally resolves through the map's bare aliases but must resolve here
+    /// too when the asking activation never linked the helper.</summary>
     private void RegisterLateHelpers(
         IEnumerable<Shumway.Compiler.Wam.CompiledPredicate> preds)
     {
@@ -4184,7 +4183,7 @@ public sealed partial class PrologEngine
         ChainPatcher.NoteClauseChunk(chainTable, chunkAddr, chunkLength, compiledClause.Bytecode,
             Shumway.Compiler.Wam.CodeAtoms.Of(compiledClause).Ids);
         // If this was the first ever clause, the new chunk is also the tail.
-        if (chain.TailNextAddr < 0)
+        if (chain.TailNextAddr < 0 && chain.Entries.Count == 1)
             chain.TailNextAddr = chunkAddr + NextOperandLocal;
 
         // keep the persistent-buffer reference in sync
@@ -4482,6 +4481,7 @@ public sealed partial class PrologEngine
         // predicate's bytecode). Lengths are filled in retroactively
         // when the next chunk's start is seen.
         int currentChunkStart = -1;
+        int inlineAlternatives = 0;
 
         // Locate the trampoline (enter_dynamic; execute <chain-head>),
         // if any. The trampoline structure was emitted by paso-4's
@@ -4506,7 +4506,15 @@ public sealed partial class PrologEngine
         while (pc < end)
         {
             var info = Shumway.Core.OpcodeTable.Get(program[pc]);
+            // A soft cut compiled inline has a try_me_else and a trust_me of
+            // its own inside its clause, no link of the chain.
             if (info.Op == Shumway.Core.Opcode.TryMeElse
+                && Shumway.Core.BytecodeIO.ReadInt32(program, pc + 5)
+                    == Shumway.Core.OpcodeTable.InlineIteCpArity)
+                inlineAlternatives++;
+            else if (info.Op == Shumway.Core.Opcode.TrustMe && inlineAlternatives > 0)
+                inlineAlternatives--;
+            else if (info.Op == Shumway.Core.Opcode.TryMeElse
                 || info.Op == Shumway.Core.Opcode.RetryMeElse)
             {
                 // a new chain instruction marks a chunk

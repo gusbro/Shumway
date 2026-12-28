@@ -2110,6 +2110,9 @@ internal static class Prelude
         '$dcg_translate'((A -> B), S0, S, (GA -> GB)) :- !,
             '$dcg_translate'(A, S0, S1, GA),
             '$dcg_translate'(B, S1, S, GB).
+        '$dcg_translate'('*->'(A, B), S0, S, '*->'(GA, GB)) :- !,
+            '$dcg_translate'(A, S0, S1, GA),
+            '$dcg_translate'(B, S1, S, GB).
         % \+ is an extension (TS 13211-3 has no negation; phrase_quad.pl
         % sanctions representation_error(dcg_body) or the LAZY reading).
         % A translates at call time, inside the negation: ([a],\+1) on []

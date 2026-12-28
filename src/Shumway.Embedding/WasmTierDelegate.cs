@@ -745,7 +745,7 @@ public sealed class WasmTierDelegate
                         // would, and go on in the chain when it resumes in a
                         // module. A wakeup queued meanwhile is the
                         // interpreter's to fire at this return.
-                        cx.SyncEngine();
+                        SyncEngine(cx, engine);
                         if (engine.HasPendingWakeups) { result = true; break; }
                         engine.WakeReturn();
                         CountWakeReturn();
@@ -826,7 +826,7 @@ public sealed class WasmTierDelegate
                     int live = (int)(req >> 32);
                     long resumeSlot = cx.ReadSlot(WasmAbi.Pc);
                     CountWakeInterrupt();
-                    cx.SyncEngine();
+                    SyncEngine(cx, engine);
                     int resume = resumeSlot < 0 ? engine.Cp : (int)resumeSlot;
                     if (engine.TryWakeInterrupt(live, resume))
                     {
@@ -857,7 +857,7 @@ public sealed class WasmTierDelegate
                     CountBuiltinCaller(UnifyBuiltinId, cx.OwnerFunctorOf(at));
                     var left = new Cell(cx.ReadSlot(WasmAbi.UnifyLeft));
                     var right = new Cell(cx.ReadSlot(WasmAbi.UnifyRight));
-                    cx.SyncEngine();
+                    SyncEngine(cx, engine);
                     if (!engine.UnifyValues(left, right))
                     {
                         CountBuiltinFail(UnifyBuiltinId);
@@ -880,7 +880,7 @@ public sealed class WasmTierDelegate
                 // The builtin runs against the engine: adopt the mailbox
                 // first, restage after -- managed code may bind, allocate,
                 // even replace an area array by growing it.
-                cx.SyncEngine();
+                SyncEngine(cx, engine);
                 var entry = Shumway.Builtins.BuiltinsRegistry.GetById(builtinId);
                 // Mirrors the interpreter's CallBuiltin: trim before the impl
                 // so any choice point it pushes lands at the trimmed top
@@ -940,11 +940,7 @@ public sealed class WasmTierDelegate
         }
         // The chain owns the memory-side choice-point stack and lowered _b
         // over it (cut, trust, backtracking between members) without touching
-        // the managed IL-CP stack. Reconcile it now, or a later backtrack to
-        // a real IL choice point the wasm buried under a stale entry reads
-        // the entry's sentinel bp as a code address -- SetPc(-1), a silent
-        // false success. (Found via tabled fib on the tier: the query
-        // answered "true" with the variable unbound.)
+        // the managed IL-CP stack (ReconcileIlChoicePointsToB).
         engine.ReconcileIlChoicePointsToB();
         // After the chain closed (the engine is authoritative again): give
         // the area the room the wasm ran out of, so the next chain stages a
@@ -967,6 +963,15 @@ public sealed class WasmTierDelegate
             if (deopted) engine.SignalIlDeopt();
         }
         return result;
+    }
+
+    /// <summary>Makes the engine current, and its side stack with it: the
+    /// chain's cuts are settled before managed code reads or pushes a choice
+    /// point, or raises.</summary>
+    private static void SyncEngine(IWasmChainContext cx, Activation engine)
+    {
+        cx.SyncEngine();
+        engine.ReconcileIlChoicePointsToB();
     }
 
     /// <summary>Goes on at <paramref name="resume"/> after the host changed the

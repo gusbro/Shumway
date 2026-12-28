@@ -88,6 +88,7 @@ public sealed partial class ClauseCompiler
     private List<string> _varOrder = new();
     private List<string> _permanents = new();
     private List<int> _inlineItes = new();
+    private Dictionary<string, int> _lastGoal = new();
     private int[]? _liveAfter;
 
     // Argument-register preferencing.

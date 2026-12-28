@@ -312,7 +312,8 @@ public static class DcgTransform
             // If-then-else: (A -> B ; C). A and B share an intermediate
             // sMid; C runs independently from sIn. Both end at the same
             // sOut.
-            if (disj.Args[0] is CompoundTerm { Functor: "->" } itc && itc.Args.Length == 2)
+            // The soft cut (ADR-037) threads the state the same way.
+            if (disj.Args[0] is CompoundTerm { Functor: "->" or "*->" } itc && itc.Args.Length == 2)
             {
                 var (cond, sMid) = TransformBody(itc.Args[0], sIn, ref counter);
                 var (then, sOutA) = TransformBody(itc.Args[1], sMid, ref counter);
@@ -349,7 +350,7 @@ public static class DcgTransform
                 }
                 Term elseWithMerge = MergeBranchEndpoint(elseBody, sOutB, sOutMerged, sIn);
                 Term newIte = new CompoundTerm(";", new[] {
-                    new CompoundTerm("->", new[] { condFinal, thenFinal }),
+                    new CompoundTerm(itc.Functor, new[] { condFinal, thenFinal }),
                     elseWithMerge
                 }) { Position = body.Position };
                 return (newIte, sOutMerged);
@@ -369,11 +370,11 @@ public static class DcgTransform
         // Bare if-then without an else branch: (A -> B). Treated as the
         // sequential composition A, B (an if-then with no fallback fails
         // when A fails, which the sequential form models exactly).
-        if (body is CompoundTerm { Functor: "->" } itoOnly && itoOnly.Args.Length == 2)
+        if (body is CompoundTerm { Functor: "->" or "*->" } itoOnly && itoOnly.Args.Length == 2)
         {
             var (cond, sMid) = TransformBody(itoOnly.Args[0], sIn, ref counter);
             var (then, sOut) = TransformBody(itoOnly.Args[1], sMid, ref counter);
-            return (new CompoundTerm("->", new[] { cond, then }) { Position = body.Position }, sOut);
+            return (new CompoundTerm(itoOnly.Functor, new[] { cond, then }) { Position = body.Position }, sOut);
         }
 
         // Negation: `\+ NT` — succeeds iff NT cannot parse from sIn. The

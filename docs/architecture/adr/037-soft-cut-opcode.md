@@ -31,7 +31,7 @@ runtime-built case also fixed a **latent `->` bug**: `DistributeMqual` (the modu
 tag for variable meta-calls) wrapped a `;`'s `->`/`*->` left-arg whole, hiding it
 from `$call_disj`'s if-then-else match, so a runtime-built `( true -> a ; b )` ran
 BOTH branches — `WrapGoal` now distributes the module INTO the construct instead
-(interpreter + IL). ADR-037 is fully implemented; nothing deferred.
+(interpreter + IL). ADR-037 is fully implemented.
 
 ## Context
 
@@ -144,6 +144,15 @@ the `ForceIteVarsPermanent` discipline — is unchanged and correct by
 construction. Eligibility is the same as `->` (parts are conjunctions of plain
 goals; branch cuts, var/non-callable conditions, and nested disjunctions keep
 the helper/runtime path).
+
+A variable that one path binds and the other does not, and that a goal after the
+construct uses, gets a fresh cell at the end of the path that does not bind it.
+After the join every such variable has its cell, on every path, so its next use
+is never compiled as a first occurrence: that would drop the binding.
+
+A cut in the condition is local to the condition (ISO 7.8.8). A condition with
+one is not eligible, and the helper form gives it a cut barrier of its own. A
+grammar body may have a soft cut, translated as `->` is.
 
 ### 3. Runtime meta-call path
 

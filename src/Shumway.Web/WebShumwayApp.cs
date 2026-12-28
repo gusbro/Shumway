@@ -295,8 +295,8 @@ internal static partial class WebShumwayApp
     /// <summary>Abandons the running query, if any. Called from the UI thread
     /// while the search may be running on a pool thread: it only sets the
     /// cancellation token, which the engine observes at its next safe point, so
-    /// it is prompt rather than instantaneous. Disposing is left to whoever
-    /// finishes the run, or the token would be pulled out from under it.</summary>
+    /// it is prompt rather than instantaneous. The run is disposed on the
+    /// engine's thread, or the token would be pulled out from under it.</summary>
     [JSExport]
     internal static Task<bool> QueryCancel()
     {

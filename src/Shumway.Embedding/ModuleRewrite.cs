@@ -287,6 +287,18 @@ public static class ModuleRewrite
 
         if (goal is CompoundTerm c)
         {
+            // The recovery goal of a catch/3 is a call to a helper of this
+            // clause, held as a term until something is thrown: it takes the
+            // name its helper's head takes. A bare one would run the helper of
+            // that number of whichever module gave the name first.
+            if (c.Functor == "$catch_begin" && c.Args.Length == 2)
+            {
+                Term recovery = RewriteHead(c.Args[1], ctx);
+                return ReferenceEquals(recovery, c.Args[1])
+                    ? c
+                    : new CompoundTerm(c.Functor, new[] { c.Args[0], recovery }) { Position = c.Position };
+            }
+
             // Qualified with the module the clause is compiled in: the goal
             // itself, resolved like any call here. It needs no module table,
             // so a compile that has none (a .shmo, a link-time recompile)
