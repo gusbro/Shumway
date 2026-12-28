@@ -1,3 +1,4 @@
+using System.Linq;
 using Shumway.Embedding;
 using Xunit;
 
@@ -65,6 +66,39 @@ warm(_).
         Assert.True(e.Query("late(g(a, 1), wrap(b, g(a, 1), g(a, 1)), t(g(a, 1))).").Success);
         Assert.True(e.Query("late(g(a, 1), W, T), W = wrap(X, G, H), var(X), G == g(a, 1), H == G, T == t(G).").Success);
         Assert.False(e.Query("late(g(a, 1), wrap(b, g(a, 1), g(a, 2)), _).").Success);
+    }
+
+    // A record with its first field replaced, at the widths where the count
+    // of arguments no longer fits its operand; alone and inside another term.
+    [Theory]
+    [InlineData(127)]
+    [InlineData(128)]
+    [InlineData(255)]
+    [InlineData(256)]
+    [InlineData(300)]
+    [InlineData(400)]
+    public void AWideStructure_IsBuiltWhole(int width)
+    {
+        string rest = string.Join(",", Enumerable.Range(2, width - 1).Select(i => "V" + i));
+        string values = string.Join(",", Enumerable.Range(2, width - 1));
+        string program = $@"
+id(X, X).
+mk(rec(V1,{rest}), T) :- id(rec(g(V1),{rest}), T).
+in(rec(V1,{rest}), T) :- id(o(rec(g(V1),{rest}), h(V1), V2), T).
+all(rec(1,{values})).
+t :- all(R), mk(R, T), T =.. [rec, A|As], A == g(1), numlist(2, {width}, As), more(T).
+more(T) :- all(R), in(R, o(T1, H, V)), T1 == T, H == h(1), V == 2.
+warm(0) :- !.
+warm(N) :- t, N1 is N - 1, warm(N1).
+";
+        foreach (int threshold in new[] { 0, 1 })
+        {
+            var e = new PrologEngine();
+            e.IlPromotion.Threshold = threshold;
+            e.ConsultString(program);
+            Assert.True(e.Query("t.").Success);
+            Assert.True(e.Query("warm(300).").Success);
+        }
     }
 
     // The limit used to double at each crossing met by the woken goal, and

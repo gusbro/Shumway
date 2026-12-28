@@ -1652,7 +1652,8 @@ public sealed partial class ClauseCompiler
                 // get_structure the BFS pays per non-last nesting level. Trees
                 // with only last-arg nesting (or none) keep the zero-overhead
                 // allocate-on-demand path below unchanged.
-                if (HasNonLastNestedCompound(c) && AllNestedCompoundsInlinable(c))
+                if (c.Args.Length <= BytecodeEmitter.MaxReservedArity
+                    && HasNonLastNestedCompound(c) && AllNestedCompoundsInlinable(c))
                 {
                     CompileReservedBuild(s, c, argSlot);
                     break;
