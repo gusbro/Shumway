@@ -417,8 +417,11 @@ clpr_evars(_, Acc, Acc).
 
 clpr_settle(Vars) :-
     ( clpr_bind_one(Vars) -> clpr_settle(Vars) ; true ).
+% The solver has checked V's constraints with this value; V gives them up,
+% or the binding would wake a second check of the same component.
 clpr_bind_one([V|Vs]) :-
-    ( var(V), clpr_norm(V, lin(C, [])) -> V = C
+    ( var(V), clpr_norm(V, lin(C, [])) ->
+        put_attr(V, clpr, dep(lin(C, []), [])), V = C
     ; clpr_bind_one(Vs)
     ).
 
@@ -426,23 +429,31 @@ clpr_bind_one([V|Vs]) :-
 % A dep(Form, _) variable is one an equation already solved, so binding
 % it is an equation to re-solve. A par(Cons) variable is FREE, and its
 % inequalities and disequalities are exactly what says which values it
-% may take -- dropping them let {X > 3}, X = 1 succeed. The store is
+% may take -- dropping them let {X > 3}, X = 1 succeed. A solved
+% variable has them too, posted before the equation. The store is
 % consulted by waking a goal, not inside the hook, because the check
 % posts and can fail.
 verify_attributes(clpr, AttrValue, Value, Goals) :-
     ( number(Value) -> true ; var(Value) ),
-    ( AttrValue = dep(Form, _) -> Goals = ['$clpr_dep_eq'(Form, Value)]
-    ; AttrValue = par(Cons), Cons \== [] -> Goals = ['$clpr_par_bound'(Cons)]
+    ( AttrValue = dep(Form, Cons) ->
+        ( Cons == [] -> Goals = ['$clpr_dep_eq'(Form, Value)]
+        ; Goals = ['$clpr_dep_eq'(Form, Value), '$clpr_par_bound'(Cons, Value)]
+        )
+    ; AttrValue = par(Cons), Cons \== [] -> Goals = ['$clpr_par_bound'(Cons, Value)]
     ; Goals = []
     ).
 
 % The bound variable's constraints, re-checked together with whatever
-% component the variables still in them reach.
-'$clpr_par_bound'(Cons) :-
+% component the variables still in them reach. Bound to a variable, they
+% are that one's from here on.
+'$clpr_par_bound'(Cons, Value) :-
+    ( var(Value) -> clpr_inherit(Cons, Value) ; true ),
     clpr_cons_vars(Cons, Vs),
     clpr_gather(Vs, [], Cons, Raw),
     clpr_dedup(Raw, All),
     clpr_check_cons(All).
+clpr_inherit([], _).
+clpr_inherit([Con|R], V) :- clpr_store_nl([V], Con), clpr_inherit(R, V).
 '$clpr_dep_eq'(Form, Value) :-
     clpr_expand(Form, FLF),
     clpr_norm(Value, VLF),
