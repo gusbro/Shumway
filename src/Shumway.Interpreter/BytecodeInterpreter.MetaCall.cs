@@ -1164,8 +1164,7 @@ public sealed partial class BytecodeInterpreter
     /// goal succeeded. The caller saves/restores X registers.</summary>
     private bool RunGoalInEngine(ProgramView code, int target)
     {
-        int savedPc    = _engine.P;
-        int savedCp    = _engine.Cp;
+        _engine.EnterNestedRun();
         int savedB0    = _engine.B0;
         int savedB     = _engine.B;
         int savedE     = _engine.E;
@@ -1184,7 +1183,7 @@ public sealed partial class BytecodeInterpreter
         _engine.SetPc(target);
 
         InterpreterResult result;
-        bool recovering = false;
+        bool recovering = false, byBall = true;
         try
         {
             while (true)
@@ -1201,7 +1200,7 @@ public sealed partial class BytecodeInterpreter
                     // A catch/3 frame opened inside this nested goal caught the
                     // ball. The C# unwinding already destroyed the inner Dispatch
                     // frames, but this driver frame — which owns the interrupted
-                    // caller's continuation (saved Pc/Cp/B0 below) — must survive:
+                    // caller's continuation (EnterNestedRun, B0) — must survive:
                     // resume the recovery in our own loop. A ball whose matching
                     // frame is outside the nested goal (or matches nothing)
                     // rethrows via the filter and unwinds this driver too, which
@@ -1210,6 +1209,7 @@ public sealed partial class BytecodeInterpreter
                     recovering = true;
                 }
             }
+            byBall = false;
         }
         finally
         {
@@ -1218,10 +1218,9 @@ public sealed partial class BytecodeInterpreter
             // choice points, which the floor would hide.
             _engine.CatchFramesHeld = savedHeld;
             _engine.BacktrackFloor = savedFloor;
+            _engine.LeaveNestedRun(byBall);
         }
 
-        _engine.SetPc(savedPc);
-        _engine.SetCp(savedCp);
         _engine.SetB0(savedB0);
 
         if (result == InterpreterResult.Halted)

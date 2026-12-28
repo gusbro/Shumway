@@ -2965,10 +2965,14 @@ public sealed partial class Activation
     /// ~ns-per-cut cost is below the wall-clock noise floor and only applies to
     /// opt-in Tier-1 IL, so the simple always-on runtime guard wins for now.</para>
     /// </summary>
+    /// <param name="running">The name of the code that drains
+    /// (<see cref="RunningArtifact"/>), or 0 to leave the one there is.</param>
     [System.Runtime.CompilerServices.MethodImpl(HelperImpl.FixedInline)]
-    public bool FlushWakeupsForIlCut()
+    public bool FlushWakeupsForIlCut(int running)
     {
         if (_pendingWakeups.Count == 0) return true;
+        // Named here and not by the caller: with nothing pending it costs nothing.
+        if (running != 0) _ilArtifact = running;
         return Tier1WakeupFlusher is null || Tier1WakeupFlusher();
     }
 

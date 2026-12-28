@@ -190,13 +190,20 @@ public sealed partial class Activation
         Reach(_cp, starts, ends, reached);
         Reach(_p, starts, ends, reached);
         Reach(BuiltinReturnPc, starts, ends, reached);
+        for (int i = 0; i < _interruptedDepth; i++)
+        {
+            ref readonly var at = ref _interrupted[i];
+            Reach(at.Pc, starts, ends, reached);
+            Reach(at.Cp, starts, ends, reached);
+            Reach(at.BuiltinReturn, starts, ends, reached);
+        }
         for (int i = 0; i < _stackTop; i++)
             if (_stack[i].Tag == Tag.RawInt) Reach((int)_stack[i].Data, starts, ends, reached);
         for (int i = 0; i < _catchFrames.Count; i++) Reach(_catchFrames[i].RecoveryCp, starts, ends, reached);
         // And where a builtin's choice point returns its next solution.
         for (int i = 0; i < _ilCpTop; i++)
             if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) Reach(holder.ReturnPc, starts, ends, reached);
-        return 3 + _stackTop + _catchFrames.Count + _ilCpTop;
+        return 3 + 3 * _interruptedDepth + _stackTop + _catchFrames.Count + _ilCpTop;
     }
 
     /// <summary>Adds to <paramref name="words"/> every word of the control
@@ -207,6 +214,12 @@ public sealed partial class Activation
         words.Add(_cp);
         words.Add(_p);
         words.Add(BuiltinReturnPc);
+        for (int i = 0; i < _interruptedDepth; i++)
+        {
+            words.Add(_interrupted[i].Pc);
+            words.Add(_interrupted[i].Cp);
+            words.Add(_interrupted[i].BuiltinReturn);
+        }
         for (int i = 0; i < _stackTop; i++)
             if (_stack[i].Tag == Tag.RawInt) words.Add((int)_stack[i].Data);
         for (int i = 0; i < _catchFrames.Count; i++) words.Add(_catchFrames[i].RecoveryCp);
@@ -223,6 +236,12 @@ public sealed partial class Activation
         ReachMarker(_cp, functorIds, reached);
         ReachMarker(_p, functorIds, reached);
         ReachMarker(BuiltinReturnPc, functorIds, reached);
+        for (int i = 0; i < _interruptedDepth; i++)
+        {
+            ReachMarker(_interrupted[i].Pc, functorIds, reached);
+            ReachMarker(_interrupted[i].Cp, functorIds, reached);
+            ReachMarker(_interrupted[i].BuiltinReturn, functorIds, reached);
+        }
         for (int i = 0; i < _stackTop; i++)
             if (_stack[i].Tag == Tag.RawInt) ReachMarker((int)_stack[i].Data, functorIds, reached);
         for (int i = 0; i < _catchFrames.Count; i++) ReachMarker(_catchFrames[i].RecoveryCp, functorIds, reached);
@@ -243,6 +262,12 @@ public sealed partial class Activation
         VisitMarker(_cp, visit);
         VisitMarker(_p, visit);
         VisitMarker(BuiltinReturnPc, visit);
+        for (int i = 0; i < _interruptedDepth; i++)
+        {
+            VisitMarker(_interrupted[i].Pc, visit);
+            VisitMarker(_interrupted[i].Cp, visit);
+            VisitMarker(_interrupted[i].BuiltinReturn, visit);
+        }
         for (int i = 0; i < _stackTop; i++)
             if (_stack[i].Tag == Tag.RawInt) VisitMarker((int)_stack[i].Data, visit);
         for (int i = 0; i < _catchFrames.Count; i++) VisitMarker(_catchFrames[i].RecoveryCp, visit);
@@ -280,6 +305,43 @@ public sealed partial class Activation
             }
         }
     }
+
+    // Where each goal that a nested run interrupted goes on, innermost last:
+    // the words above, which the nested run overwrites. Here and not in locals
+    // of the driver, because what they name must outlive the nested run too.
+    private (int Pc, int Cp, int BuiltinReturn, int Artifact, bool Retired)[] _interrupted =
+        Array.Empty<(int, int, int, int, bool)>();
+    private int _interruptedDepth;
+
+    /// <summary>A goal is about to run in the middle of the one in progress:
+    /// keeps where that one goes on until <see cref="LeaveNestedRun"/>.</summary>
+    public void EnterNestedRun()
+    {
+        if (_interruptedDepth == _interrupted.Length)
+            Array.Resize(ref _interrupted, Math.Max(4, _interruptedDepth * 2));
+        _interrupted[_interruptedDepth++] = (_p, _cp, BuiltinReturnPc, _ilArtifact, false);
+    }
+
+    /// <summary>The nested run is over: puts back what
+    /// <see cref="EnterNestedRun"/> kept, unless a ball leaves it, which is
+    /// reported from where it was thrown.</summary>
+    public void LeaveNestedRun(bool byBall)
+    {
+        var at = _interrupted[--_interruptedDepth];
+        if (byBall) return;
+        (_p, _cp, BuiltinReturnPc, _ilArtifact) = (at.Pc, at.Cp, at.BuiltinReturn, at.Artifact);
+        if (at.Retired) MarkCodeRetired();
+    }
+
+    /// <summary>The compiled code under each nested run in progress
+    /// (<see cref="RunningArtifact"/> when it began).</summary>
+    public int InterruptedRunCount => _interruptedDepth;
+    public int InterruptedArtifact(int i) => _interrupted[i].Artifact;
+
+    /// <summary>A load retired the code under nested run <paramref name="i"/>:
+    /// the code finds the mark (<see cref="MarkCodeRetired"/>) when the run
+    /// returns to it.</summary>
+    public void MarkInterruptedRetired(int i) => _interrupted[i].Retired = true;
 
     /// <summary>The compiled code that stored itself as running
     /// (<see cref="_ilArtifact"/>); 0 for none.</summary>
