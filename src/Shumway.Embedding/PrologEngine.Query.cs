@@ -90,7 +90,7 @@ public sealed partial class PrologEngine
             // last builtin a previous query ran: the name lives only while
             // this query runs.
             engine.CurrentBuiltinId = -1;
-            try { result = host.RunCatching(interp, program, engine, () => interp.Run(program, 0)); }
+            try { result = host.RunCatching(interp, program, engine, () => StartQuery(interp, program, engine)); }
             catch (PrologHaltException hex) { halted = true; host.LastHaltExitCode = hex.ExitCode; result = InterpreterResult.Failed; }
             catch (ShumwayPrologException pex) { pex.CloseContext(engine); if (pex.EngineStackIsStale) { host.LastErrorStackTrace = Array.Empty<(string, int)>(); host.LastErrorStackTraceWithPositions = Array.Empty<PrologEngine.StackFrame>(); } else { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; } throw; }
             catch (PrologRuntimeException pre) { MetaBuiltins.StampContext(pre, engine); { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; } }
@@ -2004,10 +2004,6 @@ public sealed partial class PrologEngine
         int queryFunctorId = FunctorTable.Intern(
             AtomTable.Intern(queryFunctor, permanent: true).Id,
             varNames.Count);
-        // Patch the launcher's call target — the prefix sits at
-        // _persistentProgram offset 0, so callPos points there.
-        BytecodeIO.WriteInt32(_persistentProgram!, callPos + 1, linkResult.Addresses[queryFunctorId]);
-
         // `program` is the persistent byte[] (used by all mutation
         // paths: assertz/retract/abolish chain patching, AppendCode), the
         // query's code now in it; `programView` is the view the interpreter
@@ -2413,6 +2409,8 @@ public sealed partial class PrologEngine
             QueryText = queryText,
             QueryStart = queryStart,
             QueryEnd = queryStart + queryBytes.Length,
+            QueryEntry = linkResult.Addresses[queryFunctorId],
+            LauncherOperand = callPos + 1,
             QueryClauses = queryTransformedKept,
         };
         engine.HostProgram = _cur;
