@@ -921,7 +921,7 @@ public static class IOBuiltins
         if (deref.Tag is Tag.Float or Tag.Rational)
             throw new PrologRuntimeException("type_error", "integer", engine, deref);
         Number n = ArithmeticEvaluator.Evaluate(engine, deref);
-        if (n.IsFloat)
+        if (n.IsFloat || n.IsRat)
             throw new PrologRuntimeException("type_error", "integer", engine, deref);
         return n.ToCell(engine);
     }
