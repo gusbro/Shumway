@@ -77,13 +77,14 @@ page.on('pageerror', (e) => errors.push({ load: loads, text: e.message.split('\n
 const missing = new Set();
 page.on('response', (r) => { if (r.status() === 404) missing.add(new URL(r.url()).pathname); });
 // The script with the graph drawer (graph.ts and dagre), which only a graph
-// should bring: found by a string of dagre's own.
+// should bring: found by a string of dagre's own. Not the name of its default
+// ranker: a bundler drops a case that only repeats the default.
 const drawerScripts = [];
 (function find(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory()) find(file);
-    else if (entry.name.endsWith('.js') && fs.readFileSync(file, 'utf8').includes('network-simplex'))
+    else if (entry.name.endsWith('.js') && fs.readFileSync(file, 'utf8').includes('tight-tree'))
       drawerScripts.push(entry.name);
   }
 })(path.join(process.argv[2], 'jupyter', 'extensions'));
