@@ -60,6 +60,7 @@ public static class StandardOrderComparator
             case 2: return CompareAtoms(a, b);
             case 3:
             {
+                if (a == b) return 0;   // the same cell: a shared subterm is not walked
                 if (depth >= RecursionLimit)
                     return CompareCompoundsIterative(engine, a, b);
                 int functorCmp = CompareFunctors(engine, a, b, out int arity);
@@ -113,13 +114,14 @@ public static class StandardOrderComparator
                 case 2: { int c = CompareAtoms(a, b); if (c != 0) return c; break; }
                 case 3:
                 {
+                    if (a == b) break;
                     int functorCmp = CompareFunctors(engine, a, b, out int arity);
                     if (functorCmp != 0) return functorCmp;
 
                     if (++steps == CycleThreshold)
                         (visited = engine.CompareVisited ??= new HashSet<long>()).Clear();
                     if (visited != null &&
-                        !visited.Add(((long)a.AsHeapIndex << 32) | (uint)b.AsHeapIndex))
+                        !visited.Add(Activation.PairKey(a.AsHeapIndex, b.AsHeapIndex)))
                         break;   // cycle: equal on this branch
 
                     // Push args in reverse so arg 0 is popped (compared) first.
