@@ -2,6 +2,7 @@ using System.IO;
 using System.Numerics;
 using System.Text;
 using Shumway.Compiler.Ast;
+using Shumway.Compiler.Lexer;
 using Shumway.Core;
 
 namespace Shumway.Embedding;
@@ -26,6 +27,9 @@ namespace Shumway.Embedding;
 /// <item>5 = StringTerm: length-prefixed UTF-8 value.</item>
 /// <item>6 = CompoundTerm: length-prefixed functor name + uint32 arity + N encoded args.</item>
 /// <item>7 = RationalTerm: numerator then denominator, each as tag 3's payload.</item>
+/// <item>8 = where the term that follows was read, in a debuggable object's
+/// clauses: uint32 line, column and offset, then a byte for the file: 0 none,
+/// 1 the last one named, 2 a length-prefixed UTF-8 name.</item>
 /// </list>
 /// Length prefixes are unsigned 32-bit. Anonymous variables ride along as
 /// the canonical name <c>_</c>.
@@ -40,21 +44,52 @@ public static class TermCodec
     private const byte TagString = 5;
     private const byte TagCompound = 6;
     private const byte TagRational = 7;
+    private const byte TagPosition = 8;
 
     /// <summary>Writes a term. Iterative over an explicit stack: a stored
     /// clause can hold a list of any length, and a recursive walk overflowed
     /// the C# stack — killing the process, not the compile — on a source file
     /// carrying one. Arguments are pushed right to left so they are written
     /// in order.</summary>
-    public static void WriteTerm(BinaryWriter w, Term root)
+    public static void WriteTerm(BinaryWriter w, Term root) => WriteTerm(w, root, positions: false);
+
+    private static void WriteTerm(BinaryWriter w, Term root, bool positions)
     {
+        int file = 0;
         var work = new List<Term>(32) { root };
         while (work.Count > 0)
         {
             Term term = work[^1];
             work.RemoveAt(work.Count - 1);
+            if (positions && term.Position != default) WritePosition(w, term.Position, ref file);
             WriteNode(w, term, work);
         }
+    }
+
+    private static void WritePosition(BinaryWriter w, SourcePosition at, ref int file)
+    {
+        w.Write(TagPosition);
+        w.Write((uint)at.Line);
+        w.Write((uint)at.Column);
+        w.Write((uint)at.Offset);
+        if (at.FileId == 0) w.Write((byte)0);
+        else if (at.FileId == file) w.Write((byte)1);
+        else
+        {
+            w.Write((byte)2);
+            WriteString(w, DebugSiteTable.FileName(at.FileId));
+            file = at.FileId;
+        }
+    }
+
+    private static SourcePosition ReadPosition(BinaryReader r, ref int file)
+    {
+        int line = checked((int)r.ReadUInt32()), column = checked((int)r.ReadUInt32()),
+            offset = checked((int)r.ReadUInt32());
+        byte named = r.ReadByte();
+        if (named > 2) throw new InvalidDataException($"TermCodec: unknown file mark {named}.");
+        if (named == 2) file = DebugSiteTable.InternFile(ReadString(r));
+        return new SourcePosition(line, column, offset, named == 0 ? 0 : file);
     }
 
     private static void WriteNode(BinaryWriter w, Term term, List<Term> work)
@@ -110,6 +145,7 @@ public static class TermCodec
     private sealed class ReadFrame
     {
         public string Functor = "";
+        public SourcePosition Position;
         public Term[] Args = System.Array.Empty<Term>();
         public int Index;
     }
@@ -121,9 +157,17 @@ public static class TermCodec
     public static Term ReadTerm(BinaryReader r)
     {
         var stack = new List<ReadFrame>();
+        int file = 0;
         while (true)
         {
-            Term? done = ReadNode(r, stack);
+            byte tag = r.ReadByte();
+            SourcePosition at = default;
+            if (tag == TagPosition)
+            {
+                at = ReadPosition(r, ref file);
+                tag = r.ReadByte();
+            }
+            Term? done = ReadNode(r, tag, at, stack);
             // Hand the finished node to its parent, completing parents as
             // they fill up.
             while (done is not null && stack.Count > 0)
@@ -131,7 +175,7 @@ public static class TermCodec
                 ReadFrame f = stack[^1];
                 f.Args[f.Index++] = done;
                 if (f.Index < f.Args.Length) { done = null; break; }
-                done = new CompoundTerm(f.Functor, f.Args);
+                done = new CompoundTerm(f.Functor, f.Args) { Position = f.Position };
                 stack.RemoveAt(stack.Count - 1);
             }
             if (done is not null && stack.Count == 0) return done;
@@ -140,26 +184,25 @@ public static class TermCodec
 
     /// <summary>Decodes one node. Returns null when it was a compound with
     /// arguments — that pushed a frame and the caller keeps reading.</summary>
-    private static Term? ReadNode(BinaryReader r, List<ReadFrame> stack)
+    private static Term? ReadNode(BinaryReader r, byte tag, SourcePosition at, List<ReadFrame> stack)
     {
-        byte tag = r.ReadByte();
         switch (tag)
         {
             case TagAtom:
-                return new AtomTerm(ReadString(r));
+                return new AtomTerm(ReadString(r)) { Position = at };
             case TagVar:
-                return new VarTerm(ReadString(r));
+                return new VarTerm(ReadString(r)) { Position = at };
             case TagInt:
-                return new IntTerm(r.ReadInt64());
+                return new IntTerm(r.ReadInt64()) { Position = at };
             case TagBigInt:
-                return new BigIntTerm(ReadBigInteger(r));
+                return new BigIntTerm(ReadBigInteger(r)) { Position = at };
             case TagRational:
             {
                 BigInteger num = ReadBigInteger(r);
-                return new RationalTerm(num, ReadBigInteger(r));
+                return new RationalTerm(num, ReadBigInteger(r)) { Position = at };
             }
             case TagFloat:
-                return new FloatTerm(r.ReadDouble());
+                return new FloatTerm(r.ReadDouble()) { Position = at };
             case TagString:
             {
                 string text = ReadString(r);
@@ -167,17 +210,18 @@ public static class TermCodec
                 if (kind > (byte)TextKind.Chars)
                     throw new InvalidDataException(
                         $"TermCodec: unknown TextKind {kind}.");
-                return new StringTerm(text, (TextKind)kind);
+                return new StringTerm(text, (TextKind)kind) { Position = at };
             }
             case TagCompound:
             {
                 string functor = ReadString(r);
                 int arity = checked((int)r.ReadUInt32());
                 if (arity == 0)
-                    return new CompoundTerm(functor, System.Array.Empty<Term>());
+                    return new CompoundTerm(functor, System.Array.Empty<Term>()) { Position = at };
                 stack.Add(new ReadFrame
                 {
                     Functor = functor,
+                    Position = at,
                     Args = new Term[arity],
                 });
                 return null;
@@ -190,8 +234,8 @@ public static class TermCodec
 
     /// <summary>Serialises a <see cref="Clause"/> as just its
     /// <c>Term</c> — the clause kind is recoverable from the term shape
-    /// (<see cref="Clause.Classify"/>) and <see cref="SourcePosition"/>
-    /// is debug info that doesn't survive Release builds anyway.</summary>
+    /// (<see cref="Clause.Classify"/>), and only <see cref="EncodeDebugClause"/>
+    /// keeps where it was read.</summary>
     public static void WriteClause(BinaryWriter w, Clause clause)
         => WriteTerm(w, clause.Term);
 
@@ -201,11 +245,18 @@ public static class TermCodec
         return Clause.From(term);
     }
 
-    public static byte[] EncodeClause(Clause clause)
+    public static byte[] EncodeClause(Clause clause) => Encode(clause, positions: false);
+
+    /// <summary><see cref="EncodeClause"/> with where each of its terms was
+    /// read: a link compiles a debuggable module again from its clauses, and
+    /// its stop sites have to stay where they are.</summary>
+    internal static byte[] EncodeDebugClause(Clause clause) => Encode(clause, positions: true);
+
+    private static byte[] Encode(Clause clause, bool positions)
     {
         using var ms = new MemoryStream();
         using (var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
-            WriteClause(bw, clause);
+            WriteTerm(bw, clause.Term, positions);
         return ms.ToArray();
     }
 
