@@ -1654,6 +1654,10 @@ internal sealed class DynChainState
     /// next <c>assertz</c> / <c>asserta</c> can reuse the bytes
     /// instead of extending the program buffer.</summary>
     public readonly List<(int Addr, int Length)> DeadChunks = new();
+
+    /// <summary>The dead clause a sweep left because it is the chain's head; the
+    /// first sweep after another head takes its place frees its bytes.</summary>
+    public (int Addr, int Length)? DeadHead;
 }
 /// <summary>dynamic-chain metadata,
 /// one table per persistent buffer. Chain state records absolute byte

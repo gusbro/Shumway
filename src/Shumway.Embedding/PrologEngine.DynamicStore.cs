@@ -550,6 +550,9 @@ public sealed partial class PrologEngine
     // not on a first-argument key.
     private const int ReclaimWalkRatio = 256;
 
+    // The same for the addresses of the chain an attempt put in a set.
+    private const int ReclaimSetRatio = 32;
+
     /// <summary>For a test: the choice points the reclaim attempts walked.</summary>
     internal long ReclaimChoicePointsWalked;
 
@@ -685,10 +688,13 @@ public sealed partial class PrologEngine
                     break;
                 }
         ReclaimChoicePointsWalked += walked;
-        // The next attempt waits for as many more dead clauses as the choice
-        // points walked over ReclaimWalkRatio: under a deep stack, a walk per
-        // few retracts is quadratic. A shallow stack waits for none.
-        chain.ReclaimAt = (inChain ? dead : 0) + walked / ReclaimWalkRatio;
+        // The next attempt waits for more dead clauses in proportion to the
+        // work of this one: the choice points walked, and the addresses put in
+        // the set. Under a deep stack, or with a goal that enumerates the
+        // clauses it retracts, an attempt per few retracts is quadratic. A
+        // shallow stack with nothing in the envelope waits for none.
+        chain.ReclaimAt = (inChain ? dead : 0) + walked / ReclaimWalkRatio
+            + (chainAddrs?.Count ?? 0) / ReclaimSetRatio;
         if (inChain) return;
         ChainReclaims++;
 
@@ -1029,12 +1035,21 @@ public sealed partial class PrologEngine
         // entered one may return into its body: a chunk's bytes, literals and
         // atoms go only once no activation reaches it. Recycling an address a
         // live choice point still references would let a later assertz overwrite
-        // a live retry_me_else. The head stays: the trampoline enters it. Returns
-        // the bytes dropped, for diagnostics.
+        // a live retry_me_else. The head stays until an asserta puts another in front:
+        // the trampoline enters it. Returns the bytes dropped, for diagnostics.
         int reclaimed = 0;
+        if (chain.DeadHead is { } was && was.Addr != chain.HeadClauseAddr)
+        {
+            ChainPatcher.DropChunk(tbl, was.Addr, was.Length, recycle: true);
+            reclaimed += was.Length;
+            chain.DeadHead = null;
+        }
         foreach (var (addr, length) in chain.DeadChunks)
         {
-            ChainPatcher.DropChunk(tbl, addr, length, recycle: addr != chain.HeadClauseAddr);
+            // A dead head gives back its literals and atoms now, its bytes later.
+            bool head = addr == chain.HeadClauseAddr;
+            if (head) chain.DeadHead = (addr, length);
+            ChainPatcher.DropChunk(tbl, addr, length, recycle: !head);
             reclaimed += length;
         }
         chain.DeadChunks.Clear();
