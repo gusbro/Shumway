@@ -557,12 +557,12 @@ public static partial class MetaBuiltins
             // An engine library or a module without an export list has no
             // import table to fill, as in the directive.
             if (src is null) return true;
-            ModuleManifest manifest = host._modules[src];
+            IReadOnlyCollection<int> exports = host.LoadingModule(src)?.Exports ?? host._modules[src].ExportFunctors;
             var fids = new List<int>(imports.Count);
             foreach (var (name, arity) in imports)
             {
                 int fid = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
-                if (!manifest.ExportFunctors.Contains(fid))
+                if (!exports.Contains(fid))
                     throw new ShumwayPrologException(IsoError.PermissionError(
                         "access", "private_procedure",
                         new CompoundTerm(":", new Term[]

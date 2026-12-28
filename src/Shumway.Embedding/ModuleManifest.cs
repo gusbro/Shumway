@@ -64,6 +64,11 @@ public sealed class ModuleManifest
     /// modules.</summary>
     public bool IsExportQualified { get; set; }
 
+    /// <summary>No text of the module is loaded: it exists because something
+    /// named it, a clause <c>M:Head</c> or an <c>assertz(M:Clause)</c>
+    /// (ADR-055).</summary>
+    internal bool NamedOnly { get; set; }
+
     /// <summary>ADR-038 (amendment): the module's dynamic predicates are its
     /// own, kept in the store under <c>Name$p</c> as its statics are. True
     /// for an export-qualified module compiled with <c>arity_compat</c> off;
