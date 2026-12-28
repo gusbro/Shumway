@@ -50,6 +50,32 @@ public sealed class FactTableTests
     // A goal run enough times for the predicate's table to be built.
     private static string Warm(string goal, int times = 40) => $"forall(between(1, {times}, _), ({goal} ; true)).";
 
+    // A float or a string inside an argument keys no row, so the row is a
+    // candidate of any call with a term there.
+    [Fact]
+    public void AFloatOrAStringInsideAnArgument_IsNotAnyTerm()
+        => Agree("""
+            :- dynamic(pt/2). :- dynamic(ps/2). :- dynamic(pl/2). :- dynamic(pd/2). :- dynamic(pls/2). :- dynamic(two/3).
+            pt(p(1.5), a). pt(p(2.5), b).
+            ps(p("abc"), a). ps(p("xyz"), b).
+            pl([1.5, 2], a). pl([2.5, 2], b).
+            pd(p(q(1.5)), a). pd(p(q(r(2.5))), b).
+            pls(["ab", c], a). pls(["cd", c], b).
+            two(p(1.5), s("ab"), 1). two(p(1.5), s("cd"), 2). two(p(2), s(x), 3). two(p(X), s(X), 4).
+            """, new[]
+        {
+            Warm("pt(p(7), _)"), Warm("ps(p(7), _)"), Warm("pl([7, 2], _)"), Warm("pd(p(q(9)), _)"),
+            Warm("pls([zz, c], _)"), Warm("two(p(2), _, _)"),
+            "pt(p(7), X).", "pt(p(f(x)), X).", "pt(p(zz), X).", "\\+ pt(p(7), _).", "pt(p(2.5), X).", "pt(p(Y), X).",
+            "ps(p(7), X).", "ps(p([x, y, z]), X).", "ps(p([x, y, w]), X).", "ps(p([x, y]), X).", "ps(p([]), X).",
+            "ps(p(\"xyz\"), X).", "ps(p([x|T]), X).",
+            "pl([7, 2], X).", "pl([[a], 2], X).", "pl([2.5, 2], X).",
+            "pd(p(q(9)), X).", "pd(p(q(r(s))), X).", "pd(p(q(r(2.5))), X).",
+            "pls([zz, c], X).", "pls([[a, b], c], X).", "pls([[a, x], c], X).", "pls([\"cd\", c], X).",
+            "two(p(2), S, N).", "two(P, s([a, b]), N).", "two(p(1.5), s([c, d]), N).", "two(p(x), s(x), N).",
+            "two(p(x), s([a, b]), N).",
+        });
+
     private const string Atoms = """
         :- dynamic(t/3).
         t(a, 1, x). t(b, 2, y). t(c, 3, x). t(a, 4, z). t(d, 5, x). t(b, 6, w). t(e, 7, x). t(a, 8, y).

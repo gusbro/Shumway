@@ -246,7 +246,7 @@ internal sealed class FactRowTable
     private uint[] _compound = Array.Empty<uint>();     // the arguments that are structures or lists
     private TermImage?[] _images = Array.Empty<TermImage?>();
     // Unified from its head with each variable one term for the call: it
-    // has a variable, or an argument that is a float or a string.
+    // has a variable or a string, or an argument that is a float.
     private bool[] _open = Array.Empty<bool>();
     // Unified from a copy of its whole head: a term of it is not one run of
     // the image's cells (two places share a part of it, or a string goes on
@@ -290,7 +290,7 @@ internal sealed class FactRowTable
     private static readonly long ListKey = Cell.Lis(0).Data;
     private const long NoKey = 0;
     private const int MaxDepth = WasmAbi.FactMaxDepth;
-    private const int Unhashable = 1, HasVariable = 2, Scattered = 4;
+    private const int Unhashable = 1, HasVariable = 2, Scattered = 4, HasString = 8;
 
     // The heads of facts read from source, which the store keeps as terms.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Clause, TermImage>
@@ -465,6 +465,7 @@ internal sealed class FactRowTable
                     }
                     else if (t.Tag == Tag.Pstr)
                     {
+                        flags |= HasString;
                         if (!IsOneBlock(cells, p, t) || p < lo || TermImage.PstrBlockEnd(p, t) > hi) flags |= Scattered;
                     }
                     else flags |= HasVariable;
@@ -527,7 +528,9 @@ internal sealed class FactRowTable
     }
 
     // False when the heap term cannot unify with the image's; a variable on
-    // either side matches anything, and nothing is bound here.
+    // either side matches anything, and nothing is bound here. The heap term
+    // is one the rows are keyed by (HashHeap): with no variable, float or
+    // string in it, true is then a match, but for a row left open.
     private static bool MayMatch(Activation engine, ReadOnlySpan<Cell> cells, ReadOnlySpan<int> arities, Cell ic, Cell c, int depth)
     {
         while (true)
@@ -564,6 +567,15 @@ internal sealed class FactRowTable
                     c = engine.GetHeap(at + 1);
                     continue;
                 }
+                case Tag.Ref:
+                    // A float is none of the terms c can be here, a string
+                    // may be the list.
+                    return cells[ic.AsHeapIndex].Tag switch
+                    {
+                        Tag.Float => false,
+                        Tag.Pstr => c.Tag == Tag.Lis,
+                        _ => true,
+                    };
                 default:
                     return true;
             }
@@ -716,7 +728,7 @@ internal sealed class FactRowTable
                 _deep[at] = (flags & Unhashable) != 0 ? NoKey : CompoundKey(h);
                 _shallow[at] = ic.Tag == Tag.Str ? cells[root].Data : ListKey;
                 _inner[at] = InnerKeyOf(cells, _shallow[at], cells[ic.Tag == Tag.Str ? root + 1 : root]);
-                if ((flags & HasVariable) != 0) open = true;
+                if ((flags & (HasVariable | HasString)) != 0) open = true;
                 if ((flags & Scattered) != 0) whole = true;
                 compound |= 1u << i;
             }
