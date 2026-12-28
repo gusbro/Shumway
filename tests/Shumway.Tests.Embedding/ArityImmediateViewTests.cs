@@ -779,4 +779,30 @@ public sealed class ArityImmediateViewTests
         var (s, sOut) = Laid(tier, arity: false);
         Assert.Equal(standard, Printed(s, sOut, goal));
     }
+
+    // A fact that holds a term twice in one argument: the call takes a part
+    // of it, and with the mode sees the fact added while it is open.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
+    public void AFactThatHoldsATermTwice_AnswersForAPartOfIt(string tier)
+    {
+        const string goal = """
+            forall(member(N, [1, 2]), (X = g(N, 2), assertz(held(f(X, h(X, N)), src(N, _))))),
+            ( between(1, 40, _), held(zz, _), fail ; true ),
+            ( held(f(_, H), src(M, _)), write(M - H), write(' '), M == 2,
+              Y = g(3, 2), assertz(held(f(Y, h(Y, 3)), src(3, _))), fail
+            ; true )
+            """;
+        const string two = "1-h(g(1,2),1) 2-h(g(2,2),2) ";
+        foreach (bool arity in new[] { true, false })
+        {
+            var (e, output) = Engine(tier, arity);
+            e.ConsultString(":- dynamic(held/2).");
+            long answered = e.FactCallsAnswered;
+            Assert.Equal(arity ? two + "3-h(g(3,2),3) " : two, Printed(e, output, goal));
+            if (tier != "interpreted") Assert.True(e.FactCallsAnswered > answered, "no call was answered from a fact table");
+        }
+    }
 }
