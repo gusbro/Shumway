@@ -292,6 +292,17 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$tbl_seen", 1, TableSeen);
         // Tabling — table invalidation and tabled negation.
         BuiltinsRegistry.Register("$tbl_seen_clear", 0, TableSeenClear);
+        BuiltinsRegistry.Register("$tbl_enter", 0, TableEnter);
+        BuiltinsRegistry.Register("$tbl_leave", 0, TableLeave);
+        BuiltinsRegistry.Register("$tbl_start", 0, TableStart);
+        BuiltinsRegistry.Register("$tbl_stop", 0, TableStop);
+        BuiltinsRegistry.Register("$tbl_is_running", 0, TableIsRunning);
+        BuiltinsRegistry.Register("$tbl_reset", 0, TableReset);
+        BuiltinsRegistry.Register("$tbl_abandoned", 1, TableAbandoned);
+        BuiltinsRegistry.Register("$tbl_base_enter", 1, TableBaseEnter);
+        BuiltinsRegistry.Register("$tbl_base_leave", 0, TableBaseLeave);
+        BuiltinsRegistry.Register("$tbl_base_clear", 0, TableBaseClear);
+        BuiltinsRegistry.Register("$tbl_base_lost", 1, TableBaseLost);
         BuiltinsRegistry.Register("$tbl_solve_complete", 1, TableSolveComplete);
         BuiltinsRegistry.Register("abolish",                    1, Abolish,
             Database, "abolish(+PredicateIndicator)", "Removes every clause of the named dynamic predicate.", kind: PredicateKind.Iso);

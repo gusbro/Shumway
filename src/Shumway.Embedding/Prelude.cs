@@ -237,7 +237,6 @@ internal static class Prelude
         :- dynamic attribute_goals/4.
         :- dynamic file_search_path/2.
         :- dynamic library_directory/1.
-        :- dynamic '$tbl_running'/0.
         :- dynamic '$tbl_subgoal'/4.
         :- dynamic '$tbl_ans'/2.
         :- dynamic '$tbl_delta'/2.
@@ -2334,38 +2333,78 @@ internal static class Prelude
         % set, an O(1) test — the semi-naive fixpoint would be quadratic
         % if it instead scanned the asserted answers.
         %
-        % The '$tbl_running' flag is raised before registering, because
+        % '$tbl_start' comes before registering, because
         % registration computes base answers and a base clause of a
         % *complex* predicate can call a tabled predicate — that nested
         % call must take the consumer path, not start a second fixpoint.
+        %
+        % A fixpoint left by an exception, by a time limit or with its query
+        % leaves tables with a part of their answers and its flag up. Nothing
+        % is undone on the way out: a time limit that has passed interrupts a
+        % catch/3 recovery too. '$tbl_enter' is undone by backtracking, so the
+        % next tabled call sees that the fixpoint is gone, and discards the
+        % tables ('$tbl_recover').
         '$table_call'(Goal, BaseRun, RecRun) :-
             '$table_key'(Goal, Key),
             ( '$tbl_is_running' ->
                 '$table_register'(Key, Goal, BaseRun, RecRun),
                 '$table_emit'(Key, Goal)
-            ; assertz('$tbl_running'),
+            ; '$tbl_enter',
+              '$tbl_start',
               '$table_register'(Key, Goal, BaseRun, RecRun),
               '$table_seminaive',
-              retract('$tbl_running'),
+              '$tbl_stop',
+              '$tbl_leave',
               '$table_emit'(Key, Goal)
             ).
 
+        % Depth: how many '$tbl_enter' the lost fixpoint was inside of.
+        '$tbl_recover'(Depth) :-
+            abolish_all_tables,
+            ( Depth =:= 0 ->
+                retractall('$wfs_active'), retractall('$wfs_k'(_))
+            ; true
+            ),
+            '$tbl_reset'.
+
         % canonical (ground) key — variant subgoals share one entry.
         '$table_key'(Goal, Key) :- copy_term(Goal, Key), numbervars(Key, 0, _).
-
-        '$tbl_is_running' :- clause('$tbl_running', true), !.
 
         % register a subgoal. A new one has its base clauses evaluated at
         % once — base clauses make no tabled call, so this is self-
         % contained — and the result becomes both its answers and its
         % first pending delta.
         '$table_register'(Key, Goal, BaseRun, RecRun) :-
-            ( clause('$tbl_subgoal'(Key, _, _, _), true) -> true
+            ( clause('$tbl_subgoal'(Key, _, _, _), true) ->
+                ( '$tbl_base_lost'(Key) ->
+                    '$tbl_base_enter'(Key),
+                    findall(Goal, call(BaseRun), Raw),
+                    '$table_absorb_again'(Key, Raw),
+                    '$tbl_base_leave'
+                ; true
+                )
             ; assertz('$tbl_subgoal'(Key, Goal, BaseRun, RecRun)),
               assertz('$tbl_fresh'(Key)),
+              '$tbl_base_enter'(Key),
               findall(Goal, call(BaseRun), Raw),
-              '$table_absorb'(Key, Raw)
+              '$table_absorb'(Key, Raw),
+              '$tbl_base_leave'
             ).
+
+        % '$tbl_base_lost'(Key): an exception the program caught left the base
+        % clauses of the subgoal, whose next call runs them again, to give its
+        % answers or the exception. '$tbl_base_enter' is undone by backtracking,
+        % as '$tbl_enter' is.
+        %
+        % Of an earlier run that was left some answers may be filed, in part.
+        '$table_absorb_again'(_, []).
+        '$table_absorb_again'(Key, [A|As]) :-
+            ( clause('$tbl_ans'(Key, B), true), B =@= A -> true
+            ; ( '$tbl_seen'(Key - A) -> true ; true ),
+              assertz('$tbl_ans'(Key, A))
+            ),
+            assertz('$tbl_newd'(Key, A)),
+            '$table_absorb_again'(Key, As).
 
         % file each derived answer that is new for this subgoal — '$tbl_seen'
         % both tests and records — as both an answer and a pending delta.
@@ -2459,6 +2498,7 @@ internal static class Prelude
         % a program that uses tabled negation ('$wfs_mode', a fact the
         % consult-time transform adds) it runs the alternating fixpoint.
         '$tbl_dispatch'(Goal, Base, Rec) :-
+            ( '$tbl_abandoned'(Depth) -> '$tbl_recover'(Depth) ; true ),
             ( clause('$wfs_active', true) -> '$table_call'(Goal, Base, Rec)
             ; clause('$wfs_mode', true)   -> '$wfs_query'(Goal)
             ; '$table_call'(Goal, Base, Rec)
@@ -2472,16 +2512,20 @@ internal static class Prelude
             \+ clause('$wfs_k'(Goal), true).
 
         '$wfs_query'(Goal) :-
-            assertz('$wfs_active'),
-            '$wfs_solve'(Goal, U, _),
-            retractall('$wfs_active'),
+            '$wfs_run'(Goal, U, _),
             member(Goal, U).
 
-        %! well_founded(+Goal, -Status) | Database | The well-founded truth value of a tabled Goal: true, false or undefined.
-        well_founded(Goal, Status) :-
+        '$wfs_run'(Goal, U, O) :-
+            '$tbl_enter',
             assertz('$wfs_active'),
             '$wfs_solve'(Goal, U, O),
             retractall('$wfs_active'),
+            '$tbl_leave'.
+
+        %! well_founded(+Goal, -Status) | Database | The well-founded truth value of a tabled Goal: true, false or undefined.
+        well_founded(Goal, Status) :-
+            ( '$tbl_abandoned'(Depth) -> '$tbl_recover'(Depth) ; true ),
+            '$wfs_run'(Goal, U, O),
             ( '$wfs_memq'(Goal, U) -> Status = true
             ; '$wfs_memq'(Goal, O) -> Status = undefined
             ; Status = false
@@ -2527,8 +2571,9 @@ internal static class Prelude
             retractall('$tbl_delta'(_, _)),
             retractall('$tbl_newd'(_, _)),
             retractall('$tbl_fresh'(_)),
+            '$tbl_base_clear',
             retractall('$tbl_mode'(_)),
-            retractall('$tbl_running'),
+            '$tbl_stop',
             retractall('$tbl_neg_cache'(_, _)),
             '$tbl_seen_clear'.
 
