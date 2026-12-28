@@ -304,10 +304,11 @@ public class HeapGcTriggerTests
     }
 
     [Fact]
-    public void ACollectionThatDidNotRunTriesAgainWhenTheHeapDoubles()
+    public void ACollectionThatDidNotRunLeavesTheLimit_AndTheNextSafePointCollects()
     {
         var e = NewActivation(floor: 64, maxHeap: 1 << 20);
         AddGarbage(e, 1000);
+        int limit = e.GcThresholdCells;
         e.EnterGcInhibit();
         try
         {
@@ -320,7 +321,9 @@ public class HeapGcTriggerTests
 
         Assert.Equal(0, e.HeapGcRuns);
         Assert.Empty(e.GcLog());
-        Assert.Equal(2000, e.GcThresholdCells);
+        Assert.Equal(limit, e.GcThresholdCells);
+        e.MaybeCollectHeap();
+        Assert.Equal(1, e.HeapGcRuns);
     }
 
     [Fact]
