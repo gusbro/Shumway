@@ -1752,6 +1752,7 @@ public sealed partial class Activation
                         // so dropping the tail needs no write of its own.
                         _attrTrailLog.RemoveRange(
                             entry.HeapIdx, _attrTrailLog.Count - entry.HeapIdx);
+                        TrimDeadAttrLog();
                     }
                 }
                 break;
