@@ -977,7 +977,7 @@ public static class IOBuiltins
                 ? ""
                 : AtomTable.GetById(d.AsAtomId)?.Name ?? "";
         if (d.Tag == Tag.Pstr)
-            return engine.AsPstrString(engine.Deref(c.AsHeapIndex));
+            return engine.ReadPstrChain(d, out _);
         // A format string may equally be a list of character codes or of
         // one-char atoms — which is what `format("...", …)` becomes under
         // every double_quotes setting other than `atom`.
