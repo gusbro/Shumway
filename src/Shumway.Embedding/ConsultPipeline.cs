@@ -3166,6 +3166,9 @@ internal sealed class ConsultPipeline
         // The predicates of the module's previous load that this load does
         // not define: they go.
         HashSet<int>? removedHeads = null;
+        // The names its previous load made public and this one does not define
+        // as public.
+        List<int>? withdrawnPublics = null;
         // Those of its previous load, all of them.
         HashSet<int>? reloadedHeads = null;
         // In a goal: what the load imports into a module it adds to, where
@@ -3241,6 +3244,9 @@ internal sealed class ConsultPipeline
                     foreach (var c in manifest.Clauses)
                         if (c.Kind != ClauseKind.Directive) previousHeads.Remove(HeadFunctorIdOf(c));
                     if (previousHeads.Count > 0) removedHeads = previousHeads;
+                    foreach (int fid in previousManifest!.PublicFunctors)
+                        if (!publics.Contains(fid) || previousHeads.Contains(fid))
+                            (withdrawnPublics ??= new List<int>()).Add(fid);
                 }
             }
             // Record where this module's source came from (the .pl being
@@ -3473,6 +3479,12 @@ internal sealed class ConsultPipeline
                     foreach (var other in others)
                         E.RelinkChangedDefinitionsLive(other, moduleName, removedHeads, touched);
             }
+            if (withdrawnPublics is not null)
+            {
+                E.UnlinkWithdrawnPublicsLive(liveEng, withdrawnPublics);
+                if (E.OtherLiveEnginesByTable(liveEng) is { } others)
+                    foreach (var other in others) E.UnlinkWithdrawnPublicsLive(other, withdrawnPublics);
+            }
             runningCodeError ??= shadow.LinkLive(liveEng);
         }
 
@@ -3492,6 +3504,8 @@ internal sealed class ConsultPipeline
         // What the load removed, and what it gave or took from another module.
         if (removedHeads is not null)
             foreach (int bare in removedHeads) Evict(moduleName, bare);
+        if (withdrawnPublics is not null)
+            foreach (int bare in withdrawnPublics) Evict(moduleName, bare);
         if (touched is not null)
             foreach (var (target, fids) in touched)
                 foreach (int bare in fids) Evict(target, bare);

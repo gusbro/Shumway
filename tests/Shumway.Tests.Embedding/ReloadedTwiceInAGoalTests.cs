@@ -74,4 +74,80 @@ spin(N) :- callp(_), N1 is N-1, spin(N1)." });
         Assert.True(e.IlPromotion.WaitForPendingPromotions(30_000));
         Assert.True(e.Query("callp(X), X == 4, p(Y), Y == 4.").Success);
     }
+
+    // A module's file defines all it has: loaded again without a predicate,
+    // that predicate goes, and no version of it is reached.
+    [Fact]
+    public void AVersionThenNone_TheCallIsUndefined()
+    {
+        var e = Loaded();
+        string Module(string text)
+        {
+            File.WriteAllText(Path.Combine(CaseDir, "m.pl"), ":- module(m).\n:- public q/1.\n" + text);
+            return $"consult('{Dir}/m.pl')";
+        }
+        Module("q(1).\n:- public r/1.\nr(1).");
+        e.ConsultFile(Path.Combine(CaseDir, "m.pl"));
+        e.ConsultString(@"callq(X) :- q(X).
+spinq(0) :- !.
+spinq(N) :- callq(_), N1 is N-1, spinq(N1).");
+        void Hot()
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.True(e.Query("spinq(200).").Success);
+                Assert.True(e.IlPromotion.WaitForPendingPromotions(30_000));
+            }
+        }
+        Hot();
+        for (int n = 2; n <= 3; n++)
+        {
+            Assert.True(e.Query($"{Module($"q({n}).")}, spinq(200), callq(X), X == {n}.").Success);
+            Hot();
+        }
+        const string undefined = "catch((callq(_), fail), error(existence_error(procedure, _), _), true)";
+        Assert.True(e.Query($"{Module(":- public r/1.\nr(1).")}, {undefined}, {undefined}.").Success);
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(30_000));
+        for (int i = 0; i < 40; i++) Assert.True(e.Query($"{undefined}.").Success);
+        Assert.True(e.IlPromotion.WaitForPendingPromotions(30_000));
+        Assert.True(e.Query($"{undefined}.").Success);
+        // And back.
+        Assert.True(e.Query($"{Module("q(5).")}, spinq(200), callq(X), X == 5.").Success);
+        Hot();
+        Assert.True(e.Query("callq(X), X == 5.").Success);
+    }
+
+    // A public predicate has its bare name in the program. A load of its
+    // module that has none, or keeps it to itself, takes the name out: in the
+    // goal, and in the queries after it.
+    [Theory]
+    [InlineData("r(1).", false)]
+    [InlineData("r(1).", true)]
+    [InlineData("q(7).\nr(X) :- q(X).", false)]
+    [InlineData("q(7).\nr(X) :- q(X).", true)]
+    public void APublicPredicateTheNextLoadDoesNotHave_IsGone(string text, bool compiled)
+    {
+        var e = Loaded();
+        string file = Path.Combine(CaseDir, "m.pl");
+        File.WriteAllText(file, ":- module(m).\n:- public q/1.\nq(1).");
+        e.ConsultFile(file);
+        e.ConsultString(@"callq(X) :- q(X).
+spinq(0) :- !.
+spinq(N) :- callq(_), N1 is N-1, spinq(N1).");
+        Assert.True(e.Query("spinq(200).").Success);
+        if (compiled)
+        {
+            Assert.True(e.IlPromotion.WaitForPendingPromotions(30_000));
+            Assert.True(e.Query("spinq(200).").Success);
+        }
+        const string gone = "G = q(_), catch((callq(_), fail), error(existence_error(_, _), _), true), "
+            + "catch((call(G), fail), error(existence_error(_, _), _), true)";
+        File.WriteAllText(file, ":- module(m).\n:- public r/1.\n" + text);
+        Assert.True(e.Query($"consult('{Dir}/m.pl'), {gone}, r(_).").Success);
+        Assert.True(e.Query($"{gone}, r(_).").Success);
+        Assert.True(e.Query("catch((q(_), fail), error(existence_error(_, _), _), true).").Success);
+        File.WriteAllText(file, ":- module(m).\n:- public q/1.\nq(5).");
+        Assert.True(e.Query($"consult('{Dir}/m.pl'), callq(X), X == 5.").Success);
+        Assert.True(e.Query("callq(X), X == 5, q(Y), Y == 5.").Success);
+    }
 }
