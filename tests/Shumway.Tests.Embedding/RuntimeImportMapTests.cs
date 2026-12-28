@@ -132,4 +132,48 @@ f2_calls(X) :- G = m2_a(X), call(G)." });
         Assert.True(e.Query("f2_calls(X), X == 3.").Success);
         Assert.Equal(builds, e.RuntimeImportMapBuilds);
     }
+
+    // The table holds each import once. A file without a module directive
+    // reads user's, and has no copy of them.
+    [Fact]
+    public void AModuleThatSeesUsersImports_HasNoCopyOfThem()
+    {
+        var e = Loaded();
+        int size = e.RuntimeImportMapSize;
+        Assert.True(size > 0, "no import: the test would show nothing");
+        for (int i = 0; i < 5; i++)
+        {
+            WriteFiles(new[] { $"n{i}.pl", $":- module(n{i}).\n:- public n{i}_calls/1.\nn{i}_calls(X) :- G = m1_a(X), call(G)." });
+            e.ConsultFile(Path.Combine(CaseDir, $"n{i}.pl"));
+        }
+        Assert.True(e.Query("n0_calls(X), n4_calls(X), X == 1.").Success);
+        Assert.Equal(size, e.RuntimeImportMapSize);
+        // abolish/1 has the table built again: it is as small.
+        Assert.True(e.Query("assertz(scratch(1)), abolish(scratch/1).").Success);
+        Assert.True(e.Query("n0_calls(X), n4_calls(X), X == 1.").Success);
+        Assert.Equal(size, e.RuntimeImportMapSize);
+    }
+
+    // What the module imports itself comes before what user imports.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(int.MaxValue)]
+    public void AModulesOwnImport_ComesBeforeUsers(int threshold)
+    {
+        var e = Loaded();
+        e.IlPromotion.Threshold = threshold;
+        WriteFiles(new[] {
+            "other.pl", @":- module(other, [m1_a/1]).
+m1_a(other).",
+            "own.pl", @":- module(own).
+:- use_module(other).
+:- public own_calls/2.
+own_calls(X, Y) :- G = m1_a(X), call(G), H = m1_b(Y), call(H)." });
+        e.ConsultFile(Path.Combine(CaseDir, "own.pl"));
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.True(e.Query("own_calls(X, Y), X == other, Y == 2.").Success);
+            Assert.True(e.Query("G = m1_a(X), call(G), X == 1.").Success);
+        }
+    }
 }

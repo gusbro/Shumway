@@ -422,8 +422,7 @@ public sealed partial class IlPredicateCompiler
                 // ADR-038 — the module's import table (Source$name) before bare.
                 var importMap = engine.CurrentImportMap;
                 if (importMap is not null
-                    && importMap.TryGetValue(
-                        ((long)resolutionModule << 32) | (uint)functorId, out int importedFid)
+                    && importMap.TryGet(resolutionModule, functorId, out int importedFid)
                     && addresses.TryGetValue(importedFid, out int importedAddr))
                 {
                     engine.SetB0(engine.B);
@@ -436,8 +435,7 @@ public sealed partial class IlPredicateCompiler
             if ((resolutionModule < 0 || resolutionModule == PreludeModuleAtomId)
                 && addresses is not null
                 && engine.CurrentImportMap is { } userImports
-                && userImports.TryGetValue(
-                    ((long)UserModuleAtomId << 32) | (uint)functorId, out int userImportedFid)
+                && userImports.TryGet(UserModuleAtomId, functorId, out int userImportedFid)
                 && addresses.TryGetValue(userImportedFid, out int userImportedAddr))
             {
                 if (routeCacheable)

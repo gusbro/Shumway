@@ -2741,13 +2741,6 @@ public sealed partial class PrologEngine
     /// (defined as a head functor but not exported via <c>:- public</c>).
     /// Used by <see cref="ModuleRewrite"/> to decide which call targets need
     /// the synthetic <c>module$name</c> prefix.</summary>
-    /// <summary>ADR-038 — builds the per-query runtime import map for variable
-    /// meta-calls: <c>(moduleAtomId, bareFunctorId) → mangled Source$name functor
-    /// id</c>. Returns <c>null</c> when no loaded module imports anything, so the
-    /// hot meta-dispatch path pays nothing in the common case.</summary>
-    internal static long PackImportKey(int moduleAtomId, int bareFunctorId) =>
-        ((long)moduleAtomId << 32) | (uint)bareFunctorId;
-
     // What the walks of the compiled predicates wrote into a query's address
     // map, and the state they read: the compiled code, the region members,
     // the program's maps and modules, and the product, whose extra
@@ -2848,11 +2841,8 @@ public sealed partial class PrologEngine
     // see user's imports, and whatever changes one of those says so
     // (NoteImportsChanged). Built per query, or per load, it interned
     // module + "$" + name for every import of every module each time.
-    private Dictionary<long, int>? _runtimeImportMapCache;
+    private RuntimeImports? _runtimeImportMapCache;
     private int _runtimeImportMapStamp = -1;
-    // The modules that see user's imports, with their atoms: each import
-    // user takes is theirs too.
-    private List<(int Atom, ModuleManifest Manifest)>? _importMapSeesUser;
     private int _importsStamp;
 
     /// <summary>A module's import table changed, a module came, went or was
@@ -2864,64 +2854,60 @@ public sealed partial class PrologEngine
     /// imports. For tests.</summary>
     internal long RuntimeImportMapBuilds;
 
-    private IReadOnlyDictionary<long, int>? BuildRuntimeImportMap()
+    /// <summary>How many imports the runtime import map holds. For tests.</summary>
+    internal int RuntimeImportMapSize => BuildRuntimeImportMap()?.Count ?? 0;
+
+    private static readonly int UserModuleAtom = AtomTable.Intern(DefaultModuleName, permanent: true).Id;
+
+    /// <summary>The imports a goal built at run time resolves through
+    /// (ADR-038). Null when no loaded module imports anything.</summary>
+    private RuntimeImports? BuildRuntimeImportMap()
     {
-        if (_runtimeImportMapStamp == _importsStamp) return _runtimeImportMapCache;
+        if (_runtimeImportMapStamp == _importsStamp) return CurrentRuntimeImports();
         RuntimeImportMapBuilds++;
-        Dictionary<long, int>? map = null;
-        var seeing = new List<(int, ModuleManifest)>();
-        var userImports = UserImportTable();
+        var map = new RuntimeImports(UserModuleAtom);
         foreach (var (name, manifest) in _modules)
         {
             // ADR-038 (fifth amendment): text without module/2 given a module
             // calls what user imports after its own imports.
             bool sees = SeesUserImports(name);
-            if (sees) seeing.Add((AtomTable.Intern(name, permanent: true).Id, manifest));
-            bool seesUser = userImports.Count > 0 && sees;
-            if (manifest.Imports.Count == 0 && !seesUser) continue;
+            if (manifest.Imports.Count == 0 && !sees) continue;
             int moduleAtomId = AtomTable.Intern(name, permanent: true).Id;
+            if (sees) map.SetSeesUser(moduleAtomId, true);
             foreach (var (bareFid, srcModule) in manifest.Imports)
-                (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = ImportedFid(srcModule, bareFid);
-            if (seesUser)
-                foreach (var (bareFid, srcModule) in userImports)
-                    if (!manifest.Imports.ContainsKey(bareFid))
-                        (map ??= new())[PackImportKey(moduleAtomId, bareFid)] = ImportedFid(srcModule, bareFid);
+                map.Set(moduleAtomId, bareFid, ImportedFid(srcModule, bareFid));
         }
         _runtimeImportMapCache = map;
-        _importMapSeesUser = seeing;
         _runtimeImportMapStamp = _importsStamp;
-        return map;
+        return CurrentRuntimeImports();
     }
 
+    private RuntimeImports? CurrentRuntimeImports()
+        => _runtimeImportMapCache is { Count: > 0 } map ? map : null;
+
     /// <summary>A module took an import, or another provider for one. The
-    /// map built for the tables as they were takes the entry, user's for
-    /// each module that sees user's imports too: a load that imports costs
-    /// what it imports. With no such map, or for a module other than user,
-    /// the map is built again when asked for.</summary>
+    /// map built for the tables as they were takes the entry: a load that
+    /// imports costs what it imports. With no such map, or for a module other
+    /// than user, the map is built again when asked for.</summary>
     internal void NoteImportSet(ModuleManifest module, int fid, string provider)
     {
-        if (_runtimeImportMapStamp != _importsStamp || _importMapSeesUser is not { } seeing
+        if (_runtimeImportMapStamp != _importsStamp || _runtimeImportMapCache is not { } map
             || module.Name != DefaultModuleName)
         {
             NoteImportsChanged();
             return;
         }
-        var map = _runtimeImportMapCache ??= new Dictionary<long, int>();
-        int target = ImportedFid(provider, fid);
-        map[PackImportKey(AtomTable.Intern(DefaultModuleName, permanent: true).Id, fid)] = target;
-        foreach (var (atom, manifest) in seeing)
-            if (!manifest.Imports.ContainsKey(fid)) map[PackImportKey(atom, fid)] = target;
+        map.Set(UserModuleAtom, fid, ImportedFid(provider, fid));
     }
 
     /// <summary>A load made <paramref name="manifest"/> the module of its
     /// name, in place of <paramref name="replaced"/> when there was one. The
     /// map built for the tables as they were drops the imports of the one
     /// and takes those of the other. A module that sees user's imports, or
-    /// took the place of one that did, has the map built again: it holds an
-    /// entry for each of user's.</summary>
+    /// took the place of one that did, has the map built again.</summary>
     internal void NoteModuleCommitted(ModuleManifest manifest, ModuleManifest? replaced)
     {
-        if (_runtimeImportMapStamp != _importsStamp || _importMapSeesUser is null
+        if (_runtimeImportMapStamp != _importsStamp || _runtimeImportMapCache is not { } map
             || !manifest.IsExportQualified || replaced is { IsExportQualified: false })
         {
             NoteImportsChanged();
@@ -2929,11 +2915,10 @@ public sealed partial class PrologEngine
         }
         if (replaced is null && manifest.Imports.Count == 0) return;
         int atom = AtomTable.Intern(manifest.Name, permanent: true).Id;
-        var map = _runtimeImportMapCache ??= new Dictionary<long, int>();
         if (replaced is not null)
-            foreach (int fid in replaced.Imports.Keys) map.Remove(PackImportKey(atom, fid));
+            foreach (int fid in replaced.Imports.Keys) map.Remove(atom, fid);
         foreach (var (fid, provider) in manifest.Imports)
-            map[PackImportKey(atom, fid)] = ImportedFid(provider, fid);
+            map.Set(atom, fid, ImportedFid(provider, fid));
     }
 
     /// <summary>ADR-015: a load in a goal may have changed what the program
