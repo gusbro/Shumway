@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using Shumway.Embedding;
 using Xunit;
@@ -7,7 +6,8 @@ using Xunit;
 namespace Shumway.Tests.Embedding;
 
 /// <summary>What a program wrote reaches its files when the program ends,
-/// closed or not; and <c>see/1</c> and <c>tell/1</c> take what
+/// closed or not (of the top level, in ReplCommandLineTests); and
+/// <c>see/1</c> and <c>tell/1</c> take what
 /// <c>seeing/1</c> and <c>telling/1</c> give.</summary>
 public sealed class StreamsAtTheEndTests : IDisposable
 {
@@ -22,74 +22,6 @@ public sealed class StreamsAtTheEndTests : IDisposable
     }
 
     private string At(string name) => Path.Combine(_dir, name).Replace('\\', '/');
-
-    private static string TopLevelExe
-    {
-        get
-        {
-            string suffix = OperatingSystem.IsWindows() ? ".exe" : "";
-            string current = AppContext.BaseDirectory;
-            while (!File.Exists(Path.Combine(current, "Shumway.slnx")))
-                current = Path.GetDirectoryName(current)
-                    ?? throw new InvalidOperationException("Could not locate repository root.");
-            string bin = Path.Combine(current, "src", "Shumway.Repl", "bin");
-            string debug = Path.Combine(bin, "Debug", "net10.0", "shumway" + suffix);
-            return File.Exists(debug) ? debug : Path.Combine(bin, "Release", "net10.0", "shumway" + suffix);
-        }
-    }
-
-    private int RunTopLevel(string input, params string[] args)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = TopLevelExe,
-            WorkingDirectory = _dir,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        psi.Environment["SHUMWAY_HISTORY"] = Path.Combine(_dir, "history");
-        psi.Arguments = "\"" + string.Join("\" \"", args) + "\""; // no ArgumentList on .NET Framework
-        using var proc = Process.Start(psi)!;
-        var outTask = proc.StandardOutput.ReadToEndAsync();
-        var errTask = proc.StandardError.ReadToEndAsync();
-        proc.StandardInput.Write(input);
-        proc.StandardInput.Close();
-        Assert.True(proc.WaitForExit(120_000), "the top level did not end");
-        outTask.GetAwaiter().GetResult();
-        errTask.GetAwaiter().GetResult();
-        return proc.ExitCode;
-    }
-
-    [Theory]
-    [InlineData("open('h.txt', write, S), write(S, hello), halt.\n", 0)]
-    [InlineData("open('h.txt', write, S), write(S, hello), halt(3).\n", 3)]
-    [InlineData("open('h.txt', write, S), write(S, hello).\n", 0)]
-    [InlineData("open('h.txt', write, S), write(S, hello), X is foo + 1.\n", 0)]
-    [InlineData("tell('h.txt'), write(hello), halt.\n", 0)]
-    [InlineData("open('h.txt', write, S, [type(binary)]), forall(member(C, [0'h,0'e,0'l,0'l,0'o]), put_byte(S, C)), halt.\n", 0)]
-    public void TheTopLevel_LeavesTheFileWhole(string input, int status)
-    {
-        Assert.Equal(status, RunTopLevel(input, "-q"));
-        Assert.Equal("hello", File.ReadAllText(Path.Combine(_dir, "h.txt")));
-    }
-
-    [Fact]
-    public void AGoalOrAFileThatHalts_LeavesTheFileWhole()
-    {
-        RunTopLevel("", "-g", "(open('g.txt', write, S), write(S, hello))", "-t", "halt");
-        Assert.Equal("hello", File.ReadAllText(Path.Combine(_dir, "g.txt")));
-
-        File.WriteAllText(Path.Combine(_dir, "big.pl"),
-            ":- initialization(main).\nmain :- open('big.txt', write, S),\n"
-            + "    forall(between(1, 10000, I), (write(S, line(I)), nl(S))), halt.\n");
-        Assert.Equal(0, RunTopLevel("", "big.pl"));
-        string[] lines = File.ReadAllLines(Path.Combine(_dir, "big.txt"));
-        Assert.Equal(10000, lines.Length);
-        Assert.Equal("line(10000)", lines[^1]);
-    }
 
     [Fact]
     public void AHost_ClosesWhatIsOpen()
