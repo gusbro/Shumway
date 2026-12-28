@@ -1125,13 +1125,16 @@ public sealed class FactTableModuleTests
         Assert.False(tiered.IlPromotion.Wasm!.HasShadow(Fid("q", 2)), "q/2 has a snapshot");
     }
 
-    // A goal that consults clauses for another module's dynamic predicate
-    // gives the predicate another chain, and another table with it. A
-    // module reads that one, in the goal and after it; over the tables' own
-    // arrays, as the page reads them, the old chain leaves the directory at
-    // once and the new one takes the place it had in the image.
-    [Fact]
-    public void AfterALoadThatReplacesAChain_AModuleReadsThePredicatesNewTable()
+    // A goal that loads a file again gives its dynamic predicate another
+    // chain, and another table with it. A module reads that one, in the goal
+    // and after it; over the tables' own arrays, as the page reads them, the
+    // old chain leaves the directory at once and the new one takes the place
+    // it had in the image. A goal that consults clauses for another module's
+    // predicate adds them to the chain it has, and the table takes them.
+    [Theory]
+    [InlineData("reconsult", "kept.pl", true)]
+    [InlineData("consult", "more.pl", false)]
+    public void AfterALoad_AModuleReadsTheTableOfThePredicatesChain(string load, string loaded, bool replaces)
     {
         string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
             "shumway-facts-" + System.Guid.NewGuid().ToString("N"));
@@ -1153,14 +1156,17 @@ public sealed class FactTableModuleTests
             }
             Assert.True(Pinned(tiered, "kept$item", 1), "kept:item/1 had no table in the image: the test proves nothing");
             int places = tiered.DynChains.FactImage.Places;
-            string goal = $"consult('{At("more.pl")}'), findall(X, held(X), L).";
+            string goal = $"{load}('{At(loaded)}'), findall(X, held(X), L).";
+            if (replaces)
+                System.IO.File.WriteAllText(At("kept.pl"), System.IO.File.ReadAllText(At("kept.pl")).Replace("item(2).\nheld", "item(2).\nitem(7).\nheld"));
             for (int round = 0; round < 3; round++)
             {
                 string expected = plain.Query(goal).Bindings["L"].ToString()!;
+                Assert.True(plain.Query($"findall(X, held(X), [1,2{(replaces ? ",7" : string.Concat(System.Linq.Enumerable.Repeat(",3", round + 1)))}]).").Success, expected);
                 Assert.Equal(expected, tiered.Query(goal).Bindings["L"].ToString());
-                Assert.False(Pinned(tiered, "kept$item", 1), "the image kept the table of the chain the load replaced");
+                Assert.True(Pinned(tiered, "kept$item", 1) != replaces, "the image has the table of the chain the load replaced, or lost the one it left");
                 Assert.True(tiered.Query("hold(20), hold(20).").Success);
-                Assert.True(Pinned(tiered, "kept$item", 1), "the new chain's table did not enter the image");
+                Assert.True(Pinned(tiered, "kept$item", 1), "the table of the predicate's chain is not in the image");
                 Assert.Equal(expected, tiered.Query("findall(X, held(X), L).").Bindings["L"].ToString());
             }
             Assert.Equal(places, tiered.DynChains.FactImage.Places);

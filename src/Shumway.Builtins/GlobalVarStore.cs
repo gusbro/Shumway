@@ -174,10 +174,18 @@ public sealed class GlobalVarStore : IBacktrackableStore
     /// collector's relocation map. A no-op for value-carrying cells
     /// (Int/Atom/Float/BigInt/Foreign carry no heap index); cells that
     /// reference the heap (Str/Lis/Pstr) get their payload remapped so
-    /// they survive a mid-query compaction.</summary>
+    /// they survive a mid-query compaction. A cell that moves is a write to
+    /// whoever holds a copy of the store by its <see cref="Version"/>.</summary>
     public void RelocateCells(System.Func<Cell, Cell> reloc)
     {
+        bool moved = false;
         foreach (var key in _byAtomId.Keys.ToList())
-            _byAtomId[key] = reloc(_byAtomId[key]);
+        {
+            Cell from = _byAtomId[key], to = reloc(from);
+            if (to.Data == from.Data) continue;
+            _byAtomId[key] = to;
+            moved = true;
+        }
+        if (moved) Version++;
     }
 }
