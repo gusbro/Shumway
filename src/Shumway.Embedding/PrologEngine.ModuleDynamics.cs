@@ -81,6 +81,7 @@ public sealed partial class PrologEngine
         {
             IsExportQualified = true,
             OwnsDynamics = !_flags.ArityCompat,
+            NamedOnly = true,
         };
         _modules[module] = m;
         _staticHeadFunctorsCache = null;

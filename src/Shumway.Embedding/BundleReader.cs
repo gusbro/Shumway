@@ -234,12 +234,13 @@ public static class BundleReader
                         + $"(expected {byteCount}, got {bytes.Length}).");
                 clauseTerms[j] = bytes;
             }
+            var metaPredicates = ReadTerms(br);
             entries[i] = new BundleEntry(name, source, compiled, compiledIl, defined,
                 compiledIlPatches, compiledIlEntries, dynamicSeeds, nativeBlocks,
                 nativeFunctions, nativeDecls, operators,
                 isExportQualified: isExportQualified, exports: exports, imports: imports,
                 dialect: dialect, clauseTerms: clauseTerms, flags: flags,
-                initializationGoals: initializationGoals);
+                initializationGoals: initializationGoals, metaPredicates: metaPredicates);
         }
         // Foreign-assemblies trailer.
         uint asmCount = br.ReadUInt32();
@@ -348,7 +349,10 @@ public static class BundleReader
     }
 
     /// <summary>The section <see cref="BundleWriter.WriteInitializationGoals"/> writes.</summary>
-    internal static Shumway.Compiler.Ast.Term[] ReadInitializationGoals(BinaryReader br)
+    internal static Shumway.Compiler.Ast.Term[] ReadInitializationGoals(BinaryReader br) => ReadTerms(br);
+
+    /// <summary>The section <see cref="BundleWriter.WriteTerms"/> writes.</summary>
+    internal static Shumway.Compiler.Ast.Term[] ReadTerms(BinaryReader br)
     {
         uint count = br.ReadUInt32();
         var goals = new Shumway.Compiler.Ast.Term[count];

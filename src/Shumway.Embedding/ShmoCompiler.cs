@@ -591,7 +591,8 @@ public static class ShmoCompiler
             metaArgSpec: (fid, local) => fileMetaTemplates.TryGetValue(fid, out Term? t)
                 ? ModuleRewrite.MetaArgSpecOfTemplate(t,
                     system: Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _))
-                : ModuleRewrite.DefaultMetaArgSpec(fid, local));
+                : ModuleRewrite.DefaultMetaArgSpec(fid, local),
+            metaPredicates: fileMetaTemplates.Values.ToList());
         compiled.GoalsLeftOut = goalsLeftOut;
         return compiled;
     }
@@ -634,7 +635,10 @@ public static class ShmoCompiler
         Func<string, bool>? sourceOwnsDynamics = null,
         IReadOnlyList<ShmoFlagSetting>? flagSettings = null,
         IReadOnlyList<Term>? initializationGoals = null,
-        bool keepSource = false)
+        bool keepSource = false,
+        IReadOnlyList<Term>? metaPredicates = null,
+        bool knewItsCallees = false,
+        IReadOnlyList<ShmoNativeBlock>? compiledNativeBlocks = null)
     {
         // A clause for a predicate the prelude declares dynamic is a dynamic
         // clause here too (what the live consult does through its store),
@@ -676,7 +680,8 @@ public static class ShmoCompiler
         // Interop resolution is not validated here (the interop class isn't known
         // at compile time) — it is enforced at run time when a block executes (an
         // unresolved call throws) and at link time by `--foreign-dll`.
-        var nativeBlocks = new List<ShmoNativeBlock>();
+        // A recompile from clause terms finds its blocks rewritten already.
+        var nativeBlocks = new List<ShmoNativeBlock>(compiledNativeBlocks ?? Array.Empty<ShmoNativeBlock>());
         if (NativeTransform.HasNativeBlock(rawClauses))
         {
             var cDecls = string.IsNullOrEmpty(nativeDecls)
@@ -1097,7 +1102,8 @@ public static class ShmoCompiler
         // is an intermediate artifact; IP stripping applies to .shum/exe.
         var clauseTerms = new List<byte[]>(staticInput.Count);
         foreach (var clause in staticInput)
-            clauseTerms.Add(TermCodec.EncodeClause(clause));
+            clauseTerms.Add(buildMode == ShmoBuildMode.Release
+                ? TermCodec.EncodeClause(clause) : TermCodec.EncodeDebugClause(clause));
 
         var obj = new ShmoObject(
             moduleName: moduleName,
@@ -1122,7 +1128,11 @@ public static class ShmoCompiler
             dialect: dialect,
             flags: flagSettings,
             initializationGoals: initializationGoals,
-            dynamicLibraries: dynamicLibraries);
+            dynamicLibraries: dynamicLibraries,
+            metaPredicates: metaPredicates)
+        {
+            KnewItsCallees = knewItsCallees,
+        };
         obj.DynamicSnapshotBytecode = dynamicSnapshotBytecode;
         return new ShmoCompileResult(obj, errors, warnings);
     }
@@ -1398,7 +1408,7 @@ public static class ShmoCompiler
 
     // Built on first use: compiling the prelude is not free, and only a
     // condition that names neither a builtin nor this file's predicate asks.
-    private static readonly Lazy<HashSet<PredicateRef>> PreludePublics = new(() =>
+    internal static readonly Lazy<HashSet<PredicateRef>> PreludePublics = new(() =>
     {
         var publics = new HashSet<PredicateRef>();
         foreach (var d in ShmoLinker.PreludeObject.Defined)

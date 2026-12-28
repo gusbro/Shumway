@@ -313,7 +313,9 @@ public static class ShmoViaConsult
                 qualifiedResolver: e.ResolveQualifiedStatic,
                 isVisibleGlobal: e.IsVisibleGlobalFunctor,
                 sourceOwnsDynamics: e.ModuleOwnsDynamics,
-                keepSource: withSource);
+                keepSource: withSource,
+                metaPredicates: e.MetaTemplatesOf(name),
+                knewItsCallees: true);
             if (res.Object is null)
             {
                 foreach (var err in localErrors)

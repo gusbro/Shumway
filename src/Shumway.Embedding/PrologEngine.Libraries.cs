@@ -977,11 +977,18 @@ public sealed partial class PrologEngine
                     // import straight from the live manifest — predicates
                     // and exported operators — with no file involved.
                     // SWI semantics: use_module of a loaded module imports.
+                    // Unless a file of another name declared it and the library
+                    // has a file of its own.
+                    bool resolved = TryResolveLibrary(libName, out string libPath);
                     if (_modules.TryGetValue(libName, out var loadedManifest)
-                        && loadedManifest.IsExportQualified)
+                        && loadedManifest.IsExportQualified
+                        && !(resolved && !_modulesFromBundles.Contains(libName)
+                            && _moduleSourceFile.TryGetValue(libName, out string? declaredIn) && declaredIn is not null
+                            && !string.Equals(System.IO.Path.GetFileNameWithoutExtension(declaredIn), libName,
+                                StringComparison.OrdinalIgnoreCase)))
                         return libName;
                     // (2) ADR-038 — a .pl/.shum on the library search path.
-                    if (TryResolveLibrary(libName, out string libPath))
+                    if (resolved)
                     {
                         // ADR-040 — the SWI-shipped version of a native-override
                         // candidate (detected by its marker in the file) can't run
@@ -1047,18 +1054,18 @@ public sealed partial class PrologEngine
         }
         if (spec is AtomTerm fileAtom)
         {
-            // Already-loaded module (e.g. consulted directly on the command
-            // line, or imported earlier) — importing it again is a no-op, but
-            // still yield its name so an importer can build its import table.
-            if (_modules.ContainsKey(fileAtom.Name))
-                return ExportQualifiedNameOrNull(fileAtom.Name);
             string path = fileAtom.Name;
             if (_consultBaseDir is not null && !PrologPath.IsRooted(path))
                 path = System.IO.Path.Combine(_consultBaseDir, path);
             path = _directory.Resolve(path);
             if (!System.IO.Path.HasExtension(path) && System.IO.File.Exists(path + ".pl"))
                 path += ".pl";
-            if (!System.IO.File.Exists(path))
+            bool exists = System.IO.File.Exists(path);
+            // A module that is loaded and is what the name means: importing it
+            // again loads nothing.
+            if (_modules.ContainsKey(fileAtom.Name) && IsLoadedModuleOf(fileAtom.Name, exists ? path : null))
+                return ExportQualifiedNameOrNull(fileAtom.Name);
+            if (!exists)
             {
                 if (throwOnUnresolved)
                     throw new Shumway.Core.PrologRuntimeException(
@@ -1073,6 +1080,29 @@ public sealed partial class PrologEngine
         return null;
     }
 
+    // Whether `use_module(name)` means the module of that name that is loaded,
+    // and not a file to load: `path` is the file the name resolves to, null
+    // when there is none. One that came in a bundle or from a text without a
+    // file is what the name means; one that exists only because something
+    // named it never is, and neither is one another file declared under a name
+    // that is not its own.
+    private bool IsLoadedModuleOf(string name, string? path)
+    {
+        if (_modules[name].NamedOnly) return false;
+        if (path is null || _modulesFromBundles.Contains(name)
+            || !_moduleSourceFile.TryGetValue(name, out string? file) || file is null)
+            return true;
+        string full;
+        try { full = _directory.FullPath(path); }
+        catch { return true; }
+        if (string.Equals(full, file, StringComparison.OrdinalIgnoreCase)) return false;   // by its path
+        if (!string.Equals(System.IO.Path.GetFileName(full), System.IO.Path.GetFileName(file),
+                StringComparison.OrdinalIgnoreCase))
+            return false;
+        Warn($"warning: use_module({name}): module {name} is loaded from {file}; {full} is not loaded");
+        return true;
+    }
+
     // Consults a library resolved off the search path, idempotently, and returns
     // the loaded module's name when it is export-qualified (ADR-038), else null.
     // ConsultFile is extension-routed (.shum → LoadBundle, else source). A failed
@@ -1084,6 +1114,12 @@ public sealed partial class PrologEngine
         try { full = _directory.FullPath(path); }
         catch { full = path; }
 
+        // This load began in that file: it imports what the file declares.
+        for (int i = _loadingFiles.Count - 1; i >= 0; i--)
+            if (_loadingFiles[i] is { Settled: false } loading
+                && string.Equals(loading.Path, full, StringComparison.OrdinalIgnoreCase))
+                return loading.Exports is null ? null : loading.Module;
+
         // Already loaded, and still what was loaded: importing it again is the
         // no-op it should be. Changed on disk is the other case — someone is
         // editing it — and then reloading the importer has to bring the change
@@ -1094,7 +1130,13 @@ public sealed partial class PrologEngine
             if (_libraryModuleByPath.TryGetValue(full, out string? known))
                 return ExportQualifiedNameOrNull(known);
             if (_consultedPaths.Contains(full))
-                return null;   // loaded by another route; no recorded module mapping
+            {
+                // Loaded by another route: consulted, or named on the command line.
+                foreach (var (module, file) in _moduleSourceFile)
+                    if (string.Equals(file, full, StringComparison.OrdinalIgnoreCase))
+                        return ExportQualifiedNameOrNull(module);
+                return null;
+            }
         }
         try
         {
@@ -1418,6 +1460,10 @@ public sealed partial class PrologEngine
         HashSet<string>? seen = null;
         while (true)
         {
+            // Not all of its clauses are in yet: it defines what it lists,
+            // until SettleAwaitedImports knows better.
+            if (LoadingModule(cur) is { } loading && loading.Exports!.Contains(fid))
+                return Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _) || _preludeFunctors.Contains(fid) ? null : cur;
             if (!_modules.TryGetValue(cur, out ModuleManifest? m)) return null;
             // A module that owns its dynamics provides an exported dynamic
             // itself (ADR-038, amendment: one predicate, shared with its
@@ -1429,6 +1475,62 @@ public sealed partial class PrologEngine
             if (!(seen ??= new HashSet<string>()).Add(cur)) return null;   // cycle
             cur = next;
         }
+    }
+
+    /// <summary>The files being loaded, the outermost first.</summary>
+    internal readonly List<LoadingFile> _loadingFiles = new();
+
+    /// <summary>The file being loaded that declares <paramref name="module"/>
+    /// with <c>module/2</c> and has clauses to come, or null.</summary>
+    internal LoadingFile? LoadingModule(string module)
+    {
+        for (int i = _loadingFiles.Count - 1; i >= 0; i--)
+            if (_loadingFiles[i] is { Exports: not null, Settled: false } file && file.Module == module)
+                return file;
+        return null;
+    }
+
+    /// <summary>The loading file that decides what an import from
+    /// <paramref name="source"/> is: its own, the one of the module that
+    /// provides the predicate, or the one <paramref name="source"/> itself
+    /// waits for. Null when nothing is left to decide.</summary>
+    internal LoadingFile? AwaitedOf(string source, string? provider)
+    {
+        if (_loadingFiles.Count == 0) return null;
+        if (LoadingModule(source) is { } own) return own;
+        if (provider is not null && LoadingModule(provider) is { } from) return from;
+        foreach (LoadingFile file in _loadingFiles)
+            foreach (AwaitedImport import in file.Awaited)
+                if (import.Importer == source) return file;
+        return null;
+    }
+
+    /// <summary>ADR-038: the clauses of <paramref name="file"/>'s module are
+    /// in, so an import another module took from its <c>module/2</c> line gets
+    /// the module that provides it: this one, the one it imports it from, or
+    /// none for a predicate every module sees. Returns the functors whose
+    /// import changed, by importer.</summary>
+    internal Dictionary<string, List<int>>? SettleAwaitedImports(LoadingFile file)
+    {
+        file.Settled = true;
+        Dictionary<string, List<int>>? changed = null;
+        foreach (AwaitedImport import in file.Awaited)
+        {
+            if (!_modules.TryGetValue(import.Importer, out ModuleManifest? importer)) continue;
+            string? provider = ExportProvider(import.Source, import.Functor);
+            if (provider == import.Importer) provider = null;   // its own, back through a re-export
+            importer.Imports.TryGetValue(import.Functor, out string? given);
+            // Another import of the name came first, and holds.
+            if (provider == given || given != import.Given) continue;
+            if (provider is null) importer.Imports.Remove(import.Functor);
+            else importer.Imports[import.Functor] = provider;
+            changed ??= new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            if (!changed.TryGetValue(import.Importer, out var fids)) changed[import.Importer] = fids = new List<int>();
+            fids.Add(import.Functor);
+        }
+        file.Awaited.Clear();
+        if (changed is not null) NoteImportsChanged();
+        return changed;
     }
 
     // Clause-head sets per module, invalidated by clause-list identity + count
@@ -1500,6 +1602,13 @@ public sealed partial class PrologEngine
         // top-level syntax too (a directly-consulted module or a goal-form
         // use_module is a user-level import).
         ApplyExportedOperators(sourceModule, _operators);
+        if (LoadingModule(sourceModule) is { } loading)
+        {
+            // Imported when its clauses are in.
+            foreach (int fid in only ?? (IEnumerable<int>)loading.Exports!)
+                loading.Awaited.Add(new AwaitedImport(DefaultModuleName, sourceModule, fid, Given: null));
+            return null;
+        }
         if (!_modules.TryGetValue(sourceModule, out ModuleManifest? srcManifest)) return null;
         if (!_modules.TryGetValue(DefaultModuleName, out ModuleManifest? userManifest)) return null;
         bool changed = false;

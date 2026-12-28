@@ -281,7 +281,8 @@ public sealed class BundleEntry
         string? dialect = null,
         IReadOnlyList<byte[]>? clauseTerms = null,
         IReadOnlyList<ShmoFlagSetting>? flags = null,
-        IReadOnlyList<Shumway.Compiler.Ast.Term>? initializationGoals = null)
+        IReadOnlyList<Shumway.Compiler.Ast.Term>? initializationGoals = null,
+        IReadOnlyList<Shumway.Compiler.Ast.Term>? metaPredicates = null)
     {
         ModuleName = moduleName;
         Source = source;
@@ -302,13 +303,19 @@ public sealed class BundleEntry
         ClauseTerms = clauseTerms ?? Array.Empty<byte[]>();
         Flags = flags ?? Array.Empty<ShmoFlagSetting>();
         InitializationGoals = initializationGoals ?? Array.Empty<Shumway.Compiler.Ast.Term>();
+        MetaPredicates = metaPredicates ?? Array.Empty<Shumway.Compiler.Ast.Term>();
     }
 
     /// <summary>The same entry with another compiled payload.</summary>
     internal BundleEntry WithCompiledBytecode(byte[]? compiledBytecode) => new(
         ModuleName, Source, compiledBytecode, CompiledIl, Defined, CompiledIlPatches,
         CompiledIlEntries, DynamicSeeds, NativeBlocks, NativeFunctions, NativeDecls, Operators,
-        IsExportQualified, Exports, Imports, Dialect, ClauseTerms, Flags, InitializationGoals);
+        IsExportQualified, Exports, Imports, Dialect, ClauseTerms, Flags, InitializationGoals,
+        MetaPredicates);
+
+    /// <summary>ADR-056: the templates of the module's <c>meta_predicate</c>
+    /// directives (<see cref="ShmoObject.MetaPredicates"/>).</summary>
+    public IReadOnlyList<Shumway.Compiler.Ast.Term> MetaPredicates { get; }
 
     /// <summary>The module's raw static clauses (<see cref="TermCodec"/>
     /// blobs, the <see cref="ShmoObject.ClauseTerms"/> of its object), so a

@@ -78,14 +78,19 @@ same rule.
      `meta_predicate` declaration. The prelude declares its higher-order
      predicates too (`maplist`, `foldl`, `include`, `exclude`,
      `partition`, `predsort`, `time`, and `phrase` with its body as `//`),
-     and `predicate_property/2` reports them. An argument
+     and `predicate_property/2` reports them. When the callee is the
+     system's (a builtin or one of the prelude's), an argument
      that resolves the same from any module stays as written: one naming
      a global or builtin predicate that is neither a control construct
      nor a meta-predicate. In `user`, whose own predicates are global,
      that leaves variables and imports to qualify, and a control construct
      only through a sub-goal that needs it: wrapped anyway, the module
      showed in an ISO error's culprit (`call(',', fail, 3)` reported
-     `(user:fail, user:3)`). A call to the module's
+     `(user:fail, user:3)`). When the callee is another module's, every
+     goal is qualified, `user`'s and a builtin's too: that module may
+     define the name for itself (ADR-059), and its own would run. An ISO
+     builtin, which no module defines, stays as written, and so does what
+     is not a goal, a number say. A call to the module's
      own predicate is not qualified: its clauses resolve in the same
      module, and whatever they pass on to another module is qualified
      there, at the crossing. Qualifying it would wrap a library's
@@ -105,7 +110,16 @@ same rule.
      `M:(V^Goal)`.
    - `phrase(m:Body, L)` translates `Body` and runs it in `m`.
 6. `:- dynamic` and `:- visible` predicates are global and unaffected.
-7. **The linker agrees.** A written `M:Goal` in compiled code links when `M`
+7. **A link knows the declarations.** An object and a bundle carry the
+   `meta_predicate` templates of their module. A file compiled apart does
+   not see the declarations of the modules it calls, so the link compiles
+   it again with them when one of its clauses names such a predicate, and
+   so does the load of an archive, which nothing linked. The load of a
+   bundle records the templates in the engine, for the goals made at run
+   time and for what is consulted afterwards. A debuggable object's clauses
+   keep the position of each of their terms, so compiled again they have the
+   same stop sites.
+8. **The linker agrees.** A written `M:Goal` in compiled code links when `M`
    defines the predicate, public or not, as it runs in the REPL; it used to
    require a public. The predicate it reaches is called by name from outside
    its module, so link-time optimization counts it among the externally
@@ -146,6 +160,11 @@ externally reachable seeds. Red counter-proofs: restoring every alias fails
 the runtime-goal tests, dropping the meta-argument specs fails the closure
 tests, and dropping the qualified targets from the seeds fails the seed
 test.
+`ClosureKeepsItsModuleTests`: closures handed to another module whose own
+predicates have the same names, consulted on both tiers, linked from
+objects compiled apart (release, stripped, IL only, debuggable), from an
+archive and against a library; the stop sites of a debuggable object the
+link compiled again.
 
 ## Amendment (2026-11-23): a library without a module directive, from its bundle
 

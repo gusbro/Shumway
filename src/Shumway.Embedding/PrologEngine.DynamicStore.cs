@@ -2227,6 +2227,14 @@ public sealed partial class PrologEngine
             foreach (var (target, fids) in touched) RelinkChangedDefinitionsLive(engine, target, fids);
     }
 
+    /// <summary>The public predicates a module's new load does not have, or
+    /// keeps to itself: the bare name stops reaching the old ones.</summary>
+    internal void UnlinkWithdrawnPublicsLive(Activation engine, IEnumerable<int> withdrawn)
+    {
+        foreach (int fid in withdrawn)
+            if (!_dynStore.IsDynamic(fid)) UnlinkStaticLive(engine, fid);
+    }
+
     private void RelinkChangedDefinitionsLive(Activation engine, string module, HashSet<int> fids)
     {
         if (engine.CurrentProgram is null || engine.CurrentFunctorAddresses is null) return;

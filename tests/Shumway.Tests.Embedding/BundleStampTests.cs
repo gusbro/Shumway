@@ -108,8 +108,8 @@ public sealed class BundleStampTests
     // it: a change to it changes the image, and the stamp has to be raised
     // by hand (BundleFormat.ComputeStamp, "wire form") before the two are
     // pinned again here.
-    private const ulong PinnedStamp = 0x0BC393945AD7AB05;
-    private const ulong PinnedImage = 0x0F5EAC682AB5F59E;
+    private const ulong PinnedStamp = 0x0BC394945AD7ACB8;
+    private const ulong PinnedImage = 0x8027F37CBF26267E;
 
     // A bundle with one source-only entry and nothing compiled: every
     // section of the container, none of the compiler's output.
