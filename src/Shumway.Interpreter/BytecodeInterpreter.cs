@@ -414,9 +414,11 @@ public sealed partial class BytecodeInterpreter
         int n = _engine.RegisterCount;
         Cell[] save = System.Buffers.ArrayPool<Cell>.Shared.Rent(n);
         for (int i = 0; i < n; i++) save[i] = _engine.GetRegister(i);
+        _engine.HoldCells(save, n);   // the goal may collect the heap
         try { return MetaCallInEngine(_reentrantCode, goal); }
         finally
         {
+            _engine.ReleaseCells();
             for (int i = 0; i < n; i++) _engine.SetRegister(i, save[i]);
             System.Buffers.ArrayPool<Cell>.Shared.Return(save);
         }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -116,6 +117,9 @@ public static partial class TermRenderer
         var stack = new List<RenderJob>(16);
         PushNode(stack, cell, output, maxPriority);
         int depthOnEntry = options.CurrentDepth;
+        // portray/1 runs a goal in the middle of the walk.
+        bool holds = options.Portray is not null;
+        if (holds) engine.HoldHeap(new HeldRender(stack, options));
         try
         {
             while (stack.Count > 0)
@@ -154,6 +158,59 @@ public static partial class TermRenderer
             options.UnrolledOnce?.Clear();
             throw;
         }
+        finally { if (holds) engine.ReleaseHeap(); }
+    }
+
+    // What a rendering keeps of the heap: the cells of the jobs that wait, the
+    // cells of the path, and the variables with a name.
+    private sealed class HeldRender(List<RenderJob> stack, TermRenderOptions options) : IHeapHolder
+    {
+        public void MarkHeap(Action<int> markIndex, Action<Cell> markCell)
+        {
+            foreach (var job in stack)
+            {
+                markCell(job.Cell);
+                if (Spine(job) is { } spine) foreach (int i in spine) markIndex(i);
+            }
+            if (options.OnPath is { } path) foreach (int i in path) markIndex(i);
+            if (options.UnrolledOnce is { } unrolled) foreach (int i in unrolled) markIndex(i);
+            if (options.VariableNames is { } names) foreach (int i in names.Keys) markIndex(i);
+        }
+
+        public void MoveHeap(Func<int, int> newIndex, Func<Cell, Cell> newCell)
+        {
+            // One spine list serves every step of its list.
+            HashSet<List<int>>? moved = null;
+            for (int j = 0; j < stack.Count; j++)
+            {
+                RenderJob job = stack[j];
+                if (Spine(job) is { } spine
+                    && (moved ??= new(ReferenceEqualityComparer.Instance)).Add(spine))
+                    for (int i = 0; i < spine.Count; i++) spine[i] = newIndex(spine[i]);
+                job.Cell = newCell(job.Cell);
+                stack[j] = job;
+            }
+            Move(options.OnPath, newIndex);
+            Move(options.UnrolledOnce, newIndex);
+            if (options.VariableNames is { Count: > 0 } names)
+            {
+                var old = new List<KeyValuePair<int, string>>(names);
+                names.Clear();
+                foreach (var kv in old) names[newIndex(kv.Key)] = kv.Value;
+            }
+        }
+
+        // The field also holds a join's buffer.
+        private static List<int>? Spine(in RenderJob job) => job.A as List<int>;
+
+        private static void Move(HashSet<int>? set, Func<int, int> newIndex)
+        {
+            if (set is not { Count: > 0 }) return;
+            var old = new int[set.Count];
+            set.CopyTo(old);
+            set.Clear();
+            foreach (int i in old) set.Add(newIndex(i));
+        }
     }
 
     /// <summary>One node: writes what it can and queues what it cannot. This
@@ -169,9 +226,18 @@ public static partial class TermRenderer
         // portrayed(true): the user's portray/1 gets first shot at every
         // subterm; on success its output is the rendering.
         if (options.Portray is { } portray
-            && cell.Tag is not (Tag.Ref or Tag.AttVar)
-            && portray(engine, cell, output))
-            return;
+            && cell.Tag is not (Tag.Ref or Tag.AttVar))
+        {
+            // On the stack while the hook runs, which may move the heap.
+            PushNode(stack, cell, output, job.Prec);
+            if (portray(engine, cell, output))
+            {
+                stack.RemoveAt(stack.Count - 1);
+                return;
+            }
+            cell = stack[^1].Cell;
+            stack.RemoveAt(stack.Count - 1);
+        }
 
         switch (cell.Tag)
         {

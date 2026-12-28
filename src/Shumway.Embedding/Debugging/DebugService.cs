@@ -1220,7 +1220,10 @@ public sealed partial class DebugService : IDebugSession
         try
         {
             Cell goalCell = Materializer.MaterializeAsCellSharing(outer, goal, shared);
-            ok = solve(goalCell);
+            // A collection would move the heap and the trails under the marks.
+            outer.EnterGcInhibit();
+            try { ok = solve(goalCell); }
+            finally { outer.ExitGcInhibit(); }
         }
         catch (Exception ex)
         {

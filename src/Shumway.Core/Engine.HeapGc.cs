@@ -686,6 +686,8 @@ public sealed partial class Activation
 
     private void MarkHeldCells()
     {
+        if (_heapHolders is { } holders)
+            foreach (var holder in holders) holder.MarkHeap(GcMarkCell, GcMarkReferents);
         if (_heldCells is null) return;
         foreach (var (cells, count) in _heldCells)
             for (int i = 0; i < count; i++) GcMarkReferents(cells[i]);
@@ -693,10 +695,23 @@ public sealed partial class Activation
 
     private void RelocateHeldCells(GcForwarding forward)
     {
+        if (_heapHolders is { } holders)
+            foreach (var holder in holders)
+                holder.MoveHeap(i => RelocIndex(i, forward), c => RelocateCell(c, forward));
         if (_heldCells is null) return;
         foreach (var (cells, count) in _heldCells)
             for (int i = 0; i < count; i++) cells[i] = RelocateCell(cells[i], forward);
     }
+
+    private System.Collections.Generic.List<IHeapHolder>? _heapHolders;
+
+    /// <summary>Makes what <paramref name="holder"/> keeps roots of the
+    /// collector until the matching <see cref="ReleaseHeap"/>: for a walk of a
+    /// term that runs a goal in the middle. It costs nothing until a
+    /// collection. Nests.</summary>
+    public void HoldHeap(IHeapHolder holder) => (_heapHolders ??= new()).Add(holder);
+
+    public void ReleaseHeap() => _heapHolders!.RemoveAt(_heapHolders.Count - 1);
 
     public int HeapGcCount { get; private set; }
 
