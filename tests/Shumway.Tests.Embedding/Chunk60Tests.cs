@@ -67,22 +67,18 @@ public class Chunk60Tests
     public void Consult_SamePublicAcrossModules_WithoutMultifile_Throws()
     {
         // Two modules each declare and define greet/1 as public without
-        // also declaring it :- multifile. The duplicate-public check
-        // rejects the second module at query time (when the public
-        // namespace is validated).
+        // also declaring it :- multifile: the load of the second is refused.
         var engine = new PrologEngine();
         engine.ConsultString("""
             :- module(m1).
             :- public greet/1.
             greet(hello).
             """);
-        engine.ConsultString("""
+        var ex = Assert.Throws<System.InvalidOperationException>(() => engine.ConsultString("""
             :- module(m2).
             :- public greet/1.
             greet(world).
-            """);
-        var ex = Assert.Throws<System.InvalidOperationException>(
-            () => engine.Query("greet(_)."));
+            """));
         Assert.Contains("public", ex.Message);
         Assert.Contains("greet", ex.Message);
     }
@@ -120,12 +116,10 @@ public class Chunk60Tests
             :- multifile greet/1.
             greet(hi).
             """);
-        engine.ConsultString("""
+        Assert.Throws<System.InvalidOperationException>(() => engine.ConsultString("""
             :- module(m2).
             :- public greet/1.
             greet(yo).
-            """);
-        Assert.Throws<System.InvalidOperationException>(
-            () => engine.Query("greet(_)."));
+            """));
     }
 }

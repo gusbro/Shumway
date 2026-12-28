@@ -180,7 +180,7 @@ public class ModuleSystemTests
     // ---------- Public uniqueness ----------
 
     [Fact]
-    public void TwoModules_SamePublicFunctor_RejectedAtQuery()
+    public void TwoModules_SamePublicFunctor_TheSecondIsRefused()
     {
         var engine = new PrologEngine();
         engine.ConsultString("""
@@ -188,16 +188,11 @@ public class ModuleSystemTests
             :- public shared/1.
             shared(from_a).
             """);
-        engine.ConsultString("""
+        var ex = Assert.Throws<InvalidOperationException>(() => engine.ConsultString("""
             :- module(b).
             :- public shared/1.
             shared(from_b).
-            """);
-
-        // Validation happens at query time — that's the first opportunity to
-        // notice the conflict in the simpler ConsultString flow.
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => engine.Query("shared(X)."));
+            """));
         Assert.Contains("shared/1", ex.Message);
         Assert.Contains("public", ex.Message);
     }

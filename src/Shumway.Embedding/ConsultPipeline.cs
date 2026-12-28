@@ -2732,6 +2732,19 @@ internal sealed class ConsultPipeline
             E.InvalidatePersistent();
         }
 
+        // Before any clause is stored: a multifile predicate takes those of a
+        // text that is refused otherwise. Text that adds to a module has the
+        // module's declarations too.
+        ModuleManifest? addsTo = moduleCommitted
+            || !(moduleDirectiveSeen || (moduleName != PrologEngine.DefaultModuleName && !intoModule))
+            ? E._modules.GetValueOrDefault(moduleName) : null;
+        E.RefuseSecondPublicOwner(moduleName, publics, fid =>
+            (addsTo is not null && PrologEngine.DeclaresMultifile(addsTo, moduleName, fid))
+            || (pendingMultifileKeys is not null
+                && (pendingMultifileKeys.Contains((moduleName, fid))
+                    || (ownsDynamics && pendingMultifileKeys.Contains(
+                        (moduleName, PrologEngine.MangleFunctor(moduleName, fid)))))));
+
         // Discontiguous enforcement: clauses for a given
         // functor must appear contiguously in source unless the
         // functor is declared :- discontiguous. We walk the just-read
@@ -3190,6 +3203,7 @@ internal sealed class ConsultPipeline
                 clauses.RemoveAll(c => IsReplacedDialectDefinition(moduleName, c));
             manifest.Clauses.AddRange(clauses);
             manifest.PublicFunctors.UnionWith(publics);
+            foreach (int fid in publics) E.NotePublicOwner(moduleName, fid);
             // ADR-040 — stamp the dialect this module is being loaded under (a
             // library pulled in under the swi/scryer dialect), for the runtime
             // dialect-sensitive builtin path.
@@ -3268,6 +3282,7 @@ internal sealed class ConsultPipeline
             addsOnly = true;
             existing.Clauses.AddRange(clauses);
             existing.PublicFunctors.UnionWith(publics);
+            foreach (int fid in publics) E.NotePublicOwner(moduleName, fid);
             if (moduleSource)
             {
                 if (pendingImports is not null)

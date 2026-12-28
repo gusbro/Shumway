@@ -230,6 +230,28 @@ internal sealed class BundleLoader
         E._flags.Unknown = "fail";
     }
 
+    // Before any module of the bundle comes in: a public predicate two of them
+    // declare, or one of them and a module of the engine. A module consulted
+    // from its text is checked by its consult.
+    private void RefuseSecondPublicOwners(IReadOnlyList<BundleEntry> entries)
+    {
+        var owners = new Dictionary<int, string>();
+        foreach (var entry in entries)
+        {
+            if (!LoadsFromBytecode(entry)) continue;
+            var publics = new List<int>();
+            foreach (var d in entry.Defined)
+                if (d.Visibility == PredicateVisibility.Public)
+                    publics.Add(Shumway.Core.FunctorTable.Intern(
+                        Shumway.Core.AtomTable.Intern(d.Indicator.Name, permanent: true).Id, d.Indicator.Arity));
+            E.RefuseSecondPublicOwner(entry.ModuleName, publics, multifile: null);
+            foreach (int fid in publics)
+                if (!owners.TryAdd(fid, entry.ModuleName) && owners[fid] != entry.ModuleName)
+                    throw new InvalidOperationException(
+                        PrologEngine.SecondPublicOwner(entry.ModuleName, owners[fid], fid));
+        }
+    }
+
     // The RequiresUnreferencedCode call below (RegisterForeignAssembly) is reached
     // only for a bundle that declares foreign assemblies — a deployment that must
     // ship those DLLs beside the bundle anyway, and therefore cannot rely on
@@ -340,6 +362,7 @@ internal sealed class BundleLoader
             effectiveEntries = effectiveEntries
                 .Where(e => e.ModuleName != Prelude.ModuleName).ToList();
         }
+        RefuseSecondPublicOwners(effectiveEntries);
         foreach (var entry in effectiveEntries)
         {
             // replay the entry's `:- op/3` definitions before loading it.
@@ -1966,7 +1989,10 @@ internal sealed class BundleLoader
             if (isPrelude && d.Visibility != PredicateVisibility.Dynamic)
                 E._preludeFunctors.Add(fid);
             if (d.Visibility == PredicateVisibility.Public)
+            {
                 manifest.PublicFunctors.Add(fid);
+                E.NotePublicOwner(entry.ModuleName, fid);
+            }
             else if (d.Visibility == PredicateVisibility.Dynamic)
             {
                 manifest.DynamicFunctors.Add(fid);

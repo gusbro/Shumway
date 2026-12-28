@@ -105,8 +105,10 @@ honest (`../design/cell-layout-detail.md` §Validation rules):
   predicate of the module it is written in. The legacy world, a plain file,
   a `:- module(Name)` module and anything compiled under `arity_compat`,
   keeps the global store. (ADR-038, amendment.)
-- **Public predicates are globally unique** (`ValidatePublicUniqueness`); two
-  modules cannot both export the same bare-global `foo/N`. Export-qualified
+- **Public predicates are globally unique**; two modules cannot both export
+  the same bare-global `foo/N`, unless both declare it multifile. The load of
+  the second is refused, with nothing of it added (`RefuseSecondPublicOwner`),
+  and each query setup checks it again (`ValidatePublicUniqueness`). Export-qualified
   (`:- module/2`) modules coexist by construction.
 
 ## Bytecode

@@ -3014,8 +3014,60 @@ public sealed partial class PrologEngine
         return TryExtractHead(clause, out name, out arity);
     }
 
+    // A module that declares each public functor: one of them when several
+    // declare it multifile. Null until a load asks. An entry whose module no
+    // longer declares the functor is looked for again.
+    private Dictionary<int, string>? _publicOwners;
+
+    /// <summary>Refuses the load that would give <paramref name="module"/> a
+    /// public predicate another module has: the public namespace is flat across
+    /// the loaded modules, and with two owners no goal could run.
+    /// <paramref name="multifile"/> answers whether the text being loaded
+    /// declares the predicate multifile.</summary>
+    internal void RefuseSecondPublicOwner(string module, IEnumerable<int> publics, Func<int, bool>? multifile)
+    {
+        foreach (int fid in publics)
+        {
+            if (OtherPublicOwner(module, fid) is not { } other) continue;
+            if (multifile is not null && multifile(fid)
+                && DeclaresMultifile(_modules[other], other, fid)) continue;
+            throw new InvalidOperationException(SecondPublicOwner(module, other, fid));
+        }
+    }
+
+    internal static string SecondPublicOwner(string module, string other, int fid)
+    {
+        var (atomId, arity) = FunctorTable.Lookup(fid);
+        string pi = (AtomTable.GetById(atomId)?.Name ?? "?") + "/" + arity;
+        string refused = module == DefaultModuleName ? "this text" : $"module '{module}'";
+        return $"{pi} is declared public in module '{other}' already, so {refused} was not loaded. "
+            + "Make it public in one of them, or declare it multifile in both";
+    }
+
+    private string? OtherPublicOwner(string module, int fid)
+    {
+        if (_publicOwners is null)
+        {
+            _publicOwners = new Dictionary<int, string>();
+            foreach (var (name, manifest) in _modules)
+                foreach (int f in manifest.PublicFunctors) _publicOwners[f] = name;
+        }
+        if (!_publicOwners.TryGetValue(fid, out string? owner)) return null;
+        if (owner != module && _modules.TryGetValue(owner, out ModuleManifest? m)
+            && m.PublicFunctors.Contains(fid)) return owner;
+        foreach (var (name, manifest) in _modules)
+            if (name != module && manifest.PublicFunctors.Contains(fid)) return name;
+        return null;
+    }
+
+    internal void NotePublicOwner(string module, int fid)
+    {
+        if (_publicOwners is not null) _publicOwners[fid] = module;
+    }
+
     /// <summary>Throws if more than one module declares the same functor
-    /// public — the public namespace is flat across all loaded modules.</summary>
+    /// public. A load that would bring that about was refused
+    /// (<see cref="RefuseSecondPublicOwner"/>).</summary>
     private void ValidatePublicUniqueness()
     {
         // The answer is a function of the modules' declarations, and every
@@ -3062,7 +3114,7 @@ public sealed partial class PrologEngine
     internal long PublicUniquenessChecks;
 
     // A modern module records the declaration under its own predicate.
-    private static bool DeclaresMultifile(ModuleManifest m, string module, int fid)
+    internal static bool DeclaresMultifile(ModuleManifest m, string module, int fid)
         => m.MultifileFunctors.Contains(fid)
            || (m.OwnsDynamics && m.MultifileFunctors.Contains(MangleFunctor(module, fid)));
 
