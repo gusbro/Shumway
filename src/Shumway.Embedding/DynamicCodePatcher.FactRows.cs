@@ -248,10 +248,9 @@ internal sealed class FactRowTable
     // Unified from its head with each variable one term for the call: it
     // has a variable, or an argument that is a float or a string.
     private bool[] _open = Array.Empty<bool>();
-    // Unified from a copy of its whole head: an argument's term is not one
-    // run of the image's cells (two arguments share a part of it, or a
-    // string goes on in another block), so no part of it can be copied
-    // or matched alone.
+    // Unified from a copy of its whole head: a term of it is not one run of
+    // the image's cells (two places share a part of it, or a string goes on
+    // in another block), so no part of it can be copied or matched alone.
     private bool[] _whole = Array.Empty<bool>();
     private bool[] _code = Array.Empty<bool>();         // answered by its clause
 
@@ -418,9 +417,11 @@ internal sealed class FactRowTable
 
     // The hash of the term an image cell names. Flags: Unhashable for a
     // term with a variable, a float or a string in it, or too deep;
-    // HasVariable for one with a variable; Scattered for one that is not
-    // all within the cells from `lo` to `hi`, the run of the argument it is
-    // in, or that holds a string with more than its own block.
+    // HasVariable for one with a variable; Scattered for one no part of
+    // which can be copied alone: a term in it names a cell before its own
+    // block (`lo`), as the second of two places that share a term does, or
+    // past the argument's run (`hi`), or it holds a string with more than
+    // its own block.
     private static long HashImage(ReadOnlySpan<Cell> cells, ReadOnlySpan<int> arities, Cell ic, ref int flags,
         int depth, int lo, int hi)
     {
@@ -440,7 +441,7 @@ internal sealed class FactRowTable
                     h = Mix(h, cells[p].Data);
                     int n = arities[p];
                     for (int j = 0; j < n; j++)
-                        h = Mix(h, HashImage(cells, arities, cells[p + 1 + j], ref flags, depth + 1, lo, hi));
+                        h = Mix(h, HashImage(cells, arities, cells[p + 1 + j], ref flags, depth + 1, p, hi));
                     return h;
                 }
                 case Tag.Lis:
@@ -448,8 +449,9 @@ internal sealed class FactRowTable
                     if (depth > MaxDepth) { flags |= Unhashable | HasVariable | Scattered; return 0; }
                     int p = ic.AsHeapIndex;
                     if (p < lo || p >= hi) flags |= Scattered;
-                    h = Mix(Mix(h, ListKey), HashImage(cells, arities, cells[p], ref flags, depth + 1, lo, hi));
+                    h = Mix(Mix(h, ListKey), HashImage(cells, arities, cells[p], ref flags, depth + 1, p, hi));
                     ic = cells[p + 1];
+                    lo = p;
                     continue;
                 }
                 case Tag.Ref:

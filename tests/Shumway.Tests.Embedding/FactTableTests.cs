@@ -380,6 +380,92 @@ public sealed class FactTableTests
             "findall(A-B-C, sh(A, B, C), L).",
         });
 
+    // A subterm that one argument holds twice is one block of the row: a part
+    // of the argument copied alone would name cells that were not copied.
+    [Theory]
+    [InlineData("X = g(1, 2), assertz(in(N, f(X, h(X, N))))")]
+    [InlineData("X = g(_, 2), assertz(in(N, f(X, h(X, N))))")]
+    [InlineData("X = [1, 2], assertz(in(N, f(X, [N | X])))")]
+    [InlineData("X = 1.5, Y = k(X), assertz(in(N, f(Y, h(X, Y))))")]
+    [InlineData("atom_string(ab, X), Y = k(X), assertz(in(N, f(Y, h(Y, X))))")]
+    [InlineData("X = g(1), Y = h(X, X), assertz(in(N, f(X, k(Y, N))))")]
+    [InlineData("X = tok(_, _), assertz(in(N, f(X, ctx(X, N, d(X)))))")]
+    public void AnArgumentThatHoldsATermTwice_AnswersForAPartOfIt(string add)
+        => Agree(":- dynamic(in/2).", new[]
+        {
+            $"forall(member(N, [1, 2, 3]), ({add})).",
+            Warm("in(2, _)"),
+            "in(2, f(_, P)).",
+            "in(N, f(_, P)).",
+            "in(N, f(Q, P)).",
+            "in(N, f(Q, h(P, R))).",
+            "in(N, f(_, k(P, R))).",
+            "in(N, f(_, k(h(P, _), R))).",
+            "in(N, f(_, [P | R])).",
+            "in(N, f(tok(A, B), ctx(P, 2, R))).",
+            "in(N, f(_, P)), arg(1, P, A), arg(2, P, B), garbage_collect.",
+            "findall(P, in(_, f(_, P)), L).",
+        });
+
+    // The rest of the call keeps its own bindings: the variables beside the
+    // part were written over.
+    [Fact]
+    public void APartOfARow_LeavesTheRestOfTheCallAlone()
+        => Agree(":- dynamic(rule/2).", new[]
+        {
+            "forall(member(N, [1, 2, 3]), (H = tok(_, _, _), assertz(rule(r(H, body, ctx(H, N)), src(x, file, N-N))))).",
+            Warm("rule(_, src(_, _, 2-_))"),
+            "rule(r(tok(_, _, _), _, C), src(D, F, L)).",
+            "rule(r(_, _, ctx(C, 2)), src(D, F, L)).",
+            "rule(r(_, B, C), src(D, F, A-B2)), A > 1.",
+        });
+
+    // Facts whose terms share parts at random, asked with parts of them
+    // replaced by variables.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void FactsThatShareTermsAtRandom_AnswerAsTheirClausesDo(int seed)
+    {
+        var random = new Random(seed);
+        var goals = new List<string>();
+        var asked = new List<string>();
+        for (int fact = 0; fact < 12; fact++)
+        {
+            // Each part is made of parts made before it, named by a variable
+            // in the goal that asserts the fact and written out in a question.
+            var bind = new List<string>();
+            var parts = new List<Func<string>>();
+            string Leaf() => random.Next(6) switch
+            {
+                0 => "a", 1 => "b", 2 => random.Next(4).ToString(), 3 => "1.5", 4 => "[]", _ => $"V{random.Next(2)}",
+            };
+            for (int i = 0; i < 6; i++)
+            {
+                var kids = new (string Name, Func<string> Text)[random.Next(1, 4)];
+                for (int k = 0; k < kids.Length; k++)
+                {
+                    int part = random.Next(-2, parts.Count);
+                    string leaf = Leaf();
+                    kids[k] = part < 0 ? (leaf, () => leaf.StartsWith('V') ? "_" : leaf) : ($"P{part}", parts[part]);
+                }
+                string functor = random.Next(3) == 0 ? "[" : "fgh"[random.Next(3)] + "(";
+                string Shape(IEnumerable<string> args) => functor == "[" ? "[" + string.Join(", ", args) + "]" : functor + string.Join(", ", args) + ")";
+                bind.Add($"P{i} = {Shape(Array.ConvertAll(kids, k => k.Name))}");
+                parts.Add(() => random.Next(4) == 0 ? "_" + (char)('A' + random.Next(3)) : Shape(Array.ConvertAll(kids, k => k.Text())));
+            }
+            goals.Add($"{string.Join(", ", bind)}, assertz(any({fact % 5}, P5, t(P4, P3))).");
+            for (int q = 0; q < 6; q++)
+                asked.Add($"Q = any(N, {parts[5]()}, t({parts[4]()}, {(q % 2 == 0 ? "Z" : parts[3]())})), Q, acyclic_term(Q).");
+            asked.Add($"any({fact % 5}, X, t(Y, Z)).");
+        }
+        goals.Add(Warm("any(1, _, _)"));
+        goals.AddRange(asked);
+        Agree(":- dynamic(any/3).", goals.ToArray());
+    }
+
     [Fact]
     public void APredicateOfRulesAlone_RunsItsClauses()
         => Agree(Rules, new[]

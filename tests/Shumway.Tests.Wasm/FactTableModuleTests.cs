@@ -869,6 +869,19 @@ public sealed class FactTableModuleTests
         Assert.Equal(plain.Query(heap).Bindings["D"].ToString(), tiered.Query(heap).Bindings["D"].ToString());
     }
 
+    // A term one argument holds twice: a part of the argument is no block of
+    // its own, so the row is copied whole here too.
+    [Fact]
+    public void ARowWithAnArgumentThatHoldsATermTwice_IsCopiedWhole()
+    {
+        var (plain, tiered) = BothWithTerms();
+        foreach (var engine in new[] { plain, tiered })
+            Assert.True(engine.Query("X = g(1, [b, 1.5]), assertz(s(400, f(X, h(X, a)), 1.0)).").Success);
+        TermsTakenInModule(plain, tiered, "term_of(400, f(_, P), _), P == h(g(1, [b, 1.5]), a).", 1);
+        TermsTakenInModule(plain, tiered, "term_of(400, f(Q, h(P, _)), _), P == g(1, [b, 1.5]), Q == P.", 1);
+        TermsTakenInModule(plain, tiered, "all_s(L), length(L, 201), last(L, f(_, P)-_), P == h(g(1, [b, 1.5]), a).", 1, 200);
+    }
+
     // A term deeper than the comparison follows: the host's row.
     [Fact]
     public void ARowDeeperThanTheComparisonGoes_IsTheHosts()
