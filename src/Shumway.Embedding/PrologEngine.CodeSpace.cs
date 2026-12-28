@@ -157,7 +157,14 @@ public sealed partial class PrologEngine
     /// buffer is over-allocated (capacity-doubled), so a slack tail
     /// of zero bytes (Invalid opcode) follows the valid region; a stray
     /// PC into it fails loudly.</summary>
-    internal int _persistentLength;
+    internal int _persistentLength
+    {
+        get => _persistentEnd.Length;
+        set => _persistentEnd.Length = value;
+    }
+
+    // Shared with the activations on the buffer; another buffer, another object.
+    internal CodeEnd _persistentEnd = new();
 
     /// <summary><see cref="_persistentLength"/> as the last link or adoption
     /// left it: the auto-compaction compares the buffer's growth since with
@@ -248,6 +255,7 @@ public sealed partial class PrologEngine
             MoveBreakpointRecord(program, grown, start);
             CallSitesMoved(program, grown);
             _persistentProgram = grown;
+            _persistentEnd = new CodeEnd { Length = start };
         }
         Array.Copy(code, 0, _persistentProgram!, start, code.Length);
         _persistentLength = (int)needed;
@@ -301,7 +309,7 @@ public sealed partial class PrologEngine
         if (!LoadingGoalKeepsBuffer)
         {
             _persistentProgram = null;
-            _persistentLength = 0;
+            _persistentEnd = new CodeEnd();
         }
         _dynamicLink = null;
         if (_adoptedStatics.Count > 0) _staticRelinkPending = true;
@@ -343,7 +351,7 @@ public sealed partial class PrologEngine
         if (!LoadingGoalKeepsBuffer)
         {
             _persistentProgram = null;
-            _persistentLength = 0;
+            _persistentEnd = new CodeEnd();
         }
         _dynamicLink = null;
         // The product holds a mutated predicate's compile as it was, which a

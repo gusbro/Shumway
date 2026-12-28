@@ -1861,8 +1861,10 @@ public sealed partial class PrologEngine
                 loadOffset: dynamicLoadOffset,
                 externalSymbols: staticLink.Addresses,
                 switchTableIdBase: staticLink.SwitchTables.Count);
-            _persistentLength =
-                prefix.Length + staticLink.Bytecode.Length + _dynamicLink.Bytecode.Length;
+            _persistentEnd = new CodeEnd
+            {
+                Length = prefix.Length + staticLink.Bytecode.Length + _dynamicLink.Bytecode.Length,
+            };
             _persistentLengthAtLink = _persistentLength;
             _persistentPrefixLength = prefix.Length;
             // Over-allocate so capacity-doubling AppendCode appends
@@ -2127,7 +2129,7 @@ public sealed partial class PrologEngine
         // the persistent buffer is over-allocated, so the
         // engine's ProgramLength must reflect the live region (not the
         // raw byte[] capacity) for AppendCode's offset accounting.
-        engine.SetInitialProgramLength(_persistentLength);
+        engine.ProgramEnd = _persistentEnd;
         engine.CodeLimit = CodeSpaceLimit;
         // the dispatch loop caches its ProgramView and
         // refreshes only when this generation flips, so the per-

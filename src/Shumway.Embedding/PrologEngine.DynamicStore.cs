@@ -250,7 +250,6 @@ public sealed partial class PrologEngine
             snap.SourcePosition, snap.ClauseSourcePositions)
         { PoolsRef = snap.PoolsRef };
 
-        ResyncOwnerAppendPosition(engine);
         bool ownsHost = EngineOwnsHostBuffer(engine);
         int loadOffset = engine.ProgramLength;
         var link = new Shumway.Compiler.Wam.Linker().Link(
@@ -1757,9 +1756,6 @@ public sealed partial class PrologEngine
     /// </list></summary>
     internal Shumway.Compiler.Wam.CompiledPredicate MaterializeDynamicTrampoline(Activation engine, int fid)
     {
-        // Root fix: never append at a stale owner position (see
-        // ResyncOwnerAppendPosition).
-        ResyncOwnerAppendPosition(engine);
         // capture buffer ownership before AppendCode (growth
         // reallocation changes the engine's reference).
         bool ownsHost = EngineOwnsHostBuffer(engine);
@@ -3755,9 +3751,6 @@ public sealed partial class PrologEngine
     private void AppendDynamicClauseIncrementalCore(
         Activation engine, int functorId, Clause newClause)
     {
-        // Root fix: a suspended owner resuming after a sibling extended the
-        // shared buffer must append after that content, not over it.
-        ResyncOwnerAppendPosition(engine);
         // Chain extension applies only when
         // chain state is populated (i.e. the predicate was compiled
         // as a try_me_else chain). Otherwise the layout is some
@@ -3970,9 +3963,6 @@ public sealed partial class PrologEngine
     private void PrependDynamicClauseIncrementalCore(
         Activation engine, int functorId, Clause newClause)
     {
-        // Root fix: a suspended owner resuming after a sibling extended the
-        // shared buffer must append after that content, not over it.
-        ResyncOwnerAppendPosition(engine);
         // mirror the assertz path: when the predicate was
         // auto-promoted mid-query (no trampoline ever built), build
         // one now so the chain prepend below has a chain to prepend
