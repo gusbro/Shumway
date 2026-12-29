@@ -797,40 +797,28 @@ that what it wrote reaches its files.
 
 ### A limit on a query's memory
 
-A query takes the memory it needs, and one that never stops building takes
-all there is. A host that runs queries it did not write can set a limit, in
-bytes:
+A query that never ends can use all the memory of the machine. You can set a
+limit, in bytes, to stop it before that:
 
 ```csharp
 var engine = new PrologEngine { QueryMemoryLimit = 256L * 1024 * 1024 };
 ```
 
-A query that needs more raises `resource_error(memory)`. The program can catch
-it like any other error, and the engine goes on working: the next query has
-the whole limit again. The limit holds for the queries that start after you
-set it. The least you can set is 1 MB, and 0, the default, is no limit. With
-an `EnginePool`, set it in the factory.
+A query that goes over the limit gets the error `resource_error(memory)`. The
+program can catch it with `catch/3`, and you can keep using the engine.
 
-The limit counts the query's terms and numbers, its stack and trails, and the
-solutions that `findall/3`, `bagof/3` and `setof/3` have collected. When
-`bagof/3` or `setof/3` leaves solutions for backtracking, the ones not yet
-given go on counting until the program asks for the last one or cuts. The
-limit does not count what outlives the query, such as asserted clauses, global
-variables and atoms, nor what your own .NET code allocates. A query that one of
-your foreign predicates runs has a limit of its own.
+- There is no limit unless you set one. The smallest limit is 1 MB.
+- The limit is for each query, and applies to the queries you start after
+  setting it.
+- With an `EnginePool`, set it in the factory.
+- It does not count asserted clauses, atoms, global variables, or the memory
+  your own .NET code uses.
+- For a short time the process can use more than the limit.
 
-The process can take more than the limit for a moment, while the engine moves
-a query's terms to a larger buffer or sorts out the groups of a `bagof/3` or
-`setof/3`.
-
-Without a limit of its own, a query can take what .NET gives the process. That
-too can be bounded, for the whole process, with .NET's own setting: the
-environment variable `DOTNET_GCHeapHardLimit` (in hexadecimal) or
-`System.GC.HeapHardLimit` in `runtimeconfig.json`. .NET Framework has no such
-setting. When .NET finds no memory the query gets the same
-`resource_error(memory)`. With several queries at once it may be any of them, or
-other code of the process, that finds none; a `QueryMemoryLimit` below the
-limit of the process stops the one that takes too much.
+.NET also has a limit for the whole process, `DOTNET_GCHeapHardLimit` (not on
+.NET Framework). If .NET runs out of memory, the query gets the same error. Use
+`QueryMemoryLimit` when you run several queries at the same time, so that one of
+them cannot take the memory of the others.
 
 ### A working directory per engine
 
@@ -2259,9 +2247,8 @@ of each frame, and stepping through the Prolog ports.
 ## Limits
 
 Integers are unbounded; the heap, the stacks and the trails grow as a query
-needs them, up to
-[the limit the host sets](#a-limit-on-a-querys-memory), if any. These limits
-are deliberate.
+needs them, up to [the limit you set](#a-limit-on-a-querys-memory). Three
+limits are deliberate.
 
 | Limit | Value | At the limit |
 |---|---|---|

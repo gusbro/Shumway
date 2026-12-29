@@ -602,11 +602,10 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("save_state", 1, SaveState1,
             Database, "save_state(+File)",
             "Writes a snapshot of the engine's user-visible state to File. "
-            + "Holds the text of every source loaded, with those it loads or "
-            + "includes, and the clauses every dynamic predicate has now. "
-            + "restore_state/1 brings that program back, in this engine or in "
-            + "another, and needs none of the source files. A bundle a goal "
-            + "loaded is named by its path, and is read from there again.");
+            + "Captures every consulted source (in order, minus the prelude) "
+            + "plus every currently asserted dynamic clause. The snapshot is a "
+            + "Shumway bundle; restore_state/1 reconstitutes equivalent state "
+            + "on a fresh engine.");
         BuiltinsRegistry.Register("save_state", 2, SaveState2,
             Database, "save_state(+File, +Options)",
             "Like save_state/1 but accepts an options list. Recognised: "
@@ -914,12 +913,10 @@ public static partial class MetaBuiltins
 
         BuiltinsRegistry.Register("restore_state", 1, RestoreState1,
             Database, "restore_state(+File)",
-            "Restores a snapshot produced by save_state/1,2. A full one "
-            + "replaces the program: the sources are loaded again, with their "
-            + "directives, and each dynamic predicate has the clauses it had "
-            + "at the save. The rest of the goal calls the restored program. "
-            + "Bundles the host loaded stay. A dynamic-only snapshot adds its "
-            + "clauses to the engine's, as assertz/1 does. Throws existence_error if File doesn't "
+            "Restores a snapshot produced by save_state/1,2. Full-mode "
+            + "snapshots reset the engine first and replay the saved "
+            + "consults; dynamic-only snapshots merge their clauses into "
+            + "the engine via assertz. Throws existence_error if File doesn't "
             + "exist, or type_error if it isn't a save_state snapshot.");
         BuiltinsRegistry.Register("reconsult", 1, Reconsult,
             Database, "reconsult(+File)",
