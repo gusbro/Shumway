@@ -2151,7 +2151,7 @@ public sealed partial class PrologEngine
         engine.RetiredBuildResolver = _retiredBuildResolver ??= RetiredBuildAddress;
         engine.ResolveLateHelper = fid =>
         {
-            int address = TryMaterializeAssertHelper(engine, fid);
+            int address = LinkLateHelper(engine, fid);
             return address != -1 ? address : ResolveFromAttachedLibraries(engine, fid);
         };
         engine.ResolveModuleFallback = fid => ResolveModuleFallback(engine, fid);
