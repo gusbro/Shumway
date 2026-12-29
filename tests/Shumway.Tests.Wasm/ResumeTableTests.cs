@@ -80,6 +80,67 @@ public sealed class ResumeTableTests
         Assert.Equal(22, cur);
     }
 
+    /// <summary>A functor's rows go together, whatever was set and cleared
+    /// before: compared with a plain map over many random operations.</summary>
+    [Fact]
+    public void ClearingAFunctorClearsItsRowsAlone()
+    {
+        var random = new System.Random(20261229);
+        var t = new WasmResumeTable(4);
+        var expected = new Dictionary<int, (int Module, int Cursor)>();
+        var markers = new int[12, 40];
+        for (int f = 0; f < 12; f++)
+            for (int a = 0; a < 40; a++)
+                markers[f, a] = Activation.EncodeResumeMarker(434_300 + f, 0x7000 + a);
+        int cleared = 0;
+        for (int step = 0; step < 20_000; step++)
+        {
+            int f = random.Next(12), a = random.Next(40);
+            switch (random.Next(40))
+            {
+                case 0:
+                    t.ClearFunctor(434_300 + f);
+                    for (int i = 0; i < 40; i++) if (expected.Remove(markers[f, i])) cleared++;
+                    break;
+                case 1:
+                    t.ClearModule(a % 5);
+                    foreach (var (marker, row) in expected.ToArray())
+                        if (row.Module == a % 5) expected.Remove(marker);
+                    break;
+                case < 6:
+                    t.Clear(markers[f, a]);
+                    expected.Remove(markers[f, a]);
+                    break;
+                default:
+                    t.Set(markers[f, a], moduleId: step % 5, cursor: step);
+                    expected[markers[f, a]] = (step % 5, step);
+                    break;
+            }
+            if (step % 50 != 0) continue;
+            foreach (int marker in markers)
+                Assert.Equal(expected.TryGetValue(marker, out var row) ? row : (-1, -1),
+                             t.TryGet(marker, out int module, out int cursor) ? (module, cursor) : (-1, -1));
+        }
+        Assert.True(cleared > 1000);
+    }
+
+    /// <summary>A load evicts every predicate it changed, and the table has a
+    /// row for each address of every build: a walk of the table for each of
+    /// them would read ten thousand million rows here.</summary>
+    [Fact]
+    public void ClearingManyFunctorsOfALargeTableCostsTheirRows()
+    {
+        const int functors = 20_000;
+        var t = new WasmResumeTable(1 << 19);
+        for (int f = 0; f < functors; f++)
+            for (int a = 0; a < 3; a++)
+                t.Set(Activation.EncodeResumeMarker(500_000 + f, a), 1, a);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (int f = 0; f < functors; f++) t.ClearFunctor(500_000 + f);
+        Assert.InRange(clock.ElapsedMilliseconds, 0, 3000);
+        Assert.False(t.TryGet(Activation.EncodeResumeMarker(500_000, 2), out _, out _));
+    }
+
     /// <summary>Module 0 is a real module, and its rows must not read as
     /// absent — the reason a row stores moduleId + 1.</summary>
     [Fact]

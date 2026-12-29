@@ -40,7 +40,10 @@ public sealed class WasmResumeTable
     public const int CursorBits = 20, FunctionBits = 20;
 
     public WasmResumeTable(int initialRows = 4096)
-        => _rows = new long[initialRows];
+    {
+        _rows = new long[initialRows];
+        _nextOfFunctor = new int[initialRows];
+    }
 
     /// <summary>Hands out the next module id for this engine. Ids are dense
     /// and start at 0, so they index the moduleId -&gt; table-index array the
@@ -385,6 +388,13 @@ public sealed class WasmResumeTable
             int grown = _rows.Length;
             while (grown <= i) grown *= 2;
             Array.Resize(ref _rows, grown);
+            Array.Resize(ref _nextOfFunctor, grown);
+        }
+        if (_nextOfFunctor[i] == 0)
+        {
+            int functorId = Activation.DecodeResumeMarker(marker).FunctorId;
+            _nextOfFunctor[i] = _firstOfFunctor.TryGetValue(functorId, out int first) ? first : -1;
+            _firstOfFunctor[functorId] = i + 1;
         }
         _rows[i] = ((long)(moduleId + 1) << (CursorBits + FunctionBits))
                  | ((long)function << CursorBits) | (uint)cursor;
@@ -408,17 +418,26 @@ public sealed class WasmResumeTable
             if ((ulong)_rows[i] >> (CursorBits + FunctionBits) == owner) _rows[i] = 0;
     }
 
+    // The rows set for each functor, as a list threaded through the table: the
+    // first row's index plus one, then for each row the next one's, -1 at the
+    // end and 0 for a row in no list. ClearFunctor cannot walk _rows: a load
+    // evicts every predicate it changed, and the table has a row for each
+    // address of every build of the process.
+    private readonly Dictionary<int, int> _firstOfFunctor = new();
+    private int[] _nextOfFunctor;
+
     /// <summary>Forgets every row of one functor: what an eviction, or a
-    /// takeover by a newer module, does. Linear in the table; both are
-    /// rare.</summary>
+    /// takeover by a newer module, does. Costs that functor's rows.</summary>
     public void ClearFunctor(int functorId)
     {
-        for (int i = 0; i < _rows.Length; i++)
+        if (!_firstOfFunctor.TryGetValue(functorId, out int row)) return;
+        _firstOfFunctor.Remove(functorId);
+        while (row > 0)
         {
-            if (_rows[i] == 0) continue;
-            if (Activation.DecodeResumeMarker(Activation.ResumeMarkerBase + i).FunctorId
-                == functorId)
-                _rows[i] = 0;
+            int i = row - 1;
+            _rows[i] = 0;
+            row = _nextOfFunctor[i];
+            _nextOfFunctor[i] = 0;
         }
     }
 
