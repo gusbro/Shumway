@@ -1,5 +1,6 @@
 using Shumway.Compiler.Wam;
 using Shumway.Core;
+using Shumway.Interpreter;
 
 namespace Shumway.Embedding;
 
@@ -26,6 +27,11 @@ public sealed partial class PrologEngine
         /// <summary>Where the query's own code lies in the buffer, [Start, End);
         /// End is 0 once the code was given back (ReleaseQueryCode).</summary>
         public int QueryStart, QueryEnd;
+
+        /// <summary>The query's entry, and the operand of the buffer's launcher
+        /// that calls it: one launcher for every query on the buffer, so each
+        /// writes its own as it starts (<see cref="StartQuery"/>).</summary>
+        public int QueryEntry, LauncherOperand;
 
         /// <summary>The goal's clauses as its setup transformed them, before
         /// the module rewrite (ADR-015, amendment of 2026-12-03).</summary>
@@ -258,6 +264,16 @@ public sealed partial class PrologEngine
         engine.EnterAtomRun();
         _running.Add(engine);
         if (engine.HostProgram is LinkedProgram p && !ReferenceEquals(p, _cur)) SwitchTo(p);
+    }
+
+    /// <summary>Starts the query set up in <paramref name="engine"/>. Others may
+    /// have been set up since, or have run to their end.</summary>
+    private static InterpreterResult StartQuery(BytecodeInterpreter interp,
+        Shumway.Core.ProgramView program, Activation engine)
+    {
+        if (engine.HostProgram is LinkedProgram p)
+            BytecodeIO.WriteInt32(engine.CurrentProgram ?? program.Primary, p.LauncherOperand, p.QueryEntry);
+        return interp.Run(program, 0);
     }
 
     /// <summary>The run <see cref="EnterRun"/> began has stopped,

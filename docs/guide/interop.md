@@ -121,6 +121,10 @@ signature (the bridge passes the live engine). Overloads:
 Bindings the goal makes persist on the shared heap and are visible to the outer
 computation (and correctly undone if it later backtracks past the call).
 
+The goal may run the heap collector, which moves terms. The arguments of your
+method and the engine's registers stay valid. A `Cell` or a heap index that your
+code read before the call does not: read it again from its register.
+
 **Database mutation.** The goal you pass is a real goal on the live engine, so a
 foreign method can mutate the Prolog database (`assertz`, `asserta`, `retract`,
 `abolish`) through the same mechanism:

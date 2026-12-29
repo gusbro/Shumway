@@ -161,21 +161,38 @@ public sealed partial class IlPredicateCompiler
     /// control. Every other builtin call stores nothing.</summary>
     private static void EmitArtifactStore(IlEmit emit, int builtinId)
     {
-        if (!Shumway.Builtins.BuiltinsRegistry.GetById(builtinId).MayChangeCode) return;
+        if (!Shumway.Builtins.BuiltinsRegistry.GetById(builtinId).MayChangeCode || !HasRunningName) return;
+        emit.LoadArgument(0);
+        EmitRunningName(emit);
+        emit.StoreField(IlArtifactField);
+    }
+
+    /// <summary>A drain that comes back to the method: a woken goal may change
+    /// code too, so the method names itself to it.</summary>
+    private static void EmitWakeupFlush(IlEmit emit, IlLabel failLabel)
+    {
+        emit.LoadArgument(0);
+        if (HasRunningName) EmitRunningName(emit);
+        else emit.LoadConstant(0);
+        EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
+        emit.BranchIfFalse(failLabel);
+    }
+
+    private static bool HasRunningName => _persistPatches is not null ? CodeFid != 0 : _artifact is not null;
+
+    /// <summary>What the method stores to say it is running. A bundle's code
+    /// has no artifact when it is baked: it names its predicate, negated
+    /// (ADR-049, point 17).</summary>
+    private static void EmitRunningName(IlEmit emit)
+    {
         if (_persistPatches is not null)
         {
-            // A bundle's code has no artifact when it is baked: it names its
-            // predicate, negated (ADR-049, point 17).
-            if (CodeFid == 0) return;
-            emit.LoadArgument(0);
             EmitFunctorId(emit, CodeFid);
             emit.Negate();
-            emit.StoreField(IlArtifactField);
-            return;
         }
-        if (_artifact is not { } artifact) return;
-        emit.LoadArgument(0);
-        emit.LoadConstant(artifact.Id);
-        emit.StoreField(IlArtifactField);
+        else
+        {
+            emit.LoadConstant(_artifact!.Id);
+        }
     }
 }

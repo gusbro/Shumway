@@ -14,8 +14,8 @@ namespace Shumway.Core;
 /// <para>The host writes, the module only reads, so the list stays the one
 /// source of truth and the image is a pure derivation. There are exactly
 /// four writers of the list and each one calls through here: the append in
-/// TrailAttrChange, the truncation an AttrModify unwind does, the orphan
-/// clearing a cut's compaction does, and the heap GC's relocation. <see
+/// TrailAttrChange, the truncation an unwind or TrimDeadAttrLog does, the
+/// orphan clearing a cut's compaction does, and the heap GC's relocation. <see
 /// cref="AttrLogMirrorVerify"/> asserts the derivation, which is what keeps
 /// a fifth writer from being added in silence.</para>
 ///

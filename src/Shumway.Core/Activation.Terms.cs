@@ -1752,6 +1752,7 @@ public sealed partial class Activation
                         // so dropping the tail needs no write of its own.
                         _attrTrailLog.RemoveRange(
                             entry.HeapIdx, _attrTrailLog.Count - entry.HeapIdx);
+                        TrimDeadAttrLog();
                     }
                 }
                 break;
@@ -2156,7 +2157,7 @@ public sealed partial class Activation
         int functorIdB = _heap[fB].AsFunctorId;
         if (functorIdA != functorIdB) return false;
         if (activePairs is not null
-            && !activePairs.Add(((long)fA << 32) | (uint)fB))
+            && !activePairs.Add(PairKey(fA, fB)))
             return true;   // pair already in the system — rational-tree unify
         var (_, arity) = FunctorTable.Lookup(functorIdA);
         for (int i = 1; i <= arity; i++)
@@ -2228,7 +2229,7 @@ public sealed partial class Activation
         while (true)
         {
             if (activePairs is not null
-                && !activePairs.Add(((long)hA << 32) | (uint)hB))
+                && !activePairs.Add(PairKey(hA, hB)))
                 return true;   // cyclic spine — rational-tree unify
             if (TryUnifyLeaf(hA, hB, out bool unified))
             {
@@ -2964,10 +2965,14 @@ public sealed partial class Activation
     /// ~ns-per-cut cost is below the wall-clock noise floor and only applies to
     /// opt-in Tier-1 IL, so the simple always-on runtime guard wins for now.</para>
     /// </summary>
+    /// <param name="running">The name of the code that drains
+    /// (<see cref="RunningArtifact"/>), or 0 to leave the one there is.</param>
     [System.Runtime.CompilerServices.MethodImpl(HelperImpl.FixedInline)]
-    public bool FlushWakeupsForIlCut()
+    public bool FlushWakeupsForIlCut(int running)
     {
         if (_pendingWakeups.Count == 0) return true;
+        // Named here and not by the caller: with nothing pending it costs nothing.
+        if (running != 0) _ilArtifact = running;
         return Tier1WakeupFlusher is null || Tier1WakeupFlusher();
     }
 

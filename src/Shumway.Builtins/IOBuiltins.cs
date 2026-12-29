@@ -585,13 +585,20 @@ public static class IOBuiltins
                 {
                     // ~p — print/1: ~w with the portray/1 hook consulted first.
                     Cell arg = ConsumeArg(args, ref argIdx, name);
-                    TermRenderer.Render(engine, arg, output,
-                        new TermRenderOptions
-                        {
-                            Operators = engine.Operators,
-                            Numbervars = true,
-                            Portray = engine.PortrayHook,
-                        });
+                    Cell[] rest = args.ToArray();   // the hook may collect the heap
+                    engine.HoldCells(rest, rest.Length);
+                    try
+                    {
+                        TermRenderer.Render(engine, arg, output,
+                            new TermRenderOptions
+                            {
+                                Operators = engine.Operators,
+                                Numbervars = true,
+                                Portray = engine.PortrayHook,
+                            });
+                    }
+                    finally { engine.ReleaseCells(); }
+                    for (int r = argIdx; r < rest.Length; r++) args[r] = rest[r];
                     break;
                 }
                 case 'i':

@@ -60,9 +60,7 @@ public sealed partial class IlPredicateCompiler
     {
         if (!DrainHandsOver)
         {
-            emit.LoadArgument(0);
-            EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
-            emit.BranchIfFalse(failLabel);
+            EmitWakeupFlush(emit, failLabel);
             return;
         }
         var skip = emit.DefineLabel($"cut_drain_skip_{NextLabelSeq()}");

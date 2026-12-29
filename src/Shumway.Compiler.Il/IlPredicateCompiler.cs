@@ -357,7 +357,7 @@ public sealed partial class IlPredicateCompiler
     // with a single field read when nothing is queued, so non-attvar programs
     // pay essentially nothing per cut.
     private static readonly MethodInfo EngineFlushWakeupsForIlCutMethod =
-        typeof(Activation).GetMethod(nameof(Activation.FlushWakeupsForIlCut), Type.EmptyTypes)!;
+        typeof(Activation).GetMethod(nameof(Activation.FlushWakeupsForIlCut), new[] { typeof(int) })!;
     // ADR-031 — CP-free guard commit: the fast-path check that lets the
     // emitted commit skip materialising the clause choice point entirely
     // (see EmitCpFreeGuardCommit).

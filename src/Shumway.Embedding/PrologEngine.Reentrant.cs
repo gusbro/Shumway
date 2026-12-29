@@ -41,21 +41,30 @@ public sealed partial class PrologEngine
         try
         {
             Cell goalCell = Materializer.MaterializeAsCellSharing(engine, goal, varMap);
-            if (!solve(goalCell))
+            var names = new List<string>(varMap.Count);
+            var vars = new Cell[varMap.Count];
+            foreach (var kv in varMap) { vars[names.Count] = Cell.Ref(kv.Value); names.Add(kv.Key); }
+            if (!SolveHolding(engine, solve, goalCell, vars, vars.Length))
             {
                 solution = new Solution(success: false,
                     bindings: ImmutableDictionary<string, Term>.Empty, engine: this);
                 return false;
             }
 
-            var names = new List<string>(varMap.Count);
-            var idx = new int[varMap.Count];
-            int i = 0;
-            foreach (var kv in varMap) { names.Add(kv.Key); idx[i++] = kv.Value; }
+            var idx = new int[vars.Length];
+            for (int i = 0; i < idx.Length; i++) idx[i] = vars[i].AsHeapIndex;
             solution = BuildSolution(names, idx, engine, isLast: true, host: this);
             return true;
         }
         finally { engine.ReturnReentrantVarMap(varMap); }
+    }
+
+    // The goal may collect the heap, which moves the variables read after it.
+    private static bool SolveHolding(Activation engine, Func<Cell, bool> solve, Cell goal, Cell[] vars, int count)
+    {
+        engine.HoldCells(vars, count);
+        try { return solve(goal); }
+        finally { engine.ReleaseCells(); }
     }
 
     /// <summary>Lean single-output re-entrant solve: solves <paramref name="goal"/> once
@@ -79,8 +88,16 @@ public sealed partial class PrologEngine
         try
         {
             Cell goalCell = Materializer.MaterializeAsCellSharing(engine, goal, varMap);
-            if (!solve(goalCell)) { value = default!; return false; }
-            if (!varMap.TryGetValue(outVar, out int heapIdx))
+            bool named = varMap.TryGetValue(outVar, out int heapIdx);
+            Cell[] held = System.Buffers.ArrayPool<Cell>.Shared.Rent(1);
+            try
+            {
+                held[0] = Cell.Ref(heapIdx);
+                if (!SolveHolding(engine, solve, goalCell, held, named ? 1 : 0)) { value = default!; return false; }
+                heapIdx = held[0].AsHeapIndex;
+            }
+            finally { System.Buffers.ArrayPool<Cell>.Shared.Return(held); }
+            if (!named)
                 throw new ArgumentException(
                     $"goal has no variable named '{outVar}'", nameof(outVar));
             if (HasUserConverters

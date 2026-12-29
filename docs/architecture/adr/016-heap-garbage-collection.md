@@ -209,6 +209,11 @@ third of its time.
   (Phase 16 threaded dispatch); a GC request is honoured there. IL code
   must not cache raw heap indices across a safe point in CLR locals
   without re-reading post-GC — to be audited as part of implementation.
+- **C# code that runs a goal** (the writer with a `portray/1` hook, `format/2`,
+  `SolveOnce`, the nested drivers of the interpreter): the goal reaches safe
+  points, so the cells and heap indices the C# code uses after it are
+  registered first, with `HoldCells` or, for a structure of its own,
+  `HoldHeap`. The collector marks and moves them.
 
 ### IL audit result (chunk 212)
 

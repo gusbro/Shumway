@@ -84,7 +84,6 @@ internal sealed partial class DynamicCodePatcher
         // keeps them where this one put them (ADR-015, amendment on adopted
         // code).
         int tableBase = E.SnapshotTableBase(tables.Count);
-        ResyncOwnerAppendPosition(engine);
         var link = new Linker().Link(new[] { index }, engine.ProgramLength,
             externalSymbols: null, switchTableIdBase: tableBase);
         int start = engine.AppendCode(link.Bytecode);

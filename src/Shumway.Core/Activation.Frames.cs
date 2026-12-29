@@ -1381,6 +1381,17 @@ public sealed partial class Activation
         return _attrTrailLog[logIndex].Home < effectiveFloor;
     }
 
+    // Takes the dead records off the end of the attribute log. With every
+    // entry since a choice point dropped by cuts, backtracking to it unwinds
+    // none, so waiting for an unwind kept one record per change for the rest
+    // of the query. No entry names a dead record: its index is free to reuse.
+    private void TrimDeadAttrLog()
+    {
+        int count = _attrTrailLog.Count, live = count;
+        while (live > 0 && _attrTrailLog[live - 1].Home == int.MinValue) live--;
+        if (live < count) _attrTrailLog.RemoveRange(live, count - live);
+    }
+
     // The frame a moved record belongs to follows it.
     private void MovedCatchRecord(in ExtraTrailEntry entry, int to)
     {
@@ -1442,6 +1453,7 @@ public sealed partial class Activation
         int beforeExtra = _extraTrailTop, beforeBind = _bindingTrailTop;
         bool diagReadLog = false, diagWroteLog = false,
              diagDroppedRecord = false, diagClippedFrame = false;
+        bool orphaned = false;
 
         // A cut's "young entry" drop reasons about backtracking: anything
         // above the parent CP's heap top is truncated by any outer
@@ -1549,12 +1561,13 @@ public sealed partial class Activation
                 // phrase_from_file retained its entire consumed input through
                 // exactly these orphans (one per chunk, via the frozen tail's
                 // old attribute). Dead records are skipped by mark/relocate
-                // and physically reclaimed when an unwind truncates past them.
+                // and reclaimed by TrimDeadAttrLog once no live one is above.
                 if ((uint)entry.HeapIdx < (uint)_attrTrailLog.Count)
                 {
                     diagWroteLog = true;
                     _attrTrailLog[entry.HeapIdx] = (int.MinValue, 0, 0);
                     AttrLogMirrorSet(entry.HeapIdx, int.MinValue);
+                    orphaned = true;
                 }
             }
             extraRead++;
@@ -1569,6 +1582,7 @@ public sealed partial class Activation
             bindingRead++;
         }
 
+        if (orphaned) TrimDeadAttrLog();
         Diagnostics.CompactCensus.NoteVisited(
             (beforeExtra - startExtra) + (beforeBind - startBinding));
         _bindingTrailTop = bindingWrite;

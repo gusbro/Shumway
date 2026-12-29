@@ -1650,9 +1650,7 @@ public sealed partial class IlPredicateCompiler
                 // point under them their cuts compact the trail past the marks
                 // this chain untrails to.
                 if (chainScope is not null) EmitScopedWakePoint(emit, c.CutPc);
-                emit.LoadArgument(0);
-                EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
-                emit.BranchIfFalse(preCutFail);
+                EmitWakeupFlush(emit, preCutFail);
                 if (chainScope is not null) chainScope.PreCut = false;
                 // Slice 2 — post-commit: failures exit the callee.
                 IlLabel committedFail = outerFail;
@@ -2057,11 +2055,7 @@ public sealed partial class IlPredicateCompiler
         if (DrainHandsOver)
             EmitDrainHandingOver(emit, failLabel, g.CutPc);
         else
-        {
-            emit.LoadArgument(0);
-            EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
-            emit.BranchIfFalse(failLabel);
-        }
+            EmitWakeupFlush(emit, failLabel);
         EmitTheCut();
         if (g.NeedsSnapshot)
         {
