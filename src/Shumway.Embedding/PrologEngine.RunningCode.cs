@@ -631,7 +631,8 @@ public sealed partial class PrologEngine
         private void Version(LinkedVersion v)
         {
             int fid = v.Pred.FunctorId;
-            string module = v.Source?.Module ?? ModuleOf(fid);
+            // A public predicate is named bare, whoever declares it.
+            string module = v.Source?.Module ?? E.PublicOwner(fid) ?? ModuleOf(fid);
             if (!_changed.TryGetValue(module, out var names) || !_done.Add(v.Start)) return;
             var old = OldCode(v.Start, v.Pred);
             if (!Stale(old, names)) return;

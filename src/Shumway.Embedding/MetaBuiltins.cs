@@ -278,7 +278,7 @@ public static partial class MetaBuiltins
         // clause/2 path materialises through the heap, where every
         // unbound var picks up a synthetic _G<addr> name and the
         // user's "X" or "Acc" is lost.
-        BuiltinsRegistry.Register("$listing_pred_source", 2, ListingPredSource);
+        BuiltinsRegistry.Register("$listing_pred_source", 3, ListingPredSource);
         // SWI / SICStus / GNU-style clause pretty-printer.
         BuiltinsRegistry.Register("portray_clause", 1, PortrayClause1,
             Io, "portray_clause(+Clause)",

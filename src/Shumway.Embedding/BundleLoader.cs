@@ -2003,7 +2003,7 @@ internal sealed class BundleLoader
         // each predicate id is at most once in the precompiled set.
         if (!E._modules.TryGetValue(entry.ModuleName, out var manifest))
         {
-            manifest = new ModuleManifest(entry.ModuleName);
+            manifest = new ModuleManifest(entry.ModuleName) { Linked = true };
             E._modules[entry.ModuleName] = manifest;
         }
 
