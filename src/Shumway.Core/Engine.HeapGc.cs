@@ -172,7 +172,7 @@ public sealed partial class Activation
     {
         _safePointLimit = _gcThreshold > 0 ? _gcThreshold : int.MaxValue;
         Interlocked.MemoryBarrier();
-        if (_cancelRequested || _deadlineAt != 0 || _safePointRequests != 0 || _gcDiagActive)
+        if (_cancelRequested || _deadlineAt != 0 || _safePointRequests != 0 || _gcDiagActive || _trailsGrew)
             _safePointLimit = 0;
     }
 
@@ -468,6 +468,7 @@ public sealed partial class Activation
         // collection's mark): done on its own thread, at a goal boundary.
         if (_safePointRequests != 0)
             ApplySafePointRequests();
+        if (_trailsGrew && _gcInhibit == 0) CompactGrownTrails();
         bool collect = _gcDiagActive || (_gcThreshold > 0 && _heapTop >= _gcThreshold);
         if (!collect)
         {
@@ -759,6 +760,8 @@ public sealed partial class Activation
         int oldTop = _heapTop;
         if (oldTop == 0) return 0;
         HeapGcRuns++;
+        // Before the mark: what an entry of no use holds is garbage.
+        if (_extraTrailTop > 1 || _trailEverything) CompactTrailsWhole();
 
         // ---- mark every cell reachable from the roots. ----
         ulong[] bits = GcMarkBits(oldTop);

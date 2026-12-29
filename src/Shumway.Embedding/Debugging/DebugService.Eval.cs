@@ -886,9 +886,8 @@ public sealed partial class DebugService
         //   - the slide is order-preserving, so a mark's saved allocation point maps
         //     through the forwarding count (relocBoundary) and still separates
         //     before-the-mark cells from after-the-mark cells;
-        //   - trailed cells are roots, so no trail entry ever points at a collected cell,
-        //     and the trails are relocated in place, never compacted — the saved trail
-        //     tops stay true exactly as recorded;
+        //   - trailed cells are roots, so no trail entry ever points at a collected cell;
+        //     the trails were compacted before it, and MarksMoved gave the tops;
         //   - B / B0 / E / P are stack and code positions, untouched by a heap collection.
         // GcCount is refreshed so MarkIsValid keeps accepting the relocated marks. Marks
         // of other activations index other heaps: left alone.
@@ -902,6 +901,22 @@ public sealed partial class DebugService
                 GcCount = engine.HeapGcCount,
             };
         }
+    }
+
+    // A mark is a place the machine can go back to: what lies between two of
+    // them stays, and what only a mark since lost needed is given back.
+    void ITrailMarks.CollectMarks(Activation engine, List<Activation.MachineMark> into)
+    {
+        for (int i = 0; i < _portMarks.Count; i++)
+            if (ReferenceEquals(_portMarks[i].Engine, engine)) into.Add(_portMarks[i].State);
+    }
+
+    void ITrailMarks.MarksMoved(Activation engine, List<Activation.MachineMark> moved)
+    {
+        int next = 0;
+        for (int i = 0; i < _portMarks.Count; i++)
+            if (ReferenceEquals(_portMarks[i].Engine, engine))
+                _portMarks[i] = _portMarks[i] with { State = moved[next++] };
     }
 
     // ----- depth -----
