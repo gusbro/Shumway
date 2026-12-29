@@ -247,7 +247,10 @@ public sealed partial class PrologEngine
         RefuseSharedNames(bundle, name);
         _bundlesAttachedByName.TryAdd(name, path);
         _attachedLibraryPaths.Add(path);
-        AttachBundle(bundle, System.IO.Path.GetDirectoryName(path), name);
+        RecordingImport(
+            () => DirectiveText(new CompoundTerm("ensure_loaded", new Term[]
+                { new CompoundTerm("bundle", new Term[] { new AtomTerm(name) }) })),
+            () => AttachBundle(bundle, System.IO.Path.GetDirectoryName(path), name));
     }
 
     /// <summary>ADR-075, decision 6: attaches a library a bundle was linked
@@ -691,6 +694,7 @@ public sealed partial class PrologEngine
             pending = new PendingClauses(InstallStub(bareFid, owner));
             _pendingClauses[fid] = pending;
             _dynStore.PrependClause(fid, pending.Stub);
+            _clausesFromBundles?.Add(pending.Stub);
             InvalidateDynamicCache(fid);
         }
         pending.Seeds.Add(seed);
@@ -746,6 +750,7 @@ public sealed partial class PrologEngine
             {
                 var clause = TermCodec.DecodeClause(encoded);
                 _dynStore.AppendClause(fid, clause);
+                _clausesFromBundles?.Add(clause);
                 InvalidateDynamicCache(fid);
                 if (engine is not null) AppendDynamicClauseIncremental(engine, fid, clause);
                 if (LoadProfEnabled) ProfPendingInstallClauses++;

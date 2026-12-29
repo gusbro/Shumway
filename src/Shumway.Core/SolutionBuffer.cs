@@ -53,7 +53,62 @@ public sealed class SolutionBuffer : IAtomHolder
     private int[]? _payloadFrom;
 
     /// <summary>bagof/setof: each solution's witness key.</summary>
-    public List<string>? Keys;
+    public List<string>? Keys { get; private set; }
+
+    public void AddKey(string key)
+    {
+        Charge(KeyBytes(key));
+        (Keys ??= new List<string>()).Add(key);
+    }
+
+    // The string, its header and the reference to it.
+    private static long KeyBytes(string key) => 2L * key.Length + 32;
+
+    /// <summary>The solutions are in their groups: the keys are of no more use,
+    /// and <paramref name="bytes"/> say which group each one is in.</summary>
+    public void ReplaceKeys(long bytes)
+    {
+        if (Keys is { } keys)
+            foreach (string key in keys) bytes -= KeyBytes(key);
+        Keys = null;
+        Charge(bytes);
+    }
+
+    /// <summary>Nothing reads the buffer any more: no limit counts it.</summary>
+    public void Release() => ChargedTo = null;
+
+    /// <summary>The activation this buffer is open in, whose
+    /// <see cref="Activation.MemoryLimit"/> counts it; null once it is closed.</summary>
+    internal Activation? ChargedTo
+    {
+        get => _chargedTo;
+        set
+        {
+            _chargedTo?.ChargeSolutions(-_charged);
+            _chargedTo = value;
+            _charged = 0;
+            // The first part, and the chunks kept from another call.
+            if (value is not null)
+            {
+                _charged = ((long)_first.Length + (long)ChunkSize * (_chunks?.Count ?? 0)) * CellBytes;
+                value.ChargeSolutionsOpened(_charged);
+            }
+        }
+    }
+
+    /// <summary>What the limit counts of this buffer.</summary>
+    internal long ChargedBytes => _charged;
+
+    private const int CellBytes = 8;
+    private Activation? _chargedTo;
+    private long _charged;
+
+    private void Charge(long bytes)
+    {
+        if (_chargedTo is not { } engine) return;
+        engine.ChargeSolutions(bytes);
+        _charged += bytes;
+    }
 
     public int Count => _count;
 
@@ -69,10 +124,88 @@ public sealed class SolutionBuffer : IAtomHolder
         _payloadSites = null;
         _payloads = null;
         _payloadFrom = null;
+        _givenCells = 0;
         Keys = null;
         if (_chunks is { Count: > RetainedChunks } chunks)
             chunks.RemoveRange(RetainedChunks, chunks.Count - RetainedChunks);
     }
+
+    // The bytes of solutions already given that are worth taking out: below
+    // them, moving the others costs more than the memory is worth.
+    internal const int WorthRemoving = 1 << 20;
+
+    // The cells of the solutions already given.
+    private int _givenCells;
+
+    /// <summary>bagof/setof: <paramref name="given"/> will not be read again.
+    /// Once such solutions are half of a large buffer, and at least <see
+    /// cref="WorthRemoving"/> bytes, <paramref name="left"/>, the ones still to
+    /// be read, are moved over them and the room goes back. The moves of one
+    /// buffer add up to its size at most.</summary>
+    public void Given(System.ReadOnlySpan<int> given, System.ReadOnlySpan<int> left)
+    {
+        if ((long)_length * CellBytes < WorthRemoving) return;
+        foreach (int s in given) _givenCells += EndOf(s) - _starts![s];
+        if ((long)_givenCells * CellBytes >= WorthRemoving && _givenCells >= _length / 2) KeepOnly(left);
+    }
+
+    private int EndOf(int s) => s + 1 < _count ? _starts![s + 1] : _length;
+
+    // In place: a solution moves down or stays, and they are laid in order.
+    private void KeepOnly(System.ReadOnlySpan<int> left)
+    {
+        var keep = new bool[_count];
+        foreach (int s in left) keep[s] = true;
+        int at = 0;
+        long digits = 0;
+        for (int s = 0; s < _count; s++)
+        {
+            int from = _starts![s], to = EndOf(s);
+            _starts[s] = at;
+            if (_payloadSites is { } sites)
+            {
+                int end = s + 1 < _count ? _payloadFrom![s + 1] : sites.Count;
+                for (int j = _payloadFrom![s]; j < end; j++)
+                    if (keep[s]) sites[j] += at - from;
+                    else
+                    {
+                        digits += PayloadBytes(_payloads![j]);
+                        _payloads[j] = null;
+                    }
+            }
+            if (!keep[s]) continue;
+            MoveDown(from, to, at - from);
+            at += to - from;
+        }
+        _length = at;
+        _givenCells = 0;
+        int chunks = at <= ChunkSize ? 0 : (at - ChunkSize + ChunkSize - 1) >> ChunkBits;
+        int over = _chunks!.Count - chunks;
+        _chunks.RemoveRange(chunks, over);
+        _chunks.TrimExcess();
+        Charge(-((long)over * ChunkSize * CellBytes) - digits);
+    }
+
+    private void MoveDown(int from, int to, int delta)
+    {
+        if (delta == 0) return;
+        for (int i = from; i < to;)
+        {
+            int a = Locate(i, out Cell[] src), b = Locate(i + delta, out Cell[] dst);
+            int n = System.Math.Min(System.Math.Min(src.Length - a, dst.Length - b), to - i);
+            for (int k = 0; k < n; k++) dst[b + k] = TermImage.Relocate(src[a + k], delta);
+            i += n;
+        }
+    }
+
+    // The entry of the side lists, and the digits of a number; a foreign value
+    // is the host's.
+    private static long PayloadBytes(object? value) => value switch
+    {
+        BigInteger n => 48 + Activation.DigitBytes(n),
+        Rational r => 48 + Activation.RationalBytes(r),
+        _ => 16,
+    };
 
     /// <summary>findall: copies the term <paramref name="value"/> names (a
     /// register's cell) in as the next pair of the list <see cref="EmitList"/>
@@ -127,6 +260,7 @@ public sealed class SolutionBuffer : IAtomHolder
         _starts ??= new int[4];
         if (_count == _starts.Length)
         {
+            Charge((long)_count * sizeof(int));
             System.Array.Resize(ref _starts, _count * 2);
             if (_payloadFrom is not null) System.Array.Resize(ref _payloadFrom, _count * 2);
         }
@@ -347,7 +481,7 @@ public sealed class SolutionBuffer : IAtomHolder
     public Cell Emit(Activation engine, int i)
     {
         int from = _starts![i];
-        int to = i + 1 < _count ? _starts[i + 1] : _length;
+        int to = EndOf(i);
         int at = engine.AllocateHeap(to - from);
         CopyOut(engine, from, to, at - from);
         if (_payloadSites is { } sites)
@@ -425,13 +559,19 @@ public sealed class SolutionBuffer : IAtomHolder
         if (end > _first.Length && _first.Length < ChunkSize)
         {
             var old = _first;
-            System.Array.Resize(ref _first, System.Math.Min(ChunkSize, System.Math.Max(end, _first.Length * 2)));
+            int length = System.Math.Min(ChunkSize, System.Math.Max(end, old.Length * 2));
+            Charge((long)(length - old.Length) * CellBytes);
+            System.Array.Resize(ref _first, length);
             if (ReferenceEquals(_lastTail, old)) _lastTail = _first;
         }
         if (end > ChunkSize)
         {
             _chunks ??= new List<Cell[]>();
-            while (ChunkSize * (1 + _chunks.Count) < end) _chunks.Add(new Cell[ChunkSize]);
+            while (ChunkSize * (1 + _chunks.Count) < end)
+            {
+                Charge((long)ChunkSize * CellBytes);
+                _chunks.Add(new Cell[ChunkSize]);
+            }
         }
         _length = end;
         return start;
@@ -487,6 +627,7 @@ public sealed class SolutionBuffer : IAtomHolder
 
     private void Payload(int dest, object? value, System.Func<int, Cell> cell)
     {
+        Charge(PayloadBytes(value));
         if (_payloadSites is null)
         {
             _payloadSites = new List<int>();

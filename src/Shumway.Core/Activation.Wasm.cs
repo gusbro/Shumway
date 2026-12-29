@@ -148,6 +148,9 @@ public sealed partial class Activation
         int want = _extraTrailTop + WasmExtraTrailHeadroom;
         int max = _config.MaxExtraTrailSize;
         if (max > 0 && want > max) want = max;
+        if (_memoryLimit > 0)
+            want = (int)Math.Min(want, LengthAllowed(_extraTrail.Length,
+                System.Runtime.CompilerServices.Unsafe.SizeOf<ExtraTrailEntry>()));
         if (want > _extraTrail.Length)
             GrowIfNeeded(ref _extraTrail, _extraTrailTop, want - _extraTrailTop, max, "extra trail");
     }

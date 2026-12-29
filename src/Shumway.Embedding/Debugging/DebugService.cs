@@ -912,8 +912,9 @@ public sealed partial class DebugService : IDebugSession
     private readonly record struct PortMark(
         Activation Engine, int P, int E, Activation.MachineMark State, int GcCount);
 
-    private readonly List<PortMark> _portMarks = new();
-    private const int PortMarkCapacity = 8192;
+    // Bounded: a recursion that does not return, or a loop with a choice point
+    // under it, leaves a mark at each call. The oldest targets are lost.
+    private readonly BoundedStack<PortMark> _portMarks = new(8192);
 
     /// <summary>Record the machine's position at a call port. Stack discipline keeps the
     /// list honest without bookkeeping: control standing at frame E means every mark of a
@@ -942,19 +943,18 @@ public sealed partial class DebugService : IDebugSession
         var marks = _portMarks;
         while (marks.Count > 0)
         {
-            var top = marks[^1];
+            ref var top = ref marks[marks.Count - 1];
             if (!ReferenceEquals(top.Engine, engine)
                 || top.E > engine.E
                 || top.State.BindingTrailTop > engine.BindingTrailTop
                 || top.State.ExtraTrailTop > engine.ExtraTrailTop)
             {
-                marks.RemoveAt(marks.Count - 1);
+                marks.Pop();
                 continue;
             }
             break;
         }
-        if (marks.Count >= PortMarkCapacity) marks.RemoveAt(0);   // oldest target lost
-        marks.Add(new PortMark(
+        marks.Push(new PortMark(
             engine, engine.P, engine.E, engine.TakeMark(), engine.HeapGcCount));
     }
 

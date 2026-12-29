@@ -267,12 +267,18 @@ public static class BundleWriter
         {
             bw.Write((byte)1);
             bw.Write((byte)(snap.DynamicOnly ? 1 : 0));
-            bw.Write((uint)snap.ConsultHistory.Count);
-            foreach (var src in snap.ConsultHistory)
-                WriteLengthPrefixedUtf8(bw, src);
-            bw.Write((uint)snap.DynamicClauses.Count);
-            foreach (var seed in snap.DynamicClauses)
+            bw.Write((uint)snap.Sources.Count);
+            foreach (var src in snap.Sources)
             {
+                bw.Write((byte)((src.Nested ? 1 : 0) | (src.Reconsult ? 2 : 0) | (src.IntoModule ? 4 : 0)));
+                WriteLengthPrefixedUtf8(bw, src.Path ?? "");
+                WriteLengthPrefixedUtf8(bw, src.Module ?? "");
+                WriteLengthPrefixedUtf8(bw, src.Text);
+            }
+            bw.Write((uint)snap.Dynamics.Count);
+            foreach (var seed in snap.Dynamics)
+            {
+                WriteLengthPrefixedUtf8(bw, seed.Owner ?? "");
                 WriteLengthPrefixedUtf8(bw, seed.Indicator.Name);
                 bw.Write((uint)seed.Indicator.Arity);
                 bw.Write((uint)seed.EncodedClauses.Count);

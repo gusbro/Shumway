@@ -795,6 +795,31 @@ one. When you are done with an engine, or your process ends, call
 `engine.CloseStreams()`. It closes every stream the program left open, so
 that what it wrote reaches its files.
 
+### A limit on a query's memory
+
+A query that never ends can use all the memory of the machine. You can set a
+limit, in bytes, to stop it before that:
+
+```csharp
+var engine = new PrologEngine { QueryMemoryLimit = 256L * 1024 * 1024 };
+```
+
+A query that goes over the limit gets the error `resource_error(memory)`. The
+program can catch it with `catch/3`, and you can keep using the engine.
+
+- There is no limit unless you set one. The smallest limit is 1 MB.
+- The limit is for each query, and applies to the queries you start after
+  setting it.
+- With an `EnginePool`, set it in the factory.
+- It does not count asserted clauses, atoms, global variables, or the memory
+  your own .NET code uses.
+- For a short time the process can use more than the limit.
+
+.NET also has a limit for the whole process, `DOTNET_GCHeapHardLimit` (not on
+.NET Framework). If .NET runs out of memory, the query gets the same error. Use
+`QueryMemoryLimit` when you run several queries at the same time, so that one of
+them cannot take the memory of the others.
+
 ### A working directory per engine
 
 By default an engine uses the directory of the process. Relative paths go to
@@ -2222,7 +2247,8 @@ of each frame, and stepping through the Prolog ports.
 ## Limits
 
 Integers are unbounded; the heap, the stacks and the trails grow as a query
-needs them. Three limits are deliberate.
+needs them, up to [the limit you set](#a-limit-on-a-querys-memory). Three
+limits are deliberate.
 
 | Limit | Value | At the limit |
 |---|---|---|

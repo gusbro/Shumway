@@ -202,6 +202,32 @@ public sealed partial class PrologEngine
 
     private int _codeSpaceLimit = DefaultCodeSpaceLimit;
 
+    /// <summary>The most bytes one query may take for its terms, its stack and
+    /// trails, and the solutions <c>findall/3</c> and its family are collecting;
+    /// 0, the default, for no limit, else at least
+    /// <see cref="MinQueryMemoryLimit"/>. A query that needs more raises
+    /// <c>resource_error(memory)</c>, which it may catch, and the engine goes on
+    /// working. It holds for the queries that start after it is set. The
+    /// database, the global variables and what .NET code allocates are not the
+    /// query's, and a query a foreign predicate runs has a limit of its own.</summary>
+    public long QueryMemoryLimit
+    {
+        get => _queryMemoryLimit;
+        set
+        {
+            if (value != 0 && value < MinQueryMemoryLimit)
+                throw new ArgumentOutOfRangeException(nameof(value),
+                    $"QueryMemoryLimit must be 0 (no limit) or at least {MinQueryMemoryLimit} bytes.");
+            _queryMemoryLimit = value;
+        }
+    }
+
+    private long _queryMemoryLimit;
+
+    /// <summary>The least <see cref="QueryMemoryLimit"/> can be, 1 MB: a query
+    /// starts with more than half of it.</summary>
+    public const long MinQueryMemoryLimit = 1024 * 1024;
+
     /// <summary>What <see cref="CodeSpaceLimit"/> starts at: the resume markers
     /// in a 64-bit process, 256 MB in a 32-bit one.</summary>
     public static int DefaultCodeSpaceLimit

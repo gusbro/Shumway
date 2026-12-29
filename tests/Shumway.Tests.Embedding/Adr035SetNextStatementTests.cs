@@ -326,6 +326,59 @@ public class Adr035SetNextStatementTests
         Assert.Equal("done(1,400000)", sols[0]["Out"]!.ToString()!.Replace(" ", ""));
     }
 
+    // More calls in progress than targets are kept: the latest ones are there,
+    // through a collection too.
+    [Fact]
+    public void Backward_UnderADeepRecursion()
+    {
+        var engine = DebugEngine("""
+            down(N, Out) :- N > 0, !, M is N - 1, down(M, Out).
+            down(0, Out) :-
+                first(A),
+                big(B),
+                Out = done(A, B).
+            first(1).
+            big(N) :- numlist(1, 400000, L), length(L, N).
+            """);
+        Assert.True(engine.AddBreakpoint("<string>", 6) > 0);
+
+        var (results, stops, sols) = Run(engine, "down(20000, Out).", 4, -1);
+
+        Assert.Equal("", results[0]);
+        Assert.Equal(2, stops);
+        Assert.Equal("done(1,400000)", Assert.Single(sols)["Out"]!.ToString()!.Replace(" ", ""));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(16)]
+    [InlineData(40)]
+    public void TheMarksKept_AreTheLatest(int capacity)
+    {
+        var stack = new BoundedStack<string>(capacity);
+        var expected = new List<string>();
+        var random = new Random(7);
+        int dropped = 0;
+        for (int i = 0; i < 2000; i++)
+        {
+            if (expected.Count > 0 && random.Next(3) == 0)
+            {
+                stack.Pop();
+                expected.RemoveAt(expected.Count - 1);
+            }
+            else
+            {
+                stack.Push("m" + i);
+                expected.Add("m" + i);
+                if (expected.Count > capacity) { expected.RemoveAt(0); dropped++; }
+            }
+            Assert.Equal(expected.Count, stack.Count);
+            for (int k = 0; k < expected.Count; k++) Assert.Equal(expected[k], stack[k]);
+        }
+        Assert.True(dropped > 0);
+    }
+
     [Fact]
     public void MarksSurviveCuts_TrailCompactionStandsDownUnderDebug()
     {

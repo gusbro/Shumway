@@ -49,9 +49,10 @@ public sealed class ShumwayPrologException : Exception
     }
 
     /// <summary>The ball of an error a builtin or a foreign predicate raised
-    /// as a <see cref="Shumway.Core.PrologRuntimeException"/>, which stays
-    /// the <see cref="Exception.InnerException"/>.</summary>
-    public ShumwayPrologException(Term term, Shumway.Core.PrologRuntimeException raised)
+    /// as a <see cref="Shumway.Core.PrologRuntimeException"/>, or of the
+    /// platform's <see cref="OutOfMemoryException"/>, which stays the <see
+    /// cref="Exception.InnerException"/>.</summary>
+    public ShumwayPrologException(Term term, Exception raised)
         : base(null, raised)
     {
         ArgumentNullException.ThrowIfNull(term);

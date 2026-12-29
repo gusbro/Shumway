@@ -1859,9 +1859,13 @@ public sealed partial class Activation
     /// step behind the hooks with <see cref="QueueWakeGoal"/> and yields from
     /// there (docs/design/builtin-continues-after-wakeups.md); a plain
     /// variable may still be bound before the frame, as the linear list
-    /// walks do.</para></summary>
+    /// walks do.</para>
+    ///
+    /// <para><paramref name="onPrune"/>, given with the first solution, runs
+    /// when the frame is dropped with solutions left: by a cut, an error or the
+    /// end of the query. Trusting the frame does not run it.</para></summary>
     public void ArmBuiltinChoicePoint(
-        Func<Activation, int, bool> del, int arity, bool more, bool isResume)
+        Func<Activation, int, bool> del, int arity, bool more, bool isResume, Action? onPrune = null)
     {
         if (isResume)
         {
@@ -1870,7 +1874,7 @@ public sealed partial class Activation
         }
         if (!more) return;
         CountBuiltinCpPush();
-        PushIlChoicePoint(del, nextCursor: 0, arity: arity, onPrune: null);
+        PushIlChoicePoint(del, nextCursor: 0, arity: arity, onPrune: onPrune);
         _ilCpStack[_ilCpTop - 1].RetryInPlace = true;
     }
 
@@ -2170,7 +2174,11 @@ public sealed partial class Activation
 
     /// <summary>The query is over: the choice points nobody will ask for
     /// another solution release what they hold, as at a cut.</summary>
-    public void DropChoicePointsAtTeardown() => DropIlChoicePointsAbove(-1);
+    public void DropChoicePointsAtTeardown()
+    {
+        DropIlChoicePointsAbove(-1);
+        AbandonSolutions(0);
+    }
 
     /// <summary>What a wasm module's cuts owe the side stack, which only the
     /// host can write: called after every sync from a module, before the host

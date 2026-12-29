@@ -290,14 +290,10 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
             target.Define(opName, prec, type);
     }
 
-    /// <summary>Save-state chronological log of every source
-    /// string passed to <see cref="ConsultString"/>, excluding the
-    /// auto-loaded prelude (which the ctor always loads first).
-    /// <see cref="SaveState"/> writes this list verbatim into a
-    /// snapshot bundle; <see cref="RestoreState"/> resets the engine
-    /// and replays each entry in order to rebuild the same module
-    /// state.</summary>
-    internal readonly List<string> _consultHistory = new();
+    /// <summary>Every source loaded, in order, but the prelude and the
+    /// engine's libraries: what <see cref="SaveState"/> writes and
+    /// <see cref="RestoreState"/> loads again.</summary>
+    internal readonly List<SavedSource> _consultHistory = new();
 
     /// <summary>Full paths already consulted — a re-consult of a loaded file
     /// is a no-op instead of doubling its clauses.</summary>
@@ -334,6 +330,23 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
             _loadStamps[full] = StampOf(full);
         }
         catch { /* unresolvable path — idempotency simply won't apply */ }
+    }
+
+    /// <summary>The text loaded for <paramref name="fullPath"/> was not read
+    /// from the disk: a file there now with another one differs from it.</summary>
+    internal void NoteFileMayDiffer(string fullPath)
+    {
+        if (!_loadStamps.ContainsKey(fullPath) || !System.IO.File.Exists(fullPath)) return;
+        string? loaded = null;
+        foreach (var source in _consultHistory)
+            if (string.Equals(source.Path, fullPath, StringComparison.OrdinalIgnoreCase))
+                loaded = source.Text;
+        try
+        {
+            if (loaded == TextFile.ReadAllText(fullPath, _flags.DefaultTextEncoding)) return;
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { }
+        _loadStamps[fullPath] = (default, -2);
     }
 
     /// <summary>Whether <paramref name="fullPath"/> differs from what was loaded.
@@ -396,10 +409,23 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// source for incremental rebuilds.</summary>
     internal readonly Dictionary<string, string?> _moduleSourceFile = new();
 
-    /// <summary>ADR-076: the text of a source a rebuild holds in memory, by
-    /// its full path: consulting that path reads this text, and nothing is
-    /// written to disk for it.</summary>
+    /// <summary>The text of a source a rebuild (ADR-076) or a restored state
+    /// holds in memory, by its full path: loading that path reads this text,
+    /// and nothing is written to disk for it.</summary>
     internal IReadOnlyDictionary<string, string>? _sourcesInMemory;
+
+    internal string? SourceInMemory(string fullPath)
+        => _sourcesInMemory is { } held && held.TryGetValue(fullPath, out string? text) ? text : null;
+
+    /// <summary>Whether a source can be loaded from <paramref name="path"/>.</summary>
+    internal bool SourceFileExists(string path)
+    {
+        if (System.IO.File.Exists(path)) return true;
+        if (_sourcesInMemory is null) return false;
+        try { return SourceInMemory(_directory.FullPath(path)) is not null; }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or System.IO.PathTooLongException)
+        { return false; }
+    }
 
     /// <summary>The source file a module was consulted from, or <c>null</c> if
     /// it came from an embedded string (baked-in library, prelude, shim).</summary>
@@ -1491,6 +1517,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         }
         var initialization = new List<(Term Goal, string Module)>();
         engine.LoadBundleCore(bundle, bundleDir, initialization);
+        engine.NoteHostBundle(bundle, bundleDir, bundleHasPrelude);
         // ADR-035 — the baked prelude is still the prelude: not the user's code,
         // never debuggable. Without this a debug-compiled program on a baked-
         // prelude engine (the browser's stdlib bundle, every --exe) steps into
@@ -1521,7 +1548,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     internal PrologEngine CreateSubEngine()
     {
         InstallAllPendingClauses(null);
-        var sub = new PrologEngine { Out = Out, _madeBy = this };
+        var sub = new PrologEngine { Out = Out, _madeBy = this, QueryMemoryLimit = QueryMemoryLimit };
         // Replace the sub-engine's default empty module set with deep copies
         // of ours so modifications in the sub-engine never bleed back.
         sub._modules.Clear();

@@ -398,6 +398,45 @@ show :- pa(X), write(X), nl.
         Assert.True(e.Query("main(X, Y), X == 1, Y == 42.").Success);
     }
 
+    // The library gives its clauses when it loads: the object of the module
+    // that attaches it holds the ones its own load added, and no others,
+    // whether the consult reached the predicate or not.
+    [Theory]
+    [InlineData("", "[0]")]
+    [InlineData(":- counter(_).\n", "[0]")]
+    [InlineData(":- assertz(counter(5)).\n", "[0, 5]")]
+    [InlineData(":- counter(_), assertz(counter(5)).\n", "[0, 5]")]
+    public void ConsultedForTheLink_ALibrarysDynamicPredicate_AnswersAsConsulted(string directive, string expected)
+    {
+        FullLibrary();
+        string src = Path.Combine(_dir, "src");
+        Directory.CreateDirectory(src);
+        string root = Path.Combine(src, "prog.pl");
+        // At most five answers: a predicate that calls itself has no end.
+        File.WriteAllText(root, ":- ensure_loaded(bundle(lib)).\n"
+            + directive + "c(L) :- findall(X, atMost5(X), L).\n"
+            + "atMost5(X) :- nb_setval(n, 0), counter(X), nb_getval(n, N), N1 is N + 1, nb_setval(n, N1),\n"
+            + "    ( N1 >= 5 -> ! ; true ).\n");
+        var errors = new List<ShmoCompileError>();
+        var compiled = ShmoViaConsult.CompileMany(new[] { root }, new[] { _dir }, ShmoBuildMode.Release,
+            errors, warnings: new StringWriter());
+        Assert.Empty(errors);
+        var link = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = compiled.Select(c => c.Object).ToArray(),
+            EntryPoints = new[] { new PredicateRef("c", 1) },
+            LibraryDirs = new[] { _dir },
+        });
+        string prog = WriteProgram(link);
+        var e = Engine();
+        e.LoadBundle(prog);
+        var consulted = Engine();
+        consulted.AddLibraryDirectory(_dir);
+        consulted.ConsultFile(root);
+        foreach (var engine in new[] { consulted, e })
+            Assert.True(engine.Query($"c(L), L == {expected}.").Success);
+    }
+
     [Fact]
     public void AnArchiveWhoseMemberAttachesALibrary_AttachesItWhenItLoads()
     {

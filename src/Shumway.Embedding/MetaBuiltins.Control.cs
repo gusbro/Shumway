@@ -352,8 +352,8 @@ public static partial class MetaBuiltins
                 return;
             case Shumway.Compiler.Ast.AtomTerm a:
             {
-                string path = ConsultPipeline.ResolveSourcePath(engine.OsPath(a.Name));   // SWI-style: consult(algo) → algo.pl
-                if (!System.IO.File.Exists(path))
+                string path = host.ResolveSourcePath(engine.OsPath(a.Name));   // SWI-style: consult(algo) → algo.pl
+                if (!host.SourceFileExists(path))
                     throw new Shumway.Core.PrologRuntimeException(
                         "existence_error", "source_sink",
                         (object)new Shumway.Compiler.Ast.AtomTerm(a.Name));
@@ -467,17 +467,17 @@ public static partial class MetaBuiltins
         // A relative name resolves against the directory of the file being
         // loaded, as `:- include/1` does — `:- ensure_loaded(file_1)` inside
         // dir/main.pl means dir/file_1.pl, not one relative to the CWD.
-        string resolved = ConsultPipeline.ResolveSourcePath(engine.OsPath(path));
-        if (!System.IO.File.Exists(resolved)
+        string resolved = host.ResolveSourcePath(engine.OsPath(path));
+        if (!host.SourceFileExists(resolved)
             && host._consultBaseDir is { } baseDir
             && !Shumway.Core.PrologPath.IsRooted(path))
         {
-            string rebased = ConsultPipeline.ResolveSourcePath(
+            string rebased = host.ResolveSourcePath(
                 System.IO.Path.Combine(baseDir, path));
-            if (System.IO.File.Exists(rebased)) resolved = rebased;
+            if (host.SourceFileExists(rebased)) resolved = rebased;
         }
         path = resolved;
-        if (!System.IO.File.Exists(path))
+        if (!host.SourceFileExists(path))
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(given));
@@ -526,8 +526,11 @@ public static partial class MetaBuiltins
         host._liveConsultEngine = engine;
         try
         {
-            string? src = host.ExecuteUseModuleDirective(spec, throwOnUnresolved: true);
-            if (src is not null) host.ImportAllExportsIntoUser(src);
+            host.RecordingImport(() => host.UseModuleDirectiveText(spec, null), () =>
+            {
+                string? src = host.ExecuteUseModuleDirective(spec, throwOnUnresolved: true);
+                if (src is not null) host.ImportAllExportsIntoUser(src);
+            });
         }
         finally { host._liveConsultEngine = prevLive; }
     }
@@ -546,17 +549,24 @@ public static partial class MetaBuiltins
 
         Term spec = UseModuleSpec(engine);
         // Read before the load, so a malformed list loads nothing.
-        List<(string Name, int Arity)> imports =
-            ConsultPipeline.ReadImportList(MaterializeRegister(engine, 1));
+        Term importList = MaterializeRegister(engine, 1);
+        List<(string Name, int Arity)> imports = ConsultPipeline.ReadImportList(importList);
 
         var prevLive = host._liveConsultEngine;
         host._liveConsultEngine = engine;
         try
         {
+            host.RecordingImport(() => host.UseModuleDirectiveText(spec, importList), Import);
+        }
+        finally { host._liveConsultEngine = prevLive; }
+        return true;
+
+        void Import()
+        {
             string? src = host.ExecuteUseModuleDirective(spec, throwOnUnresolved: true);
             // An engine library or a module without an export list has no
             // import table to fill, as in the directive.
-            if (src is null) return true;
+            if (src is null) return;
             IReadOnlyCollection<int> exports = host.LoadingModule(src)?.Exports ?? host._modules[src].ExportFunctors;
             var fids = new List<int>(imports.Count);
             foreach (var (name, arity) in imports)
@@ -575,8 +585,6 @@ public static partial class MetaBuiltins
             }
             host.ImportExportsIntoUser(src, fids);
         }
-        finally { host._liveConsultEngine = prevLive; }
-        return true;
     }
 
     /// <summary>The Spec of <c>use_module/1,2</c>: <c>library(Name)</c> or an
@@ -696,6 +704,8 @@ public static partial class MetaBuiltins
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
+        var prevLive = host._liveConsultEngine;
+        host._liveConsultEngine = engine;
         try { host.RestoreState(path); }
         catch (InvalidDataException)
         {
@@ -703,6 +713,7 @@ public static partial class MetaBuiltins
                 "type_error", "save_state_file",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         }
+        finally { host._liveConsultEngine = prevLive; }
         return true;
     }
 
@@ -751,8 +762,8 @@ public static partial class MetaBuiltins
                 "reconsult/1 requires the engine to be hosted by a PrologEngine.");
 
         string given = FileSpecAtom(engine, MaterializeRegister(engine, 0), out string? intoModule);
-        string path = ConsultPipeline.ResolveSourcePath(engine.OsPath(given));   // SWI-style: reconsult(algo) → algo.pl
-        if (!System.IO.File.Exists(path))
+        string path = host.ResolveSourcePath(engine.OsPath(given));   // SWI-style: reconsult(algo) → algo.pl
+        if (!host.SourceFileExists(path))
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(given));
