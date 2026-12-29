@@ -155,8 +155,7 @@ public sealed partial class DebugService
     /// is correct, because nothing ran.</summary>
     private void RecordPureMoveMark(Activation outer, int env, int sitePc)
     {
-        if (_portMarks.Count >= PortMarkCapacity) _portMarks.RemoveAt(0);
-        _portMarks.Add(new PortMark(
+        _portMarks.Push(new PortMark(
             outer, sitePc, env, outer.TakeMark(), outer.HeapGcCount));
     }
 
@@ -285,8 +284,9 @@ public sealed partial class DebugService
     internal string DescribeMarks(Activation outer)
     {
         var text = new System.Text.StringBuilder();
-        foreach (var m in _portMarks)
+        for (int i = 0; i < _portMarks.Count; i++)
         {
+            var m = _portMarks[i];
             if (!ReferenceEquals(m.Engine, outer)) continue;
             int site = _engine.SiteAtOrBefore(m.P);
             int line = site >= 0 ? Shumway.Core.DebugSiteTable.Get(site).Line : -1;
@@ -306,8 +306,9 @@ public sealed partial class DebugService
     private List<int> AcceptableRewindLines(Activation outer, int env)
     {
         var lines = new SortedSet<int>();
-        foreach (var m in _portMarks)
+        for (int i = 0; i < _portMarks.Count; i++)
         {
+            var m = _portMarks[i];
             if (!ReferenceEquals(m.Engine, outer) || m.E != env) continue;
             if (!MarkIsValid(outer, m)) continue;
             int site = _engine.SiteAtOrBefore(m.P);
