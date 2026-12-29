@@ -1916,6 +1916,8 @@ public sealed partial class PrologEngine
             || (Opcode)prog[entry] == Opcode.EnterDynamic
             || engine.HostProgram is not LinkedProgram { Map: { } linked }
             || !linked.TryGetValue(entry, out var old)
+            // A dynamic predicate's, which a repair of its chain left as a jump.
+            || (Opcode)old.Bytecode[0] == Opcode.EnterDynamic
             || (old.FunctorId != fid && old.FunctorId != MangleFunctor(DefaultModuleName, fid)))
             return;
         prog[entry] = (byte)Opcode.Execute;
@@ -3712,7 +3714,13 @@ public sealed partial class PrologEngine
         {
             // Drop the stale chain record so MaterializeDynamicTrampoline
             // builds fresh state, then re-link the current store.
-            GetOrCreateChainTable(target).Drop(functorId);
+            var table = GetOrCreateChainTable(target);
+            // The entry of the chain it drops. Another than oldAddr when a query
+            // on this buffer repaired the chain after target was set up: it has
+            // to lead to the new chain too, no mutation reaches the old one.
+            int droppedAddr = table.Chains.TryGetValue(functorId, out var dropped)
+                ? dropped.TrampolineExecuteOperandAddr - 2 : -1;
+            table.Drop(functorId);
             MaterializeDynamicTrampoline(target, functorId);
             if (_dynStore.TryGetClauses(functorId, out var cs))
                 foreach (var c in cs)
@@ -3726,6 +3734,13 @@ public sealed partial class PrologEngine
             var program = target.CurrentProgram!;
             program[oldAddr] = (byte)Shumway.Core.Opcode.Execute;
             Shumway.Core.BytecodeIO.WriteInt32(program, oldAddr + 1, newAddr);
+            if (droppedAddr >= 0 && droppedAddr != oldAddr && droppedAddr != newAddr
+                && droppedAddr + 5 <= target.ProgramLength
+                && (Opcode)program[droppedAddr] == Opcode.EnterDynamic)
+            {
+                program[droppedAddr] = (byte)Opcode.Execute;
+                Shumway.Core.BytecodeIO.WriteInt32(program, droppedAddr + 1, newAddr);
+            }
         }
         finally { _inFidViewRebuild = false; }
     }
