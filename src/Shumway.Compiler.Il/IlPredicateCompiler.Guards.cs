@@ -404,7 +404,18 @@ public sealed partial class IlPredicateCompiler
         => e.MayChangeCode && e.Name is not ("assert" or "asserta" or "assertz" or "retract"
             or "$retractall_modifiable" or "abolish" or "garbage_collect_clauses" or "compact_dynamic_buffer");
 
-    private static bool CallsCodeLoader(CompiledPredicate callee)
+    // A builtin a clause may not call while its alternative is in IL locals.
+    private static bool NeedsChoicePoint(Shumway.Builtins.BuiltinEntry e)
+        => e.IsCall || e.IsDollarCall || e.IsBacktrackable || e.OpensCatchScope
+            || MayLoadCode(e) || e.MayRunGoal;
+
+    private static bool CallsCodeLoader(CompiledPredicate callee) => CallsBuiltin(callee, MayLoadCode);
+
+    // Whether a callee inlined in a guard has a builtin the guard refuses.
+    private static bool CallsGuardUnsafe(CompiledPredicate callee)
+        => CallsBuiltin(callee, static e => MayLoadCode(e) || e.MayRunGoal);
+
+    private static bool CallsBuiltin(CompiledPredicate callee, Func<Shumway.Builtins.BuiltinEntry, bool> which)
     {
         byte[] code = callee.BytecodeUnfused;
         for (int pc = 0; pc < code.Length;)
@@ -412,7 +423,7 @@ public sealed partial class IlPredicateCompiler
             var op = (Opcode)code[pc];
             if (op == Opcode.Meta) { pc += 6; continue; }
             if ((op == Opcode.CallBuiltin || op == Opcode.ExecuteBuiltin)
-                && MayLoadCode(Shumway.Builtins.BuiltinsRegistry.GetById(BytecodeIO.ReadInt32(code, pc + 1))))
+                && which(Shumway.Builtins.BuiltinsRegistry.GetById(BytecodeIO.ReadInt32(code, pc + 1))))
                 return true;
             int size = OpcodeTable.Get(op).Size;
             if (size <= 0) return true;
@@ -642,8 +653,7 @@ public sealed partial class IlPredicateCompiler
                         && Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out int bid))
                     {
                         var bentry = Shumway.Builtins.BuiltinsRegistry.GetById(bid);
-                        if (bentry.IsCall || bentry.IsDollarCall || bentry.IsBacktrackable
-                            || bentry.OpensCatchScope)
+                        if (NeedsChoicePoint(bentry))
                         {
                             CountGuardOpReject(Opcode.CallBuiltin, pc);
                             return false;
@@ -674,7 +684,7 @@ public sealed partial class IlPredicateCompiler
                         }
                         extras.AddDyn(callee.FunctorId);
                     }
-                    if (CallsCodeLoader(callee))
+                    if (CallsGuardUnsafe(callee))
                     {
                         CountReject(ref CpFreeGuardStats.RejectCalleeShape, pc);
                         return false;
@@ -735,8 +745,7 @@ public sealed partial class IlPredicateCompiler
                     // builtins need the CP machinery → reject.
                     var entry = Shumway.Builtins.BuiltinsRegistry.GetById(
                         BytecodeIO.ReadInt32(code, pc + 1));
-                    if (entry.IsCall || entry.IsDollarCall || entry.IsBacktrackable
-                        || entry.OpensCatchScope || MayLoadCode(entry))
+                    if (NeedsChoicePoint(entry))
                     {
                         CountGuardOpReject(op, pc);
                         return false;
@@ -1275,7 +1284,7 @@ public sealed partial class IlPredicateCompiler
                                 innerOk = false;
                                 g3Detail = "dyn-snapshot-facts";
                             }
-                            else if (IsLeafPredicate(inner) || IsInlinableLeafRule(inner))
+                            else if ((IsLeafPredicate(inner) || IsInlinableLeafRule(inner)) && !CallsGuardUnsafe(inner))
                             {
                                 innerOk = true;                  // single-clause → det
                             }
@@ -1448,8 +1457,7 @@ public sealed partial class IlPredicateCompiler
                             BytecodeIO.ReadInt32(code, pc + 1));
                         // ADR-049 (point 14): no point inside an inlined body
                         // is one the interpreter can enter after a load.
-                        if (entry.IsCall || entry.IsDollarCall || entry.IsBacktrackable
-                            || entry.OpensCatchScope || MayLoadCode(entry))
+                        if (NeedsChoicePoint(entry))
                         {
                             CpFreeGuardStats.BumpShapeDetail(
                                 $"builtin:{entry.Name}/{entry.Arity}");

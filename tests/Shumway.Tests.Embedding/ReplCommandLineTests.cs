@@ -49,6 +49,7 @@ public sealed class ReplCommandLineTests
             CreateNoWindow = true,
             WorkingDirectory = dir,
         };
+        psi.Environment["SHUMWAY_HISTORY"] = Path.Combine(dir, "history");
         foreach (string a in args) psi.ArgumentList.Add(a);
         using var proc = Process.Start(psi)!;
         proc.StandardInput.Write(input);
@@ -76,6 +77,36 @@ public sealed class ReplCommandLineTests
             return p;
         }
         public void Dispose() { try { Directory.Delete(Path, recursive: true); } catch { } }
+    }
+
+    [Theory]
+    [InlineData("open('h.txt', write, S), write(S, hello), halt.\n", 0)]
+    [InlineData("open('h.txt', write, S), write(S, hello), halt(3).\n", 3)]
+    [InlineData("open('h.txt', write, S), write(S, hello).\n", 0)]
+    [InlineData("open('h.txt', write, S), write(S, hello), X is foo + 1.\n", 0)]
+    [InlineData("tell('h.txt'), write(hello), halt.\n", 0)]
+    [InlineData("open('h.txt', write, S, [type(binary)]), forall(member(C, [0'h,0'e,0'l,0'l,0'o]), put_byte(S, C)), halt.\n", 0)]
+    public void TheTopLevel_LeavesTheFileWhole(string input, int status)
+    {
+        using var dir = new TempDir();
+        Assert.Equal(status, Run(ReplExe, dir.Path, input, out _, "-q"));
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(dir.Path, "h.txt")));
+    }
+
+    [Fact]
+    public void AGoalOrAFileThatHalts_LeavesTheFileWhole()
+    {
+        using var dir = new TempDir();
+        Run(ReplExe, dir.Path, "", out _, "-g", "(open('g.txt', write, S), write(S, hello))", "-t", "halt");
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(dir.Path, "g.txt")));
+
+        File.WriteAllText(Path.Combine(dir.Path, "big.pl"),
+            ":- initialization(main).\nmain :- open('big.txt', write, S),\n"
+            + "    forall(between(1, 10000, I), (write(S, line(I)), nl(S))), halt.\n");
+        Assert.Equal(0, Run(ReplExe, dir.Path, "", out _, "big.pl"));
+        string[] lines = File.ReadAllLines(Path.Combine(dir.Path, "big.txt"));
+        Assert.Equal(10000, lines.Length);
+        Assert.Equal("line(10000)", lines[^1]);
     }
 
     [Fact]

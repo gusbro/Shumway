@@ -511,3 +511,17 @@ Nothing is lost when nothing is raised: four million iterations of
 capped). The catch frame is what the shape costs. The wasm tier has no
 CP-free guards and answered correctly. Tests: `Adr031CatchInGuardTests`,
 `CatchInAConditionTests`.
+
+## Amendment (2026-12-28): a guard whose builtin may run a goal keeps its choice point
+
+`print/1`, `format/2` with `~p` and `write_term/2` call `portray/1`, and
+`garbage_collect/0` moves the heap. A cut in the goal, and a collection,
+compact the trails against the choice point on top, which is older than the
+guard: the entries of the guard's own bindings go, and its marks are in IL
+locals nobody relocates. When the guard then failed, the next clause saw its
+bindings, or lost a solution.
+
+`BuiltinEntry.MayRunGoal` says it of a builtin that can reach the re-entrant
+solve or the collector, found by the walk that finds a builtin that pushes a
+choice point. The recogniser of a guard and the description of a callee
+inlined in one refuse it. Tests: `GuardThatRunsAGoalTests`.

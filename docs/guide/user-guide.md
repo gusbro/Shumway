@@ -218,7 +218,8 @@ false.
   line reading `end_of_file.`, and the collected text is then consulted
   like a file.
 - End the session with `halt.` (or `halt(N).` to exit with an explicit
-  exit code), or with Ctrl-D / Ctrl-Z+Enter (end of input).
+  exit code), or with Ctrl-D / Ctrl-Z+Enter (end of input). The files the
+  program left open are closed, with what it wrote to them.
 - `true` is printed for variable-less success, `false` for failure,
   otherwise `X = …, Y = …` for the binding set.
 - Answers print **quoted**, so they read back as typed: an atom that
@@ -787,6 +788,13 @@ the program cannot stop it, and every cleanup set up with
 `setup_call_cleanup/3` has already run when you receive it. Those cleanups
 also run when you cancel a query through its `CancellationToken`.
 
+### When you are done with an engine
+
+`halt/0` ends the query and closes nothing: the engine can run another
+one. When you are done with an engine, or your process ends, call
+`engine.CloseStreams()`. It closes every stream the program left open, so
+that what it wrote reaches its files.
+
 ### A working directory per engine
 
 By default an engine uses the directory of the process. Relative paths go to
@@ -1308,6 +1316,8 @@ embedded bundle, runs the goal, and exits with:
 - `2`: an uncaught Prolog exception or an unexpected host error
 
 A `halt/1` in the goal ends the executable with the status it gives.
+However it ends, the files the program left open are closed, with what it
+wrote to them.
 
 The executable's arguments reach the program as the `argv` flag,
 without the executable's path: `./myapp foo bar` gives `[foo, bar]`. A

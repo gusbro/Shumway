@@ -66,6 +66,20 @@ public sealed class NotebookServerTests : IDisposable
         Assert.StartsWith("syntax error: 2:", message);
     }
 
+    // The page reads the files once it has the answer.
+    [Theory]
+    [InlineData("halt.")]
+    [InlineData("jupyter:halt.")]
+    public void Halt_WritesWhatAnOpenStreamHolds(string halt)
+    {
+        NotebookServer server = _notebooks.Open("a").Server;
+        First(server, "open('kept.txt', write, S), write(S, hello).");
+
+        Answer(server, Call(2, halt));
+
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(_notebooks.DirectoryOf("a"), "kept.txt")));
+    }
+
     [Fact]
     public void TheProtocol_IsNamed()
     {

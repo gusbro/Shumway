@@ -625,25 +625,19 @@ public sealed partial class Activation
         int runs = HeapGcRuns;
         CollectHeap();
         int floor = _config.GcThreshold > 0 ? _config.GcThreshold : (1 << 18);
-        long next;
-        if (HeapGcRuns == runs)
-        {
-            // Inhibited, nothing ran and nothing was learnt: try again once
-            // the heap doubles.
-            next = System.Math.Max(2L * _heapTop, floor);
-        }
-        else
-        {
-            _gcLog ??= new HeapGcPolicy.Entry[HeapGcPolicy.LogSize];
-            var last = new HeapGcPolicy.Entry(before, _heapTop, roots, 0);
-            HeapGcPolicy.Entry? previous = _gcLogCount > 0
-                ? _gcLog[(_gcLogCount - 1) % HeapGcPolicy.LogSize] : null;
-            long margin = HeapGcPolicy.Margin(last, previous, floor);
-            if (_gcCeiling == 0) _gcCeiling = HeapGcPolicy.Ceiling(_config.MaxHeapSize);
-            next = HeapGcPolicy.NextThreshold(_heapTop, margin, _gcCeiling);
-            next = System.Math.Min(next, HeapGcPolicy.ArrayLimit(_heapTop, _heap.Length, floor));
-            _gcLog[_gcLogCount++ % HeapGcPolicy.LogSize] = last with { Margin = next - _heapTop };
-        }
+        // Inhibited: the limit stays, so the first safe point after the region
+        // collects. Moved past the heap, a loop whose crossings all fall in a
+        // region would never collect.
+        if (HeapGcRuns == runs) return;
+        _gcLog ??= new HeapGcPolicy.Entry[HeapGcPolicy.LogSize];
+        var last = new HeapGcPolicy.Entry(before, _heapTop, roots, 0);
+        HeapGcPolicy.Entry? previous = _gcLogCount > 0
+            ? _gcLog[(_gcLogCount - 1) % HeapGcPolicy.LogSize] : null;
+        long margin = HeapGcPolicy.Margin(last, previous, floor);
+        if (_gcCeiling == 0) _gcCeiling = HeapGcPolicy.Ceiling(_config.MaxHeapSize);
+        long next = HeapGcPolicy.NextThreshold(_heapTop, margin, _gcCeiling);
+        next = System.Math.Min(next, HeapGcPolicy.ArrayLimit(_heapTop, _heap.Length, floor));
+        _gcLog[_gcLogCount++ % HeapGcPolicy.LogSize] = last with { Margin = next - _heapTop };
         _gcThreshold = next > int.MaxValue ? int.MaxValue : (int)next;
     }
 

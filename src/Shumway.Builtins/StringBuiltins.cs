@@ -63,8 +63,11 @@ public static class StringBuiltins
             // atoms need to be materialised into a buffer regardless.
             // Lazy chaining needs both segments to be the same presentation —
             // a chars segment with a codes tail is the mixed list [a,b,97,98]
-            // (ADR-047). Mixed inputs take the eager path below.
-            if (aCell.Tag == Tag.Pstr && bCell.Tag == Tag.Pstr
+            // (ADR-047). Mixed inputs take the eager path below, and so does a
+            // register that holds the string's own cell: there is no header
+            // on the heap to chain to.
+            if (aIdx >= 0 && bIdx >= 0
+                && aCell.Tag == Tag.Pstr && bCell.Tag == Tag.Pstr
                 && aCell.AsPstrKind == bCell.AsPstrKind)
             {
                 int resultIdx = engine.MakePstrConcat(aIdx, bIdx);

@@ -428,6 +428,8 @@ run(query(Goal, Names), Alive, Spent0, Spent, Cell0, Cell, Next) :-
     (   retry_goal(Goal) -> retry(Alive, Spent0, Spent, Cell0, Cell, Next)
     ;   halt_goal(Goal) ->
         Spent = Spent0, Cell = none, Next = stop,
+        % Before the answer: the page reads the session's files after it.
+        forall(stream_property(S, file_name(_)), close(S, [force(true)])),
         answered(Cell0, obj([status-str(halt)]), cell(Id, _, Results)),
         send_cell(Id, Results, [])
     ;   clause_term(Goal) ->

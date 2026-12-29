@@ -1779,9 +1779,10 @@ internal sealed class ConsultPipeline
         {
             (moved ??= new()).Add(fid);
             int key = keyOf[fid];
-            StoreDynamicClause(c, key, moduleName, isMultifile: false, multifileCtx,
+            int at = StoreDynamicClause(c, key, moduleName, isMultifile: false, multifileCtx,
                 insertAt: -1, ownsDynamics: key != fid);
-            if (E._liveConsultEngine is { } le) E.AppendDynamicClauseIncremental(le, key, c);
+            // The chain holds the clause the store does.
+            if (E._liveConsultEngine is { } le) E.AppendDynamicClauseIncremental(le, key, E._dynStore[key][at]);
         }
 
         // A grammar rule is stored by the clause it translates to, as the
@@ -3015,7 +3016,7 @@ internal sealed class ConsultPipeline
                         // is prevented at the write sites, not by dropping the
                         // extend.
                         if (E._liveConsultEngine is { } le)
-                            E.AppendDynamicClauseIncremental(le, fid, c);
+                            E.AppendDynamicClauseIncremental(le, key, E._dynStore[key][at]);
                         continue;
                     }
                 }

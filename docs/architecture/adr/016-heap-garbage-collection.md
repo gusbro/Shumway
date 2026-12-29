@@ -426,8 +426,11 @@ scan of a stack that keeps growing, which spacing the collections out
 cannot remove. A loop of temporary lists over 1.6 million live cells
 collects 14 times against 16, in the same 32 MB array.
 
-A collection that did not run (`GcInhibit`) learns nothing and tries again
-once the heap doubles.
+A collection that did not run (`GcInhibit`) learns nothing and leaves the
+limit where it is, so the first safe point after the region collects. The
+region is the drain that runs the woken goals of a commit. In a loop with a
+condition that wakes a goal, every crossing of the limit falls inside it, and
+a limit moved to twice the heap let the heap double each time.
 
 Tests: `HeapGcPolicyTests` (the rule, with the examples above and the edge of
 each band and bound) and `HeapGcTriggerTests` (an activation with a small

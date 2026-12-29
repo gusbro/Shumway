@@ -332,9 +332,9 @@ public static class ArithmeticEvaluator
         }
         // SWI msb/lsb: index of the most/least significant set bit of a
         // positive integer (varnumbers' power-of-two rounding uses msb).
-        if ((code == OpMsb || code == OpLsb) && !a.IsRat)
+        if (code == OpMsb || code == OpLsb)
         {
-            if (a.IsFloat) throw IntTypeError(a);
+            EnsureInt(a);
             if (a.IsBig)
             {
                 System.Numerics.BigInteger bv = a.BigValue;
@@ -695,16 +695,18 @@ public static class ArithmeticEvaluator
         UnOp.Log10 => FloatOperand(a) <= 0
             ? throw EvalError("undefined")
             : new Number(Math.Log10(FloatOperand(a))),
-        UnOp.Ceiling => FloatToInteger(Math.Ceiling(FloatOperand(a))),
-        UnOp.Floor => FloatToInteger(Math.Floor(FloatOperand(a))),
+        // An exact operand never goes through a float: past 2^53 it would come
+        // back as another integer.
+        UnOp.Ceiling => a.IsFloat ? FloatToInteger(Math.Ceiling(a.FloatValue)) : ExactPart(op, a),
+        UnOp.Floor => a.IsFloat ? FloatToInteger(Math.Floor(a.FloatValue)) : ExactPart(op, a),
         // ISO 9.1.6.1 defines round(x) as floor(x + 1/2) — halves go toward
         // +inf (round(-3.5) is -3), not away from zero.
-        UnOp.Round => FloatToInteger(Math.Floor(FloatOperand(a) + 0.5)),
-        UnOp.Truncate => FloatToInteger(Math.Truncate(FloatOperand(a))),
+        UnOp.Round => a.IsFloat ? FloatToInteger(Math.Floor(a.FloatValue + 0.5)) : ExactPart(op, a),
+        UnOp.Truncate => a.IsFloat ? FloatToInteger(Math.Truncate(a.FloatValue)) : ExactPart(op, a),
         UnOp.Float => new Number(FloatOperand(a)),
         UnOp.FloatIntPart => new Number(Math.Truncate(FloatOperand(a))),
         UnOp.FloatFracPart => new Number(FloatOperand(a) - Math.Truncate(FloatOperand(a))),
-        UnOp.Integer => a.IsFloat ? FloatToInteger(Math.Truncate(FloatOperand(a))) : a,
+        UnOp.Integer => a.IsFloat ? FloatToInteger(Math.Truncate(a.FloatValue)) : ExactPart(op, a),
         UnOp.Numerator => Numerator(a),
         UnOp.Denominator => Denominator(a),
         UnOp.Rationalize => Rationalize(a),
@@ -731,11 +733,36 @@ public static class ArithmeticEvaluator
     /// exact.</summary>
     private static Number RationalDivide(Number a, Number b)
     {
-        EnsureBothInt(a, b);
+        if (a.IsFloat) throw IntTypeError(a);
+        if (b.IsFloat) throw IntTypeError(b);
         var (an, ad) = a.AsRationalParts();
         var (bn, bd) = b.AsRationalParts();
         // (an/ad) / (bn/bd) = (an*bd) / (ad*bn)
         return new Number(Rational.Create(an * bd, ad * bn));
+    }
+
+    // An integer is its own integer part; a rational's comes from its numerator
+    // and its denominator, which is positive. round is floor(x + 1/2), as for a
+    // float. Apart: its locals would grow the frame of every unary function.
+    [System.Runtime.CompilerServices.MethodImpl(
+        System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static Number ExactPart(UnOp op, in Number a)
+    {
+        if (!a.IsRat) return a;
+        BigInteger num = a.RatValue.Num, den = a.RatValue.Den;
+        return op switch
+        {
+            UnOp.Floor => FloorOf(num, den),
+            UnOp.Ceiling => Negate(FloorOf(-num, den)),
+            UnOp.Round => FloorOf(2 * num + den, 2 * den),
+            _ => new Number(BigInteger.Divide(num, den)),
+        };
+    }
+
+    private static Number FloorOf(BigInteger num, BigInteger den)
+    {
+        BigInteger q = BigInteger.DivRem(num, den, out BigInteger r);
+        return new Number(r.Sign < 0 ? q - 1 : q);
     }
 
     private static Number Numerator(Number a)
@@ -804,6 +831,7 @@ public static class ArithmeticEvaluator
     private static Number Sign(Number a)
     {
         if (a.IsFloat) return new Number((double)Math.Sign(a.FloatValue));
+        if (a.IsRat) return new Number((long)a.RatValue.Sign);
         if (a.IsLimbs || a.IsScaled) return new Number(a.LimbsNegative ? -1L : 1L);
         if (a.IsBig) return new Number(a.BigValue.Sign);
         return new Number((long)Math.Sign(a.IntValue));
@@ -823,7 +851,7 @@ public static class ArithmeticEvaluator
 
     private static Number Popcount(Number a)
     {
-        if (a.IsFloat) throw IntTypeError(a);
+        EnsureInt(a);
         if (a.IsBig)
         {
             if (a.BigValue.Sign < 0)
@@ -844,7 +872,7 @@ public static class ArithmeticEvaluator
 
     private static Number BitwiseNot(Number a)
     {
-        if (a.IsFloat) throw IntTypeError(a);
+        EnsureInt(a);
         if (a.IsBig) return new Number(~a.BigValue);
         return new Number(~a.IntValue);
     }
@@ -1012,16 +1040,24 @@ public static class ArithmeticEvaluator
     }
 
     /// <summary>ISO <c>type_error(integer, Culprit)</c> for an integer-only
-    /// function fed a float — the culprit is the offending value, boxed
+    /// function fed a float or a rational — the culprit is the offending value, boxed
     /// (these helpers run without an Activation, shared with the compiled
     /// tier).</summary>
     private static PrologRuntimeException IntTypeError(Number offender)
-        => new("type_error", "integer", (object)offender.FloatValue);
+        => new("type_error", "integer",
+            offender.IsRat ? (object)offender.RatValue : offender.FloatValue);
 
-    private static void EnsureBothInt(Number a, Number b)
+    // By reference: a Number is a large struct, and these run in every
+    // integer operation.
+    private static void EnsureInt(in Number a)
     {
-        if (a.IsFloat) throw IntTypeError(a);
-        if (b.IsFloat) throw IntTypeError(b);
+        if (a.ValueKind is Number.Kind.Float or Number.Kind.Rat) throw IntTypeError(a);
+    }
+
+    private static void EnsureBothInt(in Number a, in Number b)
+    {
+        EnsureInt(a);
+        EnsureInt(b);
     }
 
     // ---------- Operations ----------

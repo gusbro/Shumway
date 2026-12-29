@@ -840,6 +840,8 @@ public sealed partial class PrologEngine
     /// (<c>abolish_all_tables/0</c>).</summary>
     internal void ClearTablingKeys() => _tablingSeen.Clear();
 
+    internal TablingRun Tabling { get; } = new();
+
     /// <summary>Drops the cached compiled predicate for
     /// <paramref name="functorId"/>. Called by every mutation path
     /// (<see cref="Assertz"/>, <see cref="Asserta"/>,

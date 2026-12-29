@@ -70,6 +70,13 @@ public sealed class BuiltinEntry
     /// under Native AOT.</para></summary>
     public bool IsBacktrackable => BacktrackableDetector.IsBacktrackable(Impl);
 
+    /// <summary>True for a builtin that may run a goal on the activation that
+    /// calls it (<c>print/1</c>, through <c>portray/1</c>) or collect its heap.
+    /// Both compact the trails against the choice point on top, so a caller
+    /// that keeps an alternative in IL locals (ADR-031) may not make the call.
+    /// Derived as <see cref="IsBacktrackable"/> is.</summary>
+    public bool MayRunGoal => BacktrackableDetector.RunsGoal(Impl);
+
     /// <summary>True for a builtin that can replace or drop compiled code while
     /// it runs (assert, retract, abolish, the consult family, the clause
     /// collectors, the tier switch), or run another activation (a sub-engine, a

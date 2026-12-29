@@ -29,8 +29,15 @@ internal static class ReplTopLevel
         // transforming a clause descend the term as written, and a default
         // 1 MB thread runs out of room a few hundred levels in.
         try { return Shumway.Embedding.DeepStackHost.Run(() => MainCore(args, saved)); }
-        finally { Shumway.Embedding.PrologEngine.PrintLoadProfile(); }
+        finally
+        {
+            // What the program wrote to streams it did not close.
+            _engine?.CloseStreams();
+            Shumway.Embedding.PrologEngine.PrintLoadProfile();
+        }
     }
+
+    private static PrologEngine? _engine;
 
     // -q / --quiet: no banner and no load messages; the verbose flag says so.
     private static bool _quiet;
@@ -192,7 +199,7 @@ internal static class ReplTopLevel
             return SaveTopLevel(saveTopLevelArg, sourceFiles, startupGoals, topLevelArg,
                 libraryDirs, Array.IndexOf(consultFiles, "--self-contained") >= 0, saved);
 
-        var engine = new PrologEngine();
+        PrologEngine engine = _engine = new PrologEngine();
         // user_input reads the REPL's shared type-ahead buffer: what the typed
         // line left unconsumed feeds the next query — or an in-query read/1
         // (`?- read(X). write(b).` binds X = write(b)). Must be set before the
