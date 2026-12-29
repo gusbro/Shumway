@@ -219,6 +219,9 @@ try {
       r = await run(kernel, 'jupyter:print_table(member(X, [a, b])).');
       check(r.outputs[0]?.['text/markdown'] === 'X | \n:- | \na | \nb | ' && r.texts[1] === 'true.',
         'a table is markdown, and text beside it', r);
+      r = await run(kernel, "jupyter:print_table(member(X, ['a<b>c', '1 & 2 &lt; 3', 'one\\ntwo'])).");
+      check(r.outputs[0]?.['text/markdown'] === 'X | \n:- | \na&lt;b>c | \n1 &amp; 2 &amp;lt; 3 | \none<br>two | ',
+        'a value in a table is not markup', r);
 
       r = await run(kernel, "jupyter:display('text/html', '<b>hi</b>'), "
         + "jupyter:display('application/json', '{\"a\": 1}').");
