@@ -650,6 +650,17 @@ public sealed partial class Activation
         Debug?.OnUnwind(this);   // ADR-035: the goals the ball left have no port
     }
 
+    /// <summary>The findall/bagof/setof calls opened past the first <paramref
+    /// name="kept"/> will not collect: a later call would record into one, and
+    /// what they hold is memory.</summary>
+    public void AbandonSolutions(int kept)
+    {
+        if (_allSolutions is not { } open || open.Count <= kept) return;
+        for (int i = kept; i < open.Count; i++) open[i].ChargedTo = null;
+        open.RemoveRange(kept, open.Count - kept);
+        _topSolutions = open.Count > 0 ? open[^1] : null;
+    }
+
     // The rest of what the goals above choice point b had going, for whatever
     // goes back to b without backtracking: the caller has restored the trails
     // and the heap.
@@ -657,14 +668,7 @@ public sealed partial class Activation
     {
         // Wakeups those goals queued name heap cells that are gone.
         _pendingWakeups.Truncate(pendingWakeups);
-        // The findall/bagof/setof calls they opened will not collect: a later
-        // call would record into one.
-        if (_allSolutions is { } open && open.Count > allSolutions)
-        {
-            for (int i = allSolutions; i < open.Count; i++) open[i].ChargedTo = null;
-            open.RemoveRange(allSolutions, open.Count - allSolutions);
-            _topSolutions = open.Count > 0 ? open[^1] : null;
-        }
+        AbandonSolutions(allSolutions);
         // Before anything pushes a choice point: a frame at the address of a
         // dead entry would resume that entry's goal. What a hook raises is
         // dropped: at a catch, the ball in flight wins.

@@ -823,6 +823,15 @@ The process can take more than the limit for a moment, while the engine moves
 a query's terms to a larger buffer or sorts out the groups of a `bagof/3` or
 `setof/3`.
 
+Without a limit of its own, a query can take what .NET gives the process. That
+too can be bounded, for the whole process, with .NET's own setting: the
+environment variable `DOTNET_GCHeapHardLimit` (in hexadecimal) or
+`System.GC.HeapHardLimit` in `runtimeconfig.json`. .NET Framework has no such
+setting. When .NET finds no memory the query gets the same
+`resource_error(memory)`. With several queries at once it may be any of them, or
+other code of the process, that finds none; a `QueryMemoryLimit` below the
+limit of the process stops the one that takes too much.
+
 ### A working directory per engine
 
 By default an engine uses the directory of the process. Relative paths go to

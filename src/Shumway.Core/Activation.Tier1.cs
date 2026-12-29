@@ -2174,7 +2174,11 @@ public sealed partial class Activation
 
     /// <summary>The query is over: the choice points nobody will ask for
     /// another solution release what they hold, as at a cut.</summary>
-    public void DropChoicePointsAtTeardown() => DropIlChoicePointsAbove(-1);
+    public void DropChoicePointsAtTeardown()
+    {
+        DropIlChoicePointsAbove(-1);
+        AbandonSolutions(0);
+    }
 
     /// <summary>What a wasm module's cuts owe the side stack, which only the
     /// host can write: called after every sync from a module, before the host
