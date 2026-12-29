@@ -329,6 +329,35 @@ public sealed partial class PrologEngine
     /// -1.</summary>
     internal int ResolveModuleFallback(Activation engine, int fid)
     {
+        int address = ResolveModuleName(engine, fid);
+        return address >= 0 ? address : ResolveBuiltinName(engine, fid);
+    }
+
+    // A predicate the host registered, called from code compiled where it was
+    // not (a bundle's). The link of bytecode turns such a call into the
+    // builtin's; compiled code asks here for an address to go to.
+    private int ResolveBuiltinName(Activation engine, int fid)
+    {
+        if (engine.CurrentFunctorAddresses is not { } map) return -1;
+        if (map.TryGetValue(fid, out int linked) && !CallTarget.IsUnresolved(linked)
+            && linked < engine.ProgramLength && engine.CurrentProgram![linked] == (byte)Opcode.ExecuteBuiltin)
+            return linked;
+        int bare = TryDemangleModule(fid, out string module, out int inModule) && _modules[module].OwnsDynamics
+            ? inModule : fid;
+        if (!Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(bare, out int builtin)) return -1;
+        var code = new byte[5];
+        code[0] = (byte)Opcode.ExecuteBuiltin;
+        BytecodeIO.WriteInt32(code, 1, builtin);
+        LinkLoadedPredicatesLive(engine, new[]
+        {
+            new Shumway.Compiler.Wam.CompiledPredicate(code, fid, FunctorTable.Lookup(fid).Arity, clauseCount: 1,
+                Array.Empty<Shumway.Compiler.Wam.CallSite>(), Array.Empty<int>()),
+        });
+        return map.TryGetValue(fid, out int addr) && !CallTarget.IsUnresolved(addr) ? addr : -1;
+    }
+
+    private int ResolveModuleName(Activation engine, int fid)
+    {
         if (engine.CurrentFunctorAddresses is not { } map) return -1;
         if (!TryDemangleModule(fid, out string module, out int bare))
             return ResolveThroughUserImports(engine, map, fid);

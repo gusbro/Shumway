@@ -2774,7 +2774,7 @@ public sealed partial class PrologEngine
     /// it scans is whatever the program wrote, and a frame per conjunct
     /// overflowed the C# stack around a few thousand goals -- which kills the
     /// process, mid-consult, with nothing to report.</summary>
-    private static void ScanForAssertHeads(Term goal, HashSet<(string? Module, int Fid)> sink)
+    internal static void ScanForAssertHeads(Term goal, HashSet<(string? Module, int Fid)> sink)
     {
         var pending = new List<Term>(32) { goal };
         while (pending.Count > 0)

@@ -2014,7 +2014,12 @@ the prelude); else it stays unresolved and, if the call is reached, the
 *Compiled (`shumway-link` → `.shum`/`--exe`)*: the same binding is done
 once, at link time, by the reachability walk. Each call edge resolves in
 order: **module-local → the module's imports → global public → global
-dynamic → builtin → prelude**. An edge that resolves nowhere is a
+dynamic → builtin → prelude**. An export-qualified module does not see the
+global dynamics: a name it does not define or import, and that is not
+public, is its own. A name that a clause of the program asserts
+(`assertz(counter(0))`) counts as defined. `user:p(X)` reaches a predicate
+of a file without `:- module/2`; when two such files have a private `p/1`,
+one of them has to declare it `:- public`. An edge that resolves nowhere is a
 `missing_predicate` **error** (`--allow-undefined` downgrades it to a
 warning and leaves the runtime `unknown`-flag behaviour). Modules nothing
 reaches are dropped (dead-code elimination): entry points,

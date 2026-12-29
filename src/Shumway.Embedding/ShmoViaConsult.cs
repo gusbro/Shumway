@@ -155,11 +155,20 @@ public static class ShmoViaConsult
                 e.WithLibraryDialect(rootDialect, () => { e.ConsultFile(rp); return 0; });
             else
             {
-                // ConsultString has no path — record the root's source file so
-                // its timestamp is right (roots regenerate anyway, but keep it honest).
-                e._moduleSourceFile[name] = System.IO.Path.GetFullPath(rp);
-                e.WithLibraryDialect(rootDialect,
-                    () => { e.ConsultString($":- module('{name}').\n" + text); return 0; });
+                // ConsultString has no path: the file a directive asks about, the
+                // directory the names it loads are relative to and the module's
+                // source are the root's.
+                string full = System.IO.Path.GetFullPath(rp);
+                e._moduleSourceFile[name] = full;
+                var (baseDir, loadFile) = (e._consultBaseDir, e._currentLoadFile);
+                e._consultBaseDir = System.IO.Path.GetDirectoryName(full);
+                e._currentLoadFile = full;
+                try
+                {
+                    e.WithLibraryDialect(rootDialect,
+                        () => { e.ConsultString($":- module('{name}').\n" + text); return 0; });
+                }
+                finally { (e._consultBaseDir, e._currentLoadFile) = (baseDir, loadFile); }
             }
             if (rootModuleSet.Add(name)) rootModules.Add(name);
         }
@@ -198,6 +207,18 @@ public static class ShmoViaConsult
         var engineDeps = new List<ShmoLibraryDep>();
         foreach (string lib in e.LoadedEngineLibraries)
             engineDeps.Add(new ShmoLibraryDep(lib, null, Baked: true));
+
+        // The names the modules compiled here assert. One nothing declares is
+        // no dynamic of the object: the link finds the assert, and a call that
+        // comes before it is of an unknown procedure, as in the consult.
+        var assertedHere = new HashSet<(string? Module, int Fid)>();
+        foreach (var (name, manifest) in e.Modules)
+            if (!pre.Contains(name) && !e._modulesFromBundles.Contains(name))
+                foreach (var c in manifest.Clauses)
+                    if (c.Kind == ClauseKind.Rule)
+                        PrologEngine.ScanForAssertHeads(((CompoundTerm)c.Term).Args[1], assertedHere);
+        var assertedNames = new HashSet<int>();
+        foreach (var (_, fid) in assertedHere) assertedNames.Add(fid);
 
         var results = new List<(string, ShmoObject, System.DateTime, bool)>();
         foreach (var (name, manifest) in e.Modules)
@@ -250,6 +271,9 @@ public static class ShmoViaConsult
             foreach (int fid in e._dynStore.Functors)
                 if (dynOwner.TryGetValue(fid, out var owner) && owner == name)
                 {
+                    if (e._dynStore.IsImplicitOnly(fid)
+                        && assertedNames.Contains(e.TryDemangleModule(fid, out _, out int asserted) ? asserted : fid))
+                        continue;
                     var seeded = new List<Clause>();
                     if (e._dynStore.TryGetClauses(fid, out var dcls))
                         foreach (var c in dcls)
