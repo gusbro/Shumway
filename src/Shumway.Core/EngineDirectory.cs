@@ -85,6 +85,139 @@ public sealed class EngineDirectory
         _own = target;
     }
 
+    // ----- what a program may reach (ADR-010) -----
+
+    private EngineAccess? _access;
+    // Absolute, and null as in EngineAccess: every file.
+    private string[]? _readRoots, _writeRoots;
+    // Library directories the host added: always readable.
+    private readonly List<string> _hostLibraries = new();
+
+    /// <summary>What the programs of the engine may reach; null for everything
+    /// the process may. Its roots are taken against the directory that is current
+    /// when it is set.</summary>
+    public EngineAccess? Access
+    {
+        get => _access;
+        set
+        {
+            _readRoots = Roots(value?.ReadRoots);
+            _writeRoots = Roots(value?.WriteRoots);
+            _access = value;
+        }
+    }
+
+    private string[]? Roots(IReadOnlyList<string>? given)
+    {
+        if (given is null) return null;
+        var roots = new string[given.Count];
+        for (int i = 0; i < roots.Length; i++) roots[i] = WithoutSeparator(FullPath(given[i]));
+        return roots;
+    }
+
+    /// <summary>Limits the programs of a peer engine as <paramref name="other"/>'s are.</summary>
+    public void LimitAs(EngineDirectory other)
+    {
+        _access = other._access;
+        _readRoots = other._readRoots;
+        _writeRoots = other._writeRoots;
+        _hostLibraries.AddRange(other._hostLibraries);
+    }
+
+    /// <summary>A library directory the host added: a program may read it.</summary>
+    public void AddHostLibrary(string directory) => _hostLibraries.Add(WithoutSeparator(FullPath(directory)));
+
+    /// <summary>Whether a program may read <paramref name="path"/>.</summary>
+    public bool MayRead(string path)
+        => _readRoots is null || Allowed(path, _readRoots, _hostLibraries);
+
+    /// <summary>Whether a program may create or change <paramref name="path"/>.</summary>
+    public bool MayWrite(string path)
+        => _writeRoots is null || Allowed(path, _writeRoots, null);
+
+    private bool Allowed(string path, string[] roots, List<string>? more)
+    {
+        if (PrologPath.IsNullDevice(path)) return true;
+        string full;
+        try { full = FullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { return false; }
+        // A link in a root is followed to where it leads, which has to be in a
+        // root too; one that goes round is refused.
+        for (int links = 0; links < 40; links++)
+        {
+            string? root = RootOf(full, roots, more);
+            if (root is null) return false;
+            if (!TryFollowLink(full, root, out string? target)) return false;
+            if (target is null) return true;
+            full = target;
+        }
+        return false;
+    }
+
+    private static string? RootOf(string full, string[] roots, List<string>? more)
+    {
+        // A path the platform does not normalise (\\?\) keeps its "..".
+        foreach (string part in full.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            if (part == "..") return null;
+        foreach (string root in roots)
+            if (IsUnder(full, root)) return root;
+        if (more is not null)
+            foreach (string root in more)
+                if (IsUnder(full, root)) return root;
+        return null;
+    }
+
+    private static bool IsUnder(string full, string root)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return full.StartsWith(root, comparison)
+            && (full.Length == root.Length || IsSeparator(root[^1]) || IsSeparator(full[root.Length]));
+    }
+
+    private static bool IsSeparator(char c)
+        => c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar;
+
+    // Without the last separator, but for a volume's root.
+    private static string WithoutSeparator(string directory)
+        => directory.Length > (Path.GetPathRoot(directory)?.Length ?? 0) && IsSeparator(directory[^1])
+            ? directory[..^1] : directory;
+
+    // The first link between the root and the path, resolved in the path: null
+    // for none. False when where it leads cannot be told.
+    private static bool TryFollowLink(string full, string root, out string? target)
+    {
+        target = null;
+        int at = root.Length;
+        while (at < full.Length)
+        {
+            int next = at + 1;
+            while (next < full.Length && !IsSeparator(full[next])) next++;
+            string here = full[..next];
+            at = next;
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(here); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return true; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException) { return false; }
+            if ((attributes & FileAttributes.ReparsePoint) == 0) continue;
+#if NETFRAMEWORK
+            return false;   // nothing in .NET Framework reads a link
+#else
+            FileSystemInfo link = (attributes & FileAttributes.Directory) != 0
+                ? new DirectoryInfo(here) : new FileInfo(here);
+            try
+            {
+                // A reparse point that is not a link (a file kept in the cloud) leads nowhere else.
+                if (link.ResolveLinkTarget(returnFinalTarget: false) is not { } leads) continue;
+                target = Path.GetFullPath(leads.FullName + full[next..]);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+#endif
+        }
+        return true;
+    }
+
     private static string Absolute(string path, string baseDirectory)
     {
         if (DriveInBrowser(path)) return path;

@@ -712,7 +712,7 @@ public sealed partial class PrologEngine
                 foreach (string d in dirs)
                 {
                     string candidate = System.IO.Path.Combine(d, file);
-                    if (System.IO.File.Exists(candidate)) return candidate;
+                    if (ProgramFileExists(candidate)) return candidate;
                 }
                 return null;
             },
@@ -746,8 +746,10 @@ public sealed partial class PrologEngine
         if (string.IsNullOrWhiteSpace(path)) return;
         string full;
         try { full = _directory.FullPath(path); } catch { full = path; }
-        if (!_libraryDirs!.Contains(full, StringComparer.OrdinalIgnoreCase))
-            _libraryDirs!.Add(full);
+        if (_libraryDirs!.Contains(full, StringComparer.OrdinalIgnoreCase)) return;
+        _libraryDirs!.Add(full);
+        try { _directory.AddHostLibrary(full); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or System.IO.IOException) { }
     }
 
     /// <summary>Asked when <c>use_module(library(Name))</c> resolves to a
@@ -901,7 +903,7 @@ public sealed partial class PrologEngine
 
         string? Existing(string candidate)
         {
-            try { return SourceFileExists(candidate) ? candidate : null; }
+            try { return ProgramFileExists(candidate) ? candidate : null; }
             catch { return null; }   // an invalid path component
         }
 
@@ -1064,7 +1066,8 @@ public sealed partial class PrologEngine
             path = _directory.Resolve(path);
             if (!System.IO.Path.HasExtension(path) && SourceFileExists(path + ".pl"))
                 path += ".pl";
-            bool exists = SourceFileExists(path);
+            bool refused = !_directory.MayRead(path);
+            bool exists = !refused && SourceFileExists(path);
             // A module that is loaded and is what the name means: importing it
             // again loads nothing.
             if (_modules.ContainsKey(fileAtom.Name) && IsLoadedModuleOf(fileAtom.Name, exists ? path : null))
@@ -1073,8 +1076,15 @@ public sealed partial class PrologEngine
             {
                 if (throwOnUnresolved)
                     throw new Shumway.Core.PrologRuntimeException(
-                        "existence_error", "source_sink",
+                        refused ? "permission_error" : "existence_error",
+                        refused ? "open,source_sink" : "source_sink",
                         (object)new Shumway.Compiler.Ast.AtomTerm(fileAtom.Name));
+                if (refused)
+                {
+                    Warn($"warning: use_module({fileAtom.Name}): this engine's programs may not read that file; "
+                       + "it is not loaded");
+                    return null;
+                }
                 Warn(
                     $"warning: use_module/1 target '{fileAtom.Name}' not found — ignored");
                 return null;
@@ -1250,7 +1260,7 @@ public sealed partial class PrologEngine
         foreach (string dir in EnumerateLibraryDirs())
         {
             string candidate = System.IO.Path.Combine(dir, name + ".pl");
-            if (!System.IO.File.Exists(candidate)) continue;
+            if (!ProgramFileExists(candidate)) continue;
             source = System.IO.Path.GetFullPath(candidate);
             return true;
         }

@@ -34,6 +34,9 @@ surface. Everything lives in the **`Shumway.Embedding`** namespace (terms are in
   under `Process`); `ResolvePath(string)` returns a path as the builtins
   resolve it, for a foreign predicate that takes a file name. A program
   reads the scope as the flag `cwd_scope` and cannot change it.
+- **What a program may reach** (ADR-010): `Access`, an `EngineAccess` with
+  `ReadRoots`, `WriteRoots`, `Network`, `Processes`, `Environment` and
+  `NativeCode`, or null for no limit. `EngineAccess.None` refuses all of them.
 
 ## Terms
 

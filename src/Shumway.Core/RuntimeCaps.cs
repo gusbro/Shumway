@@ -47,7 +47,9 @@ public static class RuntimeCaps
     /// does not allow. A feature switch: read it directly, for the trimmer to delete those
     /// builtins and the certificate code they reach.</summary>
     [FeatureSwitchDefinition("Shumway.NetworkAndProcesses")]
-    public static bool SupportsNetworkAndProcesses => !OperatingSystem.IsBrowser();
+    public static bool SupportsNetworkAndProcesses =>
+        !OperatingSystem.IsBrowser()
+        && (!AppContext.TryGetSwitch("Shumway.NetworkAndProcesses", out bool enabled) || enabled);
 
     /// <summary>True when the engine may compile predicates to WebAssembly
     /// modules and run them natively — the browser's Tier-1

@@ -44,7 +44,7 @@ public static partial class MetaBuiltins
         try
         {
             h = Shumway.Builtins.StreamBuiltins.OpenTextReader(streams.NextId(), path, alias: null,
-                encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path));
+                encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path, FileUse.Read));
         }
         catch (FileNotFoundException)
         {
@@ -131,7 +131,7 @@ public static partial class MetaBuiltins
         try
         {
             h = Shumway.Builtins.StreamBuiltins.OpenTextWriter(streams.NextId(), path, alias: null,
-                "write", encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path));
+                "write", encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path, FileUse.Write));
         }
         catch (DirectoryNotFoundException)
         {

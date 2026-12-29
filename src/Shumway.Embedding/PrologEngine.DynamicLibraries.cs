@@ -216,7 +216,7 @@ public sealed partial class PrologEngine
             string candidate = System.IO.Path.Combine(dir, name + ".shum");
             try
             {
-                if (System.IO.File.Exists(candidate))
+                if (ProgramFileExists(candidate))
                 {
                     path = System.IO.Path.GetFullPath(candidate);
                     return true;
@@ -263,7 +263,7 @@ public sealed partial class PrologEngine
         if (bundleDir is not null)
         {
             string beside = System.IO.Path.Combine(bundleDir, library.Name + ".shum");
-            if (System.IO.File.Exists(beside)) path = System.IO.Path.GetFullPath(beside);
+            if (ProgramFileExists(beside)) path = System.IO.Path.GetFullPath(beside);
         }
         if (path is null && !TryResolveBundle(library.Name, out path))
             throw new PrologRuntimeException(

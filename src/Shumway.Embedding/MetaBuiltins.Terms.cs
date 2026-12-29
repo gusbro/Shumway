@@ -1055,7 +1055,7 @@ public static partial class MetaBuiltins
         {
             try
             {
-                string target = engine.OsPath(newCwd);
+                string target = engine.OsPath(newCwd, FileUse.Look);
                 if (own is not null) own.Change(target);
                 else Directory.SetCurrentDirectory(target);
             }

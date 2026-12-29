@@ -245,6 +245,30 @@ reached the host as the bare `PrologRuntimeException`, and the same error with a
 non-matching `catch/3` on the way as a `ShumwayPrologException`: a host had to
 catch two unrelated types for one error.
 
+### What a program may reach
+
+`PrologEngine.Access` says what the programs of an engine may reach outside it:
+the directories they may read and those they may write, and whether they may use
+the network, start programs, read the environment and bring native code. Null, the
+default, is every right of the process.
+
+- It is a property of the engine, not of the process, so engines with different
+  programs can live together. A program can neither read it nor change it. An
+  engine made for a sub-query has the limits of the one that made it.
+- A path is checked where it is resolved for the operating system
+  (`Activation.OsPath`), which every builtin that touches a file goes through and
+  which asks what the file is for. A builtin that chooses between several names
+  checks the one it chose. A load checks what a program names; a file the host
+  itself loads is not checked.
+- A link inside a root is followed and its target checked, one step at a time.
+- What is refused is a `permission_error`, not a silent failure, so a program and
+  its author see why.
+- It limits builtins and loads. It is not a boundary against the host's own code,
+  nor against a file that changes between the check and its use.
+
+The checks are in builtins that call the operating system anyway. No goal that
+stays inside the engine reads the property.
+
 ## What the Phase-1 sketch proposed
 
 This ADR first carried a sketch of the API, written before any of it was built.

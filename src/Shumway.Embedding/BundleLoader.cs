@@ -350,6 +350,7 @@ internal sealed class BundleLoader
         // would surface at first call.
         foreach (var asmName in bundle.ForeignAssemblies)
         {
+            E.CheckNativeCode(asmName);
             string? resolved = PrologEngine.ResolveForeignAssemblyPath(asmName, bundleDir);
             if (resolved is null)
                 throw new FileNotFoundException(
@@ -364,6 +365,7 @@ internal sealed class BundleLoader
         // the bundle / executable), then the OS loader's default search.
         foreach (var libName in bundle.NativeLibraries)
         {
+            E.CheckNativeCode(libName);
             string probe = PrologEngine.ResolveForeignAssemblyPath(libName, bundleDir) ?? libName;
             E.UseNativeLibrary(probe);
         }
@@ -2265,6 +2267,7 @@ internal sealed class BundleLoader
         // swallowed.
         foreach (var nb in entry.NativeBlocks)
         {
+            E.CheckNativeCode(entry.ModuleName);
             var stmts = Shumway.Compiler.NativeC.CParser.ParseStatements(nb.RawText);
             E.AddNativeBlock(nb.Name, nb.Vars.ToArray(), stmts.ToArray(), nb.ScalarGlobals.ToArray());
         }
@@ -2274,6 +2277,7 @@ internal sealed class BundleLoader
         // are not re-applied without re-consulting the source).
         foreach (var pr in entry.NativeFunctions)
         {
+            E.CheckNativeCode(pr.Name);
             E.MarkNativeFunction(pr.Name, pr.Arity);
         }
         if (!string.IsNullOrEmpty(entry.NativeDecls))

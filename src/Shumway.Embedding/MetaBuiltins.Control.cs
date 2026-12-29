@@ -352,7 +352,8 @@ public static partial class MetaBuiltins
                 return;
             case Shumway.Compiler.Ast.AtomTerm a:
             {
-                string path = host.ResolveSourcePath(engine.OsPath(a.Name));   // SWI-style: consult(algo) → algo.pl
+                string path = host.ResolveSourcePath(engine.OsPathUnchecked(a.Name));   // SWI-style: consult(algo) → algo.pl
+                engine.CheckFileUse(path, FileUse.Read, a.Name);
                 if (!host.SourceFileExists(path))
                     throw new Shumway.Core.PrologRuntimeException(
                         "existence_error", "source_sink",
@@ -467,7 +468,7 @@ public static partial class MetaBuiltins
         // A relative name resolves against the directory of the file being
         // loaded, as `:- include/1` does — `:- ensure_loaded(file_1)` inside
         // dir/main.pl means dir/file_1.pl, not one relative to the CWD.
-        string resolved = host.ResolveSourcePath(engine.OsPath(path));
+        string resolved = host.ResolveSourcePath(engine.OsPathUnchecked(path));
         if (!host.SourceFileExists(resolved)
             && host._consultBaseDir is { } baseDir
             && !Shumway.Core.PrologPath.IsRooted(path))
@@ -476,6 +477,7 @@ public static partial class MetaBuiltins
                 System.IO.Path.Combine(baseDir, path));
             if (host.SourceFileExists(rebased)) resolved = rebased;
         }
+        engine.CheckFileUse(resolved, FileUse.Read, path);
         path = resolved;
         if (!host.SourceFileExists(path))
             throw new Shumway.Core.PrologRuntimeException(
@@ -656,7 +658,8 @@ public static partial class MetaBuiltins
 
     private static void SaveTo(Activation engine, string path, Action<string> write)
     {
-        try { write(engine.OsPath(path)); }
+        string target = engine.OsPath(path, FileUse.Write);
+        try { write(target); }
         catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", path); }
     }
 
@@ -683,7 +686,7 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "restore/1 requires the engine to be hosted by a PrologEngine.");
         string path = RequireAtomPath(engine, register: 0, builtin: "restore/1");
-        if (!System.IO.File.Exists(engine.OsPath(path)))
+        if (!System.IO.File.Exists(engine.OsPath(path, FileUse.Read)))
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
@@ -707,7 +710,7 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "restore_state/1 requires the engine to be hosted by a PrologEngine.");
         string path = RequireAtomPath(engine, register: 0, builtin: "restore_state/1");
-        if (!System.IO.File.Exists(engine.OsPath(path)))
+        if (!System.IO.File.Exists(engine.OsPath(path, FileUse.Read)))
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
@@ -770,7 +773,8 @@ public static partial class MetaBuiltins
                 "reconsult/1 requires the engine to be hosted by a PrologEngine.");
 
         string given = FileSpecAtom(engine, MaterializeRegister(engine, 0), out string? intoModule);
-        string path = host.ResolveSourcePath(engine.OsPath(given));   // SWI-style: reconsult(algo) → algo.pl
+        string path = host.ResolveSourcePath(engine.OsPathUnchecked(given));   // SWI-style: reconsult(algo) → algo.pl
+        engine.CheckFileUse(path, FileUse.Read, given);
         if (!host.SourceFileExists(path))
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",

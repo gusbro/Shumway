@@ -418,6 +418,10 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     internal string? SourceInMemory(string fullPath)
         => _sourcesInMemory is { } held && held.TryGetValue(fullPath, out string? text) ? text : null;
 
+    /// <summary>As <see cref="SourceFileExists"/>, for a file a program names:
+    /// one it may not read is not there for it.</summary>
+    internal bool ProgramFileExists(string path) => _directory.MayRead(path) && SourceFileExists(path);
+
     /// <summary>Whether a source can be loaded from <paramref name="path"/>.</summary>
     internal bool SourceFileExists(string path)
     {
@@ -856,6 +860,11 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
 
     private System.IO.TextWriter? _error;
 
+    // For http_download/2: its cookies are this engine's.
+    private System.Net.Http.HttpClient? _httpClient;
+
+    internal System.Net.Http.HttpClient HttpClient => _httpClient ??= new System.Net.Http.HttpClient();
+
     // ADR-071. Shared with every activation of this engine.
     internal readonly Shumway.Core.EngineDirectory _directory = new();
 
@@ -888,6 +897,27 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
             return;
         }
         _directory.UseOwn(initialDirectory);
+    }
+
+    /// <summary>What the programs of this engine may reach outside it: the
+    /// directories they may read and write, the network, other programs, the
+    /// environment variables and native code (ADR-010). Null, as it starts, gives
+    /// them every right the process has. What is refused raises
+    /// <c>permission_error</c>. The host sets it before it loads a program it does
+    /// not trust; a program cannot change it.</summary>
+    public Shumway.Core.EngineAccess? Access
+    {
+        get => _directory.Access;
+        set => _directory.Access = value;
+    }
+
+    /// <summary>Raises <c>permission_error(access, native_code, <paramref name="what"/>)</c>
+    /// when the programs of this engine may not bring native code.</summary>
+    internal void CheckNativeCode(string what)
+    {
+        if (_directory.Access is { NativeCode: false })
+            throw new PrologRuntimeException("permission_error", "access,native_code",
+                (object)new AtomTerm(what));
     }
 
     /// <summary>What this engine's working directory is: see
@@ -1550,6 +1580,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     {
         InstallAllPendingClauses(null);
         var sub = new PrologEngine { Out = Out, _madeBy = this, QueryMemoryLimit = QueryMemoryLimit };
+        sub._directory.LimitAs(_directory);
         // Replace the sub-engine's default empty module set with deep copies
         // of ours so modifications in the sub-engine never bleed back.
         sub._modules.Clear();

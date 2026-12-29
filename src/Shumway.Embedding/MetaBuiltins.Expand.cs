@@ -148,14 +148,15 @@ public static partial class MetaBuiltins
     public static bool Directory6(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "directory/6");
-        if (!System.IO.Directory.Exists(engine.OsPath(path)))
+        string directory = engine.OsPath(path, FileUse.Look);
+        if (!System.IO.Directory.Exists(directory))
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("directory", new AtomTerm(path)));
         List<System.IO.FileSystemInfo> entries;
         try
         {
             entries = new List<System.IO.FileSystemInfo>(
-                new System.IO.DirectoryInfo(engine.OsPath(path)).GetFileSystemInfos());
+                new System.IO.DirectoryInfo(directory).GetFileSystemInfos());
         }
         catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "access", "directory", path); }
         entries.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));

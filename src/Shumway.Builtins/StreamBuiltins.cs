@@ -383,9 +383,9 @@ public static class StreamBuiltins
                 ? NullDeviceHandle(id, mode, path, alias: null, registry.DefaultEncodingName)
                 : mode == "read"
                     ? OpenTextReader(id, path, alias: null, encodingName: null, bomOpt: null,
-                        registry.DefaultEncodingName, engine.OsPath(path))
+                        registry.DefaultEncodingName, engine.OsPath(path, FileUse.Read))
                     : OpenTextWriter(id, path, alias: null, mode, encodingName: null, bomOpt: null,
-                        registry.DefaultEncodingName, engine.OsPath(path));
+                        registry.DefaultEncodingName, engine.OsPath(path, FileUse.Write));
         }
         catch (FileNotFoundException)
         {
@@ -642,18 +642,19 @@ public static class StreamBuiltins
                         "domain_error", "io_mode", engine, modeCell),
                 };
                 FileAccess fa = mode == "read" ? FileAccess.Read : FileAccess.Write;
-                handle = new StreamHandle(id, SharedFileStream(engine.OsPath(path), fm, fa),
+                handle = new StreamHandle(id, SharedFileStream(engine.OsPath(path,
+                        mode == "read" ? FileUse.Read : FileUse.Write), fm, fa),
                     mode, path, alias);
             }
             else if (mode == "read")
             {
                 handle = OpenTextReader(id, path, alias, encodingName, bomOpt,
-                    registry.DefaultEncodingName, engine.OsPath(path));
+                    registry.DefaultEncodingName, engine.OsPath(path, FileUse.Read));
             }
             else
             {
                 handle = OpenTextWriter(id, path, alias, mode, encodingName, bomOpt,
-                    registry.DefaultEncodingName, engine.OsPath(path));
+                    registry.DefaultEncodingName, engine.OsPath(path, FileUse.Write));
             }
         }
         catch (FileNotFoundException)

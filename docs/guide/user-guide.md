@@ -876,6 +876,66 @@ Two things run outside the engine and still see the process directory:
 An `EnginePool` needs nothing special: its factory creates the engines, so
 the factory calls `SetCwdScope`.
 
+### What a program may reach
+
+A program has the rights of the process that runs it. It can read and delete
+files, open sockets, start other programs and read the environment variables.
+That is fine for your own program. For one you did not write, say what it may
+reach before you load it:
+
+```csharp
+var engine = new PrologEngine
+{
+    Access = new EngineAccess
+    {
+        ReadRoots = new[] { @"C:\rules", @"C:\data" },
+        WriteRoots = new[] { @"C:\data\out" },
+        Network = false,
+        Processes = false,
+        Environment = false,
+        NativeCode = false,
+    },
+};
+```
+
+| Property | What it limits |
+|---|---|
+| `ReadRoots` | The directories whose files a program may read, load or ask about |
+| `WriteRoots` | The directories whose files a program may create, change or delete |
+| `Network` | Sockets and `http_download/2` |
+| `Processes` | `shell/1,2` and `library(process)` |
+| `Environment` | `getenv/2` |
+| `NativeCode` | Embedded C, native libraries, and a bundle's .NET assemblies |
+
+A property you leave out limits nothing: every file, or `true`. An empty list
+of directories means no file. `EngineAccess.None` refuses everything.
+
+What is refused raises `permission_error`, which `catch/3` takes:
+
+```prolog
+?- catch(open('/etc/passwd', read, _), error(E, _), true).
+E = permission_error(open, source_sink, '/etc/passwd').
+```
+
+Some points to know:
+
+- A root covers everything under it. A link inside a root is followed only if
+  it leads to a root. On .NET Framework every link is refused.
+- A directory in `WriteRoots` is not readable by that alone. Name it in both
+  lists if the program reads what it writes.
+- The library directories you add with `AddLibraryDirectory` are always
+  readable.
+- A file you load yourself, with `ConsultFile` or `LoadBundle`, is read
+  wherever it is. The files it names in turn, with `include/1` or
+  `use_module/1`, have to be under a root.
+- Your own code is not limited: your foreign predicates can do what you wrote
+  them to do. If one takes a file name from the program, check it.
+- This does not limit time or memory. Use a `CancellationToken` and
+  `QueryMemoryLimit` for those.
+
+A program allowed to start processes can do anything the process can, so
+`Processes = true` makes the other limits useless against a hostile program.
+
 ### Loading a precompiled bundle
 
 ```csharp
