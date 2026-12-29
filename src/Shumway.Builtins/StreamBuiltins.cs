@@ -812,6 +812,33 @@ public static class StreamBuiltins
         if (failed is not null && !force) throw failed;
     }
 
+    // How long the end of a program waits for what it wrote to pipes and
+    // sockets to be taken, all of them together.
+    private const int LastWriteMs = 2000;
+
+    /// <summary>Closes every stream but the standard ones, for the end of a
+    /// program: what it wrote reaches its files. A failure is ignored, and a
+    /// pipe or a socket whose other end takes nothing holds the end for two
+    /// seconds at most.</summary>
+    public static void CloseAll(StreamRegistry streams)
+    {
+        long deadline = System.Environment.TickCount64 + LastWriteMs;
+        foreach (bool live in new[] { false, true })
+            foreach (StreamHandle h in streams.All())
+            {
+                if ((h.LiveConnection is not null) != live || h.Closed
+                    || ReferenceEquals(h, streams.UserInput) || ReferenceEquals(h, streams.UserOutput)
+                    || ReferenceEquals(h, streams.UserError))
+                    continue;
+                if (h.LiveConnection is { } connection)
+                    connection.TimeoutMs = (int)System.Math.Max(1, deadline - System.Environment.TickCount64);
+                try { CloseConnections(h); }
+                catch (System.Exception ex) when (ex is System.IO.IOException
+                    or System.ObjectDisposedException or System.UnauthorizedAccessException) { }
+                streams.Remove(h);
+            }
+    }
+
     private static void CloseConnections(StreamHandle h)
     {
         PrologRuntimeException? ignored = null;

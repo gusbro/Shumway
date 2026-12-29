@@ -1543,9 +1543,7 @@ public sealed partial class IlPredicateCompiler
     private static void EmitRegionWakeupFlush(
         IlEmit emit, IlLabel failLabel)
     {
-        emit.LoadArgument(0);
-        EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
-        emit.BranchIfFalse(failLabel);
+        EmitWakeupFlush(emit, failLabel);
     }
 
     /// <summary>ADR-049 close-out: fire a wake pending before an inline
@@ -1596,9 +1594,7 @@ public sealed partial class IlPredicateCompiler
             emit.Branch(skip);
         }
         emit.MarkLabel(doFlush);
-        emit.LoadArgument(0);
-        EmitHelperCall(emit, EngineFlushWakeupsForIlCutMethod);
-        emit.BranchIfFalse(failLabel);
+        EmitWakeupFlush(emit, failLabel);
         emit.MarkLabel(skip);
     }
 

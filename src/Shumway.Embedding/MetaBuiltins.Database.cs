@@ -410,6 +410,7 @@ public static partial class MetaBuiltins
         long l => new IntTerm(l),
         double d => new FloatTerm(d),
         System.Numerics.BigInteger bi => new BigIntTerm(bi),
+        Rational r => new RationalTerm(r.Num, r.Den),
         _ => new VarTerm("_"),
     };
 

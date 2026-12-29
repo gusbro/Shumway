@@ -431,6 +431,8 @@ public sealed partial class IlPromotionStore
             if (Names(artifact, activation.RunningArtifact)) activation.MarkCodeRetired();
             for (int i = 0; i < activation.DrainOwnerCount; i++)
                 if (Names(artifact, activation.DrainOwner(i))) activation.MarkDrainOwnerRetired(i);
+            for (int i = 0; i < activation.InterruptedRunCount; i++)
+                if (Names(artifact, activation.InterruptedArtifact(i))) activation.MarkInterruptedRetired(i);
         }
     }
 
@@ -452,15 +454,24 @@ public sealed partial class IlPromotionStore
         if (activation.RunningArtifact is int id and not 0) running.Add(id);
         for (int i = 0; i < activation.DrainOwnerCount; i++)
             if (activation.DrainOwner(i) is int owner and not 0) running.Add(owner);
+        for (int i = 0; i < activation.InterruptedRunCount; i++)
+            if (activation.InterruptedArtifact(i) is int under and not 0) running.Add(under);
     }
 
     /// <summary>ADR-049 (point 17): the functor of code with no wake points
     /// that <paramref name="activation"/> runs and a load retired, or 0. After
-    /// the builtin that ran the load it goes on in its old code: no test there
-    /// finds the mark.</summary>
+    /// the builtin or the woken goal that ran the load it goes on in its old
+    /// code: no test there finds the mark.</summary>
     internal int RetiredRunningWithoutWakePoints(Activation activation)
     {
-        int id = activation.RunningArtifact;
+        int fid = RetiredWithoutWakePoints(activation.RunningArtifact);
+        for (int i = 0; i < activation.InterruptedRunCount && fid == 0; i++)
+            fid = RetiredWithoutWakePoints(activation.InterruptedArtifact(i));
+        return fid;
+    }
+
+    private int RetiredWithoutWakePoints(int id)
+    {
         if (id < 0)
             return LoadRetiredOf(-id) is { BuildBase: < 0, Codes.Length: 0 } && _bound.Contains(-id) ? -id : 0;
         if (id > 0 && ArtifactOfCode(id) is { RetiredByLoad: true } artifact)

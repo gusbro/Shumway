@@ -16,6 +16,11 @@ public static partial class MetaBuiltins
     public static bool See1(Activation engine)
     {
         PrologEngine host = RequireHost(engine, "see/1");
+        if (NamedStream(engine, engine.Streams!.UserInput) is { } named)
+        {
+            engine.Streams!.SetCurrentInput(named);
+            return true;
+        }
         string path = RequireAtomPath(engine, register: 0, builtin: "see/1");
         var streams = engine.Streams!;
         // real Edinburgh see/1 semantics:
@@ -68,12 +73,27 @@ public static partial class MetaBuiltins
     public static bool Seeing1(Activation engine)
     {
         var streams = engine.Streams!;
-        Cell nameCell = ReferenceEquals(streams.CurrentInput, streams.UserInput)
-            ? Cell.Atom(AtomTable.Intern("user", permanent: true).Id)
-            : Cell.Atom(AtomTable.Intern(
-                streams.CurrentInput.Filename ?? "user", permanent: true).Id);
-        return engine.UnifyRegisterWithCell(0, nameCell);
+        return engine.UnifyRegisterWithCell(0,
+            StreamName(engine, streams.CurrentInput, streams.UserInput));
     }
+
+    /// <summary>The open stream see/1 or tell/1 is given instead of a file: a
+    /// stream term, an alias, or <c>user</c> for the terminal's. Null for a
+    /// file's name.</summary>
+    private static StreamHandle? NamedStream(Activation engine, StreamHandle terminal)
+    {
+        Cell cell = MaterializeRegisterAsCell(engine, 0);
+        if (cell.Tag == Tag.Str) return StreamBuiltins.ResolveStream(engine, cell);
+        if (cell.Tag != Tag.Atom) return null;
+        string name = AtomTable.GetById(cell.AsAtomId)?.Name ?? "";
+        return name == "user" ? terminal : engine.Streams!.GetByAlias(name);
+    }
+
+    // What seeing/1 and telling/1 answer, which see/1 and tell/1 take back.
+    private static Cell StreamName(Activation engine, StreamHandle h, StreamHandle terminal)
+        => ReferenceEquals(h, terminal) ? Cell.Atom(AtomTable.Intern("user", permanent: true).Id)
+            : h.Filename is { } file ? Cell.Atom(AtomTable.Intern(file, permanent: true).Id)
+            : StreamBuiltins.MakeStreamTerm(engine, h);
 
     public static bool Seen0(Activation engine)
     {
@@ -87,6 +107,11 @@ public static partial class MetaBuiltins
     public static bool Tell1(Activation engine)
     {
         PrologEngine host = RequireHost(engine, "tell/1");
+        if (NamedStream(engine, engine.Streams!.UserOutput) is { } named)
+        {
+            engine.Streams!.SetCurrentOutput(named);
+            return true;
+        }
         string path = RequireAtomPath(engine, register: 0, builtin: "tell/1");
         var streams = engine.Streams!;
         // Edinburgh tell/1 mirrors see/1 (see See1's note): several
@@ -131,11 +156,8 @@ public static partial class MetaBuiltins
     public static bool Telling1(Activation engine)
     {
         var streams = engine.Streams!;
-        Cell nameCell = ReferenceEquals(streams.CurrentOutput, streams.UserOutput)
-            ? Cell.Atom(AtomTable.Intern("user", permanent: true).Id)
-            : Cell.Atom(AtomTable.Intern(
-                streams.CurrentOutput.Filename ?? "user", permanent: true).Id);
-        return engine.UnifyRegisterWithCell(0, nameCell);
+        return engine.UnifyRegisterWithCell(0,
+            StreamName(engine, streams.CurrentOutput, streams.UserOutput));
     }
 
     public static bool Told0(Activation engine)

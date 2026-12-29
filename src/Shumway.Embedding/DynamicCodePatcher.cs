@@ -1043,26 +1043,7 @@ internal sealed partial class DynamicCodePatcher
         if (E._persistentProgram is { } was && !ReferenceEquals(was, engine.CurrentProgram))
             E.CallSitesMoved(was, engine.CurrentProgram);
         E._persistentProgram = engine.CurrentProgram;
-        E._persistentLength = engine.ProgramLength;
-    }
-
-    /// <summary>Root fix for the suspended-activation stale-append-position
-    /// corruption. An activation suspended mid-enumeration while another
-    /// activation extended the shared persistent buffer still believes the
-    /// content length from its own setup — its next <c>AppendCode</c> would
-    /// land on the newer live entries and overwrite them; the tail patch
-    /// that follows then writes the new entry's own address into its own
-    /// <c>&lt;next&gt;</c> operand (the self-pointing <c>retry_me_else</c>
-    /// observed as an unbreakable dispatch/walk cycle). Every in-place
-    /// mutation entry point brings an owner's append position forward to
-    /// the host's synced persistent length first; appends then extend
-    /// instead of overwriting, and the in-place fast path stays valid.
-    /// Non-owners (buffer since rebuilt) are untouched — their mutations
-    /// already invalidate the host buffer.</summary>
-    internal void ResyncOwnerAppendPosition(Activation engine)
-    {
-        if (EngineOwnsHostBuffer(engine) && engine.ProgramLength < E._persistentLength)
-            engine.SetInitialProgramLength(E._persistentLength);
+        E._persistentEnd = engine.ProgramEnd ?? new CodeEnd { Length = engine.ProgramLength };
     }
 
     /// <summary>Corruption tripwire — an in-place dynamic-chain patch was
@@ -1761,6 +1742,10 @@ internal sealed class DynChainState
     /// next <c>assertz</c> / <c>asserta</c> can reuse the bytes
     /// instead of extending the program buffer.</summary>
     public readonly List<(int Addr, int Length)> DeadChunks = new();
+
+    /// <summary>The dead clause a sweep left because it is the chain's head; the
+    /// first sweep after another head takes its place frees its bytes.</summary>
+    public (int Addr, int Length)? DeadHead;
 }
 /// <summary>dynamic-chain metadata,
 /// one table per persistent buffer. Chain state records absolute byte

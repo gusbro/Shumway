@@ -725,25 +725,19 @@ public sealed partial class Activation
         int runs = HeapGcRuns;
         CollectHeap();
         int floor = _config.GcThreshold > 0 ? _config.GcThreshold : (1 << 18);
-        long next;
-        if (HeapGcRuns == runs)
-        {
-            // Inhibited, nothing ran and nothing was learnt: try again once
-            // the heap doubles.
-            next = System.Math.Max(2L * _heapTop, floor);
-        }
-        else
-        {
-            _gcLog ??= new HeapGcPolicy.Entry[HeapGcPolicy.LogSize];
-            var last = new HeapGcPolicy.Entry(before, _heapTop, roots, 0);
-            HeapGcPolicy.Entry? previous = _gcLogCount > 0
-                ? _gcLog[(_gcLogCount - 1) % HeapGcPolicy.LogSize] : null;
-            long margin = HeapGcPolicy.Margin(last, previous, floor);
-            if (_gcCeiling == 0) _gcCeiling = HeapGcPolicy.Ceiling(_config.MaxHeapSize);
-            next = HeapGcPolicy.NextThreshold(_heapTop, margin, _gcCeiling);
-            next = System.Math.Min(next, HeapGcPolicy.ArrayLimit(_heapTop, _heap.Length, floor));
-            _gcLog[_gcLogCount++ % HeapGcPolicy.LogSize] = last with { Margin = next - _heapTop };
-        }
+        // Inhibited: the limit stays, so the first safe point after the region
+        // collects. Moved past the heap, a loop whose crossings all fall in a
+        // region would never collect.
+        if (HeapGcRuns == runs) return;
+        _gcLog ??= new HeapGcPolicy.Entry[HeapGcPolicy.LogSize];
+        var last = new HeapGcPolicy.Entry(before, _heapTop, roots, 0);
+        HeapGcPolicy.Entry? previous = _gcLogCount > 0
+            ? _gcLog[(_gcLogCount - 1) % HeapGcPolicy.LogSize] : null;
+        long margin = HeapGcPolicy.Margin(last, previous, floor);
+        if (_gcCeiling == 0) _gcCeiling = HeapGcPolicy.Ceiling(_config.MaxHeapSize);
+        long next = HeapGcPolicy.NextThreshold(_heapTop, margin, _gcCeiling);
+        next = System.Math.Min(next, HeapGcPolicy.ArrayLimit(_heapTop, _heap.Length, floor));
+        _gcLog[_gcLogCount++ % HeapGcPolicy.LogSize] = last with { Margin = next - _heapTop };
         _gcThreshold = next > int.MaxValue ? int.MaxValue : (int)next;
     }
 
@@ -792,6 +786,8 @@ public sealed partial class Activation
 
     private void MarkHeldCells()
     {
+        if (_heapHolders is { } holders)
+            foreach (var holder in holders) holder.MarkHeap(GcMarkCell, GcMarkReferents);
         if (_heldCells is null) return;
         foreach (var (cells, count) in _heldCells)
             for (int i = 0; i < count; i++) GcMarkReferents(cells[i]);
@@ -799,10 +795,23 @@ public sealed partial class Activation
 
     private void RelocateHeldCells(GcForwarding forward)
     {
+        if (_heapHolders is { } holders)
+            foreach (var holder in holders)
+                holder.MoveHeap(i => RelocIndex(i, forward), c => RelocateCell(c, forward));
         if (_heldCells is null) return;
         foreach (var (cells, count) in _heldCells)
             for (int i = 0; i < count; i++) cells[i] = RelocateCell(cells[i], forward);
     }
+
+    private System.Collections.Generic.List<IHeapHolder>? _heapHolders;
+
+    /// <summary>Makes what <paramref name="holder"/> keeps roots of the
+    /// collector until the matching <see cref="ReleaseHeap"/>: for a walk of a
+    /// term that runs a goal in the middle. It costs nothing until a
+    /// collection. Nests.</summary>
+    public void HoldHeap(IHeapHolder holder) => (_heapHolders ??= new()).Add(holder);
+
+    public void ReleaseHeap() => _heapHolders!.RemoveAt(_heapHolders.Count - 1);
 
     public int HeapGcCount { get; private set; }
 

@@ -1041,7 +1041,9 @@ public static partial class MetaBuiltins
                 && clauseTerm is CompoundTerm { Functor: ":-", Args: [var h, var b] } rule)
                 clauseTerm = new CompoundTerm(":-", new[] { h, host.QualifyBodyIn(b, bodyContext) })
                     { Position = rule.Position };
-            clause = Shumway.Compiler.Ast.Clause.From(clauseTerm);
+            // The store, the chain and a clause reference hold one object.
+            clause = Shumway.Compiler.Ast.ClauseBodyConversion.Convert(
+                Shumway.Compiler.Ast.Clause.From(clauseTerm));
         }
         // Before the database changes: a clause whose code cannot be placed
         // must leave nothing behind. A hole that size will do as well as room
@@ -1857,10 +1859,15 @@ public static partial class MetaBuiltins
         return ar == 2 && aid == _ruleFunctorAtomId;
     }
 
+    // The stored clause in the pattern's form: a fact is (Head :- true) to a
+    // rule, and a clause stored as (Head :- true) is Head to a head alone.
     private static Term RuleFormCandidate(Term t, bool ruleForm)
-        => ruleForm && t is not CompoundTerm { Functor: ":-", Args.Length: 2 }
-            ? new CompoundTerm(":-", new[] { t, new AtomTerm("true") })
-            : t;
+        => t switch
+        {
+            CompoundTerm { Functor: ":-", Args: [var head, var body] }
+                => !ruleForm && body is AtomTerm { Name: "true" } ? head : t,
+            _ => ruleForm ? new CompoundTerm(":-", new[] { t, new AtomTerm("true") }) : t,
+        };
 
     private static int FindRetractMatch(
         Activation engine, PrologEngine host, IReadOnlyList<Clause> candidates,

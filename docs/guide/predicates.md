@@ -447,8 +447,8 @@ Load with `:- use_module(library(reif)).` (embedding: `engine.UseReif()`).
 | `read_term_from_stream(+Stream, -Term)` | engine | Reads one term from a read-mode stream. |
 | `rename(+From, +To)` | engine | Renames / moves a file from From to To. Raises existence_error if From doesn't exist or permission_error if To already exists. |
 | `rmdir(+Path)` | engine | Removes the directory Path. Fails when the directory is non-empty; raises existence_error if it doesn't exist. |
-| `see(+File)` | engine | Opens File for reading and makes it the current input stream. An already-open see-stream is closed first. |
-| `seeing(?File)` | engine | Unifies File with the name of the current input stream's file (or `user` when current input is user_input). |
+| `see(+FileOrStream)` | engine | Makes a file, an open stream or its alias, or `user`, the terminal, the current input. A file already open for reading goes on where it was. |
+| `seeing(?File)` | engine | Unifies File with the name of the current input stream's file, `user` for the terminal, or the stream when it has no file. |
 | `seen` | engine | Closes the current input stream (if not user_input) and reverts current input to user_input. |
 | `set_input(+Stream)` | iso | Sets the current input stream. |
 | `set_output(+Stream)` | iso | Sets the current output stream. |
@@ -462,8 +462,8 @@ Load with `:- use_module(library(reif)).` (embedding: `engine.UseReif()`).
 | `stream_property(?Stream, ?Property)` | iso | Enumerates (Stream, Property) pairs for every open stream. |
 | `tab(+N)` | engine | Writes N spaces to the current output stream. |
 | `tab(+Stream, +N)` | engine | Stream variant of tab/1: writes N spaces to Stream. |
-| `tell(+File)` | engine | Opens File for writing and makes it the current output stream. An already-open tell-stream is closed first. |
-| `telling(?File)` | engine | Unifies File with the name of the current output stream's file (or `user` when current output is user_output). |
+| `tell(+FileOrStream)` | engine | Makes a file, an open stream or its alias, or `user`, the terminal, the current output. A file already open for writing goes on where it was. |
+| `telling(?File)` | engine | Unifies File with the name of the current output stream's file, `user` for the terminal, or the stream when it has no file. |
 | `told` | engine | Closes the current output stream (if not user_output) and reverts current output to user_output. |
 | `with_output_to(+Sink, :Goal)` | engine | Runs Goal once, capturing its output into the atom(A) or string(S) sink. |
 | `working_directory(-Old, +New)` | engine | Unifies Old with the current working directory; if New differs, changes the cwd to it. Use working_directory(D, D) to read without changing. |

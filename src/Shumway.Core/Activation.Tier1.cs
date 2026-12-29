@@ -304,7 +304,11 @@ public sealed partial class Activation
     /// recompiled and appended via <see cref="AppendCode"/>.</summary>
     public byte[]? CurrentProgram { get; set; }
 
-    private int _programLength = -1;
+    /// <summary>Where the code of <see cref="CurrentProgram"/> ends: one object
+    /// for each array, shared by the activations that run on it, because any of
+    /// them may append. With an end of its own, an activation that stood
+    /// suspended while another one appended wrote over that code.</summary>
+    public CodeEnd? ProgramEnd { get; set; }
 
     /// <summary>Logical length of the program (ADR-015).
     /// <see cref="CurrentProgram"/> is over-allocated — capacity grows by
@@ -312,14 +316,14 @@ public sealed partial class Activation
     /// copying the whole buffer each call. The slack tail is zero (the
     /// Invalid opcode), so a stray PC into it still fails loudly.</summary>
     public int ProgramLength =>
-        _programLength >= 0 ? _programLength : (CurrentProgram?.Length ?? 0);
+        ProgramEnd is { } end ? end.Length : (CurrentProgram?.Length ?? 0);
 
     /// <summary>the persistent dynamic-code buffer is
     /// over-allocated up front (so mid-query assertz extends without
     /// re-copy), so the engine needs to know its live length explicitly.
-    /// Sets <see cref="ProgramLength"/> on a fresh engine before any
-    /// <see cref="AppendCode"/> call. </summary>
-    public void SetInitialProgramLength(int length) => _programLength = length;
+    /// Sets <see cref="ProgramLength"/> on a fresh engine that shares its
+    /// buffer with no other, before any <see cref="AppendCode"/> call.</summary>
+    public void SetInitialProgramLength(int length) => ProgramEnd = new CodeEnd { Length = length };
 
     /// <summary>The bytes the code buffer may reach: addresses stay below the
     /// resume markers, and a host sets it lower (a 32-bit process cannot hold
@@ -395,7 +399,7 @@ public sealed partial class Activation
         if (needed > program.Length)
             program = MoveProgram((int)Math.Max(needed, Math.Min(program.Length * 2L, CodeLimit)));
         Array.Copy(chunk, 0, program, offset, length);
-        _programLength = needed;
+        (ProgramEnd ??= new CodeEnd()).Length = needed;
         return offset;
     }
 
@@ -423,6 +427,8 @@ public sealed partial class Activation
         int copied = ProgramLength;
         Array.Copy(CurrentProgram ?? Array.Empty<byte>(), grown, copied);
         CurrentProgram = grown;
+        // The old array and its end stay with whoever still runs on it.
+        ProgramEnd = new CodeEnd { Length = copied };
         // bumping the generation tells the interpreter's
         // dispatch loop to refresh its cached ProgramView. Plain
         // (in-place) byte writes don't change the array reference,

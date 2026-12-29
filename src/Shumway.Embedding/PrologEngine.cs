@@ -687,6 +687,15 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     internal void UseArityStreamDefaults(bool on)
         => Streams.DefaultEofAction = on ? "eof_code" : "error";
 
+    /// <summary>Closes every stream the program left open, the standard ones
+    /// apart, so that what it wrote reaches its files. For a host that is done
+    /// with the engine or whose process ends: <c>halt/0</c> ends the query and
+    /// closes nothing. Not while a query runs.</summary>
+    public void CloseStreams()
+    {
+        if (_streams is not null) Shumway.Builtins.StreamBuiltins.CloseAll(_streams);
+    }
+
     /// <summary>Activation-wide mutable flag state. Builtins
     /// <c>set_prolog_flag/2</c> and <c>current_prolog_flag/2</c> read
     /// and write here. The parser instances created during ConsultString
@@ -1619,6 +1628,14 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         IReadOnlyList<string>? argv = null)
     {
         var engine = new PrologEngine(consultPrelude: false);
+        try { return LoadBundleBare(engine, bundle, bundleDir, debug, argv); }
+        // halt/0 or an error in an initialization goal: the caller gets no engine.
+        catch { engine.CloseStreams(); throw; }
+    }
+
+    private static PrologEngine LoadBundleBare(PrologEngine engine,
+        Bundle bundle, string? bundleDir, Debugging.DebugOptions? debug, IReadOnlyList<string>? argv)
+    {
         if (argv is not null) engine.Flags.Argv = argv;
         // ADR-035 — a host that asked for a debuggable engine gets the switch thrown before
         // any module is consulted (debuggability is a compile-time property), exactly as when

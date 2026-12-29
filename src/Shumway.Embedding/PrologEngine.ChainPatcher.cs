@@ -43,7 +43,6 @@ public sealed partial class PrologEngine
     internal void SyncOrInvalidateAfterMutation(Activation engine, bool ownedHostBuffer)
         => ChainPatcher.SyncOrInvalidateAfterMutation(engine, ownedHostBuffer);
     internal void SyncPersistentFromEngine(Activation engine) => ChainPatcher.SyncPersistentFromEngine(engine);
-    internal void ResyncOwnerAppendPosition(Activation engine) => ChainPatcher.ResyncOwnerAppendPosition(engine);
     internal void ChainCorruptionRecover(string site, Activation engine, int functorId, string detail)
         => ChainPatcher.ChainCorruptionRecover(site, engine, functorId, detail);
     internal int? PeekDiedAddr(int functorId, int clauseIndex) => ChainPatcher.PeekDiedAddr(functorId, clauseIndex);

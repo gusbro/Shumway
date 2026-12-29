@@ -1555,7 +1555,7 @@ clpfd_bisect(V, Ctx, Bt) :-
     ;   clpfd_dom_of(V, D), clpfd_dom_finite(D, Ctx),
         clpfd_dom_min(D, Lo), clpfd_dom_max(D, Hi),
         (   Lo =:= Hi -> V = Lo
-        ;   M is (Lo + Hi) // 2,
+        ;   M is (Lo + Hi) div 2,   % the floor: -1 // 2 is 0, which is Hi of -1..0
             ( V #=< M ; clpfd_bump(Bt), V #> M ),
             clpfd_bisect(V, Ctx, Bt)
         )

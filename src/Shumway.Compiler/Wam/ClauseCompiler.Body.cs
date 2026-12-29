@@ -948,7 +948,7 @@ public sealed partial class ClauseCompiler
         if (s.PreferredReg.TryGetValue(name, out int pref) && pref != target)
         {
             x = pref;
-            s.Xs.Bind(name, pref);
+            s.BindPreferred(name, pref);
         }
         else
         {
@@ -1062,7 +1062,7 @@ public sealed partial class ClauseCompiler
                 if (s.PreferredReg.TryGetValue(v.Name, out int pref))
                 {
                     xFresh = pref;
-                    s.Xs.Bind(v.Name, pref);
+                    s.BindPreferred(v.Name, pref);
                 }
                 else
                 {
@@ -1200,13 +1200,13 @@ public sealed partial class ClauseCompiler
         // goal path is just "call_builtin; (deallocate; ) proceed".
         if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(functorId, out int builtinId))
         {
-            // A last goal must not trim the environment. When the clause has
-            // no frame the "current" environment is the caller's, and trimming
-            // it would discard the caller's still-live Y slots; when the clause
-            // does have a frame, the deallocate emitted right after reclaims it
-            // anyway. -1 is the interpreter's no-trim sentinel — the parallel
-            // to Execute, which carries no trim operand at all.
-            s.Emitter.EmitCallBuiltin(builtinId, isLast ? -1 : livePermsAfter);
+            // A clause with no frame must not trim the environment, wherever
+            // the goal is: the current one is the caller's, and trimming it
+            // would discard the caller's still-live Y slots. Nor does a last
+            // goal: the deallocate emitted right after reclaims the frame. -1 is
+            // the interpreter's no-trim sentinel, the parallel to Execute,
+            // which carries no trim operand at all.
+            s.Emitter.EmitCallBuiltin(builtinId, isLast || !hasFrame ? -1 : livePermsAfter);
             if (isLast)
             {
                 // fuse Deallocate+Proceed for the common end-of-body epilogue.
@@ -1652,7 +1652,8 @@ public sealed partial class ClauseCompiler
                 // get_structure the BFS pays per non-last nesting level. Trees
                 // with only last-arg nesting (or none) keep the zero-overhead
                 // allocate-on-demand path below unchanged.
-                if (HasNonLastNestedCompound(c) && AllNestedCompoundsInlinable(c))
+                if (c.Args.Length <= BytecodeEmitter.MaxReservedArity
+                    && HasNonLastNestedCompound(c) && AllNestedCompoundsInlinable(c))
                 {
                     CompileReservedBuild(s, c, argSlot);
                     break;
@@ -1790,6 +1791,15 @@ public sealed partial class ClauseCompiler
         /// are stable during head matching, so this is only valid then.</summary>
         public List<(CompoundTerm Term, int Slot)> CseTerms { get; private set; } = new();
         public bool CseActive { get; set; }
+
+        /// <summary>Puts a variable in the argument register it flows to,
+        /// which no longer holds its head argument.</summary>
+        public void BindPreferred(string name, int register)
+        {
+            Xs.Bind(name, register);
+            for (int i = CseTerms.Count - 1; i >= 0; i--)
+                if (CseTerms[i].Slot == register) CseTerms.RemoveAt(i);
+        }
 
         /// <summary>Empties the state for another clause: a compiler keeps one.</summary>
         public void Reset(int arity, List<string> permanents, int extraPermanentSlots = 0)

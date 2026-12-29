@@ -119,6 +119,9 @@ public sealed class NotebookServer
         }
         finally
         {
+            // The kernel starts another session: this engine is done, and what
+            // its cells wrote to a stream left open belongs in the file.
+            engine.CloseStreams();
             Stop(step);
         }
         return true;

@@ -177,3 +177,16 @@ standard order among mixed numbers, and round-trip through writeq.
 if we ever ship it on). Rational exponentiation edge cases (`R ^ -N`),
 `gcd`/`rationalize` tolerance tuning — implement to Scryer's behaviour and test
 against it.
+
+## Amendment: what an integer function does with a rational
+
+A function that takes integers only (`//`, `div`, `mod`, `rem`, `gcd`, the
+shifts, the bitwise functions, `popcount`, `msb`, `lsb`, and the integer
+directives of `format/2`) raises `type_error(integer, R)` for a rational `R`,
+as it does for a float.
+
+`sign/1` of a rational is -1 or 1. `floor/1`, `ceiling/1`, `round/1` and
+`truncate/1` of a rational are computed from its numerator and denominator, and
+an integer operand comes back as it is: neither goes through a float, which
+would give another integer past 2^53. `integer/1` truncates a rational, as it
+does a float, and `round/1` is the floor of `X + 1/2` for both.

@@ -585,13 +585,20 @@ public static class IOBuiltins
                 {
                     // ~p — print/1: ~w with the portray/1 hook consulted first.
                     Cell arg = ConsumeArg(args, ref argIdx, name);
-                    TermRenderer.Render(engine, arg, output,
-                        new TermRenderOptions
-                        {
-                            Operators = engine.Operators,
-                            Numbervars = true,
-                            Portray = engine.PortrayHook,
-                        });
+                    Cell[] rest = args.ToArray();   // the hook may collect the heap
+                    engine.HoldCells(rest, rest.Length);
+                    try
+                    {
+                        TermRenderer.Render(engine, arg, output,
+                            new TermRenderOptions
+                            {
+                                Operators = engine.Operators,
+                                Numbervars = true,
+                                Portray = engine.PortrayHook,
+                            });
+                    }
+                    finally { engine.ReleaseCells(); }
+                    for (int r = argIdx; r < rest.Length; r++) args[r] = rest[r];
                     break;
                 }
                 case 'i':
@@ -921,7 +928,7 @@ public static class IOBuiltins
         if (deref.Tag is Tag.Float or Tag.Rational)
             throw new PrologRuntimeException("type_error", "integer", engine, deref);
         Number n = ArithmeticEvaluator.Evaluate(engine, deref);
-        if (n.IsFloat)
+        if (n.IsFloat || n.IsRat)
             throw new PrologRuntimeException("type_error", "integer", engine, deref);
         return n.ToCell(engine);
     }
@@ -977,7 +984,7 @@ public static class IOBuiltins
                 ? ""
                 : AtomTable.GetById(d.AsAtomId)?.Name ?? "";
         if (d.Tag == Tag.Pstr)
-            return engine.AsPstrString(engine.Deref(c.AsHeapIndex));
+            return engine.ReadPstrChain(d, out _);
         // A format string may equally be a list of character codes or of
         // one-char atoms — which is what `format("...", …)` becomes under
         // every double_quotes setting other than `atom`.

@@ -31,7 +31,9 @@ namespace Shumway.Builtins;
 internal static class BacktrackableDetector
 {
     private static readonly ConcurrentDictionary<MethodInfo, bool> _cache = new();
+    private static readonly ConcurrentDictionary<MethodInfo, bool> _goalCache = new();
     private static readonly HashSet<MethodBase> _sinks = BuildSinks();
+    private static readonly HashSet<MethodBase> _goalSinks = BuildGoalSinks();
 
     // Operand byte counts per opcode, derived from System.Reflection.Emit.OpCodes
     // so the IL stepper is correct without a hand-written table. -1 = unknown
@@ -64,6 +66,25 @@ internal static class BacktrackableDetector
         return set;
     }
 
+    // A goal run on the caller's activation, and a collection of its heap.
+    private static HashSet<MethodBase> BuildGoalSinks()
+    {
+        var set = new HashSet<MethodBase>();
+        foreach (var m in typeof(Activation).GetMethods())
+            if (m.Name is "get_ReentrantSolve" or "get_PortrayHook"
+                or "CollectHeap" or "CollectHeapBounded" or "MaybeCollectHeap")
+                set.Add(m);
+        return set;
+    }
+
+    /// <summary>Whether the builtin can run a goal on the activation that
+    /// calls it, or collect its heap (<see cref="BuiltinEntry.MayRunGoal"/>).</summary>
+    public static bool RunsGoal(BuiltinImpl impl)
+    {
+        if (!Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen) return false;
+        return _goalCache.GetOrAdd(impl.Method, m => Reaches(m, _goalSinks, new HashSet<MethodBase>(), 0));
+    }
+
     public static bool IsBacktrackable(BuiltinImpl impl)
     {
         // A Tier-0-only host never reads IsBacktrackable (the IL compiler doesn't
@@ -71,17 +92,17 @@ internal static class BacktrackableDetector
         // there. Browser-wasm needs this as much as AOT does: GetILAsByteArray
         // throws there even though IsDynamicCodeSupported is true (RuntimeCaps).
         if (!Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen) return false;
-        return _cache.GetOrAdd(impl.Method, m => Reaches(m, new HashSet<MethodBase>(), 0));
+        return _cache.GetOrAdd(impl.Method, m => Reaches(m, _sinks, new HashSet<MethodBase>(), 0));
     }
 
     private const int MaxDepth = 6;
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
         Justification = "Reached only when RuntimeCaps.SupportsRuntimeCodegen holds, never under Native AOT or in the browser.")]
-    private static bool Reaches(MethodBase method, HashSet<MethodBase> seen, int depth)
+    private static bool Reaches(MethodBase method, HashSet<MethodBase> sinks, HashSet<MethodBase> seen, int depth)
     {
         if (method is null || depth > MaxDepth || !seen.Add(method)) return false;
-        if (_sinks.Contains(method)) return true;
+        if (sinks.Contains(method)) return true;
 
         byte[]? il;
         try { il = method.GetMethodBody()?.GetILAsByteArray(); }
@@ -89,7 +110,7 @@ internal static class BacktrackableDetector
         if (il is null) return false;
 
         foreach (var callee in EnumerateCalls(method, il))
-            if (callee is not null && IsShumwayMethod(callee) && Reaches(callee, seen, depth + 1))
+            if (callee is not null && IsShumwayMethod(callee) && Reaches(callee, sinks, seen, depth + 1))
                 return true;
         return false;
     }

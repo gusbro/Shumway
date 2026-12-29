@@ -366,8 +366,8 @@ verify_attributes(coroutining, frozen(G), Value, Goals) :-
 % coroutining:attribute_goals(...) by the projection (ADR-038, second
 % amendment), the way the engine reads verify_attributes/4 (ADR-040).
 % A dif/when suspension reads back as its user-facing constraint,
-% emitted ONCE — from its owner variable (the first variable of the
-% watched terms), skipping any retired incarnation — so a constraint
+% emitted ONCE — from its owner variable (the first of its terms that
+% watches it), skipping any retired incarnation — so a constraint
 % watching several variables (or superseded by re-suspension) is not
 % shown many times. A plain freeze goal projects as freeze(V, G).
 attribute_goals(coroutining, Attr, V, Goals) :-
@@ -460,13 +460,14 @@ co_project_one(G, V, Goals, Tail) :-
     var(G), !, Goals = [freeze(V, G)|Tail].
 co_project_one('$dif_wake'(dif_c(X, Y, Alive)), V, Goals, Tail) :-
     !,
-    ( Alive \== dead, '$co_owner'((X, Y), V)
+    ( Alive \== dead, '$dif_check'(X, Y, Out, _), '$co_owner'((X, Y), Out, V)
       -> '$dif_shown_as'(X, Y, DX, DY), Goals = [dif(DX, DY)|Tail]
     ; Goals = Tail
     ).
 co_project_one('$when_fire'(trigger(Cond, Goal, Fired, Alive)), V, Goals, Tail) :-
     !,
-    ( Fired \== fired, Alive \== dead, '$co_owner'(Cond, V)
+    ( Fired \== fired, Alive \== dead,
+      '$when_triggers'(Cond, Watched, []), '$co_owner'(Watched, Watched, V)
       -> Goals = [when(Cond, Goal)|Tail]
     ; Goals = Tail
     ).
@@ -483,6 +484,15 @@ co_project_one(G, V, [freeze(V, G)|Tail], Tail).
     ;   DX = X, DY = Y
     ).
 
-% V owns a constraint iff it is the first variable of the watched
-% terms — the once-only emission rule (as CLP(FD) does for propagators).
-'$co_owner'(Term, V) :- term_variables(Term, [First|_]), First == V.
+% V owns a constraint iff it is the first variable of its terms that WATCHES
+% it, the once-only emission rule (as CLP(FD) does for propagators). The
+% first of all may carry no record of it: dif(g(A,B,C), g(A,c,d)) is on B
+% and C, and a when/2 on the part that does not hold yet.
+'$co_owner'(Term, Watched, V) :-
+    term_variables(Term, Vs),
+    term_variables(Watched, Ws),
+    '$co_first_watching'(Vs, Ws, First),
+    First == V.
+'$co_first_watching'([V|Vs], Ws, First) :-
+    ( '$co_is_among'(Ws, V) -> First = V ; '$co_first_watching'(Vs, Ws, First) ).
+'$co_is_among'([W|Ws], V) :- ( W == V -> true ; '$co_is_among'(Ws, V) ).

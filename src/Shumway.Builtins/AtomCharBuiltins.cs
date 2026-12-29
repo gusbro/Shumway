@@ -84,7 +84,7 @@ public static class AtomCharBuiltins
         Cell strCell = Resolve(engine, engine.GetRegister(1));
         if (strCell.Tag == Tag.Pstr)
         {
-            string name = engine.AsPstrString(engine.Deref(engine.GetRegister(1).AsHeapIndex));
+            string name = engine.ReadPstrChain(strCell, out _);
             int atomId = AtomTable.Intern(name, permanent: false).Id;
             return engine.UnifyRegisterWithCell(0, Cell.Atom(atomId));
         }
@@ -780,8 +780,7 @@ public static class AtomCharBuiltins
         Cell strCell = Resolve(engine, engine.GetRegister(1));
         if (strCell.Tag == Tag.Pstr)
         {
-            string s = engine.AsPstrString(
-                engine.Deref(engine.GetRegister(1).AsHeapIndex));
+            string s = engine.ReadPstrChain(strCell, out _);
             if (System.Numerics.BigInteger.TryParse(s, NumberStyles.Integer,
                     CultureInfo.InvariantCulture, out var iv))
                 return engine.UnifyRegisterWithCell(0, engine.MakeBigInt(iv));

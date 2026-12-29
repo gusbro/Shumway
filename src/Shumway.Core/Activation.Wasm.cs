@@ -368,6 +368,7 @@ public sealed partial class Activation
             AttrLogMirrorSet(idx, int.MinValue);
             Diagnostics.CompactCensus.NoteOrphanCleared();
         }
+        TrimDeadAttrLog();
     }
 
     /// <summary>How many of those are live, for the same world.</summary>

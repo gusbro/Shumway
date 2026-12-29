@@ -395,10 +395,7 @@ public static partial class MetaBuiltins
         if (engine.Host is not PrologEngine host)
             throw new InvalidOperationException(
                 "'$tbl_seen'/1 requires a PrologEngine host.");
-        var sb = new System.Text.StringBuilder();
-        Canonicalize(MaterializeRegister(engine, 0), sb,
-            new Dictionary<string, int>());
-        return host.RegisterTablingKey(sb.ToString());
+        return host.RegisterTablingKey(TablingKey(engine));
     }
 
     /// <summary><c>'$tbl_seen_clear'/0</c> — empties the
@@ -412,6 +409,86 @@ public static partial class MetaBuiltins
         host.ClearTablingKeys();
         return true;
     }
+
+    /// <summary><c>'$tbl_enter'/0</c>, <c>'$tbl_leave'/0</c> — around the run
+    /// of a fixpoint; they nest.</summary>
+    public static bool TableEnter(Activation engine)
+    {
+        TablingHost(engine).Tabling.Enter(engine);
+        return true;
+    }
+
+    public static bool TableLeave(Activation engine)
+    {
+        TablingHost(engine).Tabling.Leave(engine);
+        return true;
+    }
+
+    /// <summary><c>'$tbl_start'/0</c>, <c>'$tbl_stop'/0</c>,
+    /// <c>'$tbl_is_running'/0</c> — whether the tables are being filled: a
+    /// tabled call then registers its subgoal and reads what there is.</summary>
+    public static bool TableStart(Activation engine) => TablingHost(engine).Tabling.Running = true;
+
+    public static bool TableStop(Activation engine)
+    {
+        TablingHost(engine).Tabling.Running = false;
+        return true;
+    }
+
+    public static bool TableIsRunning(Activation engine) => TablingHost(engine).Tabling.Running;
+
+    /// <summary><c>'$tbl_abandoned'(-Depth)</c> — succeeds when a fixpoint was
+    /// left before its end, with the number of those still running.</summary>
+    public static bool TableAbandoned(Activation engine)
+        => TablingHost(engine).Tabling.IsAbandoned(engine, out int depth)
+            && engine.UnifyRegisterWithCell(0, Cell.Int(depth));
+
+    /// <summary><c>'$tbl_reset'/0</c> — its tables were discarded.</summary>
+    public static bool TableReset(Activation engine)
+    {
+        TablingHost(engine).Tabling.Reset();
+        return true;
+    }
+
+    /// <summary><c>'$tbl_base_enter'(+Key)</c>, <c>'$tbl_base_leave'/0</c> —
+    /// around the run of a subgoal's base clauses; they nest.</summary>
+    public static bool TableBaseEnter(Activation engine)
+    {
+        TablingHost(engine).Tabling.EnterBase(engine, TablingKey(engine));
+        return true;
+    }
+
+    public static bool TableBaseLeave(Activation engine)
+    {
+        TablingHost(engine).Tabling.LeaveBase(engine);
+        return true;
+    }
+
+    /// <summary><c>'$tbl_base_lost'(+Key)</c> — succeeds when the run of the
+    /// subgoal's base clauses was left before its end.</summary>
+    public static bool TableBaseLost(Activation engine)
+    {
+        TablingRun tabling = TablingHost(engine).Tabling;
+        return tabling.AnyBaseLost() && tabling.IsBaseLost(TablingKey(engine));
+    }
+
+    /// <summary><c>'$tbl_base_clear'/0</c> — every table was discarded.</summary>
+    public static bool TableBaseClear(Activation engine)
+    {
+        TablingHost(engine).Tabling.ClearLostBases();
+        return true;
+    }
+
+    private static string TablingKey(Activation engine)
+    {
+        var sb = new System.Text.StringBuilder();
+        Canonicalize(MaterializeRegister(engine, 0), sb, new Dictionary<string, int>());
+        return sb.ToString();
+    }
+
+    private static PrologEngine TablingHost(Activation engine)
+        => engine.Host as PrologEngine
+            ?? throw new InvalidOperationException("tabling requires a PrologEngine host.");
 
     /// <summary><c>'$tbl_solve_complete'(+Goal)</c> — succeeds
     /// iff <paramref name="Goal"/> has at least one solution when run to a

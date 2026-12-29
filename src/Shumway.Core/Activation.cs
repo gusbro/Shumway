@@ -635,6 +635,7 @@ public sealed partial class Activation
             stack.RemoveRange(stack.Count - 2, 2);
             a = ResolveForStructuralCompare(a);
             b = ResolveForStructuralCompare(b);
+            if (a == b) continue;   // the same cell: a shared subterm is not walked
 
             if (TryCompareLeafPair(a, b, out bool leafEqual))
             {
@@ -663,7 +664,7 @@ public sealed partial class Activation
                 case Tag.Str:
                 {
                     int aIdx = a.AsHeapIndex, bIdx = b.AsHeapIndex;
-                    if (visited != null && !visited.Add(((long)aIdx << 32) | (uint)bIdx))
+                    if (visited != null && !visited.Add(PairKey(aIdx, bIdx)))
                         break;   // cycle: equal so far
                     int aFid = _heap[aIdx].AsFunctorId, bFid = _heap[bIdx].AsFunctorId;
                     if (aFid != bFid) return false;
@@ -688,7 +689,7 @@ public sealed partial class Activation
                     while (true)
                     {
                         if (visited != null
-                            && !visited.Add(((long)SpineKey(ca) << 32) | (uint)SpineKey(cb)))
+                            && !visited.Add(PairKey(SpineKey(ca), SpineKey(cb))))
                             break;   // cyclic spine — equal so far
                         TryUnconsListLike(ca, out Cell hac, out Cell tac);
                         TryUnconsListLike(cb, out Cell hbc, out Cell tbc);
@@ -702,6 +703,7 @@ public sealed partial class Activation
 
                         Cell ta = ResolveForStructuralCompare(tac);
                         Cell tb = ResolveForStructuralCompare(tbc);
+                        if (ta == tb) break;
                         if (IsListLike(ta) && IsListLike(tb))
                         {
                             if (++steps == StructEqCycleThreshold)
@@ -758,6 +760,12 @@ public sealed partial class Activation
                 return false;
         }
     }
+
+    /// <summary>A pair of heap positions as the key of a set of pairs. Mixed: the
+    /// hash of a <c>long</c> is its two halves XORed, which is one value for every
+    /// pair a constant distance apart.</summary>
+    public static long PairKey(int a, int b)
+        => unchecked((((long)a << 32) | (uint)b) * (long)0x9E3779B97F4A7C15);
 
     /// <summary>Position key for the cycle-detection set. A cons cell is
     /// identified by its pair index; a PSTR slice by where in its buffer it

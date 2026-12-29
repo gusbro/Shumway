@@ -292,6 +292,17 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$tbl_seen", 1, TableSeen);
         // Tabling — table invalidation and tabled negation.
         BuiltinsRegistry.Register("$tbl_seen_clear", 0, TableSeenClear);
+        BuiltinsRegistry.Register("$tbl_enter", 0, TableEnter);
+        BuiltinsRegistry.Register("$tbl_leave", 0, TableLeave);
+        BuiltinsRegistry.Register("$tbl_start", 0, TableStart);
+        BuiltinsRegistry.Register("$tbl_stop", 0, TableStop);
+        BuiltinsRegistry.Register("$tbl_is_running", 0, TableIsRunning);
+        BuiltinsRegistry.Register("$tbl_reset", 0, TableReset);
+        BuiltinsRegistry.Register("$tbl_abandoned", 1, TableAbandoned);
+        BuiltinsRegistry.Register("$tbl_base_enter", 1, TableBaseEnter);
+        BuiltinsRegistry.Register("$tbl_base_leave", 0, TableBaseLeave);
+        BuiltinsRegistry.Register("$tbl_base_clear", 0, TableBaseClear);
+        BuiltinsRegistry.Register("$tbl_base_lost", 1, TableBaseLost);
         BuiltinsRegistry.Register("$tbl_solve_complete", 1, TableSolveComplete);
         BuiltinsRegistry.Register("abolish",                    1, Abolish,
             Database, "abolish(+PredicateIndicator)", "Removes every clause of the named dynamic predicate.", kind: PredicateKind.Iso);
@@ -702,25 +713,25 @@ public static partial class MetaBuiltins
         // reads until a target code; tab/2 is the handle-taking form
         // of the prelude's tab/1.
         BuiltinsRegistry.Register("see", 1, See1,
-            Io, "see(+File)",
-            "Opens File for reading and makes it the current input stream. "
-            + "An already-open see-stream is closed first.");
+            Io, "see(+FileOrStream)",
+            "Makes a file, an open stream or its alias, or `user`, the terminal, "
+            + "the current input. A file already open for reading goes on where it was.");
         BuiltinsRegistry.Register("seeing", 1, Seeing1,
             Io, "seeing(?File)",
             "Unifies File with the name of the current input stream's "
-            + "file (or `user` when current input is user_input).");
+            + "file, `user` for the terminal, or the stream when it has no file.");
         BuiltinsRegistry.Register("seen", 0, Seen0,
             Io, "seen",
             "Closes the current input stream (if not user_input) and "
             + "reverts current input to user_input.");
         BuiltinsRegistry.Register("tell", 1, Tell1,
-            Io, "tell(+File)",
-            "Opens File for writing and makes it the current output stream. "
-            + "An already-open tell-stream is closed first.");
+            Io, "tell(+FileOrStream)",
+            "Makes a file, an open stream or its alias, or `user`, the terminal, "
+            + "the current output. A file already open for writing goes on where it was.");
         BuiltinsRegistry.Register("telling", 1, Telling1,
             Io, "telling(?File)",
             "Unifies File with the name of the current output stream's "
-            + "file (or `user` when current output is user_output).");
+            + "file, `user` for the terminal, or the stream when it has no file.");
         BuiltinsRegistry.Register("told", 0, Told0,
             Io, "told",
             "Closes the current output stream (if not user_output) and "

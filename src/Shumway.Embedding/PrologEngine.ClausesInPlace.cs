@@ -157,7 +157,6 @@ public sealed partial class PrologEngine
         if (!chain.MakeRoomAt(linkIndex + 1)) return false;
 
         bool ownsHost = EngineOwnsHostBuffer(engine);
-        ResyncOwnerAppendPosition(engine);
         var compiled = CompileRuntimeAssertClause(engine, fid, clause);
         if (compiled is null) return false;
 

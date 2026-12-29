@@ -90,7 +90,7 @@ public sealed partial class PrologEngine
             // last builtin a previous query ran: the name lives only while
             // this query runs.
             engine.CurrentBuiltinId = -1;
-            try { result = host.RunCatching(interp, program, engine, () => interp.Run(program, 0)); }
+            try { result = host.RunCatching(interp, program, engine, () => StartQuery(interp, program, engine)); }
             catch (PrologHaltException hex) { halted = true; host.LastHaltExitCode = hex.ExitCode; result = InterpreterResult.Failed; }
             catch (ShumwayPrologException pex) { pex.CloseContext(engine); if (pex.EngineStackIsStale) { host.LastErrorStackTrace = Array.Empty<(string, int)>(); host.LastErrorStackTraceWithPositions = Array.Empty<PrologEngine.StackFrame>(); } else { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; } throw; }
             catch (PrologRuntimeException pre) { MetaBuiltins.StampContext(pre, engine); { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; } }
@@ -136,6 +136,7 @@ public sealed partial class PrologEngine
             // The activation is dead — the query failed, ran out of solutions, or the
             // caller stopped asking. Same as a yield, and more final.
             engine.DropChoicePointsAtTeardown();
+            host.Tabling.ActivationEnded(engine);
             // setup_call_cleanup/3: fire any cleanup whose scope is abandoned by
             // the teardown (a caller that stopped with choice points still live —
             // the SWI toplevel-cancel case). Runs before the heap buffer is
@@ -1903,8 +1904,10 @@ public sealed partial class PrologEngine
                 loadOffset: dynamicLoadOffset,
                 externalSymbols: staticLink.Addresses,
                 switchTableIdBase: staticLink.SwitchTables.Count);
-            _persistentLength =
-                prefix.Length + staticLink.Bytecode.Length + _dynamicLink.Bytecode.Length;
+            _persistentEnd = new CodeEnd
+            {
+                Length = prefix.Length + staticLink.Bytecode.Length + _dynamicLink.Bytecode.Length,
+            };
             _persistentLengthAtLink = _persistentLength;
             _persistentPrefixLength = prefix.Length;
             // Over-allocate so capacity-doubling AppendCode appends
@@ -2046,10 +2049,6 @@ public sealed partial class PrologEngine
         int queryFunctorId = FunctorTable.Intern(
             AtomTable.Intern(queryFunctor, permanent: true).Id,
             varNames.Count);
-        // Patch the launcher's call target — the prefix sits at
-        // _persistentProgram offset 0, so callPos points there.
-        BytecodeIO.WriteInt32(_persistentProgram!, callPos + 1, linkResult.Addresses[queryFunctorId]);
-
         // `program` is the persistent byte[] (used by all mutation
         // paths: assertz/retract/abolish chain patching, AppendCode), the
         // query's code now in it; `programView` is the view the interpreter
@@ -2179,7 +2178,7 @@ public sealed partial class PrologEngine
         // the persistent buffer is over-allocated, so the
         // engine's ProgramLength must reflect the live region (not the
         // raw byte[] capacity) for AppendCode's offset accounting.
-        engine.SetInitialProgramLength(_persistentLength);
+        engine.ProgramEnd = _persistentEnd;
         engine.CodeLimit = CodeSpaceLimit;
         // the dispatch loop caches its ProgramView and
         // refreshes only when this generation flips, so the per-
@@ -2467,6 +2466,8 @@ public sealed partial class PrologEngine
             QueryText = queryText,
             QueryStart = queryStart,
             QueryEnd = queryStart + queryBytes.Length,
+            QueryEntry = linkResult.Addresses[queryFunctorId],
+            LauncherOperand = callPos + 1,
             QueryClauses = queryTransformedKept,
         };
         engine.HostProgram = _cur;
