@@ -2624,6 +2624,13 @@ public static class ShmoLinker
                 foreach (var qr in firstVisit.QualifiedRefs)
                     if (PullModule(qr.Module))
                         queue.Enqueue((qr.Module, new PredicateRef(qr.Name, qr.Arity)));
+                // What it imports is reached, called or not, as in the main walk.
+                foreach (var imp in firstVisit.Imports)
+                    if (PullModule(imp.Source)) queue.Enqueue((imp.Source, imp.Pred));
+                foreach (var dep in firstVisit.LibraryDeps)
+                    if (!dep.Baked && PullModule(dep.LibName))
+                        foreach (var p in dep.Filter ?? included[dep.LibName].Exports)
+                            queue.Enqueue((dep.LibName, p));
             }
 
             if (!included.TryGetValue(curMod, out var modObj)) continue;

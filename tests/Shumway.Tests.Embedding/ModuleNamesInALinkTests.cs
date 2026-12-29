@@ -82,10 +82,11 @@ public sealed partial class ModuleNamesInALinkTests : IDisposable
     }
 
     private static LinkResult Link(IReadOnlyList<ShmoObject> objects, string entry = "answers", int arity = 1,
-        bool undefined = false, bool il = false)
+        bool undefined = false, bool il = false, IReadOnlyList<ShmoObject>? archive = null)
         => ShmoLinker.Link(new LinkConfig
         {
             Objects = objects,
+            Libraries = archive is null ? Array.Empty<LinkLibrary>() : new[] { new LinkLibrary("deps.shum", archive) },
             EntryPoints = new[] { new PredicateRef(entry, arity) },
             AllowUndefined = undefined,
             IncludeCompiledIl = il,
@@ -127,6 +128,46 @@ public sealed partial class ModuleNamesInALinkTests : IDisposable
         e.LoadBundle(BundleReader.FromBytes(Librarian.CreateArchive(Apart(Files()).Select(o =>
             new BundleArchiveMember(o.ModuleName + ".shmo", ShmoWriter.ToBytes(o))).ToList())));
         Answers(e);
+    }
+
+    // The modules the program imports, taken from an archive: what a module
+    // imports brings the member that has it, one that re-exports too.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LinkedFromAnArchive(bool il)
+    {
+        List<ShmoObject> objects = Apart(Files());
+        Answers(Loaded(Link(objects.Take(1).ToList(), il: il, archive: objects.Skip(1).ToList())));
+    }
+
+    // A module that calls what no file defines is linked with undefined names
+    // allowed: the rest of the program is as it was.
+    [Fact]
+    public void WithNoBytecode_AnUndefinedCallLosesNothingElse()
+    {
+        const string main = @"
+            :- public go/1.
+            t(G, R) :- catch((G -> R = yes ; R = no), error(E, _), R = E).
+            go(R) :- t(true, R), absent(R), t(true, R).
+            ";
+        var e = Loaded(Link(Apart(new[] { Write("nlu", main) }), "go", undefined: true, il: true));
+        Assert.True(e.Query("catch(go(_), error(existence_error(procedure, P), _), true), P == absent/1.").Success);
+    }
+
+    [Fact]
+    public void AStaticPredicateOfAModule_IsNamedAsWritten()
+    {
+        var e = new PrologEngine();
+        e.ConsultFile(Write("nls", @"
+            :- module(nls, [try/2]).
+            own(1).
+            try(add, P) :- catch(assertz(own(2)), error(permission_error(modify, static_procedure, P), _), true).
+            try(remove, P) :- catch(retract(own(1)), error(permission_error(modify, static_procedure, P), _), true).
+            try(abolish, P) :- catch(abolish(own/1), error(permission_error(modify, static_procedure, P), _), true).
+            "));
+        foreach (string how in new[] { "add", "remove", "abolish" })
+            Assert.True(e.Query($"try({how}, P), P == own/1.").Success, how);
     }
 
     // What the module does not define, import or assert is undefined, with the

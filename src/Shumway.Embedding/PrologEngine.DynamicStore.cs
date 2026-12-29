@@ -1628,7 +1628,8 @@ public sealed partial class PrologEngine
     /// the translated permission_error carries the culprit.</summary>
     internal static Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
     {
-        var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(fid);
+        // Named as the program wrote it, without its module.
+        var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(Shumway.Core.ModuleQualify.DisplayFunctor(fid));
         return new Shumway.Core.PrologRuntimeException(
             "permission_error", "modify,static_procedure",
             (object)new CompoundTerm("/", new Term[]
@@ -1653,16 +1654,7 @@ public sealed partial class PrologEngine
     {
         if (_dynStore.IsDynamic(fid)) return true;
         if (HasStaticDefinition(fid))
-        {
-            var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(fid);
-            throw new ShumwayPrologException(IsoError.PermissionError(
-                "modify", "static_procedure",
-                new CompoundTerm("/", new Term[]
-                {
-                    new AtomTerm(Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "?"),
-                    new IntTerm(arity),
-                })));
-        }
+            throw StaticProcedureError(fid);
         return false;
     }
 
