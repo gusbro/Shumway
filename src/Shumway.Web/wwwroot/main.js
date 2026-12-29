@@ -1235,7 +1235,8 @@ async function saveBuffer() {
     if (!open || open.saved === text) return;
     await libraries.write(currentLib, currentFile, text);
     open.saved = text;
-    await libraries.persistSource(currentLib, currentFile);
+    if (!await libraries.persistSource(currentLib, currentFile) && workspace.persistent())
+      emit(`% Not saved in this browser: ${currentLib}/${currentFile}. It lasts until you close the page.\n`, 'error');
     return;
   }
   await workspace.write(currentFile, program());
@@ -1369,22 +1370,23 @@ async function refreshFiles() {
 }
 
 /** Opens a workspace. Its files are a different program, so the engine starts
- *  over — with a word first if there was anything to lose. */
+ *  over — with a word first if there was anything to lose. False when it was
+ *  not opened. */
 async function openWorkspace(name, { confirm = true } = {}) {
-  if (name === workspace.active()) return;
+  if (name === workspace.active()) return true;
   if (confirm && (consultedSomething || pending || stepping)) {
     const ok = await ask(
       `Open workspace “${name}”?`,
       'A workspace is a separate program, so the engine starts fresh: what is '
       + 'loaded now, and any query in progress, are discarded.',
       'Open');
-    if (!ok) { workspaceEl.value = workspace.active(); return; }
+    if (!ok) { workspaceEl.value = workspace.active(); return false; }
   }
   await abandonQuery();
   await saveBuffer();
 
   const err = await workspace.setActive(name);
-  if (err) { emit(`% ${err}\n`, 'error'); await refreshWorkspaces(); return; }
+  if (err) { emit(`% ${err}\n`, 'error'); await refreshWorkspaces(); return false; }
   // In debug mode the fresh engine must be debug-compiled again for the new
   // workspace (onWorkspaceChanged does that); otherwise a plain reset.
   if (debugUi.active()) await debugUi.onWorkspaceChanged();
@@ -1402,6 +1404,7 @@ async function openWorkspace(name, { confirm = true } = {}) {
   await refreshWorkspaces();
   await refreshFiles();
   emit(`% workspace ${name} — the engine is fresh\n`, 'note');
+  return true;
 }
 
 workspaceEl.addEventListener('change', () => openWorkspace(workspaceEl.value));
@@ -1674,15 +1677,19 @@ async function openShared(shared) {
     if (err) { emit(`% ${err}\n`, 'error'); return; }
     // FILLED before it is opened: opening an empty workspace seeds it with an
     // empty scratch.pl, which would then sit next to the files that arrived.
-    const was = workspace.active();
-    await workspace.setActive(target);
-    for (const file of shared.files) await workspace.write(file.name, file.text);
-    await workspace.persist();
-    await workspace.setActive(was);
-    await openWorkspace(target, { confirm: false });
+    for (const file of shared.files) await workspace.write(file.name, file.text, target);
+    await workspace.persist(target);
+    if (!await openWorkspace(target)) {
+      await refreshWorkspaces();
+      emit(`% workspace ${target} from the link is in the list, and was not opened\n`, 'note');
+      return;
+    }
     emit(`% loaded workspace ${target} from a shared link\n`, 'note');
   } else {
-    await openWorkspace(target, { confirm: false });
+    if (!await openWorkspace(target)) {
+      emit('% the link was not opened\n', 'note');
+      return;
+    }
     const { written, kept } = await mergeSharedFiles(shared.files);
     emit(`% workspace ${target}: ${written} file(s) from the link, ${kept} of yours kept\n`,
          'note');
@@ -1913,8 +1920,12 @@ if (settings.wasDiscarded()) {
 
 // Files: bring back whatever the last session left, then open the workspace it
 // was left in.
+workspace.onStorageProblem((problem) => (problem
+  ? emit(`% ${problem}\n`, 'error')
+  : emit('% files are saved in this browser again\n', 'note')));
 libraries.setPersistent(await workspace.probe());
-const restored = await workspace.restoreAll();
+const restored = await workspace.restoreAll(
+  (done, total) => startup.step('Bringing back your files', done, total));
 // The libraries' sources come back now; their bundles while the page is in use
 // (see libraries.js). A consult or a query waits for those.
 const storedLibs = await libraries.restoreSources();
@@ -1965,8 +1976,12 @@ await editor.repaintNow();
 await refreshFiles();
 // The debugger's memory: breakpoints, watches, and the mode itself come back
 // the way the theme does. Re-entering the mode restarts the engine
-// debug-compiled and reconsults, which also re-binds the dots.
-if (debugUi.restore() && location.hash !== '#selftest') await debugUi.toggle();
+// debug-compiled and reconsults, which also re-binds the dots. What a link
+// brought is not run until the reader says so.
+if (debugUi.restore() && location.hash !== '#selftest') {
+  await debugUi.toggle({ consult: !linked });
+  if (linked) emit('% press Consult to load the program of the link\n', 'note');
+}
 if (restored > 0) emit(`% ${restored} file(s) restored\n`, 'note');
 else if (!workspace.persistent())
   emit('% this browser has no origin-private storage — files last for this session only\n', 'note');
@@ -3230,7 +3245,12 @@ if (persistMode) {
   }
 } else if (location.hash === '#selftest') {
   try {
-    await (await import('./selftest.js')).run(session, emit, out, editor, workspace);
+    // It writes, empties and deletes files, and anybody can write a link to it.
+    const own = await workspace.ownFiles();
+    if (own.length > 0)
+      emit(`--- selftest NOT RUN: this browser holds files of yours (${own.slice(0, 3).join(', ')}`
+        + `${own.length > 3 ? ', ...' : ''}). Open this address in a private window. ---\n`, 'error');
+    else await (await import('./selftest.js')).run(session, emit, out, editor, workspace);
   } catch (ex) {
     // A selftest that dies silently reads as a selftest that passed.
     emit(`--- selftest CRASHED: ${ex && ex.stack ? ex.stack : ex} ---\n`, 'error');

@@ -11,6 +11,8 @@
 // The notebook site, a directory of this one, shares them (ADR-070, O3): it
 // keeps them in the same storage, through this module.
 
+import { writeStored } from './mirror.js';
+
 let engine = null;
 
 export function init(exports) { engine = exports; }
@@ -704,8 +706,5 @@ async function writeInto(dir, path, content) {
   let here = dir;
   for (const part of parts.slice(0, -1))
     here = await here.getDirectoryHandle(part, { create: true });
-  const handle = await here.getFileHandle(parts[parts.length - 1], { create: true });
-  const writable = await handle.createWritable();
-  await writable.write(content);
-  await writable.close();
+  await writeStored(here, parts[parts.length - 1], content);
 }

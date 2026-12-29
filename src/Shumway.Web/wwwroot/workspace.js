@@ -18,7 +18,7 @@
 // Only for the examples' bookkeeping: which version of each one this profile
 // was given, so a shipped change can reach it without writing over an edit.
 import * as settings from './settings.js';
-import { createMirror } from './mirror.js';
+import { createMirror, writeStored } from './mirror.js';
 
 let engine = null;
 
@@ -31,22 +31,27 @@ export function init(exports) { engine = exports; }
 const lines = (s) => (s.length === 0 ? [] : s.split('\n'));
 
 export const names = async () => lines(await engine.WorkspaceNames());
-export const select = (name) => engine.WorkspaceSelect(name);
 export const create = (name) => engine.WorkspaceCreate(name);
-export const list = async () => lines(await engine.WorkspaceList());
-export const read = (name) => engine.WorkspaceRead(name);
-export const write = (name, content) => engine.WorkspaceWrite(name, content);
-export const remove = (name) => engine.WorkspaceDelete(name);
+// The workspace is the active one at the call when it is left out.
+export const list = async (workspace = active()) => lines(await engine.WorkspaceList(workspace));
+export const read = (name, workspace = active()) => engine.WorkspaceRead(workspace, name);
+export const write = (name, content, workspace = active()) => engine.WorkspaceWrite(workspace, name, content);
+export const remove = (name, workspace = active()) => engine.WorkspaceDelete(workspace, name);
 export const consultFile = (name) => engine.ConsultWorkspaceFile(name);
 
 /** Removes a workspace and its files, from memory and from storage. */
 export async function removeWorkspace(name) {
   const err = await engine.WorkspaceRemove(name);
   if (err) return err;
-  // A workspace made later under this name starts with nothing copied.
+  // A workspace made later under this name starts with nothing copied. A copy
+  // still under way would bring the directory back after it is removed.
+  const mirror = mirrors.get(name);
   mirrors.delete(name);
+  problems.delete(name);
+  notRestored.delete(name);
   if (persistent()) {
-    try { (await root()).removeEntry(name, { recursive: true }); } catch { /* never stored */ }
+    if (mirror) await withTimeout(mirror.settled(), 3000);
+    try { await (await root()).removeEntry(name, { recursive: true }); } catch { /* never stored */ }
   }
   return null;
 }
@@ -61,34 +66,68 @@ let usable = typeof navigator !== 'undefined' && !!navigator.storage?.getDirecto
 /** True when this browser gives us origin-private storage. */
 export const persistent = () => usable;
 
-/** Asks storage for its root, once, before anything relies on it. */
+/** Asks storage for its root, once, before anything relies on it, and has it
+ *  keep a small file. A browser can give the root and fail every write: what is
+ *  stored is still brought back then, and the reader is told. */
 export async function probe() {
   if (!usable) return false;
-  usable = await withTimeout(
-    navigator.storage.getDirectory().then(() => true, () => false), 3000, false);
-  return usable;
+  const opfs = await withTimeout(navigator.storage.getDirectory().catch(() => null), 3000, null);
+  usable = opfs !== null;
+  if (!usable) return false;
+  try {
+    await limited(async () => {
+      await writeStored(opfs, 'write-test', 'kept');
+      if (await (await (await opfs.getFileHandle('write-test')).getFile()).text() !== 'kept')
+        throw new Error('a file did not come back as it was written');
+      await opfs.removeEntry('write-test');
+    });
+  } catch (error) {
+    toldAlready = true;
+    tell(`This browser does not save files (${reasonOf(error)}). Yours last until you close the page.`);
+  }
+  return true;
 }
+
+// Who is told that files are not being saved, and that they are again.
+let tell = () => { };
+
+// The reader knows that nothing is saved: each file is not told again.
+let toldAlready = false;
+
+/** Calls `listener` with a sentence when files stop being saved or a stored
+ *  one cannot be read, and with null when files are saved again. */
+export const onStorageProblem = (listener) => { tell = listener; };
+
+const reasonOf = (error) => (error?.message || String(error)).replace(/\.$/, '');
 
 const root = async () => (await navigator.storage.getDirectory())
   .getDirectoryHandle('workspaces', { create: true });
 
-/** Storage must not be able to hang the page. A browser that never answers is
- *  treated as one that has no storage: the session works, it just forgets. */
+/** The promise's value, or `fallback` when it has none within `ms`. The work
+ *  behind it goes on. */
 function withTimeout(promise, ms, fallback) {
+  let timer;
   return Promise.race([
     promise,
-    new Promise((resolve) => setTimeout(() => {
-      lastError = `storage did not respond within ${ms} ms`;
-      resolve(fallback);
-    }, ms)),
-  ]);
+    new Promise((resolve) => { timer = setTimeout(resolve, ms, fallback); }),
+  ]).finally(() => clearTimeout(timer));
 }
 
-/** Copies every stored workspace into the engine's filesystem. Returns how many
- *  files arrived, across all of them. */
-export async function restoreAll() {
-  if (!persistent()) return 0;
-  return withTimeout(restoreCore(), 5000, 0);
+/** Storage must not be able to hang the page: one operation on one file that
+ *  has no answer in this long is taken for one that never will, and ends the
+ *  copy it is part of. A copy has no limit of its own, however many files it
+ *  has, and neither has the engine's side, which waits for a running goal. */
+const STORAGE_LIMIT_MS = 10000;
+
+function limited(work) {
+  let timer;
+  return Promise.race([
+    work(),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(
+        new Error('the browser\'s storage does not answer'), { stalled: true })), STORAGE_LIMIT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 // One mirror for each workspace, kept: it remembers what it copied, which is
@@ -100,81 +139,153 @@ function mirrorOf(workspace) {
   if (mirror) return mirror;
   const stored = async () => (await root()).getDirectoryHandle(workspace, { create: true });
   mirror = createMirror(
-    // The engine's side is the SELECTED workspace: whoever copies selects
-    // `workspace` first. Neither side tells versions apart, so a copy takes
-    // every file.
+    // Neither side tells versions apart, so a copy takes every file.
     {
-      list: async () => (await list()).map((path) => ({ path })),
-      read: async (name) => (await read(name)) ?? '',
-      write: async (name, text) => { await write(name, text); },
-      remove: async (name) => { await remove(name); },
+      list: async () => (await list(workspace)).map((path) => ({ path })),
+      read: (name) => read(name, workspace),
+      async write(name, text) {
+        const problem = await write(name, text, workspace);
+        if (problem) throw new Error(problem);
+      },
+      remove: async (name) => { await remove(name, workspace); },
     },
     {
-      async list() {
+      list: () => limited(async () => {
         const files = [];
         for await (const [name, handle] of (await stored()).entries())
           if (handle.kind === 'file') files.push({ path: name });
+        if (restoring) restoring.total += files.length;
         return files;
-      },
-      read: async (name) => (await (await (await stored()).getFileHandle(name)).getFile()).text(),
-      async write(name, text) {
-        const handle = await (await stored()).getFileHandle(name, { create: true });
-        const writable = await handle.createWritable();
-        await writable.write(text);
-        await writable.close();
-      },
-      async remove(name) {
-        try { await (await stored()).removeEntry(name); } catch { /* not stored */ }
-      },
-    });
+      }),
+      read: (name) => limited(async () => {
+        if (restoring) restoring.step(++restoring.done, restoring.total);
+        return (await (await (await stored()).getFileHandle(name)).getFile()).text();
+      }),
+      write: (name, text) => limited(async () => writeStored(await stored(), name, text)),
+      remove: (name) => limited(async () => {
+        const directory = await stored();
+        try { await directory.removeEntry(name); } catch { /* not stored */ }
+      }),
+    }, { oneAtATime: true });
   mirrors.set(workspace, mirror);
   return mirror;
 }
 
+// Workspaces that are stored and could not be listed, with the reason: saving
+// one could put an empty file in place of a stored one nobody has seen. null
+// stands for all of them, when storage did not say which it holds.
+const notRestored = new Map();
+
+// How far the restore is, while there is one.
+let restoring = null;
+
+/** Copies every stored workspace into the engine's filesystem. Returns how many
+ *  files arrived, across all of them.
+ *  @param {(done: number, total: number) => void} step told as it goes; the
+ *         total is of the workspaces listed so far, and grows. */
+export async function restoreAll(step = () => { }) {
+  if (!persistent()) return 0;
+  restoring = { done: 0, total: 0, step };
+  try { return await restoreCore(); }
+  finally { restoring = null; }
+}
+
 async function restoreCore() {
   let count = 0;
-  const active = await activeName();
+  const unread = [];
+  let stored;
   try {
-    const dir = await root();
-    for await (const [workspace, handle] of dir.entries()) {
-      if (handle.kind !== 'directory') continue;
-      await select(workspace);
-      count += (await mirrorOf(workspace).pull()).copied;
-    }
-  } catch {
-    // A browser that refuses storage is not a failure worth stopping for.
+    stored = await limited(async () => {
+      const names = [];
+      for await (const [name, handle] of (await root()).entries())
+        if (handle.kind === 'directory') names.push(name);
+      return names;
+    });
+  } catch (error) {
+    notRestored.set(null, reasonOf(error));
+    tell(`The files stored in this browser could not be read (${reasonOf(error)}). `
+      + 'Nothing is saved until you reload the page, so that they are not replaced.');
+    return 0;
   }
-  await select(active);
+  let stalled = null;
+  for (const workspace of stored) {
+    await create(workspace);   // one with no files is a workspace too
+    try {
+      if (stalled) throw stalled;
+      count += (await mirrorOf(workspace).pull()).copied;
+    } catch (error) {
+      count += error.copied ?? 0;
+      if (error.stalled) stalled = error;
+      if (error.stalled || !error.failures) {
+        notRestored.set(workspace, reasonOf(error));
+        unread.push([workspace, error]);
+      } else {
+        for (const failure of error.failures) unread.push([`${workspace}/${failure.path}`, failure.error]);
+      }
+    }
+  }
+  if (unread.length > 0)
+    tell(`Not read from this browser's storage: ${some(unread.map(([name]) => name))} `
+      + `(${reasonOf(unread[0][1])}). They are still stored. Nothing is saved over them until you reload the page.`);
   return count;
 }
 
-/** Copies the ACTIVE workspace into OPFS, deleting what is no longer in it. */
-export async function persist() {
+const some = (names) => (names.length <= 3 ? names.join(', ')
+  : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`);
+
+// The push of each workspace that has not begun. It takes the files as they
+// are when it begins, so whoever asks meanwhile needs no other.
+const waiting = new Map();
+
+/** Copies a workspace into OPFS, deleting what is no longer in it. False when
+ *  it failed, or is still under way after three seconds: it goes on, behind a
+ *  goal that runs. */
+export async function persist(workspace = active()) {
   if (!persistent()) return false;
-  return withTimeout(persistCore(), 3000, false);
-}
-
-async function persistCore() {
-  try {
-    await mirrorOf(await activeName()).push();
-    lastError = null;
-    return true;
-  } catch (ex) {
-    lastError = ex && ex.message ? ex.message : String(ex);
-    return false;
+  let push = waiting.get(workspace);
+  if (!push) {
+    const mirror = mirrorOf(workspace);
+    push = mirror.settled().then(() => {
+      waiting.delete(workspace);
+      return pushOf(workspace, mirror);
+    });
+    waiting.set(workspace, push);
   }
+  return withTimeout(push, 3000, false);
 }
 
-// The active workspace is the engine's, not ours — asking it is what keeps the
-// two from drifting.
-let activeCache = 'scratch';
+// What each workspace's last push said, for the ones that failed.
+const problems = new Map();
+
+async function pushOf(workspace, mirror) {
+  if (mirrors.get(workspace) !== mirror) return true;   // removed meanwhile
+  let problem = null;
+  try {
+    const reason = notRestored.get(null) ?? notRestored.get(workspace);
+    if (reason) throw new Error(`what is stored of it could not be read: ${reason}`);
+    await mirror.push();
+  } catch (error) {
+    const what = error.failures ? some(error.failures.map(({ path }) => path)) : `workspace ${workspace}`;
+    problem = `Not saved in this browser: ${what} (${reasonOf(error)}). `
+      + 'It lasts until you close the page. Use Export to keep it.';
+  }
+  const before = problems.get(workspace) ?? null;
+  if (problem === null) problems.delete(workspace);
+  else problems.set(workspace, problem);
+  if (problem === null) {
+    if (before !== null || toldAlready) tell(null);
+    toldAlready = false;
+  } else if (problem !== before && !toldAlready) tell(problem);
+  return problem === null;
+}
+
+let activeName = 'scratch';
 export async function setActive(name) {
-  const err = await select(name);
-  if (!err) activeCache = name;
+  const err = await engine.WorkspaceSelect(name);
+  if (!err) activeName = name;
   return err;
 }
-const activeName = async () => activeCache;
-export const active = () => activeCache;
+export const active = () => activeName;
 
 async function forget(names) {
   if (!persistent()) return;
@@ -195,10 +306,8 @@ export const forgetStorage = () => forget(['workspaces', 'workspace']);
  *  every load — the check costs nothing and it only ever finds something once. */
 export const forgetLegacyStorage = () => forget(['workspace']);
 
-/** Why the last persist failed, or null. A save that quietly does nothing is
- *  worse than one that says it could not. */
-let lastError = null;
-export const storageError = () => lastError;
+/** Why a workspace's last persist failed, or null. */
+export const storageError = (workspace = active()) => problems.get(workspace) ?? null;
 
 // --- exporting -----------------------------------------------------------
 
@@ -222,7 +331,7 @@ export async function saveFile(suggestedName, content) {
  *  filesystem) and hands it over base64-encoded, since an array cannot cross
  *  inside a Task. */
 export async function exportZip() {
-  const name = await activeName();
+  const name = active();
   const bytes = Uint8Array.from(atob(await engine.WorkspaceZip()), (c) => c.charCodeAt(0));
   download(new Blob([bytes], { type: 'application/zip' }), `${name}.zip`);
   return `${name}.zip`;
@@ -354,16 +463,16 @@ export const EXAMPLES_WORKSPACE = 'examples';
  * fetched is one we have no newer version of, which is not an error.
  */
 export async function seedExamples(onlyMissing = false) {
-  const was = active();
-  await setActive(EXAMPLES_WORKSPACE);
-  const present = onlyMissing ? new Set(await list()) : new Set();
+  await create(EXAMPLES_WORKSPACE);
+  const present = onlyMissing ? new Set(await list(EXAMPLES_WORKSPACE)) : new Set();
   const known = { ...(settings.get().exampleHashes ?? {}) };
   for (const name of EXAMPLE_FILES) {
     let source;
     try { source = await (await fetch('examples/' + name)).text(); }
     catch { continue; }   // offline: whatever is already here is what we use
-    if (!present.has(name)) {
-      await write(name, source);
+    // An empty one is what a save that failed left in an older version.
+    if (!present.has(name) || (await read(name, EXAMPLES_WORKSPACE)) === '') {
+      await write(name, source, EXAMPLES_WORKSPACE);
       known[name] = await fingerprint(source);
       continue;
     }
@@ -371,8 +480,7 @@ export async function seedExamples(onlyMissing = false) {
     if (refreshed !== null) known[name] = refreshed;
   }
   settings.update({ exampleHashes: known });
-  await persist();
-  await setActive(was);
+  await persist(EXAMPLES_WORKSPACE);
 }
 
 /**
@@ -390,14 +498,29 @@ export async function seedExamples(onlyMissing = false) {
  * @returns the new baseline, or null to leave the recorded one as it is.
  */
 async function refreshExample(name, shipped, baseline) {
-  const local = await fingerprint((await read(name)) ?? '');
+  const local = await fingerprint((await read(name, EXAMPLES_WORKSPACE)) ?? '');
   if (local === null) return null;                 // no digest here: never touch
   if (baseline === undefined) return local;        // first sight: adopt, do not judge
   if (local !== baseline) return null;             // edited here
   const current = await fingerprint(shipped);
   if (current === baseline) return null;           // already up to date
-  await write(name, shipped);
+  await write(name, shipped, EXAMPLES_WORKSPACE);
   return current;
+}
+
+/** The files here that are the reader's: neither empty nor an example as it
+ *  came. */
+export async function ownFiles() {
+  const hashes = settings.get().exampleHashes ?? {};
+  const own = [];
+  for (const workspace of await names())
+    for (const file of await list(workspace)) {
+      const text = (await read(file, workspace)) ?? '';
+      if (text.trim() === '') continue;
+      if (workspace === EXAMPLES_WORKSPACE && hashes[file] === await fingerprint(text)) continue;
+      own.push(`${workspace}/${file}`);
+    }
+  return own;
 }
 
 /** Enough of a SHA-256 to tell two texts apart. Null where the browser has no
