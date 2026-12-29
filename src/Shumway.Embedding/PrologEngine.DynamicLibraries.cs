@@ -694,6 +694,7 @@ public sealed partial class PrologEngine
             pending = new PendingClauses(InstallStub(bareFid, owner));
             _pendingClauses[fid] = pending;
             _dynStore.PrependClause(fid, pending.Stub);
+            _clausesFromBundles?.Add(pending.Stub);
             InvalidateDynamicCache(fid);
         }
         pending.Seeds.Add(seed);
@@ -749,6 +750,7 @@ public sealed partial class PrologEngine
             {
                 var clause = TermCodec.DecodeClause(encoded);
                 _dynStore.AppendClause(fid, clause);
+                _clausesFromBundles?.Add(clause);
                 InvalidateDynamicCache(fid);
                 if (engine is not null) AppendDynamicClauseIncremental(engine, fid, clause);
                 if (LoadProfEnabled) ProfPendingInstallClauses++;
