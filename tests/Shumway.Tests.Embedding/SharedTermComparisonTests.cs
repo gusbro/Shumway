@@ -39,9 +39,18 @@ public sealed class SharedTermComparisonTests
     [InlineData("nest(200000, L), copy_term(L, M), L == M, compare(=, L, M), L = M")]
     public void ALargeSharedPart_IsNotWalked(string goal)
     {
-        var watch = Stopwatch.StartNew();
+        // Processor time: a loaded machine can hold the test back for longer
+        // than the limit.
+        double before = CpuSeconds();
         Assert.True(E.Query(goal + ".").Success, goal);
-        Assert.True(watch.Elapsed.TotalSeconds < 30, $"{watch.Elapsed.TotalSeconds:F1} s");
+        double spent = CpuSeconds() - before;
+        Assert.True(spent < 30, $"{spent:F1} s");
+
+        static double CpuSeconds()
+        {
+            using var process = Process.GetCurrentProcess();
+            return process.TotalProcessorTime.TotalSeconds;
+        }
     }
 
     [Theory]
