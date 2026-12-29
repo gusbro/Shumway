@@ -11,7 +11,7 @@ namespace Shumway.Core;
 /// terminating action, not a recoverable error, and <c>catch/3</c>
 /// does not intercept it.</para>
 /// </summary>
-public sealed class PrologHaltException : Exception
+public sealed class PrologHaltException : Exception, IRunExit
 {
     /// <summary>Exit code requested by the caller of <c>halt/1</c>. The
     /// parameterless <c>halt/0</c> defaults to zero.</summary>

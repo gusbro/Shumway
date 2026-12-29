@@ -907,9 +907,9 @@ public sealed partial class BytecodeInterpreter
         // No negative caching: an unresolved functor can become resolvable
         // later in the same query (auto-promotion).
         // honour the `unknown` flag (throws on error).
-        if (Shumway.Core.UnknownProcedure.Fails(_engine, functorId))
+        if (Shumway.Core.UnknownProcedure.Fails(_engine, functorId, resolutionModule))
             return TryBacktrack();
-        throw PrologRuntimeException.UndefinedProcedure(functorId);   // unreachable
+        throw PrologRuntimeException.UndefinedProcedure(_engine, functorId);   // unreachable
     }
 
     /// <summary>ADR-056 (amendment of 2026-12-05): the functor a compiled
@@ -972,9 +972,14 @@ public sealed partial class BytecodeInterpreter
         // CallBuiltin would spin — Proceed does not advance Cp.
         // A Deallocate alone does not make it the final goal: it stands
         // before the Execute of a last goal with no arguments to load.
+        // The frame goes before the goal runs, and what only it held with it.
         Opcode following = (Opcode)code[pc + 9];
         bool tail = following == Opcode.Proceed;
-        if (following == Opcode.Deallocate && (Opcode)code[pc + 10] == Opcode.Proceed)
+        if ((following == Opcode.DeallocateProceed
+                || following == Opcode.Deallocate && (Opcode)code[pc + 10] == Opcode.Proceed)
+            // A debugger reads the clause's variables from the frame.
+            && (_engine.LastCallOptimisation
+                || _engine.Host is Shumway.Core.IDebuggableCode shown && !shown.IsDebuggable(pc)))
         {
             _engine.Deallocate();              // last goal, frame: pop it
             tail = true;
@@ -1145,7 +1150,7 @@ public sealed partial class BytecodeInterpreter
         // fail/warning hand the caller the fail sentinel.
         if (Shumway.Core.UnknownProcedure.Fails(_engine, fid))
             return UnknownFailTarget;
-        throw PrologRuntimeException.UndefinedProcedure(fid);   // unreachable
+        throw PrologRuntimeException.UndefinedProcedure(_engine, fid);   // unreachable
     }
 
     /// <summary>sentinel returned by

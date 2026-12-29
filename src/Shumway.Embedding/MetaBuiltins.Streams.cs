@@ -282,12 +282,15 @@ public static partial class MetaBuiltins
         var h = Shumway.Builtins.StreamBuiltins.ResolveStream(
             engine, engine.GetRegister(0));
         Cell posCell = MaterializeRegisterAsCell(engine, 1);
-        if (posCell.Tag == Tag.Ref)
+        if (posCell.Tag is Tag.Ref or Tag.AttVar)
             throw new Shumway.Core.PrologRuntimeException("instantiation_error");
         if (posCell.Tag != Tag.Int)
             throw new Shumway.Core.PrologRuntimeException(
                 "domain_error", "stream_position", engine, posCell);
         long target = posCell.AsInt;
+        if (target < 0)
+            throw new Shumway.Core.PrologRuntimeException(
+                "domain_error", "stream_position", engine, posCell);
 
         // §8.11.9.3: `open(…, [reposition(false)])` refuses the seek even when
         // the underlying stream could do it.
@@ -452,68 +455,22 @@ public static partial class MetaBuiltins
             || arg2.Tag == Tag.Pstr
             || !arg1CouldBeStream;
         if (isoForm)
-        {
-            var input = engine.Streams?.CurrentInput
-                ?? throw new InvalidOperationException("Activation has no stream registry.");
-            return ReadTermWithOptionsCore(
-                engine, ResolveTextReaderFromHandle(input), termReg: 0, optReg: 1);
-        }
+            return ReadTermWithOptionsCore(engine,
+                Shumway.Builtins.StreamBuiltins.TextInput(engine, streamReg: -1), termReg: 0, optReg: 1);
         return ReadOneTermInto(engine,
-            ResolveTextReader(engine, engine.GetRegister(0)), regOut: 1);
+            Shumway.Builtins.StreamBuiltins.TextInput(engine, streamReg: 0), regOut: 1);
     }
 
     /// <summary><c>read/1</c> — ISO §8.14.1. Reads one term from the
     /// current input stream.</summary>
-    public static bool Read1(Activation engine)
-    {
-        var h = engine.Streams?.CurrentInput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
-        return ReadOneTermInto(engine, ResolveTextReaderFromHandle(h), regOut: 0);
-    }
+    public static bool Read1(Activation engine) =>
+        ReadOneTermInto(engine,
+            Shumway.Builtins.StreamBuiltins.TextInput(engine, streamReg: -1), regOut: 0);
 
     /// <summary><c>read(+Stream, -Term)</c> — ISO §8.14.1.</summary>
     public static bool Read2(Activation engine) =>
         ReadOneTermInto(engine,
-            ResolveTextReader(engine, engine.GetRegister(0)), regOut: 1);
-
-    private static System.IO.TextReader ResolveTextReader(Activation engine, Cell streamArg)
-    {
-        var h = Shumway.Builtins.StreamBuiltins.ResolveStream(engine, streamArg);
-        // §8.14.1.3: reading from an output stream is
-        // permission_error(input, stream, S) — with the stream-or-alias
-        // argument as culprit; a binary one is permission_error(input,
-        // binary_stream, S).
-        if (!h.IsReader)
-            throw new Shumway.Core.PrologRuntimeException(
-                "permission_error", "input,stream", engine, ResolveLocal(engine, streamArg));
-        if (h.IsBinary)
-            throw new Shumway.Core.PrologRuntimeException(
-                "permission_error", "input,binary_stream",
-                engine, ResolveLocal(engine, streamArg));
-        return ResolveTextReaderFromHandle(h);
-    }
-
-    /// <summary>mirror of <see cref="ResolveTextReader"/>
-    /// for write-mode streams. Used by <c>portray_clause/2</c>.</summary>
-    private static System.IO.TextWriter ResolveTextWriter(Activation engine, Cell streamArg)
-    {
-        var h = Shumway.Builtins.StreamBuiltins.ResolveStream(engine, streamArg);
-        if (!h.IsWriter)
-            throw new PrologRuntimeException("permission_error", "output,stream");
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "output,binary_stream");
-        return h.Writer!;
-    }
-
-    private static System.IO.TextReader ResolveTextReaderFromHandle(Shumway.Core.StreamHandle h)
-    {
-        if (!h.IsReader)
-            throw new PrologRuntimeException("permission_error", "input,stream");
-        if (h.IsBinary)
-            // ISO §8.14.1.3 — text-term read on a binary stream.
-            throw new PrologRuntimeException("permission_error", "input,binary_stream");
-        return h.Reader!;
-    }
+            Shumway.Builtins.StreamBuiltins.TextInput(engine, streamReg: 0), regOut: 1);
 
     /// <summary>Marks the handle past-eof after a term read consumed the
     /// end of input — <c>read(X)</c> yielding end_of_file leaves
@@ -683,7 +640,7 @@ public static partial class MetaBuiltins
     {
         ValidateReadOptions(engine, 2);
         return ReadTermWithOptionsCore(
-            engine, ResolveTextReader(engine, engine.GetRegister(0)),
+            engine, Shumway.Builtins.StreamBuiltins.TextInput(engine, streamReg: 0),
             termReg: 1, optReg: 2);
     }
 

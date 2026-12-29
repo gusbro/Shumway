@@ -58,7 +58,8 @@ public static class StandardOrderComparator
             case 0: return aAddr.CompareTo(bAddr);         // unbound vars: by heap addr
             case 1: return CompareNumbers(engine, a, b);
             case 2: return CompareAtoms(a, b);
-            case 3:
+            case 3: return CompareForeigns(engine, a, b);
+            case 4:
             {
                 if (a == b) return 0;   // the same cell: a shared subterm is not walked
                 if (depth >= RecursionLimit)
@@ -112,7 +113,8 @@ public static class StandardOrderComparator
                 case 0: { int c = aAddr.CompareTo(bAddr); if (c != 0) return c; break; }
                 case 1: { int c = CompareNumbers(engine, a, b); if (c != 0) return c; break; }
                 case 2: { int c = CompareAtoms(a, b); if (c != 0) return c; break; }
-                case 3:
+                case 3: { int c = CompareForeigns(engine, a, b); if (c != 0) return c; break; }
+                case 4:
                 {
                     if (a == b) break;
                     int functorCmp = CompareFunctors(engine, a, b, out int arity);
@@ -147,12 +149,31 @@ public static class StandardOrderComparator
         Tag.Ref or Tag.AttVar => 0,
         Tag.Int or Tag.Float or Tag.BigInt or Tag.Rational => 1,
         Tag.Atom => 2,
+        // A C# object is atomic, so it goes before the compounds.
+        Tag.Foreign => 3,
         // A PSTR is the list it represents, so it orders with the compounds.
         // The empty PSTR never reaches here — Resolve collapses it to its tail.
-        Tag.Str or Tag.Lis or Tag.Pstr => 3,
+        Tag.Str or Tag.Lis or Tag.Pstr => 4,
         _ => throw new NotSupportedException(
             $"standard order: tag {c.Tag} has no order class."),
     };
+
+    // C# objects order as they were first compared. Not by their slot of the
+    // foreign table: an object can have two, and the collector gives a free one
+    // to another object, so a sorted list would not stay sorted.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> ForeignOrder = new();
+    private static long _foreignsOrdered;
+
+    private static int CompareForeigns(Activation engine, Cell a, Cell b)
+    {
+        object? x = engine.AsForeign(a), y = engine.AsForeign(b);
+        if (ReferenceEquals(x, y)) return 0;
+        long first = OrderOf(x);
+        return first.CompareTo(OrderOf(y));
+
+        static long OrderOf(object? o) => o is null ? 0 : (long)ForeignOrder.GetValue(o,
+            static _ => System.Threading.Interlocked.Increment(ref _foreignsOrdered));
+    }
 
     private static int CompareNumbers(Activation engine, Cell a, Cell b)
     {

@@ -44,7 +44,7 @@ public static partial class MetaBuiltins
         try
         {
             h = Shumway.Builtins.StreamBuiltins.OpenTextReader(streams.NextId(), path, alias: null,
-                encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path));
+                encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path, FileUse.Read));
         }
         catch (FileNotFoundException)
         {
@@ -131,7 +131,7 @@ public static partial class MetaBuiltins
         try
         {
             h = Shumway.Builtins.StreamBuiltins.OpenTextWriter(streams.NextId(), path, alias: null,
-                "write", encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path));
+                "write", encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path, FileUse.Write));
         }
         catch (DirectoryNotFoundException)
         {
@@ -191,27 +191,12 @@ public static partial class MetaBuiltins
     public static bool Skip1(Activation engine) => SkipImpl(engine, useStreamReg: false);
     public static bool Skip2(Activation engine) => SkipImpl(engine, useStreamReg: true);
 
-    // Both resolvers delegate to the one canonical stream-arg resolver:
-    // a stream-term is `'$stream'(Id)` looked up in the registry, and there
-    // must not be a second place that decides what a stream argument is.
-    private static StreamHandle ResolveInputStream(Activation engine, bool fromStreamArg)
-        => fromStreamArg
-            ? Shumway.Builtins.StreamBuiltins.ResolveStream(engine, engine.GetRegister(0))
-            : engine.Streams!.CurrentInput;
-
-    private static StreamHandle ResolveOutputStream(Activation engine, bool fromStreamArg)
-        => fromStreamArg
-            ? Shumway.Builtins.StreamBuiltins.ResolveStream(engine, engine.GetRegister(0))
-            : engine.Streams!.CurrentOutput;
-
     private static bool ReadPrintableCodeImpl(Activation engine, bool useStreamReg)
     {
-        var h = ResolveInputStream(engine, useStreamReg);
-        if (!h.IsReader)
-            throw new Shumway.Core.PrologRuntimeException("permission_error", "input,stream");
+        var reader = Shumway.Builtins.StreamBuiltins.TextInput(engine, useStreamReg ? 0 : -1);
         // Skip codes < 32 (ASCII control / whitespace).
         int code;
-        do { code = h.Reader!.ReadCodePoint(); }
+        do { code = reader.ReadCodePoint(); }
         while (code >= 0 && code < 32);
         int regOut = useStreamReg ? 1 : 0;
         return engine.UnifyRegisterWithCell(regOut, Cell.Int(code));
@@ -219,19 +204,15 @@ public static partial class MetaBuiltins
 
     private static bool ReadAnyCodeImpl(Activation engine, bool useStreamReg)
     {
-        var h = ResolveInputStream(engine, useStreamReg);
-        if (!h.IsReader)
-            throw new Shumway.Core.PrologRuntimeException("permission_error", "input,stream");
-        int code = h.Reader!.ReadCodePoint();
+        var reader = Shumway.Builtins.StreamBuiltins.TextInput(engine, useStreamReg ? 0 : -1);
+        int code = reader.ReadCodePoint();
         int regOut = useStreamReg ? 1 : 0;
         return engine.UnifyRegisterWithCell(regOut, Cell.Int(code));
     }
 
     private static bool WriteCodeImpl(Activation engine, bool useStreamReg)
     {
-        var h = ResolveOutputStream(engine, useStreamReg);
-        if (!h.IsWriter)
-            throw new Shumway.Core.PrologRuntimeException("permission_error", "output,stream");
+        var writer = Shumway.Builtins.StreamBuiltins.TextOutput(engine, useStreamReg ? 0 : -1);
         int regCode = useStreamReg ? 1 : 0;
         Cell c = MaterializeRegisterAsCell(engine, regCode);
         if (c.Tag == Tag.Ref || c.Tag == Tag.AttVar)
@@ -242,40 +223,36 @@ public static partial class MetaBuiltins
         if (!Shumway.Core.Utf16Text.IsScalarValue(code))
             throw new Shumway.Core.PrologRuntimeException(
                 "representation_error", "character_code");
-        h.Writer!.Write(Shumway.Core.Utf16Text.FromCodePoint((int)code));
+        writer.Write(Shumway.Core.Utf16Text.FromCodePoint((int)code));
         return true;
     }
 
     private static bool SkipImpl(Activation engine, bool useStreamReg)
     {
-        var h = ResolveInputStream(engine, useStreamReg);
-        if (!h.IsReader)
-            throw new Shumway.Core.PrologRuntimeException("permission_error", "input,stream");
+        var reader = Shumway.Builtins.StreamBuiltins.TextInput(engine, useStreamReg ? 0 : -1);
         int regCode = useStreamReg ? 1 : 0;
         Cell c = MaterializeRegisterAsCell(engine, regCode);
         if (c.Tag == Tag.Ref || c.Tag == Tag.AttVar)
             throw new Shumway.Core.PrologRuntimeException("instantiation_error");
         if (c.Tag != Tag.Int)
             throw new Shumway.Core.PrologRuntimeException("type_error", "integer", engine, c);
-        int target = (int)c.AsInt;
+        long target = c.AsInt;
         int code;
-        do { code = h.Reader!.ReadCodePoint(); }
+        do { code = reader.ReadCodePoint(); }
         while (code >= 0 && code != target);
         return true;
     }
 
     public static bool Tab2(Activation engine)
     {
-        var h = ResolveOutputStream(engine, fromStreamArg: true);
-        if (!h.IsWriter)
-            throw new Shumway.Core.PrologRuntimeException("permission_error", "output,stream");
+        var writer = Shumway.Builtins.StreamBuiltins.TextOutput(engine, streamReg: 0);
         Cell n = MaterializeRegisterAsCell(engine, 1);
         if (n.Tag == Tag.Ref || n.Tag == Tag.AttVar)
             throw new Shumway.Core.PrologRuntimeException("instantiation_error");
         if (n.Tag != Tag.Int)
             throw new Shumway.Core.PrologRuntimeException("type_error", "integer", engine, n);
         long count = n.AsInt;
-        for (long i = 0; i < count; i++) h.Writer!.Write(' ');
+        for (long i = 0; i < count; i++) writer.Write(' ');
         return true;
     }
 

@@ -640,9 +640,13 @@ public sealed class WasmPromotionStore(IlPromotionStore ilStore)
         }
         if (shadow && !predicate.IsDebuggable
             && _bakedSnapshots.TryGetValue(functorId, out var baked)
-            && (InstallBundles || baked.CompiledHere)
-            && InstallBakedSnapshot(functorId, engine!, baked) is { } bakedDelegate)
-            return bakedDelegate;
+            && (InstallBundles || baked.CompiledHere))
+        {
+            if (InstallBakedSnapshot(functorId, engine!, baked) is { } bakedDelegate)
+                return bakedDelegate;
+            // Still held, and no place for it now: a later query installs it.
+            if (_bakedSnapshots.ContainsKey(functorId)) { settled = true; return null; }
+        }
         _counters.TryGetValue(functorId, out int count);
         count++;
         _counters[functorId] = count;

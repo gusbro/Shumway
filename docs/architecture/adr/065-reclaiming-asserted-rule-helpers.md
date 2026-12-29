@@ -322,6 +322,5 @@ atom id a claimant) and not this one.
   list of names the engine fixes, the Functors paragraph, the cache rule
   for fid-keyed tables), `invariants.md` Atom management (a predicate's
   name atom is permanent only for builtins, bundles and consulted
-  statics), and `docs/design/atom-gc-coordination.md`, which still says no
-  engine drives a sweep. The quick-reference row in `CLAUDE.md` and the
+  statics). The quick-reference row in `CLAUDE.md` and the
   W5 residual in `findings-during-fixes.md` point here now.

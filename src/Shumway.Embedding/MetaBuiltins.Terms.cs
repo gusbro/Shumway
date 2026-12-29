@@ -959,11 +959,6 @@ public static partial class MetaBuiltins
             int aid = AtomTable.Intern(absolute, permanent: true).Id;
             return engine.UnifyRegisterWithCell(1, Cell.Atom(aid));
         }
-        catch (ArgumentException)
-        {
-            throw new ShumwayPrologException(
-                IsoError.DomainError("source_sink", new AtomTerm(spec)));
-        }
         catch (PathTooLongException)
         {
             throw new ShumwayPrologException(
@@ -1060,8 +1055,9 @@ public static partial class MetaBuiltins
         {
             try
             {
-                if (own is not null) own.Change(newCwd);
-                else Directory.SetCurrentDirectory(newCwd);
+                string target = engine.OsPath(newCwd, FileUse.Look);
+                if (own is not null) own.Change(target);
+                else Directory.SetCurrentDirectory(target);
             }
             catch (DirectoryNotFoundException)
             {
@@ -1107,8 +1103,7 @@ public static partial class MetaBuiltins
             value = a.Name;
             return true;
         }
-        throw new ShumwayPrologException(
-            IsoError.TypeError("atom", new VarTerm("_")));
+        throw new ShumwayPrologException(IsoError.TypeError("atom", materialised));
     }
 
     /// <summary><c>op(Precedence, Type, Name)</c> — runtime operator

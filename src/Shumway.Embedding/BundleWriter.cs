@@ -39,6 +39,7 @@ public static class BundleWriter
         IReadOnlyCollection<(string Module, PredicateRef Pred)>? regionPruneSeeds = null)
     {
         ArgumentNullException.ThrowIfNull(bundle);
+        using var held = Shumway.Core.AtomTable.HoldCollections();
         ValidateOrThrow(bundle);
         // --strip-wam only makes sense alongside IL: it drops the WAM bodies of
         // IL-promoted predicates, which only exist when IL is built.
@@ -635,9 +636,22 @@ public static class BundleWriter
             // classifying them absorbed-only and stripping their WAM + IL with
             // no alias: existence_error in the shipped bundle. A foreign root
             // is a singleton: its calls into E are real by-fid trampolines.
+            // So is a root the emit takes no method of: it absorbs nothing.
+            var persisted = new HashSet<int>();
+            foreach (int f in emitOnly)
+            {
+                if (!predicates.TryGetValue(f, out var candidate)) continue;
+                var prevPools = Shumway.Compiler.Il.IlPredicateCompiler.BeginPools(PoolsOf(f));
+                try
+                {
+                    if (Shumway.Compiler.Il.PersistedIlBuilder.CanPersist(candidate, predicates))
+                        persisted.Add(f);
+                }
+                finally { Shumway.Compiler.Il.IlPredicateCompiler.EndPools(prevPools); }
+            }
             System.Collections.Generic.IReadOnlyCollection<int> MembersForAnalysis(
                 int f, System.Collections.Generic.ISet<int>? ex) =>
-                emitOnly.Contains(f)
+                persisted.Contains(f)
                     ? ic.RegionMemberFids(predicates[f], predicates, ex, PoolsOf)
                     : new[] { f };
             ic.WarmRegionCosts(predicates, PoolsOf);
@@ -673,7 +687,6 @@ public static class BundleWriter
             // Build emits match the membership the prune assumed. Restored after Build.
             Shumway.Compiler.Il.IlPredicateCompiler.RegionForcedRootFids = forcedRoots;
         }
-        _lastPrunableFids = prunableFids;
         // Caches still empty? Fall through to an empty assembly
         // (the load path simply finds no methods to bind).
         //
@@ -772,6 +785,23 @@ public static class BundleWriter
             if (pe.Strippable && !dynamicSnapshotFids.Contains(pe.FunctorId))
                 stripFids.Add(pe.FunctorId);
         _lastIlFunctorIds = stripFids;
+
+        // A method the emit gave up on absorbed nothing: only a predicate some
+        // method does hold may lose its bytecode.
+        if (prunableFids is not null)
+        {
+            var held = new HashSet<(string, int)>();
+            foreach (var pe in persistedEntries)
+                if (pe.RegionMembers is not null)
+                    foreach (var (name, arity, _) in pe.RegionMembers) held.Add((name, arity));
+            var absorbed = new HashSet<int>();
+            foreach (int f in prunableFids)
+            {
+                var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(f);
+                if (held.Contains((Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "", arity))) absorbed.Add(f);
+            }
+            _lastPrunableFids = absorbed;
+        }
         return dllBytes;
     }
 

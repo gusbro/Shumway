@@ -323,7 +323,22 @@ on the other systems too, and there a global dynamic is wrong.
     dynamic namespace: it is the module's own definition. A file compiled
     alone, with no engine to ask what the global namespace holds, resolves
     its declared dynamics as its own and leaves every other unknown name
-    bare, for the linker. The Tier-1 and wasm forms of a dynamic (ADR-023,
+    bare, for the linker. The link knows what is global, and so does an
+    engine that loads an archive as it is: either compiles such a module
+    again when it calls a name that is neither its own, imported nor
+    visible, and the name is then `M$p`, as point 7 has it. The same pass
+    names the file behind a goal written `user:p(X)`, whose private
+    predicates have the file's module in a link. A name some clause asserts
+    is not reported missing. A name that is a predicate the host registers
+    in the process that loads the bundle is that builtin. A module that only
+    re-exports stays in the bundle when another imports from it: `M:p` finds
+    `p` through its imports. An error that names a module's predicate, an
+    undefined one or a static one a program tries to change, names the module
+    in its second argument, `user` included, and is as ISO has it in the
+    first: `error(existence_error(procedure, p/1), m:p/1)`,
+    `error(permission_error(modify, static_procedure, p/1), m:assertz/1)`.
+    Only a module that is not loaded goes in the first, since it is what is
+    missing: `existence_error(procedure, none:p/1)`. The Tier-1 and wasm forms of a dynamic (ADR-023,
     ADR-054) are untouched: a name changes, not a mechanism.
 
 ### What this amends

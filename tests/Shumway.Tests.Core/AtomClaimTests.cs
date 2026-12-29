@@ -95,7 +95,8 @@ public class AtomClaimTests
         int v = e.AllocateHeapUnbound();
         int value = e.AllocateHeap(1);
         e.SetHeap(value, Cell.Int(1));
-        e.SetHb(e.HeapTop);
+        // What the log keeps is for going back to.
+        e.PushChoicePoint(0, 0);
         e.PutAttr(v, module, value);
         e.DelAttr(v, module);
 

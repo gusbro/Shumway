@@ -132,7 +132,9 @@ it: when code is evicted, when an activation ends, and before a new install.
 A resume marker names a predicate and a cursor, not a version, so a new
 install for a predicate waits until its retired code is gone, and the
 predicate runs on bytecode until then. A bundle's code names no artifact and
-claims nothing, its atoms being permanent; retired, it is kept.
+claims nothing, its atoms being permanent. Its methods name the predicate they
+run instead, and it is released as any other: while one of them is on a stack,
+all retired code of a bundle stays.
 
 ### Collection
 
@@ -147,8 +149,21 @@ threads collect on their own, and an intern that meets a dead atom makes a new
 one for the name. An unclaimed atom C# still holds goes to TransientWeak
 instead of dying.
 
-A collection starts when the transient atoms interned since the last one pass
-a threshold. It waits for every claimant to mark at or after the epoch it
+A collection is due when the transient atoms made since the last one take as
+many bytes as the largest of three amounts: 32 MB; what the transient atoms
+alive after the last one took; and half the bytes of the heaps and stacks the
+last one had to walk on its own. Bytes and not atoms, since a name can be a
+whole text; the second keeps the work proportional to what is made, and the
+third keeps a large heap that makes few names from being walked again and
+again. The permanent atoms count in none of them. Only the intern of a new
+name does the sum, under the lock it already takes.
+
+The intern starts nothing, because compiled code interns while it keeps
+registers in locals. It asks the activations that run to come to a safe point,
+and the first to come starts the collection; with none running, the next run
+starts it. A query that never ends is therefore collected while it runs.
+
+A collection waits for every claimant to mark at or after the epoch it
 began at, and the mark that completes it, or the release of the last claimant
 it waited for, sweeps the table. A claimant's owner runs it between taking
 and giving back a busy state: an activation's domain from the outermost step
@@ -166,7 +181,10 @@ The collection takes each claimant idle if it can, without waiting:
   anything. A failure-driven loop that crosses no call boundary is reached at
   the throttled safe point of the retries the engine makes itself, the one that
   serves cancellation; the backtrack polls of compiled code do not mark, since
-  they keep heap indices and registers in locals no trace sees. A running
+  they keep heap indices and registers in locals no trace sees. A loop that
+  stays inside one compiled clause, retrying and calling only builtins, is not
+  collected until it calls a predicate or ends: a check at each of its retries
+  would cost every such loop. A running
   engine marks at the safe points of the domain its outermost step runs in,
   which holds the queries its builtins run, on other engines too. A claimant
   that stops before a safe point marks as it stops, unless an exception
@@ -174,6 +192,10 @@ The collection takes each claimant idle if it can, without waiting:
 
 So a claimant that does not run, an engine kept idle or a query whose answers
 the host stopped asking for, never holds a collection back.
+
+A tool that works on atom ids outside an engine (the compiler of objects, the
+linker, the writer of bundles) holds collections while it works, and one that
+is due ends when the tool does.
 
 The mark takes every cell the trace reaches (an `Atom` cell, and the name atom
 of a `Functor` cell) and the atom ids the activation keeps outside cells:

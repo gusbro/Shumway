@@ -135,9 +135,6 @@ internal sealed partial class DynamicCodePatcher
     {
         E.IlPromotion.ReleaseRetiredUnreached();
         if (table.Dropped is not { Count: > 0 } dropped) return;
-        // A wasm module bakes pcs of the code it was compiled from and may return
-        // into it; until the tier says which, dropped code stays.
-        if (E.IlPromotion.Wasm is not null) return;
         // What a pass keeps it finds again at the next: a clause that goes on
         // running while it retracts the others keeps every one of them, and
         // so does any word of a control stack that reads as an address of
@@ -181,7 +178,15 @@ internal sealed partial class DynamicCodePatcher
         // pay nothing for this.
         bool versions = false;
         for (int i = 0; i < n && !versions; i++) versions = dropped[i].Version is not null;
-        if (versions && E.IlPromotion.ReachedSources() is { } sources)
+        // A wasm module bakes pcs of the version it was compiled from and may
+        // hand any of them back: with that tier a version stays. A clause, or
+        // an index over the chain, is no module's source.
+        if (versions && E.IlPromotion.Wasm is not null)
+        {
+            for (int i = 0; i < n; i++)
+                if (dropped[i].Version is not null) reached[i] = true;
+        }
+        else if (versions && E.IlPromotion.ReachedSources() is { } sources)
             for (int i = 0; i < n; i++)
                 if (dropped[i].Version is { } v && sources.Contains(v.Pred)) reached[i] = true;
         if (program is not null) ReachThroughCode(program, starts, ends, reached);

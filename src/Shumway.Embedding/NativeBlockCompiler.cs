@@ -394,6 +394,10 @@ public static class NativeBlockCompiler
         private Expression EmitGetSlot(string name)
             => Expression.Call(_host, GetOrCreateSlot, Expression.Constant(name));
 
+        private static readonly System.Reflection.MethodInfo IntegerQuotient =
+            typeof(NativeBlockRunner).GetMethod(nameof(NativeBlockRunner.Quotient),
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+
         private Expression EmitBinary(char op, Expression l, Expression r)
         {
             if (l.Type == typeof(string) || r.Type == typeof(string)) throw new NativeBlockBailException();
@@ -404,7 +408,7 @@ public static class NativeBlockCompiler
                 '+' => Expression.Add(l, r),
                 '-' => Expression.Subtract(l, r),
                 '*' => Expression.Multiply(l, r),
-                '/' => Expression.Divide(l, r),
+                '/' => t == typeof(long) ? Expression.Call(IntegerQuotient, l, r) : Expression.Divide(l, r),
                 _ => throw new NativeBlockBailException(),
             };
         }

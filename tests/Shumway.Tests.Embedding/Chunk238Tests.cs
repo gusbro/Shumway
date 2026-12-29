@@ -100,7 +100,7 @@ public class Chunk238Tests
     public void FromTerm_IntOverflow_Throws()
     {
         var engine = new PrologEngine();
-        Assert.Throws<OverflowException>(
+        Assert.ThrowsAny<OverflowException>(
             () => engine.FromTerm<int>(new IntTerm(long.MaxValue)));
     }
 
@@ -108,11 +108,11 @@ public class Chunk238Tests
     public void FromTerm_TypeMismatch_Throws()
     {
         var engine = new PrologEngine();
-        Assert.Throws<InvalidCastException>(
+        Assert.ThrowsAny<InvalidCastException>(
             () => engine.FromTerm<bool>(new IntTerm(1))); // not true/false
-        Assert.Throws<InvalidCastException>(
+        Assert.ThrowsAny<InvalidCastException>(
             () => engine.FromTerm<char>(new AtomTerm("xy")));
-        Assert.Throws<InvalidCastException>(
+        Assert.ThrowsAny<InvalidCastException>(
             () => engine.FromTerm<int>(new FloatTerm(1.5)));
     }
 

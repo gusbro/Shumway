@@ -75,6 +75,73 @@ public class GcBoundedMemoryTests : IDisposable
             + "'$heap_live'(Live, _, _), Live < 20000.").Success);
     }
 
+    // Asked while the parse runs: what the input holds after it is not what it
+    // holds during it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LazyPhraseFromFile_ReleasesTheInputWhileItParses(bool tier1)
+    {
+        string data = Path.Combine(_tmp, "during.txt").Replace('\\', '/');
+        var line = new string('x', 59) + "\n";
+        File.WriteAllText(data, string.Concat(Enumerable.Repeat(line, 4000)));
+
+        var e = new PrologEngine();
+        if (!tier1) e.IlPromotion.Threshold = 0;
+        e.ConsultString(
+            "lines(N0, N) --> line, !, { N1 is N0 + 1, probe(N1) }, lines(N1, N).\n"
+            + "lines(N, N) --> [].\n"
+            + "line --> ['\\n'], !.\n"
+            + "line --> [_], line.\n"
+            + "probe(N) :- ( N =:= 3500 -> '$heap_live'(Live, _, _), nb_setval(during, Live) ; true ).\n");
+        Assert.True(e.Query(
+            $"phrase_from_file(lines(0, N), '{data}'), N =:= 4000, "
+            + "nb_getval(during, Live), Live < 20000.").Success);
+    }
+
+    // A clause with a frame whose last goal is a variable gives the frame back
+    // before the goal runs, whatever the goal is called through.
+    [Theory]
+    [InlineData(true, "G = down(M), call(G)")]
+    [InlineData(false, "G = down(M), call(G)")]
+    [InlineData(true, "G = down, call(G, M)")]
+    [InlineData(false, "G = down, call(G, M)")]
+    [InlineData(true, "G = (true, down(M)), call(G)")]
+    [InlineData(false, "G = (true, down(M)), call(G)")]
+    [InlineData(true, "G = user:down(M), call(G)")]
+    [InlineData(true, "( M > -1 -> true ; dummy(M) ), G = down(M), call(G)")]
+    [InlineData(false, "( M > -1 -> true ; dummy(M) ), G = down(M), call(G)")]
+    public void ALastGoalHeldInAVariable_RunsInConstantStack(bool tier1, string last)
+    {
+        var e = new PrologEngine();
+        if (!tier1) e.IlPromotion.Threshold = 0;
+        e.ConsultString(
+            "dummy(_).\n"
+            + "down(0) :- !, '$stack_top'(T), nb_setval(deepest, T).\n"
+            + $"down(N) :- M is N - 1, dummy(M), {last}.\n");
+        for (int i = 0; i < 3; i++)
+            Assert.True(e.Query("down(50000), nb_getval(deepest, T), T < 2000.").Success, last);
+    }
+
+    // The goal's choice points and the clause's own keep the frame they need.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ALastGoalHeldInAVariable_KeepsWhatBacktrackingNeeds(bool tier1)
+    {
+        var e = new PrologEngine();
+        if (!tier1) e.IlPromotion.Threshold = 0;
+        e.ConsultString(
+            "one(1). one(2).\n"
+            + "two(X, Y) :- one(X), one(_), G = one(Y), call(G).\n"
+            + "bi(X, Y) :- one(X), one(_), G = append(Y, _, [a]), call(G).\n"
+            + "after(L) :- findall(X-Y, two(X, Y), L).\n");
+        for (int i = 0; i < 3; i++)
+            Assert.True(e.Query(
+                "after(L), L == [1-1, 1-2, 1-1, 1-2, 2-1, 2-2, 2-1, 2-2], "
+                + "findall(X-Y, bi(X, Y), M), length(M, 8), nth1(2, M, 1-[a]).").Success);
+    }
+
     [Fact]
     public void CutCompaction_DoesNotOrphanAttrLogRecords()
     {

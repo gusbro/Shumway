@@ -387,7 +387,9 @@ public sealed partial class Activation
     private void EnsureBindingTrailCapacity(int extra)
     {
         if (_bindingTrailTop + extra > _bindingTrail.Length)
-            GrowIfNeeded(ref _bindingTrail, _bindingTrailTop, extra, _config.MaxBindingTrailSize, "binding trail");
+            // The fields are read here and not there: with the shorter call the
+            // JIT lays the bindings inlined around it out worse.
+            GrowBindingTrail(ref _bindingTrail, _bindingTrailTop, extra, _config.MaxBindingTrailSize, "binding trail");
     }
 
     [System.Runtime.CompilerServices.MethodImpl(
@@ -395,7 +397,7 @@ public sealed partial class Activation
     private void EnsureExtraTrailCapacity(int extra)
     {
         if (_extraTrailTop + extra > _extraTrail.Length)
-            GrowIfNeeded(ref _extraTrail, _extraTrailTop, extra, _config.MaxExtraTrailSize, "extra trail");
+            GrowExtraTrail(ref _extraTrail, _extraTrailTop, extra, _config.MaxExtraTrailSize, "extra trail");
     }
 
     /// <summary>Which buffer last raised resource_error(memory). The ISO

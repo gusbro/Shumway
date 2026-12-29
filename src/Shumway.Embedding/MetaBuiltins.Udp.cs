@@ -62,7 +62,7 @@ public static partial class MetaBuiltins
     }
 
     /// <summary><c>'$udp_socket'(-Socket, +Options)</c></summary>
-    public static bool UdpSocket(Activation engine) => NetCall(engine, NewUdpSocket);
+    public static bool UdpSocket(Activation engine) => SocketCall(engine, NewUdpSocket);
 
     private static bool BindUdpSocket(Activation engine)
     {

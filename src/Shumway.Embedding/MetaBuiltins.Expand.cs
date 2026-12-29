@@ -45,7 +45,7 @@ public static partial class MetaBuiltins
         PrologEngine host = RequireHost(engine, "file_list/1");
         string path = RequireAtomPath(engine, register: 0, builtin: "file_list/1");
         var fids = host.ListablePredicates().Select(p => p.FunctorId).ToList();
-        WritePredicatesToFile(host, path, fids);
+        SaveTo(engine, path, target => WritePredicatesToFile(host, target, fids));
         return true;
     }
 
@@ -55,7 +55,7 @@ public static partial class MetaBuiltins
         string path = RequireAtomPath(engine, register: 0, builtin: "file_list/2");
         Term spec = MaterializeRegister(engine, 1);
         var fids = ResolveFileListSpec(host, spec);
-        WritePredicatesToFile(host, path, fids);
+        SaveTo(engine, path, target => WritePredicatesToFile(host, target, fids));
         return true;
     }
 
@@ -148,13 +148,18 @@ public static partial class MetaBuiltins
     public static bool Directory6(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "directory/6");
-        if (!System.IO.Directory.Exists(engine.OsPath(path)))
+        string directory = engine.OsPath(path, FileUse.Look);
+        if (!System.IO.Directory.Exists(directory))
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("directory", new AtomTerm(path)));
-        var entries = new System.IO.DirectoryInfo(engine.OsPath(path))
-            .EnumerateFileSystemInfos()
-            .OrderBy(e => e.Name, StringComparer.Ordinal)
-            .ToList();
+        List<System.IO.FileSystemInfo> entries;
+        try
+        {
+            entries = new List<System.IO.FileSystemInfo>(
+                new System.IO.DirectoryInfo(directory).GetFileSystemInfos());
+        }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "access", "directory", path); }
+        entries.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
         if (entries.Count == 0) return false;
         int returnPc = engine.BuiltinReturnPc;
         return IndexEnumCursor.Start(engine, entries.Count, 6, returnPc,  // arity 6 (directory/6)

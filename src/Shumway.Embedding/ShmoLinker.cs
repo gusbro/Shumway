@@ -44,6 +44,7 @@ public static class ShmoLinker
     public static LinkResult Link(LinkConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
+        using var held = Shumway.Core.AtomTable.HoldCollections();
         StandardBuiltins.EnsureRegistered();
         // The engine-resident meta-builtins (assertz / asserta /
         // retract / call/N / findall / catch / etc.) are normally
@@ -204,6 +205,8 @@ public static class ShmoLinker
         var metas = new LinkMetaTemplates();
         foreach (var e in dynlib.MetaPredicates)
             metas.Add(e.Module, e.Qualified, e.Defined, e.Templates);
+        metas.AddVisible(foreignIndicators);
+        metas.AddVisible(dynlib.OffersGlobal);
         linkInput = ResolveImportAllDeps(linkInput, dynlib.ExportsByModule, dynlib.ImportsByModule, metas, Emit);
 
         // ----- 0. cross-module meta-wrapper unfold (the LTO pass) -----
@@ -363,6 +366,7 @@ public static class ShmoLinker
         //      modules so the user can qualify the entry or mark
         //      the intended definition :- public.
         var roots = new List<(string Module, PredicateRef Pred, string Origin)>();
+        var reExporters = new HashSet<string>(StringComparer.Ordinal);
         foreach (var ep in config.EntryPoints)
         {
             string? mod = ResolveEntryPointModule(ep, globalPublic, globalDynamic,
@@ -508,6 +512,21 @@ public static class ShmoLinker
                     && srcDefs.ContainsKey(imp.Pred))
                     roots.Add((imp.Source, imp.Pred, $"import from '{obj.ModuleName}'"));
 
+        // What a module imports from one that re-exports it is bound to the
+        // module that defines it. The one in between stays: a goal built when
+        // the program runs may name it. An object made from a consult lists it
+        // with nothing imported: its imports name the module that defines them.
+        foreach (var obj in objects)
+            foreach (var dep in obj.LibraryDeps)
+                if (byModule.TryGetValue(dep.LibName, out var between) && between.IsExportQualified)
+                    foreach (var p in between.Exports)
+                        if (!moduleDefined[between.ModuleName].ContainsKey(p)
+                            && (dep.Filter is null || dep.Filter.Count == 0 || dep.Filter.Contains(p)))
+                        {
+                            reExporters.Add(between.ModuleName);
+                            break;
+                        }
+
         // public meta-wrappers stay linked even when the LTO unfold
         // removed their last static call site: a runtime-built goal may still
         // dispatch to them, and the unfold must never shrink the linked set.
@@ -520,7 +539,7 @@ public static class ShmoLinker
 
         // ----- 6. Reachability walk -----
         var reached = new HashSet<(string, PredicateRef)>();
-        var reachedModules = new HashSet<string>();
+        var reachedModules = new HashSet<string>(reExporters);
         var missing = new HashSet<PredicateRef>();
         // Arity call semantics for arity-compiled modules:
         // Meta-calling an undeclared predicate is valid in Arity (it
@@ -553,6 +572,39 @@ public static class ShmoLinker
         foreach (var r in roots)
             queue.Enqueue((r.Module, r.Pred));
 
+        static bool OwnsDynamics(ShmoObject o) => o.IsExportQualified && !o.ArityCompat;
+
+        // The predicates the clauses of the program assert, by the module
+        // that has them once they do; "" for the global ones. Read when a call
+        // is left undefined.
+        HashSet<(string Module, int Fid)>? asserted = null;
+        bool IsAsserted(string module, PredicateRef p)
+        {
+            asserted ??= AssertedPredicates(objects, byModule, moduleImports);
+            bool owns = byModule.TryGetValue(module, out var o) && OwnsDynamics(o);
+            return asserted.Contains((owns ? module : "", LinkMetaTemplates.Fid(p)));
+        }
+
+        // Null when user:p reaches something; else why it does not.
+        string? WhyUserLacks(PredicateRef p)
+        {
+            bool global = false;
+            var files = new List<string>();
+            foreach (var obj in objects)
+                if (!OwnsDynamics(obj) && moduleDefined[obj.ModuleName].TryGetValue(p, out var visibility))
+                {
+                    global |= visibility != PredicateVisibility.Local;
+                    files.Add(obj.ModuleName);
+                    qualifiedTargets.Add((obj.ModuleName, p));
+                    queue.Enqueue((obj.ModuleName, p));
+                }
+            if (global || files.Count == 1) return null;
+            if (files.Count > 1)
+                return $"'{files[0]}' and '{files[1]}' each define {p} for themselves: one of them has to declare it :- public.";
+            return IsAsserted("", p) || IsSystemPredicate(p) || foreignIndicators.Contains(p) || dynlib.TryGlobal(p)
+                ? null : $"no file without a :- module/2 directive defines {p}.";
+        }
+
         while (queue.Count > 0)
         {
             var (curMod, curPred) = queue.Dequeue();
@@ -567,6 +619,17 @@ public static class ShmoLinker
                 foreach (var qr in curObj.QualifiedRefs)
                 {
                     var target = new PredicateRef(qr.Name, qr.Arity);
+                    // user is what the files without :- module/2 define, each a
+                    // module of its own name here.
+                    if (qr.Module == PrologEngine.DefaultModuleName && !byModule.ContainsKey(qr.Module))
+                    {
+                        if (WhyUserLacks(target) is not { } why) continue;
+                        Emit(config.AllowUndefined ? LinkSeverity.Warning : LinkSeverity.Error,
+                            "missing_predicate",
+                            $"Qualified call {qr} from '{curMod}': {why}", curMod);
+                        missing.Add(target);
+                        continue;
+                    }
                     if (!byModule.TryGetValue(qr.Module, out var qmod))
                     {
                         if (dynlib.TryQualified(qr.Module, target)) continue;
@@ -591,6 +654,17 @@ public static class ShmoLinker
                     // answers the call, as it does at run time.
                     if (!moduleDefined[qr.Module].ContainsKey(target))
                     {
+                        if (IsAsserted(qr.Module, target)) continue;
+                        // What it imports, a call qualified with it reaches too.
+                        if (moduleImports.TryGetValue(qr.Module, out var theirImports)
+                            && theirImports.TryGetValue(target, out var from)
+                            && moduleDefined.TryGetValue(from, out var fromDefs) && fromDefs.ContainsKey(target))
+                        {
+                            reachedModules.Add(qr.Module);
+                            qualifiedTargets.Add((from, target));
+                            queue.Enqueue((from, target));
+                            continue;
+                        }
                         Emit(config.AllowUndefined ? LinkSeverity.Warning : LinkSeverity.Error,
                             "missing_predicate",
                             $"Qualified call {qr} from '{curMod}': '{qr.Module}' does not "
@@ -644,8 +718,9 @@ public static class ShmoLinker
                 }
                 // 3) Global dynamic namespace. Walk every module that
                 //    declared it dynamic — its asserted clauses (if
-                //    any) may transitively call user predicates.
-                if (globalDynamic.TryGetValue(edge, out var dynModules))
+                //    any) may transitively call user predicates. A module
+                //    that owns its dynamics does not see it (ADR-038).
+                if (!OwnsDynamics(modObj) && globalDynamic.TryGetValue(edge, out var dynModules))
                 {
                     foreach (var dm in dynModules)
                         queue.Enqueue((dm, edge));
@@ -674,13 +749,24 @@ public static class ShmoLinker
                     pendList.Add((curMod, curPred));
                     continue;
                 }
-                // 7) Anything else is missing.
+                // 7) One the program asserts exists from then on, and the
+                //    call finds it, as when the files are consulted.
+                if (IsAsserted(curMod, edge)) continue;
+                // 8) Anything else is missing.
                 if (missing.Add(edge))
                 {
+                    string? elsewhere = null;
+                    if (OwnsDynamics(modObj))
+                        foreach (var (other, defs) in moduleDefined)
+                            if (defs.ContainsKey(edge) && !OwnsDynamics(byModule[other])) { elsewhere = other; break; }
                     Emit(config.AllowUndefined ? LinkSeverity.Warning : LinkSeverity.Error,
                         "missing_predicate",
-                        $"Predicate {edge} (called by '{curMod}':{curPred}) is not "
-                        + "defined in any linked .shmo, builtin, or prelude.",
+                        elsewhere is null
+                            ? $"Predicate {edge} (called by '{curMod}':{curPred}) is not "
+                              + "defined in any linked .shmo, builtin, or prelude."
+                            : $"Predicate {edge} (called by '{curMod}':{curPred}) is not defined in "
+                              + $"module '{curMod}' and it does not import it. '{elsewhere}' defines one: "
+                              + $"the module calls it as user:{edge.Name}(...).",
                         curMod);
                 }
             }
@@ -1966,6 +2052,8 @@ public static class ShmoLinker
             return true;
         }
 
+        public bool OffersGlobal(PredicateRef p) => _global.ContainsKey(p);
+
         public bool TryGlobal(PredicateRef p)
             => _global.TryGetValue(p, out var lib) && Use(lib, "", p);
 
@@ -2138,7 +2226,13 @@ public static class ShmoLinker
         LinkMetaTemplates metas,
         Action<LinkSeverity, string, string, string?> emit)
     {
-        foreach (var o in input) metas.Add(o);
+        foreach (var o in input)
+        {
+            metas.Add(o);
+            metas.AddUsers(o);
+            foreach (var d in o.Defined)
+                if (d.Visibility == PredicateVisibility.Public) metas.AddVisible(new[] { d.Indicator });
+        }
         foreach (var o in input)
             foreach (var d in o.LibraryDeps)
                 if (d.Baked && LibraryBundles.IsEngineLibrary(d.LibName))
@@ -2232,7 +2326,9 @@ public static class ShmoLinker
                 foreach (var p in exports)
                     if (seen.Add(p)) { Import(p, dep.LibName); gained = true; }
             }
-            if (!gained && (obj.KnewItsCallees || !metas.CalledFrom(obj.ModuleName, imports, () => ClausesOf(obj))))
+            if (!gained && !metas.CallsUsers(obj) && (obj.KnewItsCallees
+                || (!metas.HasOwnUnknown(obj, imports)
+                    && !metas.CalledFrom(obj.ModuleName, imports, () => ClausesOf(obj)))))
             {
                 result.Add(obj);
                 continue;
@@ -2248,7 +2344,7 @@ public static class ShmoLinker
         return result;
     }
 
-    private static bool IsSystemPredicate(PredicateRef p)
+    internal static bool IsSystemPredicate(PredicateRef p)
     {
         int fid = Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern(p.Name, permanent: true).Id, p.Arity);
         if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)) return true;
@@ -2265,6 +2361,40 @@ public static class ShmoLinker
             if (entry.IsExportQualified && entry.ModuleName == libName)
                 return entry.Exports;
         return null;
+    }
+
+    // A literal head an assertz/1, asserta/1 or assert/1 names, keyed as the
+    // assert keys it when it runs (ADR-038, sixth amendment).
+    private static HashSet<(string Module, int Fid)> AssertedPredicates(IReadOnlyList<ShmoObject> objects,
+        IReadOnlyDictionary<string, ShmoObject> byModule,
+        IReadOnlyDictionary<string, Dictionary<PredicateRef, string>> imports)
+    {
+        var result = new HashSet<(string, int)>();
+        foreach (var obj in objects)
+        {
+            // Without it, an assert of an undeclared predicate is an error.
+            bool refused = false;
+            foreach (var f in obj.Flags)
+                if (f.Flag == "implicit_dynamic") refused = f.Value != "true";
+            if (refused) continue;
+            var heads = new HashSet<(string? Module, int Fid)>();
+            foreach (var clause in ClausesOf(obj))
+                if (clause.Kind == Shumway.Compiler.Ast.ClauseKind.Rule)
+                    PrologEngine.ScanForAssertHeads(
+                        ((Shumway.Compiler.Ast.CompoundTerm)clause.Term).Args[1], heads);
+            var from = new Dictionary<int, string>();
+            if (imports.TryGetValue(obj.ModuleName, out var theirs))
+                foreach (var (p, source) in theirs) from[LinkMetaTemplates.Fid(p)] = source;
+            foreach (var (named, fid) in heads)
+            {
+                string module = named ?? (from.TryGetValue(fid, out string? source) ? source : obj.ModuleName);
+                bool owns = byModule.TryGetValue(module, out var o)
+                    ? o.IsExportQualified && !o.ArityCompat
+                    : module != PrologEngine.DefaultModuleName;
+                result.Add((owns ? module : "", fid));
+            }
+        }
+        return result;
     }
 
     // The raw clauses of a module, static and dynamic.
@@ -2321,6 +2451,8 @@ public static class ShmoLinker
             dialect: obj.Dialect,
             metaArgSpec: metas.SpecOf(obj.ModuleName, imports),
             metaPredicates: obj.MetaPredicates,
+            isVisibleGlobal: metas.IsVisibleGlobal,
+            qualifiedResolver: metas.ResolveUser,
             knewItsCallees: obj.KnewItsCallees);
         errorCount = errors.Count;
         return res.Success ? res.Object : null;
@@ -2493,6 +2625,13 @@ public static class ShmoLinker
                 foreach (var qr in firstVisit.QualifiedRefs)
                     if (PullModule(qr.Module))
                         queue.Enqueue((qr.Module, new PredicateRef(qr.Name, qr.Arity)));
+                // What it imports is reached, called or not, as in the main walk.
+                foreach (var imp in firstVisit.Imports)
+                    if (PullModule(imp.Source)) queue.Enqueue((imp.Source, imp.Pred));
+                foreach (var dep in firstVisit.LibraryDeps)
+                    if (!dep.Baked && PullModule(dep.LibName))
+                        foreach (var p in dep.Filter ?? included[dep.LibName].Exports)
+                            queue.Enqueue((dep.LibName, p));
             }
 
             if (!included.TryGetValue(curMod, out var modObj)) continue;

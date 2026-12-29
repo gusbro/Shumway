@@ -646,7 +646,15 @@ public static class NativeBlockRunner
     private static Func<object?[], object?> BuildInvoker(MethodInfo m)
     {
         if (!Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen)
-            return args => m.Invoke(null, args);
+            return args =>
+            {
+                try { return m.Invoke(null, args); }
+                catch (TargetInvocationException ex) when (ex.InnerException is { } thrown)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(thrown).Throw();
+                    throw;
+                }
+            };
 
         var argsParam = Expression.Parameter(typeof(object?[]), "args");
         var ps = m.GetParameters();
@@ -662,6 +670,12 @@ public static class NativeBlockRunner
         return Expression.Lambda<Func<object?[], object?>>(body, argsParam).Compile();
     }
 
+    // C leaves a zero divisor undefined; here it is the error of (//)/2. The
+    // smallest integer by -1 wraps, as the other operations do.
+    internal static long Quotient(long a, long b)
+        => b == 0 ? throw new Shumway.Core.PrologRuntimeException("evaluation_error", "zero_divisor")
+            : b == -1 ? unchecked(-a) : a / b;
+
     private static object EvalBinary(char op, object? l, object? r)
     {
         if (l is double || r is double)
@@ -671,7 +685,7 @@ public static class NativeBlockRunner
                 _ => throw new System.NotSupportedException($"native operator '{op}'") };
         }
         long la = System.Convert.ToInt64(l), lb = System.Convert.ToInt64(r);
-        return op switch { '+' => la + lb, '-' => la - lb, '*' => la * lb, '/' => la / lb,
+        return op switch { '+' => la + lb, '-' => la - lb, '*' => la * lb, '/' => Quotient(la, lb),
             _ => throw new System.NotSupportedException($"native operator '{op}'") };
     }
 

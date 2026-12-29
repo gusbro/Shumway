@@ -403,26 +403,11 @@ public sealed partial class IlPredicateCompiler
     /// choice-point machinery from ADR-014).</summary>
     private PredicateDelegate CompileIndexedAtomPredicate(
         CompiledPredicate predicate, IndexedAtomInfo info,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
-    {
-        // Take the holder lock for the entire emit-and-register sequence so
-        // two concurrent Compile calls don't both observe the same
-        // _nextHolderKey, embed it into their IL, and overwrite each other
-        // in the holder. The lock is short-lived (one emit call) and only
-        // contended when two engines promote at the same wall-clock moment.
-        lock (IndexedDelegateHolder.RegistrationLock)
-        {
-            return CompileIndexedAtomPredicateUnlocked(predicate, info, calleeMap: calleeMap);
-        }
-    }
-
-    private PredicateDelegate CompileIndexedAtomPredicateUnlocked(
-        CompiledPredicate predicate, IndexedAtomInfo info,
         int profileKey = -1, int[]? groundOrder = null,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
     {
-        int holderKey = _nextHolderKey;
-        var emitSelf = SelfFromHolder(holderKey);
+        var self = new DelegateHolder();
+        var emitSelf = SelfFromHolder(self);
 
         var emit = NewPredicateEmit($"ShumwayIl_indexed_{predicate.FunctorId}");
         AttachRegisterFile(emit);   // ADR-060
@@ -433,8 +418,7 @@ public sealed partial class IlPredicateCompiler
         var del = FinishEmit(emit,
             $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
             declinePastJitLimits: DeclinesPastJitLimits(predicate));
-        IndexedDelegateHolder.Register(holderKey, del);
-        _nextHolderKey = holderKey + 1;
+        self.Set(del);
         return del;
     }
 
@@ -640,12 +624,5 @@ public sealed partial class IlPredicateCompiler
         emit.MarkLabel(failLabel);
         EmitFailReturn(emit);
     }
-
-    /// <summary>A counter the IL emission embeds into the bytecode as a
-    /// constant to look up the freshly-emitted delegate at runtime. This
-    /// is the Tier-1 equivalent of a self-reference; the dynamic method's
-    /// delegate does not exist during emission, so we route through
-    /// a static side table keyed by an integer.</summary>
-    private static int _nextHolderKey = 1;
 
 }

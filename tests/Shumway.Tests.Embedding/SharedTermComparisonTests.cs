@@ -8,6 +8,8 @@ namespace Shumway.Tests.Embedding;
 /// <summary>Terms that share a large part: comparing them does not walk what is
 /// the same cell on both sides, and the pairs a long walk remembers have hashes
 /// of their own.</summary>
+[Collection("exclusive")]
+[Trait("Concurrency", "exclusive")]
 public sealed class SharedTermComparisonTests
 {
     private static readonly PrologEngine E = Load();
@@ -40,7 +42,7 @@ public sealed class SharedTermComparisonTests
     public void ALargeSharedPart_IsNotWalked(string goal)
     {
         // Processor time: a loaded machine can hold the test back for longer
-        // than the limit.
+        // than the limit. It is the whole process's, so nothing runs beside it.
         double before = CpuSeconds();
         Assert.True(E.Query(goal + ".").Success, goal);
         double spent = CpuSeconds() - before;

@@ -7599,6 +7599,10 @@ public static class WasmPredicateCompiler
             EmitReturn(WasmVerdict.SuccessTailCall);
         }
 
+        private Opcode? NextOp(int pc)
+            => _byPc.TryGetValue(pc, out int i) && i + 1 < _instrs.Count
+                && _instrs[i + 1].Section == _instrs[i].Section ? _instrs[i + 1].Op : null;
+
         /// <summary>Whether the clause holding <paramref name="pc"/> has an
         /// environment frame, scanning back to the clause's start.
         ///
@@ -7889,6 +7893,10 @@ public static class WasmPredicateCompiler
             // never pushed, leaving CP and E holding whatever was on the
             // stack. That is not a failing test, it is a wrong answer.
             bool ownFrame = !tail && !ClauseHasFrame(pc);
+            // A last goal that is a predicate returns to the clause's caller: the
+            // frame goes before it runs, and what only it held with it.
+            Opcode? epilogue = tail ? null : NextOp(pc);
+            bool lastGoal = epilogue is Opcode.DeallocateProceed or Opcode.Proceed;
 
             // A goal the module already open-codes, run on the GOAL's own
             // arguments rather than on registers.
@@ -9041,7 +9049,11 @@ public static class WasmPredicateCompiler
 
             void EmitMetaTail()
             {
-                    if (ownFrame)
+                if (lastGoal)
+                {
+                    if (epilogue == Opcode.DeallocateProceed) EmitDeallocate();
+                }
+                else if (ownFrame)
                 {
                     EmitAllocateFrame(0, pc);
                     _metaFrameResume.Add(pc + 9);
@@ -9054,7 +9066,7 @@ public static class WasmPredicateCompiler
                 // let the callee's neck cut prune the choice points of the
                 // conjunction's earlier pieces.
                 StoreSlotFromI32Local(WasmAbi.CutBarrier, LB);
-                if (!tail)
+                if (!tail && !lastGoal)
                 {
                     Op(new Int32Constant(_env.EncodeReturnMarker(selfFid, pc + 9)));
                     Op(new LocalSet(LCP));

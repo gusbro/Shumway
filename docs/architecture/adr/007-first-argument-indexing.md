@@ -391,6 +391,42 @@ Tests: `Shumway.Tests.Compiler.Wam.IndexMissTests` (where a miss goes, on
 the bytecode), `Shumway.Tests.Embedding.IndexMissTests` (Tier-0 and Tier-1,
 with and without the WAM), `Shumway.Tests.Wasm.WasmIndexMissTests`.
 
+## Amendment: many variable clauses among many keys
+
+A chain per key holds the clauses with that key and every clause with a
+variable at the argument. With K keys and W such clauses that is K times W
+entries, for each indexed argument and for each nested switch. A table of 2,000
+rows with a variable in every other one had an index of 10 MB.
+
+**The decision.** A predicate has a budget of 50,000 copies of variable
+clauses (`IndexBudget`). An argument, or a nested switch, whose chains need
+more than what is left of it, and more than 16 copies per clause, is indexed in
+blocks. A block is a run of clauses with up to 8 variable clauses, and it has a
+table and chains of its own. The call goes through the blocks in order: a
+`try`/`retry`/`trust` chain whose entries are the switches of the blocks. The
+order of the solutions is that of the clauses.
+
+- The size is that of the clauses: a clause with a key is in one chain, with 8
+  variable clauses at most.
+- Every block but the first starts with a variable clause, so every block has a
+  clause to try for any value. The cost of a block is its switch and its choice
+  point: 10 to 20 percent on a call that takes all the solutions.
+- The switch of the argument keeps a table of all its keys. A value no clause
+  has still goes to the next argument (first amendment), and an argument not
+  bound yet goes there as before.
+- A nested switch needs no such table: with its argument not bound, each block
+  runs all of its clauses.
+
+**The tiers.** No instruction is new: Tier-0 runs the layout as it is, and the
+WebAssembly tier compiles it. Tier-1 IL does not take it (a clause address in a
+chain is a switch), so the predicate stays on Tier-0. It was there before for
+its size: the budget is set where the bytecode passes the 256 KB limit of the
+compiled code.
+
+Tests: `Shumway.Tests.Compiler.Wam.IndexBlocksTests` (the size),
+`Shumway.Tests.Embedding.IndexBlocksTests` and
+`Shumway.Tests.Wasm.WasmIndexBlocksTests` (the solutions).
+
 ## Related ADRs
 
 - ADR-006 (Bytecode Encoding): indexing instructions and switch tables are part of the bytecode.

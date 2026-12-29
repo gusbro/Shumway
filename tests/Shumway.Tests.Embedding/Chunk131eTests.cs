@@ -151,7 +151,7 @@ public class Chunk131eTests
         var e = new PrologEngine();
         e.ConsultString("foo(1).");
         var sol = e.Query(
-            "catch(assertz(foo(2)), error(_, Name/Arity), true).");
+            "catch(assertz(foo(2)), error(_, user:Name/Arity), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("assertz"), sol["Name"]);
         Assert.Equal(Int(1), sol["Arity"]);

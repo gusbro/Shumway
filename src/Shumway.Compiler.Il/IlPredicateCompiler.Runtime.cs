@@ -6,31 +6,34 @@ namespace Shumway.Compiler.Il;
 
 public sealed partial class IlPredicateCompiler
 {
-    /// <summary>Emits IL that leaves a <see cref="PredicateDelegate"/> on
-    /// the evaluation stack — the running predicate's own delegate, used
-    /// as the callback target for <c>engine.PushIlChoicePoint</c>. Two
-    /// implementations, both a direct <c>ldsfld / ldc / ldelem.ref</c> slot
-    /// load (the DynamicMethod path used to be
-    /// <c>call IndexedDelegateHolder.Get</c>, a ConcurrentDictionary probe
-    /// per multi-clause region invocation, ~3% of engine time on the Tier-1
-    /// profile):
-    /// <list type="bullet">
-    /// <item>DynamicMethod: the process-wide <see cref="IndexedDelegateHolder.Slots"/>
-    /// array, indexed by the registration key.</item>
-    /// <item>Persisted assembly: a static array field on the emitted type,
-    /// resolved at load time.</item>
-    /// </list></summary>
+    /// <summary>Emits IL that leaves the running predicate's own delegate on
+    /// the evaluation stack, the callback target of
+    /// <c>engine.PushIlChoicePoint</c>: from the method's literal table in a
+    /// dynamic method (<see cref="SelfFromHolder"/>), from a static array
+    /// field of the emitted type in a persisted one.</summary>
     internal delegate void SelfDelegateEmitter(IlEmit emit);
 
-    internal static SelfDelegateEmitter SelfFromHolder(int holderKey) =>
+    /// <summary>A delegate a method names before it exists, set once it is
+    /// created. A literal of the methods that name it, never a static table's:
+    /// the code goes when nothing reaches its delegates.</summary>
+    internal sealed class DelegateHolder
+    {
+        public Func<Activation, int, bool>? Delegate;
+
+        internal static readonly FieldInfo DelegateField =
+            typeof(DelegateHolder).GetField(nameof(Delegate))!;
+
+        public void Set(PredicateDelegate del) => Delegate = new Func<Activation, int, bool>(del);
+    }
+
+    internal static SelfDelegateEmitter SelfFromHolder(DelegateHolder holder) =>
         e =>
         {
-            // The key is this process's: a persisted method cannot carry it.
+            // The holder is this process's: a persisted method cannot carry it.
             if (_persistPatches is not null)
                 throw new NotSupportedException("Persisted IL cannot reference the runtime delegate holder.");
-            e.LoadField(IndexedDelegateHolder.SlotsField);
-            e.LoadConstant(holderKey);
-            e.LoadElement<Func<Activation, int, bool>>();
+            e.LoadLiteral(holder);
+            e.LoadField(DelegateHolder.DelegateField);
         };
 
     internal static SelfDelegateEmitter SelfFromArrayField(
@@ -41,60 +44,6 @@ public sealed partial class IlPredicateCompiler
             e.LoadConstant(slot);
             e.LoadElement<PredicateDelegate>();
         };
-
-    /// <summary>Side table that lets a freshly-emitted IL delegate
-    /// reference itself for the <c>PushIlChoicePoint</c> call without
-    /// running into the chicken-and-egg of "the delegate must exist
-    /// before we can name it in IL". The IL embeds an integer key; at
-    /// runtime the slot array resolves it to the stored delegate. The
-    /// table is process-wide but write-once-per-key.</summary>
-    internal static class IndexedDelegateHolder
-    {
-        // The store is a plain slot array indexed by
-        // the (sequential, RegistrationLock-serialised) holder key, and
-        // SelfFromHolder emits a direct `ldsfld / ldc / ldelem.ref` instead
-        // of a call — the Tier-1 profile showed the previous
-        // ConcurrentDictionary.TryGetValue as ~3% of engine time, one
-        // hash+bucket probe per multi-clause region invocation; the
-        // direct slot load removes the probe altogether. Publication safety: Register runs under
-        // RegistrationLock; a grow copies the old entries and stores the
-        // new delegate into the new array before Volatile.Write publishes
-        // it, so any array version a reader can observe after delegate X
-        // escaped (always through a fenced channel — the compile-result
-        // queue or the promotion tables) already contains X's slot.
-        public static Func<Activation, int, bool>?[] Slots = new Func<Activation, int, bool>?[256];
-        private static readonly object _lock = new();
-
-        internal static readonly System.Reflection.FieldInfo SlotsField =
-            typeof(IndexedDelegateHolder).GetField(nameof(Slots))!;
-
-        /// <summary>The lock the IL emission takes around the
-        /// emit-and-register sequence so two concurrent compiles don't
-        /// race on <c>_nextHolderKey</c>.</summary>
-        public static object RegistrationLock => _lock;
-
-        public static void Register(int key, PredicateDelegate del)
-        {
-            lock (_lock)
-            {
-                var wrapped = new Func<Activation, int, bool>(del);
-                var arr = Slots;
-                if (key >= arr.Length)
-                {
-                    var grown = new Func<Activation, int, bool>?[System.Math.Max(arr.Length * 2, key + 1)];
-                    System.Array.Copy(arr, grown, arr.Length);
-                    grown[key] = wrapped;
-                    System.Threading.Volatile.Write(ref Slots, grown);
-                }
-                else
-                {
-                    arr[key] = wrapped;
-                }
-            }
-        }
-
-        public static Func<Activation, int, bool> Get(int key) => Slots[key]!;
-    }
 
     /// <summary>Resolves a callee functor id to its current-query
     /// bytecode address by consulting <see cref="Activation.CurrentFunctorAddresses"/>.
@@ -124,7 +73,7 @@ public sealed partial class IlPredicateCompiler
                 // not place, resolved in the module's context now.
                 int inModule = engine.ResolveModuleFallback?.Invoke(functorId) ?? -1;
                 if (inModule >= 0) return inModule;
-                throw PrologRuntimeException.UndefinedProcedure(functorId);
+                throw PrologRuntimeException.UndefinedProcedure(engine, functorId);
             }
             return address;
         }
@@ -488,9 +437,9 @@ public sealed partial class IlPredicateCompiler
                 if (late < 0)
                 {
                     // honour the `unknown` flag (throws on error).
-                    if (UnknownProcedure.Fails(engine, functorId))
+                    if (UnknownProcedure.Fails(engine, functorId, resolutionModule))
                         return SyncFail;
-                    throw PrologRuntimeException.UndefinedProcedure(functorId);   // unreachable
+                    throw PrologRuntimeException.UndefinedProcedure(engine, functorId);   // unreachable
                 }
                 address = late;
             }

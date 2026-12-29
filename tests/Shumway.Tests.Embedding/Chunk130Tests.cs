@@ -49,17 +49,12 @@ public class Chunk130Tests
     }
 
     [Fact]
-    public void UndefinedProcedure_NoBuiltinFrame_ContextIsFreeVar()
+    public void UndefinedProcedure_ContextIsThePredicateInItsModule()
     {
-        // The interpreter's own undefined-procedure resolver raises a
-        // PrologRuntimeException that never touches a builtin dispatch
-        // site, so no stamp is added. The Context slot stays a fresh
-        // anonymous variable — pinned here as "unifies with anything".
         var engine = new PrologEngine();
         var sol = engine.Query(
-            "catch(undefined_foo(1), error(existence_error(procedure, _), Ctx), Ctx = anything).");
+            "catch(undefined_foo(1), error(existence_error(procedure, P), Ctx), true), P == undefined_foo/1, Ctx == user:undefined_foo/1.");
         Assert.True(sol.Success);
-        Assert.Equal(Atom("anything"), sol["Ctx"]);
     }
 
     [Fact]

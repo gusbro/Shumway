@@ -157,13 +157,41 @@ public static class StreamBuiltins
     private static StreamHandle ResolveReader(Activation engine, Cell cell)
     {
         var h = ResolveStream(engine, cell);
-        if (!h.IsReader)
-            // The culprit is the stream-or-alias argument as written
-            // (§8.12.1.3.d wants e.g. user_output, not a fresh var).
-            throw new PrologRuntimeException("permission_error", "input,stream",
-                engine, Resolve(engine, cell));
+        if (!h.IsReader) throw Refused(engine, h, streamReg: 0, "input,stream");
         return h;
     }
+
+    /// <summary>The reader of the stream a text input predicate takes: the one
+    /// register <paramref name="streamReg"/> names, or the current one when it
+    /// is negative. An output stream and a binary one are permission
+    /// errors.</summary>
+    public static PositionTrackingReader TextInput(Activation engine, int streamReg)
+        => TextReaderOf(engine, streamReg < 0 ? CurrentInputOf(engine)
+            : ResolveStream(engine, engine.GetRegister(streamReg)), streamReg);
+
+    /// <summary>As <see cref="TextInput"/>, for the output predicates.</summary>
+    public static TextWriter TextOutput(Activation engine, int streamReg)
+        => TextWriterOf(engine, streamReg < 0 ? CurrentOutputOf(engine)
+            : ResolveStream(engine, engine.GetRegister(streamReg)), streamReg);
+
+    private static PositionTrackingReader TextReaderOf(Activation engine, StreamHandle h, int streamReg)
+        => h.Reader ?? throw Refused(engine, h, streamReg, h.IsReader ? "input,binary_stream" : "input,stream");
+
+    private static TextWriter TextWriterOf(Activation engine, StreamHandle h, int streamReg)
+        => h.Writer ?? throw Refused(engine, h, streamReg, h.IsWriter ? "output,binary_stream" : "output,stream");
+
+    private static StreamHandle CurrentInputOf(Activation engine) => engine.Streams?.CurrentInput
+        ?? throw new InvalidOperationException("Activation has no stream registry.");
+
+    private static StreamHandle CurrentOutputOf(Activation engine) => engine.Streams?.CurrentOutput
+        ?? throw new InvalidOperationException("Activation has no stream registry.");
+
+    // The culprit is the stream-or-alias argument as written (§8.12.1.3.d
+    // wants user_output, not a variable), the stream when the call names none.
+    private static PrologRuntimeException Refused(Activation engine, StreamHandle h, int streamReg, string what)
+        => new("permission_error", what, engine, streamReg >= 0
+            ? Resolve(engine, engine.GetRegister(streamReg))
+            : MakeStreamTerm(engine, h));
 
     /// <summary>Opens a file for text I/O with <c>FileShare.ReadWrite</c>. No
     /// other Prolog locks the files it opens, and programs that reopen a file
@@ -318,9 +346,7 @@ public static class StreamBuiltins
     private static StreamHandle ResolveWriter(Activation engine, Cell cell)
     {
         var h = ResolveStream(engine, cell);
-        if (!h.IsWriter)
-            throw new PrologRuntimeException("permission_error", "output,stream",
-                engine, Resolve(engine, cell));
+        if (!h.IsWriter) throw Refused(engine, h, streamReg: 0, "output,stream");
         return h;
     }
 
@@ -357,9 +383,9 @@ public static class StreamBuiltins
                 ? NullDeviceHandle(id, mode, path, alias: null, registry.DefaultEncodingName)
                 : mode == "read"
                     ? OpenTextReader(id, path, alias: null, encodingName: null, bomOpt: null,
-                        registry.DefaultEncodingName, engine.OsPath(path))
+                        registry.DefaultEncodingName, engine.OsPath(path, FileUse.Read))
                     : OpenTextWriter(id, path, alias: null, mode, encodingName: null, bomOpt: null,
-                        registry.DefaultEncodingName, engine.OsPath(path));
+                        registry.DefaultEncodingName, engine.OsPath(path, FileUse.Write));
         }
         catch (FileNotFoundException)
         {
@@ -616,18 +642,19 @@ public static class StreamBuiltins
                         "domain_error", "io_mode", engine, modeCell),
                 };
                 FileAccess fa = mode == "read" ? FileAccess.Read : FileAccess.Write;
-                handle = new StreamHandle(id, SharedFileStream(engine.OsPath(path), fm, fa),
+                handle = new StreamHandle(id, SharedFileStream(engine.OsPath(path,
+                        mode == "read" ? FileUse.Read : FileUse.Write), fm, fa),
                     mode, path, alias);
             }
             else if (mode == "read")
             {
                 handle = OpenTextReader(id, path, alias, encodingName, bomOpt,
-                    registry.DefaultEncodingName, engine.OsPath(path));
+                    registry.DefaultEncodingName, engine.OsPath(path, FileUse.Read));
             }
             else
             {
                 handle = OpenTextWriter(id, path, alias, mode, encodingName, bomOpt,
-                    registry.DefaultEncodingName, engine.OsPath(path));
+                    registry.DefaultEncodingName, engine.OsPath(path, FileUse.Write));
             }
         }
         catch (FileNotFoundException)
@@ -801,12 +828,7 @@ public static class StreamBuiltins
     /// stream's writer as write/1 does to the current output (ISO §8.14.2).</summary>
     public static bool WriteToStream(Activation engine)
     {
-        var h = ResolveWriter(engine, engine.GetRegister(0));
-        if (h.IsBinary)
-            // Text write on a binary stream is
-            // permission_error(output, binary_stream, _) (ISO §8.14.2.3.g).
-            throw new PrologRuntimeException("permission_error", "output,binary_stream");
-        TermRenderer.Render(engine, engine.GetRegister(1), h.Writer!,
+        TermRenderer.Render(engine, engine.GetRegister(1), TextOutput(engine, streamReg: 0),
             IOBuiltins.WriteOptions(engine));
         return true;
     }
@@ -814,10 +836,7 @@ public static class StreamBuiltins
     /// <summary><c>nl(Stream)</c> — writes a newline to the given stream.</summary>
     public static bool NlOnStream(Activation engine)
     {
-        var h = ResolveWriter(engine, engine.GetRegister(0));
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "output,binary_stream");
-        h.Writer!.Write('\n');   // LF on every platform (ADR-045)
+        TextOutput(engine, streamReg: 0).Write('\n');   // LF on every platform (ADR-045)
         return true;
     }
 
@@ -845,8 +864,7 @@ public static class StreamBuiltins
     /// current input stream. ISO §8.12.1.</summary>
     public static bool GetChar0(Activation engine)
     {
-        var h = engine.Streams?.CurrentInput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentInputOf(engine);
         return ReadCharInto(engine, h, regOut: 0);
     }
 
@@ -854,8 +872,7 @@ public static class StreamBuiltins
     /// current input stream. ISO §8.12.2.</summary>
     public static bool PeekChar0(Activation engine)
     {
-        var h = engine.Streams?.CurrentInput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentInputOf(engine);
         return PeekCharInto(engine, h, regOut: 0);
     }
 
@@ -863,8 +880,7 @@ public static class StreamBuiltins
     /// the current output stream. ISO §8.12.3.</summary>
     public static bool PutChar1(Activation engine)
     {
-        var h = engine.Streams?.CurrentOutput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentOutputOf(engine);
         WriteOneChar(engine, h, regChar: 0);
         return true;
     }
@@ -881,8 +897,7 @@ public static class StreamBuiltins
     /// current input. EOF returns -1. ISO §8.12.1.</summary>
     public static bool GetCode0(Activation engine)
     {
-        var h = engine.Streams?.CurrentInput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentInputOf(engine);
         return ReadCodeInto(engine, h, regOut: 0);
     }
 
@@ -913,10 +928,8 @@ public static class StreamBuiltins
 
     private static StreamHandle UnbufferedInput(Activation engine)
     {
-        var h = engine.Streams?.CurrentInput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "input,binary_stream");
+        var h = CurrentInputOf(engine);
+        TextReaderOf(engine, h, streamReg: -1);
         return h;
     }
 
@@ -943,8 +956,7 @@ public static class StreamBuiltins
     /// <summary><c>peek_code/1</c> — ISO §8.12.2.</summary>
     public static bool PeekCode0(Activation engine)
     {
-        var h = engine.Streams?.CurrentInput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentInputOf(engine);
         return PeekCodeInto(engine, h, regOut: 0);
     }
 
@@ -959,8 +971,7 @@ public static class StreamBuiltins
     /// given code to current output. ISO §8.12.3.</summary>
     public static bool PutCode1(Activation engine)
     {
-        var h = engine.Streams?.CurrentOutput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentOutputOf(engine);
         WriteOneCode(engine, h, regCode: 0);
         return true;
     }
@@ -979,8 +990,7 @@ public static class StreamBuiltins
     /// input. EOF returns -1. ISO §8.13.1.</summary>
     public static bool GetByte0(Activation engine)
     {
-        var h = engine.Streams?.CurrentInput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentInputOf(engine);
         return ReadByteInto(engine, h, regOut: 0);
     }
 
@@ -994,8 +1004,7 @@ public static class StreamBuiltins
     /// <summary><c>peek_byte/1</c> — ISO §8.13.2.</summary>
     public static bool PeekByte0(Activation engine)
     {
-        var h = engine.Streams?.CurrentInput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentInputOf(engine);
         return PeekByteInto(engine, h, regOut: 0);
     }
 
@@ -1010,8 +1019,7 @@ public static class StreamBuiltins
     /// output. ISO §8.13.3.</summary>
     public static bool PutByte1(Activation engine)
     {
-        var h = engine.Streams?.CurrentOutput
-            ?? throw new InvalidOperationException("Activation has no stream registry.");
+        var h = CurrentOutputOf(engine);
         WriteOneByte(engine, h, regByte: 0);
         return true;
     }
@@ -1020,20 +1028,22 @@ public static class StreamBuiltins
     public static bool PutByte2(Activation engine)
     {
         var h = ResolveStream(engine, engine.GetRegister(0));
-        WriteOneByte(engine, h, regByte: 1, streamReg: 0);
+        WriteOneByte(engine, h, regByte: 1);
         return true;
     }
 
     // ---------- byte helpers ----------
 
+    // §8.13.1.3.g: bytes of a text stream are permission_error(input, text_stream, S).
+    private static void CheckByteInput(Activation engine, StreamHandle h, int streamReg)
+    {
+        if (!h.IsReader) throw Refused(engine, h, streamReg, "input,stream");
+        if (!h.IsBinary) throw Refused(engine, h, streamReg, "input,text_stream");
+    }
+
     private static bool ReadByteInto(Activation engine, StreamHandle h, int regOut)
     {
-        if (!h.IsReader)
-            throw new PrologRuntimeException("permission_error", "input,stream");
-        if (!h.IsBinary)
-            // ISO §8.13.1.3.g: byte I/O on a text stream is
-            // permission_error(input, text_stream, _).
-            throw new PrologRuntimeException("permission_error", "input,text_stream");
+        CheckByteInput(engine, h, streamReg: regOut - 1);
         CheckOutArgIsInByte(engine, regOut);
         CheckPastEof(engine, h);
         int b = h.ReadByte();
@@ -1043,27 +1053,19 @@ public static class StreamBuiltins
 
     private static bool PeekByteInto(Activation engine, StreamHandle h, int regOut)
     {
-        if (!h.IsReader)
-            throw new PrologRuntimeException("permission_error", "input,stream");
-        if (!h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "input,text_stream");
+        CheckByteInput(engine, h, streamReg: regOut - 1);
         CheckOutArgIsInByte(engine, regOut);
         CheckPastEof(engine, h);
         return engine.UnifyRegisterWithCell(regOut, Cell.Int(h.PeekByte()));
     }
 
     private static void WriteOneByte(
-        Activation engine, StreamHandle h, int regByte, int streamReg = -1)
+        Activation engine, StreamHandle h, int regByte)
     {
-        if (!h.IsWriter)
-            throw new PrologRuntimeException("permission_error", "output,stream",
-                engine, streamReg >= 0
-                    ? Resolve(engine, engine.GetRegister(streamReg))
-                    : MakeStreamTerm(engine, h));
-        if (!h.IsBinary)
-            // ISO §8.13.3.3.g: byte I/O on a text stream is
-            // permission_error(output, text_stream, _).
-            throw new PrologRuntimeException("permission_error", "output,text_stream");
+        int streamReg = regByte - 1;
+        if (!h.IsWriter) throw Refused(engine, h, streamReg, "output,stream");
+        // §8.13.3.3.g
+        if (!h.IsBinary) throw Refused(engine, h, streamReg, "output,text_stream");
         Cell c = Resolve(engine, engine.GetRegister(regByte));
         if (c.Tag == Tag.Ref)
             throw new PrologRuntimeException("instantiation_error");
@@ -1199,10 +1201,7 @@ public static class StreamBuiltins
     public static bool LazyWindow(Activation engine)
     {
         var h = ResolveReader(engine, engine.GetRegister(0));
-        if (!h.IsReader)
-            throw new PrologRuntimeException("permission_error", "input,stream");
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "input,binary_stream");
+        TextReaderOf(engine, h, streamReg: 0);
 
         long offset = RequireInt(engine, 1, "offset");
         int want = (int)System.Math.Min(RequireInt(engine, 2, "window size"), 1 << 20);
@@ -1317,15 +1316,11 @@ public static class StreamBuiltins
 
     private static bool ReadCharInto(Activation engine, StreamHandle h, int regOut)
     {
-        if (!h.IsReader)
-            throw new PrologRuntimeException("permission_error", "input,stream");
-        if (h.IsBinary)
-            // ISO §8.12.1.3.g: char I/O on a binary stream is
-            // permission_error(input, binary_stream, _).
-            throw new PrologRuntimeException("permission_error", "input,binary_stream");
+        // The argument before the character's names the stream, when there is one.
+        var reader = TextReaderOf(engine, h, streamReg: regOut - 1);
         CheckOutArgIsInCharacter(engine, regOut);
         CheckPastEof(engine, h);
-        int c = h.Reader!.ReadCodePoint();
+        int c = reader.ReadCodePoint();
         if (c < 0) h.PastEof = true;
         // Same single-char-atom cache as PeekCharInto.
         int atomId = c < 0
@@ -1338,13 +1333,10 @@ public static class StreamBuiltins
 
     private static bool PeekCharInto(Activation engine, StreamHandle h, int regOut)
     {
-        if (!h.IsReader)
-            throw new PrologRuntimeException("permission_error", "input,stream");
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "input,binary_stream");
+        var reader = TextReaderOf(engine, h, streamReg: regOut - 1);
         CheckOutArgIsInCharacter(engine, regOut);
         CheckPastEof(engine, h);
-        int c = h.Reader!.PeekCodePoint();
+        int c = reader.PeekCodePoint();
         // Hot path: the cached single-char atom id is a pure array
         // index — saves the lock + dictionary probe + 1-char string
         // allocation that AtomTable.Intern would have done. EOF is a
@@ -1363,13 +1355,10 @@ public static class StreamBuiltins
 
     private static bool ReadCodeInto(Activation engine, StreamHandle h, int regOut)
     {
-        if (!h.IsReader)
-            throw new PrologRuntimeException("permission_error", "input,stream");
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "input,binary_stream");
+        var reader = TextReaderOf(engine, h, streamReg: regOut - 1);
         CheckOutArgIsInCharacterCode(engine, regOut);
         CheckPastEof(engine, h);
-        int c = h.Reader!.ReadCodePoint();
+        int c = reader.ReadCodePoint();
         if (c < 0) h.PastEof = true;
         // ISO §8.12.1: EOF is the integer -1.
         return engine.UnifyRegisterWithCell(regOut, Cell.Int(c));
@@ -1377,20 +1366,16 @@ public static class StreamBuiltins
 
     private static bool PeekCodeInto(Activation engine, StreamHandle h, int regOut)
     {
-        if (!h.IsReader)
-            throw new PrologRuntimeException("permission_error", "input,stream");
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "input,binary_stream");
+        var reader = TextReaderOf(engine, h, streamReg: regOut - 1);
         CheckOutArgIsInCharacterCode(engine, regOut);
         CheckPastEof(engine, h);
-        int c = h.Reader!.PeekCodePoint();
+        int c = reader.PeekCodePoint();
         return engine.UnifyRegisterWithCell(regOut, Cell.Int(c));
     }
 
     private static void WriteOneChar(Activation engine, StreamHandle h, int regChar)
     {
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "output,binary_stream");
+        var writer = TextWriterOf(engine, h, streamReg: regChar - 1);
         Cell c = Resolve(engine, engine.GetRegister(regChar));
         if (c.Tag == Tag.Ref)
             throw new PrologRuntimeException("instantiation_error");
@@ -1399,13 +1384,12 @@ public static class StreamBuiltins
         string name = AtomTable.GetById(c.AsAtomId)?.Name ?? "";
         if (!Utf16Text.IsOneCodePoint(name))
             throw new PrologRuntimeException("type_error", "character", engine, c);
-        h.Writer!.Write(name);
+        writer.Write(name);
     }
 
     private static void WriteOneCode(Activation engine, StreamHandle h, int regCode)
     {
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "output,binary_stream");
+        var writer = TextWriterOf(engine, h, streamReg: regCode - 1);
         Cell c = Resolve(engine, engine.GetRegister(regCode));
         if (c.Tag == Tag.Ref)
             throw new PrologRuntimeException("instantiation_error");
@@ -1414,7 +1398,7 @@ public static class StreamBuiltins
         long code = c.AsInt;
         if (!Utf16Text.IsScalarValue(code))
             throw new PrologRuntimeException("representation_error", "character_code");
-        h.Writer!.Write(Utf16Text.FromCodePoint((int)code));
+        writer.Write(Utf16Text.FromCodePoint((int)code));
     }
 
     // ---------- current_input / current_output / set_input / set_output ----------

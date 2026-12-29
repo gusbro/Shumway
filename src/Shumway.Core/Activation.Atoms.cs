@@ -61,7 +61,11 @@ public sealed class AtomDomain : IAtomClaimantOwner
 
     // Every member is asked: the one running marks the domain, and the hosts running
     // in it, at its next safe point; the others find it marked when they resume.
-    void IAtomClaimantOwner.RequestMark()
+    void IAtomClaimantOwner.RequestMark() => AskAtSafePoint();
+
+    // Not through the interface: the intern of an atom calls it, which compiled code
+    // reaches, and what an interface call does to the registers is unknown.
+    internal void AskAtSafePoint()
     {
         foreach (var member in Volatile.Read(ref _members)) member.RequestAtomMarkAtSafePoint();
     }
@@ -405,6 +409,7 @@ public sealed partial class Activation
     public void EnterAtomRun()
     {
         if (_atomDomain is not { } domain) return;
+        AtomTable.StartDueCollection();
         domain.EnterRun();
         _hostAtomClaim?.EnterRun(domain);
     }
@@ -428,6 +433,7 @@ public sealed partial class Activation
     private void ServeAtomMarkRequest(bool heapCollectionFollows)
     {
         if (_atomDomain is not { } domain) return;
+        AtomTable.StartDueCollection();
         domain.MarkRunningHosts();
         if (!AtomTable.WaitsFor(domain.Claimant.LastMark)) return;
         if (heapCollectionFollows && !_gcDiagActive && _gcInhibit == 0
@@ -490,6 +496,7 @@ public sealed partial class Activation
     /// outside cells.</summary>
     internal void MarkAtomsOnly(AtomMarkSet set)
     {
+        AtomTable.NoteWalked(_heapTop + _stackTop);
         var saved = _atomMarkSet;
         _atomMarkSet = set;
         try

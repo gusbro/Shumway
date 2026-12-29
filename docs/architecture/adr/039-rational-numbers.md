@@ -174,8 +174,7 @@ arm. Tests assert the canonical-form invariant, backtrack reclaim, GC survival,
 standard order among mixed numbers, and round-trip through writeq.
 
 **Deferred.** `prefer_rationals = true` conformance-output review (only matters
-if we ever ship it on). Rational exponentiation edge cases (`R ^ -N`),
-`gcd`/`rationalize` tolerance tuning — implement to Scryer's behaviour and test
+if we ever ship it on). `gcd`/`rationalize` tolerance tuning — implement to Scryer's behaviour and test
 against it.
 
 ## Amendment: what an integer function does with a rational
@@ -190,3 +189,10 @@ as it does for a float.
 an integer operand comes back as it is: neither goes through a float, which
 would give another integer past 2^53. `integer/1` truncates a rational, as it
 does a float, and `round/1` is the floor of `X + 1/2` for both.
+
+## Amendment: a rational power is exact
+
+A rational raised to an integer is exact, the negative powers too:
+`(2 rdiv 3) ^ -3` is `27r8`. Zero to a negative power is
+`evaluation_error(undefined)` as for an integer base, and a power that does not
+fit in memory is `resource_error(memory)`.

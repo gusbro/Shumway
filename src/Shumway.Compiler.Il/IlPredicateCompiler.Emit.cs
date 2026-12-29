@@ -1148,15 +1148,16 @@ public sealed partial class IlPredicateCompiler
                     bool tailCall = nextOp < code.Length
                         && (Opcode)code[nextOp] == Opcode.Proceed
                         && !suppressProceedReturn;
-                    if (!tailCall && nextOp + 1 <= code.Length
-                        && (Opcode)code[nextOp] == Opcode.Deallocate)
-                    {
-                        // Deallocate restores the env frame's saved Cp;
-                        // the meta-call still threads but Cp's restore
-                        // is handled by the Deallocate emit downstream.
-                        // No special handling here — the non-tail path
-                        // is correct.
-                    }
+                    // A last goal of a clause with a frame: the frame goes
+                    // before the goal runs, and what only it held with it.
+                    // A goal answered here (a builtin) goes on at the
+                    // epilogue, which pops it.
+                    bool framedTailCall = !tailCall && !suppressProceedReturn
+                        && nextOp < code.Length
+                        && ((Opcode)code[nextOp] == Opcode.DeallocateProceed
+                            || (Opcode)code[nextOp] == Opcode.Deallocate
+                               && nextOp + 1 < code.Length
+                               && (Opcode)code[nextOp + 1] == Opcode.Proceed);
                     // inside a region the cursor comes from the
                     // plan (keyed by this site's pc) and the marker carries
                     // the REGION's fid, so the dispatch loop re-enters the
@@ -1259,7 +1260,14 @@ public sealed partial class IlPredicateCompiler
                     // caller's, and the callee's proceed jumps straight
                     // there — same last-call optimisation Tier-0 has
                     // for CallBuiltin followed by Proceed.
-                    if (!tailCall)
+                    // Tail with a frame: the pop restores the outer
+                    // caller's Cp.
+                    if (framedTailCall)
+                    {
+                        emit.LoadArgument(0);
+                        EmitHelperCall(emit, EngineDeallocateMethod);
+                    }
+                    else if (!tailCall)
                     {
                         emit.LoadArgument(0);
                         EmitResumeMarker(emit, markerOwnerFid, resumeCursor);
@@ -2863,28 +2871,24 @@ public sealed partial class IlPredicateCompiler
         CompiledPredicate predicate, IlIndexedDispatchInfo info,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
     {
-        lock (IndexedDelegateHolder.RegistrationLock)
+        var self = new DelegateHolder();
+        var emit = EmitWholeIndexed(predicate, info, calleeMap, self);
+        if (PartsApply && IlJitLimits.Exceeded(emit, out _))
         {
-            int holderKey = _nextHolderKey;
-            var emit = EmitWholeIndexed(predicate, info, calleeMap, holderKey);
-            if (PartsApply && IlJitLimits.Exceeded(emit, out _))
-            {
-                // Past the JIT's limits as one method: in parts, each within them.
-                if (CompileIndexedInParts(predicate, info, calleeMap, holderKey,
-                        MethodLoad(emit, info)) is { } head)
-                    return head;
-                // No cut fits. The parts' emission reset the method state
-                // the tail reads, so the one method is emitted again.
-                emit = EmitWholeIndexed(predicate, info, calleeMap, holderKey);
-            }
-            var del = FinishEmit(emit,
-            $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
-            regionTailDone: true,
-            declinePastJitLimits: DeclinesPastJitLimits(predicate));
-            IndexedDelegateHolder.Register(holderKey, del);
-            _nextHolderKey = Math.Max(_nextHolderKey, holderKey + 1);
-            return del;
+            // Past the JIT's limits as one method: in parts, each within them.
+            if (CompileIndexedInParts(predicate, info, calleeMap,
+                    MethodLoad(emit, info)) is { } head)
+                return head;
+            // No cut fits. The parts' emission reset the method state
+            // the tail reads, so the one method is emitted again.
+            emit = EmitWholeIndexed(predicate, info, calleeMap, self);
         }
+        var del = FinishEmit(emit,
+        $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
+        regionTailDone: true,
+        declinePastJitLimits: DeclinesPastJitLimits(predicate));
+        self.Set(del);
+        return del;
     }
 
     private static void EmitIndexedDispatchBody(
@@ -3408,39 +3412,27 @@ public sealed partial class IlPredicateCompiler
     /// (try_me_else chain). cursor 0 runs clause 1 with an IL CP push
     /// pointing at cursor 1, cursor N runs clause N+1, etc. The last
     /// clause runs without a CP push, matching the trust_me semantics.
-    /// The CP-push trampoline reuses the same <see cref="IndexedDelegateHolder"/>
-    /// machinery as the indexed path.</summary>
+    /// The CP push names the delegate as the indexed path does.</summary>
     private PredicateDelegate CompileTryMeElseChain(
         CompiledPredicate predicate, TryMeElseChainInfo info,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
     {
-        lock (IndexedDelegateHolder.RegistrationLock)
-        {
-            return CompileTryMeElseChainUnlocked(predicate, info, calleeMap);
-        }
-    }
-
-    private PredicateDelegate CompileTryMeElseChainUnlocked(
-        CompiledPredicate predicate, TryMeElseChainInfo info,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
-    {
-        int holderKey = _nextHolderKey;
-        var emit = EmitWholeChain(predicate, info, calleeMap, holderKey);
+        var self = new DelegateHolder();
+        var emit = EmitWholeChain(predicate, info, calleeMap, self);
         if (PartsApply && IlJitLimits.Exceeded(emit, out _))
         {
             // Past the JIT's limits as one method: in parts, each within them.
-            if (CompileChainInParts(predicate, info, calleeMap, holderKey, MethodLoad(emit)) is { } first)
+            if (CompileChainInParts(predicate, info, calleeMap, MethodLoad(emit)) is { } first)
                 return first;
             // No cut fits. The parts' emission reset the method state the
             // tail reads, so the one method is emitted again.
-            emit = EmitWholeChain(predicate, info, calleeMap, holderKey);
+            emit = EmitWholeChain(predicate, info, calleeMap, self);
         }
         var del = FinishEmit(emit,
             $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
             regionTailDone: true,
             declinePastJitLimits: DeclinesPastJitLimits(predicate));
-        IndexedDelegateHolder.Register(holderKey, del);
-        _nextHolderKey = Math.Max(_nextHolderKey, holderKey + 1);
+        self.Set(del);
         return del;
     }
 

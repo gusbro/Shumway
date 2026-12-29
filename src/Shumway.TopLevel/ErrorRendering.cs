@@ -125,9 +125,12 @@ public static class ErrorRendering
         }
         // Pattern, not IsNullOrEmpty: net48's reference assemblies lack the
         // NotNullWhen annotation, so the indexer trips CS8602 there.
+        // user goes without saying, and an error that names a module that is
+        // not there has it already.
+        string? module = re.ModuleIsMissing || re.Module == PrologEngine.DefaultModuleName ? null : re.Module;
         if (re.BuiltinName is { Length: > 0 } context && context[0] != '$')
-            return $"{body} in {context}/{re.BuiltinArity}";
-        return body;
+            return $"{body} in {(module is null ? "" : module + ":")}{context}/{re.BuiltinArity}";
+        return module is null ? body : $"{body} in module {module}";
     }
 
     /// <summary>Renders a term that is about to be reported, or null when it

@@ -137,7 +137,7 @@ public static partial class MetaBuiltins
     private static bool NewTlsClientContext(Activation engine)
     {
         var context = new TlsClientContext();
-        var identity = new IdentityOptions(engine.OsPath);
+        var identity = new IdentityOptions(path => engine.OsPath(path, FileUse.Read));
         Term list = MaterializeRegister(engine, 1);
         foreach (Term option in ListItems(list, list))
         {
@@ -149,7 +149,7 @@ public static partial class MetaBuiltins
             {
                 case "hostname": context.Hostname = TextOption(v, option); break;
                 case "verify": context.Verify = BoolOption(v, option); break;
-                case "cacert_file": context.CaCertificateFile = engine.OsPath(TextOption(v, option)); break;
+                case "cacert_file": context.CaCertificateFile = engine.OsPath(TextOption(v, option), FileUse.Read); break;
                 default: throw new ShumwayPrologException(IsoError.DomainError("tls_option", option));
             }
         }
@@ -164,7 +164,7 @@ public static partial class MetaBuiltins
 
     private static bool NewTlsServerContext(Activation engine)
     {
-        var identity = new IdentityOptions(engine.OsPath);
+        var identity = new IdentityOptions(path => engine.OsPath(path, FileUse.Read));
         Term list = MaterializeRegister(engine, 1);
         foreach (Term option in ListItems(list, list))
         {

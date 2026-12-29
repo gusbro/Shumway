@@ -87,11 +87,12 @@ public sealed class CatchFrameLifetimeTests
     public void TheMeasureSeesACostPerCall()
     {
         // ANTI-VACUITY: a loop that does keep something a call shows on the
-        // same two numbers.
+        // same two numbers. A key each: of many writes to one, the collector
+        // keeps the first record.
         var e = new PrologEngine();
         e.ConsultString("""
             keep(0, _) :- !.
-            keep(N, L) :- b_setval(k, N), M is N-1, keep(M, L).
+            keep(N, L) :- number_codes(N, C), atom_codes(K, [0'k|C]), b_setval(K, N), M is N-1, keep(M, L).
             st(C) :- statistics(cstr_stack, [C, _]).
             """);
         var s = e.Query("st(C0), keep(5000, _), st(C1), D is C1 - C0.");

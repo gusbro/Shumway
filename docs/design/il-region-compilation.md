@@ -294,8 +294,9 @@ WAM state.
      `PushIlChoicePoint(region delegate, next-clause cursor, arity)` before its
      region-aware body, so a head-match failure → region fail → `return false` →
      backtrack → the CP → re-enter the region method at the next clause via
-     `dispatch`. `CompileRegion` switched to the holder pattern (`SelfFromHolder` +
-     `IndexedDelegateHolder.Register`) for the self-delegate. `IsRegionEmittable`
+     `dispatch`. `CompileRegion` switched to the holder pattern (`SelfFromHolder`: the
+     method's own literal table holds a `DelegateHolder`, filled once the delegate
+     exists) for the self-delegate. `IsRegionEmittable`
      (renamed) admits a multi-clause member iff it is a plain try_me_else chain
      (indexed / switched dispatch deferred to Stage 6). **Validated sound** on
      discriminating findall: a 3-clause chain member called intra-region enumerates

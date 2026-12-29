@@ -101,16 +101,25 @@ public sealed class PrologRuntimeException : Exception
     /// — the bytecode interpreter's <c>call</c> / <c>execute</c> dispatch,
     /// the IL tail-call resolver, and the in-engine meta-call — so a
     /// missing predicate is reported identically however it is reached.</summary>
-    public static PrologRuntimeException UndefinedProcedure(int functorId)
+    public static PrologRuntimeException UndefinedProcedure(Activation engine, int functorId)
     {
-        // A module's own predicate is named as the program wrote it, without
-        // the module: an unresolved call compiled in a module carries its
-        // mangled name (ADR-038, amendment).
-        var (atomId, arity) = FunctorTable.Lookup(ModuleQualify.DisplayFunctor(functorId));
+        int bare = functorId;
+        bool loaded = true;
+        string? module = (engine.Host as IModuleNames)?.ModuleOfPredicate(functorId, out bare, out loaded);
+        var (atomId, arity) = FunctorTable.Lookup(bare);
         return new PrologRuntimeException("existence_error",
             (AtomTable.GetById(atomId)?.Name ?? "?") + "/" + arity)
-        { Origin = ErrorOrigin.Outside };
+        { Origin = ErrorOrigin.Outside, Module = module, ModuleIsMissing = !loaded };
     }
+
+    /// <summary>The module of the predicate the error is about, for the
+    /// second argument of its <c>error/2</c> term (ADR-038); null when it is
+    /// about none, or about one of the system's.</summary>
+    public string? Module { get; init; }
+
+    /// <summary>There is no such module: the error itself names it, since the
+    /// program did (<c>none:p(X)</c>).</summary>
+    public bool ModuleIsMissing { get; private init; }
 }
 
 /// <summary>Where a <see cref="PrologRuntimeException"/> arose, for the

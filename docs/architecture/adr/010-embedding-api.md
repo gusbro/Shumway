@@ -226,12 +226,48 @@ which `catch/3` does not intercept. A loop that allocates no heap, such as
   `OperationCanceledException`, and `halt/0,1` ends the query with an exit code
   instead of throwing.
 
+- **Exceptions that are not Prolog errors.** One that comes from the engine's
+  code, whatever its type, is `error(system_error(Message), Name/Arity)`, and
+  `catch/3` takes it. An argument that does not convert to the C# type of a
+  foreign predicate's parameter is the ISO error of the term:
+  `type_error(integer, foo)`, `representation_error(max_integer)`. One that the
+  host's own code throws (a foreign predicate, an iterator it returned, a
+  converter, a method called from embedded C) is the host's: no `catch/3` takes
+  it and it reaches the host as it was thrown. The stack of the exception says
+  whose it is: the frame nearest the throw that is not .NET's
+  (`ExceptionOrigin`). The builtin that was running cannot say it, because a
+  foreign predicate can run goals of its own and be resumed on backtracking.
+
 There is one exception type and no hierarchy because the classification is the
 term: an ISO error term already says its kind, and a host tests the term as
 `catch/3` does. Until 2026-11-14 an error raised with no `catch/3` on the way
 reached the host as the bare `PrologRuntimeException`, and the same error with a
 non-matching `catch/3` on the way as a `ShumwayPrologException`: a host had to
 catch two unrelated types for one error.
+
+### What a program may reach
+
+`PrologEngine.Access` says what the programs of an engine may reach outside it:
+the directories they may read and those they may write, and whether they may use
+the network, start programs, read the environment and bring native code. Null, the
+default, is every right of the process.
+
+- It is a property of the engine, not of the process, so engines with different
+  programs can live together. A program can neither read it nor change it. An
+  engine made for a sub-query has the limits of the one that made it.
+- A path is checked where it is resolved for the operating system
+  (`Activation.OsPath`), which every builtin that touches a file goes through and
+  which asks what the file is for. A builtin that chooses between several names
+  checks the one it chose. A load checks what a program names; a file the host
+  itself loads is not checked.
+- A link inside a root is followed and its target checked, one step at a time.
+- What is refused is a `permission_error`, not a silent failure, so a program and
+  its author see why.
+- It limits builtins and loads. It is not a boundary against the host's own code,
+  nor against a file that changes between the check and its use.
+
+The checks are in builtins that call the operating system anyway. No goal that
+stays inside the engine reads the property.
 
 ## What the Phase-1 sketch proposed
 

@@ -148,7 +148,7 @@ internal static class TermConverters
                 result = term;
                 return true;
             }
-            throw new InvalidCastException(
+            throw new TermTypeException(TermTypeException.TypeOf(type), term,
                 $"FromTerm<{type.Name}> received a {term.GetType().Name}; "
                 + "the term is not of the requested AST subclass.");
         }
@@ -185,7 +185,7 @@ internal static class TermConverters
                 result = t;
                 return true;
             }
-            throw new InvalidCastException(
+            throw new TermTypeException(TermTypeException.TypeOf(typeof(T)), term,
                 $"FromTerm<{typeof(T).Name}> received a {term.GetType().Name}; "
                 + "the term is not of the requested AST subclass.");
         }
@@ -194,7 +194,7 @@ internal static class TermConverters
         {
             long l = AsLong(term);
             if (l < int.MinValue || l > int.MaxValue)
-                throw new OverflowException(
+                throw new TermRangeException(l,
                     $"Integer term {l} does not fit in int.");
             result = (T)(object)(int)l;
             return true;
@@ -208,7 +208,7 @@ internal static class TermConverters
         {
             long l = AsLong(term);
             if (l < short.MinValue || l > short.MaxValue)
-                throw new OverflowException(
+                throw new TermRangeException(l,
                     $"Integer term {l} does not fit in short.");
             result = (T)(object)(short)l;
             return true;
@@ -217,7 +217,7 @@ internal static class TermConverters
         {
             long l = AsLong(term);
             if (l < byte.MinValue || l > byte.MaxValue)
-                throw new OverflowException(
+                throw new TermRangeException(l,
                     $"Integer term {l} does not fit in byte.");
             result = (T)(object)(byte)l;
             return true;
@@ -226,7 +226,7 @@ internal static class TermConverters
         {
             long l = AsLong(term);
             if (l < 0 || l > uint.MaxValue)
-                throw new OverflowException(
+                throw new TermRangeException(l,
                     $"Integer term {l} does not fit in uint.");
             result = (T)(object)(uint)l;
             return true;
@@ -235,7 +235,7 @@ internal static class TermConverters
         {
             BigInteger b = AsBig(term);
             if (b < 0 || b > ulong.MaxValue)
-                throw new OverflowException(
+                throw new TermRangeException(b,
                     $"Integer term {b} does not fit in ulong.");
             result = (T)(object)(ulong)b;
             return true;
@@ -258,7 +258,7 @@ internal static class TermConverters
                 if (a.Name == "true") { result = (T)(object)true; return true; }
                 if (a.Name == "false") { result = (T)(object)false; return true; }
             }
-            throw new InvalidCastException(
+            throw new TermTypeException("boolean", term,
                 $"Expected the atom 'true' or 'false' for FromTerm<bool>, got {term}.");
         }
         if (typeof(T) == typeof(char))
@@ -268,7 +268,7 @@ internal static class TermConverters
                 result = (T)(object)a.Name[0];
                 return true;
             }
-            throw new InvalidCastException(
+            throw new TermTypeException("character", term,
                 $"FromTerm<char> requires a single-character atom, got {term}.");
         }
         if (typeof(T) == typeof(string))
@@ -278,7 +278,7 @@ internal static class TermConverters
             // them are text, and all of them give the same C# string, so the
             // same method called down two Prolog paths gets the same argument.
             if (term.TryAsText(out string text)) { result = (T)(object)text; return true; }
-            throw new InvalidCastException(
+            throw new TermTypeException("text", term,
                 $"FromTerm<string> expects an atom or a list of text, got {term}.");
         }
         if (typeof(T) == typeof(BigInteger))
@@ -298,9 +298,9 @@ internal static class TermConverters
         IntTerm n => n.Value,
         BigIntTerm b when b.Value >= long.MinValue && b.Value <= long.MaxValue
             => (long)b.Value,
-        BigIntTerm b => throw new OverflowException(
+        BigIntTerm b => throw new TermRangeException(b.Value,
             $"Integer term {b.Value} does not fit in long; use FromTerm<BigInteger>."),
-        _ => throw new InvalidCastException(
+        _ => throw new TermTypeException("integer", term,
             $"Expected an integer term, got {term.GetType().Name}."),
     };
 
@@ -308,7 +308,7 @@ internal static class TermConverters
     {
         IntTerm n => new BigInteger(n.Value),
         BigIntTerm b => b.Value,
-        _ => throw new InvalidCastException(
+        _ => throw new TermTypeException("integer", term,
             $"Expected an integer term, got {term.GetType().Name}."),
     };
 
@@ -318,7 +318,7 @@ internal static class TermConverters
         IntTerm n => (double)n.Value,
         BigIntTerm b => Shumway.Core.DoubleConversion.FromInteger(b.Value),
         RationalTerm r => Shumway.Core.DoubleConversion.FromRatio(r.Num, r.Den),
-        _ => throw new InvalidCastException(
+        _ => throw new TermTypeException("number", term,
             $"Expected a numeric term, got {term.GetType().Name}."),
     };
 }

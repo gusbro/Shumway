@@ -748,9 +748,37 @@ public sealed class PredicateCompiler
         public List<int> ListBucket = new();
         public Dictionary<int, List<int>> StructBuckets = new();
 
-        public bool HasAtoms => AtomBuckets.Count > 0;
-        public bool HasInts => IntBuckets.Count > 0;
-        public bool HasStructs => StructBuckets.Count > 0;
+        public bool HasAtoms => AtomMap.Count > 0;
+        public bool HasInts => IntMap.Count > 0;
+        public bool HasStructs => StructMap.Count > 0;
+
+        // The clauses in blocks, each with an index of its own, when a chain
+        // per key would copy the variable clauses too many times
+        // (IndexBudget). The buckets above are then empty.
+        public List<ArgLevel>? Blocks;
+        public int BlockChainPos;
+
+        public void Add(ArgInfo info, int clause)
+        {
+            switch (info.Kind)
+            {
+                case ArgKind.Atom:   GetOrAdd(AtomMap, info.Key).Add(clause); break;
+                case ArgKind.Int:    GetOrAdd(IntMap, info.Key).Add(clause); break;
+                case ArgKind.List:   ListIdxs.Add(clause); break;
+                case ArgKind.Struct: GetOrAdd(StructMap, info.Key).Add(clause); break;
+                default:             VarIdxs.Add(clause); break;
+            }
+        }
+
+        // A clause with a variable at this position matches every value: it is
+        // tried with the clauses of each key, in clause order.
+        public void MergeBuckets()
+        {
+            foreach (var (key, specifics) in AtomMap) AtomBuckets[key] = MergeSorted(specifics, VarIdxs);
+            foreach (var (key, specifics) in IntMap) IntBuckets[key] = MergeSorted(specifics, VarIdxs);
+            foreach (var (key, specifics) in StructMap) StructBuckets[key] = MergeSorted(specifics, VarIdxs);
+            ListBucket = MergeSorted(ListIdxs, VarIdxs);
+        }
 
         // Positions resolved in pass 1.
         public int SwitchPos;          // start of switch_on_term / switch_on_arg
@@ -825,7 +853,12 @@ public sealed class PredicateCompiler
         // bound discriminator the table has no entry for can match only these.
         public List<int> Wild = new();
 
-        // Positions resolved during layout.
+        // The bucket in blocks, each with a switch of its own over the same
+        // dimension (IndexBudget). Buckets and Wild are then empty.
+        public List<SubSwitch>? Blocks;
+
+        // Positions resolved during layout. The switch's, or the chain's over
+        // the blocks.
         public int SwitchPos;
         public int TableId = -1;
         public readonly Dictionary<int, int> GroupPos = new();    // key -> chain pos (buckets >= 2)
@@ -835,13 +868,36 @@ public sealed class PredicateCompiler
         public int SwitchByteSize => IsSibling ? 9 : 17;
     }
 
-    /// <summary>The nested switches of a level's buckets.</summary>
+    /// <summary>What the chains of a predicate's indexes may repeat. A chain
+    /// per key holds a copy of every variable clause, so K keys and W such
+    /// clauses take K times W entries. Past the budget the clauses are divided
+    /// in blocks of up to <see cref="BlockWildcards"/> variable clauses, tried
+    /// one after the other, each with a table of its own keys: the size is then
+    /// that of the clauses, for one more switch in every block.</summary>
+    private sealed class IndexBudget
+    {
+        public const int BlockWildcards = 8;
+        private const int CopiesPerClause = 16;
+        private const int FreeCopies = 50_000;
+        private long _left = FreeCopies;
+
+        public bool TakesBlocks(int keys, int wildcards, int clauses)
+        {
+            if (wildcards <= BlockWildcards) return false;
+            long copies = (long)keys * wildcards;
+            if (copies <= (long)CopiesPerClause * clauses) return false;
+            if (copies > _left) return true;
+            _left -= copies;
+            return false;
+        }
+    }
+
     private static bool HasNestedSwitchWithoutWildcards(ArgLevel level)
     {
-        if (level.ListSub is { Wild.Count: 0 }) return true;
-        foreach (var ss in level.StructGroupSub.Values) if (ss.Wild.Count == 0) return true;
-        foreach (var ss in level.AtomGroupSub.Values) if (ss.Wild.Count == 0) return true;
-        foreach (var ss in level.IntGroupSub.Values) if (ss.Wild.Count == 0) return true;
+        if (level.ListSub is { Wild.Count: 0, Blocks: null }) return true;
+        foreach (var ss in level.StructGroupSub.Values) if (ss.Wild.Count == 0 && ss.Blocks is null) return true;
+        foreach (var ss in level.AtomGroupSub.Values) if (ss.Wild.Count == 0 && ss.Blocks is null) return true;
+        foreach (var ss in level.IntGroupSub.Values) if (ss.Wild.Count == 0 && ss.Blocks is null) return true;
         return false;
     }
 
@@ -961,7 +1017,7 @@ public sealed class PredicateCompiler
     /// index). Returns null when nothing partitions.</summary>
     private static SubSwitch? TryBuildBucketSwitch(
         int bucketArgIdx, List<int> clauseSet, IReadOnlyList<Clause> clauses,
-        (int Sub0, int Sub1)[]? subPaths, int subPathCount, List<int> siblingArgs)
+        (int Sub0, int Sub1)[]? subPaths, int subPathCount, List<int> siblingArgs, IndexBudget budget)
     {
         int n = clauseSet.Count;
         var counts = new Dictionary<int, int>();
@@ -997,18 +1053,34 @@ public sealed class PredicateCompiler
         }
         if (bestWorst == int.MaxValue) return null;
 
-        var ss = new SubSwitch { Kind = bestKind, AllClauses = new List<int>(clauseSet) };
-        if (bestIsSibling) { ss.IsSibling = true; ss.SiblingArg = bestSibling; }
-        else { ss.ArgIdx = bucketArgIdx; ss.Sub0 = bestSub0; ss.Sub1 = bestSub1; }
-        for (int i = 0; i < n; i++)
-            if (bestWild[i]) ss.Wild.Add(clauseSet[i]);
-            else GetOrAdd(ss.Buckets, bestKeys[i]).Add(clauseSet[i]);
-        // Each key's clauses with the wildcards, in clause order.
-        foreach (var group in ss.Buckets.Values)
+        SubSwitch NewSwitch() => new()
         {
-            group.AddRange(ss.Wild);
-            group.Sort();
+            Kind = bestKind, IsSibling = bestIsSibling, SiblingArg = bestSibling,
+            ArgIdx = bucketArgIdx, Sub0 = bestSub0, Sub1 = bestSub1,
+        };
+        var ss = NewSwitch();
+        int wildCount = 0;
+        counts.Clear();
+        for (int i = 0; i < n; i++)
+            if (bestWild[i]) wildCount++;
+            else counts[bestKeys[i]] = 1;
+        SubSwitch part = ss;
+        if (budget.TakesBlocks(counts.Count, wildCount, n)) ss.Blocks = new List<SubSwitch> { (part = NewSwitch()) };
+        for (int i = 0; i < n; i++)
+        {
+            if (ss.Blocks is { } blocks && bestWild[i] && part.Wild.Count == IndexBudget.BlockWildcards)
+                blocks.Add(part = NewSwitch());
+            part.AllClauses.Add(clauseSet[i]);
+            if (bestWild[i]) part.Wild.Add(clauseSet[i]);
+            else GetOrAdd(part.Buckets, bestKeys[i]).Add(clauseSet[i]);
         }
+        foreach (var one in ss.Blocks ?? new List<SubSwitch> { ss })
+            // Each key's clauses with the wildcards, in clause order.
+            foreach (var group in one.Buckets.Values)
+            {
+                group.AddRange(one.Wild);
+                group.Sort();
+            }
         return ss;
     }
 
@@ -1107,6 +1179,12 @@ public sealed class PredicateCompiler
     private static int LayoutSubSwitch(SubSwitch ss, int pos)
     {
         ss.SwitchPos = pos;
+        if (ss.Blocks is { } blocks)
+        {
+            pos += SubChainSize(blocks.Count);
+            foreach (var block in blocks) pos = LayoutSubSwitch(block, pos);
+            return pos;
+        }
         pos += ss.SwitchByteSize;
         foreach (var (key, group) in ss.Buckets)
             if (group.Count >= 2) { ss.GroupPos[key] = pos; pos += SubChainSize(group.Count); }
@@ -1133,32 +1211,31 @@ public sealed class PredicateCompiler
 
         // ----- Build per-arg-level buckets -----
 
+        // What has tables and chains of its own, in layout order: a level, or
+        // each of its blocks, with the level's place in the cascade.
+        var parts = new List<(ArgLevel Lvl, int Li, bool IsBlock)>();
+        var budget = new IndexBudget();
         var levels = new ArgLevel[indexableArgs.Count];
         for (int li = 0; li < indexableArgs.Count; li++)
         {
             int k = indexableArgs[li];
+            var infos = perArgInfo[k];
             var lvl = new ArgLevel { ArgIdx = k };
+            for (int i = 0; i < n; i++) lvl.Add(infos[i], i);
+            levels[li] = lvl;
+            parts.Add((lvl, li, false));
+            int keys = lvl.AtomMap.Count + lvl.IntMap.Count + lvl.StructMap.Count + (lvl.ListIdxs.Count > 0 ? 1 : 0);
+            if (!budget.TakesBlocks(keys, lvl.VarIdxs.Count, n)) { lvl.MergeBuckets(); continue; }
+            var block = new ArgLevel { ArgIdx = k };
+            lvl.Blocks = new List<ArgLevel> { block };
             for (int i = 0; i < n; i++)
             {
-                ArgInfo info = perArgInfo[k][i];
-                switch (info.Kind)
-                {
-                    case ArgKind.Var:   lvl.VarIdxs.Add(i); break;
-                    case ArgKind.Atom:  GetOrAdd(lvl.AtomMap, info.Key).Add(i); break;
-                    case ArgKind.Int:   GetOrAdd(lvl.IntMap, info.Key).Add(i); break;
-                    case ArgKind.List:  lvl.ListIdxs.Add(i); break;
-                    case ArgKind.Struct:GetOrAdd(lvl.StructMap, info.Key).Add(i); break;
-                    case ArgKind.Other: lvl.VarIdxs.Add(i); break;
-                }
+                if (infos[i].Kind is ArgKind.Var or ArgKind.Other
+                    && block.VarIdxs.Count == IndexBudget.BlockWildcards)
+                    lvl.Blocks.Add(block = new ArgLevel { ArgIdx = k });
+                block.Add(infos[i], i);
             }
-            // Var-arg-at-this-position clauses match every concrete value;
-            // they're tried alongside the type-specific clauses in every
-            // bucket. A clause is in one category, so the two do not overlap.
-            foreach (var (key, specifics) in lvl.AtomMap) lvl.AtomBuckets[key] = MergeSorted(specifics, lvl.VarIdxs);
-            foreach (var (key, specifics) in lvl.IntMap) lvl.IntBuckets[key] = MergeSorted(specifics, lvl.VarIdxs);
-            foreach (var (key, specifics) in lvl.StructMap) lvl.StructBuckets[key] = MergeSorted(specifics, lvl.VarIdxs);
-            lvl.ListBucket = MergeSorted(lvl.ListIdxs, lvl.VarIdxs);
-            levels[li] = lvl;
+            foreach (var one in lvl.Blocks) { one.MergeBuckets(); parts.Add((one, li, true)); }
         }
 
         // ADR-027/028: nested switches inside a value bucket. A ≥ 2-clause bucket
@@ -1167,9 +1244,8 @@ public sealed class PredicateCompiler
         // buckets) is replaced by a nested SubSwitch. The bucketed arg itself is
         // never a useful sibling discriminator (all clauses share its key), so it
         // is excluded from the sibling set.
-        for (int li = 0; li < levels.Length; li++)
+        foreach (var (lvl, li, _) in parts)
         {
-            var lvl = levels[li];
             // A value bucket at level li is reached with the earlier cascade args
             // (levels 0..li-1) unbound — the var-fallthrough path led here — and
             // this level's arg pinned to the bucket key. So the only args that can
@@ -1181,13 +1257,13 @@ public sealed class PredicateCompiler
 
             if (lvl.ListBucket.Count >= 2)
                 lvl.ListSub = TryBuildBucketSwitch(lvl.ArgIdx, lvl.ListBucket, clauses,
-                    ListCandidatePaths, ListCandidatePaths.Length, siblings);
+                    ListCandidatePaths, ListCandidatePaths.Length, siblings, budget);
             foreach (var (key, group) in lvl.StructBuckets)
                 if (group.Count >= 2)
                 {
                     // A sub-path past the functor's arity keys no clause.
                     int paths = Math.Min(StructCandidatePaths.Length, FunctorTable.Lookup(key).Arity);
-                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, StructCandidatePaths, paths, siblings);
+                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, StructCandidatePaths, paths, siblings, budget);
                     if (ss != null) lvl.StructGroupSub[key] = ss;
                 }
             // ADR-028: atom / integer value buckets — sibling dimension only (no
@@ -1198,13 +1274,13 @@ public sealed class PredicateCompiler
             foreach (var (key, group) in lvl.AtomBuckets)
                 if (group.Count >= 3)
                 {
-                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, subPaths: null, 0, siblings);
+                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, subPaths: null, 0, siblings, budget);
                     if (ss != null) lvl.AtomGroupSub[key] = ss;
                 }
             foreach (var (key, group) in lvl.IntBuckets)
                 if (group.Count >= 3)
                 {
-                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, subPaths: null, 0, siblings);
+                    var ss = TryBuildBucketSwitch(lvl.ArgIdx, group, clauses, subPaths: null, 0, siblings, budget);
                     if (ss != null) lvl.IntGroupSub[key] = ss;
                 }
         }
@@ -1232,6 +1308,15 @@ public sealed class PredicateCompiler
             pos += SwitchSize(levels[li].ArgIdx);
         }
 
+        // The chain over a level's blocks, then the switch of each.
+        foreach (var level in levels)
+            if (level.Blocks is { } blocks)
+            {
+                level.BlockChainPos = pos;
+                pos += ChainSize(blocks.Count);
+                foreach (var block in blocks) { block.SwitchPos = pos; pos += SwitchSize(block.ArgIdx); }
+            }
+
         // Final chain (try/retry/trust over all clauses in source order).
         // This is the var-fallthrough target of the last indexable arg.
         int finalChainPos = pos;
@@ -1253,13 +1338,16 @@ public sealed class PredicateCompiler
         // "patch to the single var clause's body later"; only allocated
         // when there are 2+ var clauses. With no var clauses it is the
         // `fail` above, or the full chain for a dynamic predicate.
+        // A block has one too: a value it has no key for goes on to the next
+        // block, not to the next argument.
         bool singleLevel = levels.Length == 1;
-        if (singleLevel)
+        foreach (var (part, _, isBlock) in parts)
         {
-            int vc = levels[0].VarIdxs.Count;
-            if (vc == 0)      levels[0].VarOnlyChainPos = failPos >= 0 ? failPos : finalChainPos;
-            else if (vc == 1) levels[0].VarOnlyChainPos = -2;   // patched below (distinct from list-bucket -1)
-            else              { levels[0].VarOnlyChainPos = pos; pos += ChainSize(vc); }
+            if (!singleLevel && !isBlock) continue;
+            int vc = part.VarIdxs.Count;
+            if (vc == 0)      part.VarOnlyChainPos = failPos >= 0 ? failPos : finalChainPos;
+            else if (vc == 1) part.VarOnlyChainPos = -2;   // patched below (distinct from list-bucket -1)
+            else              { part.VarOnlyChainPos = pos; pos += ChainSize(vc); }
         }
 
         // Wire var labels: each level's var-fallthrough points to the next
@@ -1268,15 +1356,18 @@ public sealed class PredicateCompiler
             levels[li].VarLblPos = li + 1 < levels.Length
                 ? levels[li + 1].SwitchPos
                 : finalChainPos;
+        // Not taken: the switch of the level goes to its blocks with the
+        // argument bound.
+        foreach (var (part, _, isBlock) in parts)
+            if (isBlock) part.VarLblPos = finalChainPos;
 
         // Per-level sub-dispatches and bucket chains.
-        for (int li = 0; li < levels.Length; li++)
+        foreach (var (lvl, _, isBlock) in parts)
         {
-            var lvl = levels[li];
             // Empty-category fallthrough: the var-only chain in the
             // single-arg case, else the full var chain (multi-arg keeps
             // the next-level dispatch semantics on VarLblPos).
-            int emptyFallthrough = singleLevel ? lvl.VarOnlyChainPos : MissOf(lvl);
+            int emptyFallthrough = singleLevel || isBlock ? lvl.VarOnlyChainPos : MissOf(lvl);
             int sub = SubDispatchSize(lvl.ArgIdx);
             if (lvl.HasAtoms)    { lvl.SwitchOnAtomPos = pos;      pos += sub; }
             if (lvl.HasInts)     { lvl.SwitchOnIntegerPos = pos;   pos += sub; }
@@ -1284,7 +1375,8 @@ public sealed class PredicateCompiler
                             : lvl.HasInts  ? lvl.SwitchOnIntegerPos
                                            : emptyFallthrough;
 
-            if (lvl.ListBucket.Count == 0)      lvl.ListLblPos = emptyFallthrough;
+            if (lvl.Blocks != null)             lvl.ListLblPos = lvl.BlockChainPos;
+            else if (lvl.ListBucket.Count == 0) lvl.ListLblPos = emptyFallthrough;
             else if (lvl.ListSub != null)       { pos = LayoutSubSwitch(lvl.ListSub, pos); lvl.ListLblPos = lvl.ListSub.SwitchPos; }
             else if (lvl.ListBucket.Count == 1) lvl.ListLblPos = -1;  // patched after clause body offsets are known
             else                                { lvl.ListLblPos = pos; pos += ChainSize(lvl.ListBucket.Count); }
@@ -1328,29 +1420,42 @@ public sealed class PredicateCompiler
             pos += compiledClauses[i].Bytecode.Length;
         }
         // Resolve any single-clause list-bucket direct-jump addresses.
-        for (int li = 0; li < levels.Length; li++)
-            if (levels[li].ListBucket.Count == 1)
-                levels[li].ListLblPos = clauseBodyPos[levels[li].ListBucket[0]];
+        foreach (var (part, _, _) in parts)
+            if (part.ListBucket.Count == 1)
+                part.ListLblPos = clauseBodyPos[part.ListBucket[0]];
 
         // Resolve the single-var-clause var-only sentinel (-2): the
         // chain is just that clause's body. Empty-category labels that
         // adopted the sentinel get the same target.
-        if (singleLevel && levels[0].VarOnlyChainPos == -2)
+        foreach (var (part, _, _) in parts)
         {
-            int target = clauseBodyPos[levels[0].VarIdxs[0]];
-            levels[0].VarOnlyChainPos = target;
-            if (levels[0].ConstLblPos == -2)  levels[0].ConstLblPos = target;
-            if (levels[0].ListLblPos == -2)   levels[0].ListLblPos = target;
-            if (levels[0].StructLblPos == -2) levels[0].StructLblPos = target;
+            if (part.VarOnlyChainPos != -2) continue;
+            int target = clauseBodyPos[part.VarIdxs[0]];
+            part.VarOnlyChainPos = target;
+            if (part.ConstLblPos == -2)  part.ConstLblPos = target;
+            if (part.ListLblPos == -2)   part.ListLblPos = target;
+            if (part.StructLblPos == -2) part.StructLblPos = target;
         }
 
         // ----- Pass 2: build switch tables (predicate-local addresses) -----
 
         SwitchTable BuildTable(
-            IReadOnlyDictionary<int, List<int>> buckets,
-            IReadOnlyDictionary<int, int> groupPos,
+            ArgLevel lvl,
+            SortedDictionary<int, List<int>> byKey,
+            Dictionary<int, List<int>> buckets,
+            Dictionary<int, int> groupPos,
             int defaultAddr)
         {
+            if (lvl.Blocks != null)
+            {
+                // Every key to the blocks: here the table only tells a value
+                // some clause has from one that none has.
+                var toBlocks = new int[byKey.Count];
+                Array.Fill(toBlocks, lvl.BlockChainPos);
+                var all = new int[byKey.Count];
+                byKey.Keys.CopyTo(all, 0);
+                return new SwitchTable(all, toBlocks, defaultAddr);
+            }
             var keys = new int[buckets.Count];
             var values = new int[buckets.Count];
             int idx = 0;
@@ -1394,49 +1499,42 @@ public sealed class PredicateCompiler
         }
 
         var switchTables = new List<SwitchTable>();
-        for (int li = 0; li < levels.Length; li++)
+        void AddSubTables(SubSwitch ss, int missAddr)
         {
-            var lvl = levels[li];
+            if (ss.Blocks is { } blocks)
+            {
+                foreach (var block in blocks) AddSubTables(block, missAddr);
+                return;
+            }
+            ss.TableId = switchTables.Count;
+            switchTables.Add(BuildSubTable(ss, missAddr));
+        }
+        foreach (var (lvl, _, isBlock) in parts)
+        {
             // An unmatched const/int/struct value matches only the
             // var-headed clauses (single-arg case) — not the full chain.
-            int miss = singleLevel ? lvl.VarOnlyChainPos : MissOf(lvl);
+            int miss = singleLevel || isBlock ? lvl.VarOnlyChainPos : MissOf(lvl);
             if (lvl.HasAtoms)
             {
                 int defaultAddr = lvl.HasInts ? lvl.SwitchOnIntegerPos : miss;
                 lvl.AtomTableId = switchTables.Count;
-                switchTables.Add(BuildTable(lvl.AtomBuckets, lvl.AtomGroupPos, defaultAddr));
+                switchTables.Add(BuildTable(lvl, lvl.AtomMap, lvl.AtomBuckets, lvl.AtomGroupPos, defaultAddr));
             }
             if (lvl.HasInts)
             {
                 lvl.IntTableId = switchTables.Count;
-                switchTables.Add(BuildTable(lvl.IntBuckets, lvl.IntGroupPos, miss));
+                switchTables.Add(BuildTable(lvl, lvl.IntMap, lvl.IntBuckets, lvl.IntGroupPos, miss));
             }
             if (lvl.HasStructs)
             {
                 lvl.StructTableId = switchTables.Count;
-                switchTables.Add(BuildTable(lvl.StructBuckets, lvl.StructGroupPos, miss));
+                switchTables.Add(BuildTable(lvl, lvl.StructMap, lvl.StructBuckets, lvl.StructGroupPos, miss));
             }
             // ADR-027/028 nested-switch tables (list / struct / atom / int buckets).
-            if (lvl.ListSub != null)
-            {
-                lvl.ListSub.TableId = switchTables.Count;
-                switchTables.Add(BuildSubTable(lvl.ListSub, miss));
-            }
-            foreach (var ss in lvl.StructGroupSub.Values)
-            {
-                ss.TableId = switchTables.Count;
-                switchTables.Add(BuildSubTable(ss, miss));
-            }
-            foreach (var ss in lvl.AtomGroupSub.Values)
-            {
-                ss.TableId = switchTables.Count;
-                switchTables.Add(BuildSubTable(ss, miss));
-            }
-            foreach (var ss in lvl.IntGroupSub.Values)
-            {
-                ss.TableId = switchTables.Count;
-                switchTables.Add(BuildSubTable(ss, miss));
-            }
+            if (lvl.ListSub != null) AddSubTables(lvl.ListSub, miss);
+            foreach (var ss in lvl.StructGroupSub.Values) AddSubTables(ss, miss);
+            foreach (var ss in lvl.AtomGroupSub.Values) AddSubTables(ss, miss);
+            foreach (var ss in lvl.IntGroupSub.Values) AddSubTables(ss, miss);
         }
 
         // ----- Pass 3: emit bytecode -----
@@ -1453,6 +1551,14 @@ public sealed class PredicateCompiler
         // contiguously and in the same order LayoutSubSwitch reserved them.
         void EmitSubSwitch(SubSwitch ss)
         {
+            if (ss.Blocks is { } blocks)
+            {
+                var at = new int[blocks.Count];
+                for (int i = 0; i < at.Length; i++) at[i] = blocks[i].SwitchPos;
+                EmitChain(emitter, Count(at.Length), at, arity, dispatchSites);
+                foreach (var block in blocks) EmitSubSwitch(block);
+                return;
+            }
             if (ss.IsSibling)
             {
                 switchTableIdSites.Add(emitter.Position + 5);   // op + argIdx
@@ -1483,9 +1589,8 @@ public sealed class PredicateCompiler
         }
 
         // 3a — top-level switch chain (one per indexable arg).
-        for (int li = 0; li < levels.Length; li++)
+        void EmitLevelSwitch(ArgLevel lvl)
         {
-            var lvl = levels[li];
             int start = emitter.Position;
             if (lvl.ArgIdx == 0)
             {
@@ -1507,10 +1612,25 @@ public sealed class PredicateCompiler
             }
         }
 
+        foreach (var lvl in levels) EmitLevelSwitch(lvl);
+        foreach (var lvl in levels)
+            if (lvl.Blocks is { } blocks)
+            {
+                var at = new int[blocks.Count];
+                for (int i = 0; i < at.Length; i++) at[i] = blocks[i].SwitchPos;
+                EmitChain(emitter, Count(at.Length), at, arity, dispatchSites);
+                foreach (var block in blocks) EmitLevelSwitch(block);
+            }
+
+        static List<int> Count(int upTo)
+        {
+            var all = new List<int>(upTo);
+            for (int i = 0; i < upTo; i++) all.Add(i);
+            return all;
+        }
+
         // 3b — final chain (full try/retry/trust over all clauses).
-        var everyClause = new List<int>(n);
-        for (int i = 0; i < n; i++) everyClause.Add(i);
-        EmitChain(emitter, everyClause, clauseBodyPos, arity, dispatchSites);
+        EmitChain(emitter, Count(n), clauseBodyPos, arity, dispatchSites);
 
         // The `fail` of a miss, where pass 1 put it.
         if (failPos >= 0) emitter.EmitFail();
@@ -1518,13 +1638,13 @@ public sealed class PredicateCompiler
         // 3b' — var-only chain (single-arg case, 2+ var-headed clauses).
         // Emitted right after the final chain so its layout position
         // (allocated immediately after finalChainPos in pass 1) matches.
-        if (singleLevel && levels[0].VarIdxs.Count >= 2)
-            EmitChain(emitter, levels[0].VarIdxs, clauseBodyPos, arity, dispatchSites);
+        foreach (var (part, _, isBlock) in parts)
+            if ((singleLevel || isBlock) && part.VarIdxs.Count >= 2)
+                EmitChain(emitter, part.VarIdxs, clauseBodyPos, arity, dispatchSites);
 
         // 3c — per-level sub-dispatches.
-        for (int li = 0; li < levels.Length; li++)
+        foreach (var (lvl, _, _) in parts)
         {
-            var lvl = levels[li];
             if (lvl.HasAtoms)
             {
                 if (lvl.ArgIdx == 0)
