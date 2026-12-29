@@ -538,7 +538,7 @@ Load with `:- use_module(library(reif)).` (embedding: `engine.UseReif()`).
 | Predicate | Kind | Description |
 | --- | --- | --- |
 | `get_time(-Time)` | engine | Current wall-clock time in seconds since the Unix epoch (a float). |
-| `stamp_date_time(+Stamp, -DateTime, +TimeZone)` | engine | Converts a Unix-epoch stamp to a date(Y,M,D,H,Mi,S,Off,Tz,DST) term. |
+| `stamp_date_time(+Stamp, -DateTime, +TimeZone)` | engine | Converts a Unix-epoch stamp to a date(Y,M,D,H,Mi,S,Off,Tz,DST) term. Off is in seconds, positive west of Greenwich. |
 
 ## Quad tests
 

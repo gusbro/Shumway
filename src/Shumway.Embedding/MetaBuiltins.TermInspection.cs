@@ -56,7 +56,7 @@ public static partial class MetaBuiltins
             new IntTerm(local.Hour),
             new IntTerm(local.Minute),
             new FloatTerm(local.Second + local.Millisecond / 1000.0),
-            new IntTerm((long)offset.TotalSeconds),
+            new IntTerm(-(long)offset.TotalSeconds),   // positive west of Greenwich
             new AtomTerm(tzName),
             new AtomTerm("-"),  // DST flag — '-' = unknown/n-a.
         });
