@@ -9,6 +9,8 @@ namespace Shumway.Tests.Embedding;
 /// by key (ADR-041): the clause has its place in clause order among the
 /// candidates of a call, a snapshot index built before it is not asked for
 /// it, and a place is still found after many insertions at one spot.</summary>
+[Collection("exclusive")]
+[Trait("Concurrency", "exclusive")]
 public sealed class InsertedClauseSelectionTests
 {
     // Twelve groups of three by the first argument: group G's clauses are

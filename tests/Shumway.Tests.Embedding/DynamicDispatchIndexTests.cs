@@ -21,6 +21,8 @@ namespace Shumway.Tests.Embedding;
 /// so the question is a lookup. Order is untouched by construction: the
 /// buckets only ever answer "exactly one candidate" or "none", and anything
 /// else still runs the chain from its head.</para></summary>
+[Collection("exclusive")]
+[Trait("Concurrency", "exclusive")]
 public sealed class DynamicDispatchIndexTests
 {
     /// <summary>The predicate under test. Tallying only this one keeps the
