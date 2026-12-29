@@ -667,7 +667,7 @@ public sealed partial class IlPredicateCompiler
                         $"ShumwayIlRegionScratch_{root.FunctorId}_{root.Arity}", record: false);
                     try
                     {
-                        EmitRegionInto(emit, SelfFromHolder(0), region, PlanCursors(region, predicates),
+                        EmitRegionInto(emit, SelfFromHolder(new DelegateHolder()), region, PlanCursors(region, predicates),
                             predicates, typeof(Func<Activation, int, bool>));
                         EmitRegionTail(emit);
                     }
@@ -692,16 +692,10 @@ public sealed partial class IlPredicateCompiler
         // The holder pattern gives the region method a reference to its own delegate
         // (for PushIlChoicePoint when a multi-clause member's clause dispatch pushes
         // a choice point that re-enters this method on backtrack).
-        lock (IndexedDelegateHolder.RegistrationLock)
-        {
-            int holderKey = _nextHolderKey;
-            var emitSelf = SelfFromHolder(holderKey);
-            var del = CompileRegionUnlocked(region, plan, calleeMap, emitSelf, out finalPlan);
-            if (del is null) return null;
-            IndexedDelegateHolder.Register(holderKey, del);
-            _nextHolderKey = holderKey + 1;
-            return del;
-        }
+        var self = new DelegateHolder();
+        var del = EmitRegionInBudget(region, plan, calleeMap, SelfFromHolder(self), out finalPlan);
+        if (del is not null) self.Set(del);
+        return del;
     }
 
     /// <summary>Emits the region; past a JIT limit (<see cref="IlJitLimits"/>)
@@ -711,7 +705,7 @@ public sealed partial class IlPredicateCompiler
     /// overshoot. A discarded emission cost its IL only, never a JIT. The
     /// third emission ships whatever it measures; a plan that keeps no member
     /// gives up the region (null) for the root's own method.</summary>
-    private PredicateDelegate? CompileRegionUnlocked(IlRegion region, IlRegionPlan plan,
+    private PredicateDelegate? EmitRegionInBudget(IlRegion region, IlRegionPlan plan,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, SelfDelegateEmitter emitSelf,
         out IlRegionPlan finalPlan)
     {
@@ -816,11 +810,8 @@ public sealed partial class IlPredicateCompiler
         //   • Persisted path — SelfFromArrayField, 3 cheap IL ops (ldsfld/ldc.i4/ldelem),
         //     no runtime cost beyond the array index. Pure IL-SIZE play: hoist costs 4 ops
         //     once (load+store) and saves 2/push, so it only shrinks at ≥3 (saving 2·P−4).
-        //   • Runtime-promotion path — SelfFromHolder, 2 IL ops but each executes a
-        //     ConcurrentDictionary lookup at runtime on the CP-push (backtracking) path.
-        //     Replacing that per-push dict probe with a hoisted local load is a runtime
-        //     win at ≥2 (worth the +1 IL op the size math costs at P=2) — the same call
-        //     the inline-fact hoist already makes for its holder-only pushes.
+        //   • Runtime-promotion path — SelfFromHolder, an element of the literal
+        //     table and a field: a local load instead is a win at ≥2 pushes.
         // So gate by the loader kind: selfDelType is PredicateDelegate on the persisted
         // (array-field) path, Func<Activation,int,bool> on the runtime (holder) path.
         SelfDelegateEmitter effectiveSelf = emitSelf;

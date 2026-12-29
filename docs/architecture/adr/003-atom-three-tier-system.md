@@ -132,7 +132,9 @@ it: when code is evicted, when an activation ends, and before a new install.
 A resume marker names a predicate and a cursor, not a version, so a new
 install for a predicate waits until its retired code is gone, and the
 predicate runs on bytecode until then. A bundle's code names no artifact and
-claims nothing, its atoms being permanent; retired, it is kept.
+claims nothing, its atoms being permanent. Its methods name the predicate they
+run instead, and it is released as any other: while one of them is on a stack,
+all retired code of a bundle stays.
 
 ### Collection
 

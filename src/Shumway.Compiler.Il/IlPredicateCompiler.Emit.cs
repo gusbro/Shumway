@@ -2863,28 +2863,24 @@ public sealed partial class IlPredicateCompiler
         CompiledPredicate predicate, IlIndexedDispatchInfo info,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
     {
-        lock (IndexedDelegateHolder.RegistrationLock)
+        var self = new DelegateHolder();
+        var emit = EmitWholeIndexed(predicate, info, calleeMap, self);
+        if (PartsApply && IlJitLimits.Exceeded(emit, out _))
         {
-            int holderKey = _nextHolderKey;
-            var emit = EmitWholeIndexed(predicate, info, calleeMap, holderKey);
-            if (PartsApply && IlJitLimits.Exceeded(emit, out _))
-            {
-                // Past the JIT's limits as one method: in parts, each within them.
-                if (CompileIndexedInParts(predicate, info, calleeMap, holderKey,
-                        MethodLoad(emit, info)) is { } head)
-                    return head;
-                // No cut fits. The parts' emission reset the method state
-                // the tail reads, so the one method is emitted again.
-                emit = EmitWholeIndexed(predicate, info, calleeMap, holderKey);
-            }
-            var del = FinishEmit(emit,
-            $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
-            regionTailDone: true,
-            declinePastJitLimits: DeclinesPastJitLimits(predicate));
-            IndexedDelegateHolder.Register(holderKey, del);
-            _nextHolderKey = Math.Max(_nextHolderKey, holderKey + 1);
-            return del;
+            // Past the JIT's limits as one method: in parts, each within them.
+            if (CompileIndexedInParts(predicate, info, calleeMap,
+                    MethodLoad(emit, info)) is { } head)
+                return head;
+            // No cut fits. The parts' emission reset the method state
+            // the tail reads, so the one method is emitted again.
+            emit = EmitWholeIndexed(predicate, info, calleeMap, self);
         }
+        var del = FinishEmit(emit,
+        $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
+        regionTailDone: true,
+        declinePastJitLimits: DeclinesPastJitLimits(predicate));
+        self.Set(del);
+        return del;
     }
 
     private static void EmitIndexedDispatchBody(
@@ -3408,39 +3404,27 @@ public sealed partial class IlPredicateCompiler
     /// (try_me_else chain). cursor 0 runs clause 1 with an IL CP push
     /// pointing at cursor 1, cursor N runs clause N+1, etc. The last
     /// clause runs without a CP push, matching the trust_me semantics.
-    /// The CP-push trampoline reuses the same <see cref="IndexedDelegateHolder"/>
-    /// machinery as the indexed path.</summary>
+    /// The CP push names the delegate as the indexed path does.</summary>
     private PredicateDelegate CompileTryMeElseChain(
         CompiledPredicate predicate, TryMeElseChainInfo info,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
     {
-        lock (IndexedDelegateHolder.RegistrationLock)
-        {
-            return CompileTryMeElseChainUnlocked(predicate, info, calleeMap);
-        }
-    }
-
-    private PredicateDelegate CompileTryMeElseChainUnlocked(
-        CompiledPredicate predicate, TryMeElseChainInfo info,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null)
-    {
-        int holderKey = _nextHolderKey;
-        var emit = EmitWholeChain(predicate, info, calleeMap, holderKey);
+        var self = new DelegateHolder();
+        var emit = EmitWholeChain(predicate, info, calleeMap, self);
         if (PartsApply && IlJitLimits.Exceeded(emit, out _))
         {
             // Past the JIT's limits as one method: in parts, each within them.
-            if (CompileChainInParts(predicate, info, calleeMap, holderKey, MethodLoad(emit)) is { } first)
+            if (CompileChainInParts(predicate, info, calleeMap, MethodLoad(emit)) is { } first)
                 return first;
             // No cut fits. The parts' emission reset the method state the
             // tail reads, so the one method is emitted again.
-            emit = EmitWholeChain(predicate, info, calleeMap, holderKey);
+            emit = EmitWholeChain(predicate, info, calleeMap, self);
         }
         var del = FinishEmit(emit,
             $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
             regionTailDone: true,
             declinePastJitLimits: DeclinesPastJitLimits(predicate));
-        IndexedDelegateHolder.Register(holderKey, del);
-        _nextHolderKey = Math.Max(_nextHolderKey, holderKey + 1);
+        self.Set(del);
         return del;
     }
 

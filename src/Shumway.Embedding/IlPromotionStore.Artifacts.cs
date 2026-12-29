@@ -24,7 +24,7 @@ internal sealed class Tier1Artifact
     public IlArtifact[] Codes;
     public int[] Atoms;
     /// <summary>A bundle's code: its atoms are permanent and it names no
-    /// artifact, so a method of it on the stack is unseen; retired, it is kept.</summary>
+    /// artifact.</summary>
     public readonly bool Permanent;
     /// <summary>The bytecode the compile read, by functor: the predicate's own
     /// and every callee it looked up. Null for a bundle's code.</summary>
@@ -87,6 +87,13 @@ internal sealed class Tier1Artifact
         }
         foreach (object o in held)
             if (ReferenceEquals(o, Delegate)) return true;
+        if (!Permanent) return false;
+        // A bundle's method names the predicate whose code it runs, negated,
+        // and a region's runs those of its members: any of them may be this.
+        foreach (int id in running)
+            if (id < 0) return true;
+        foreach (object o in held)
+            if (o is System.Delegate del && IlPredicateCompiler.IsPartOf(Delegate, del)) return true;
         return false;
     }
 }
@@ -454,8 +461,7 @@ public sealed partial class IlPromotionStore
 
     /// <summary>Releases every retired artifact no activation of the engine
     /// reaches: through a resume marker of its predicate, a compiled choice
-    /// point of its code, or a method of its code on the stack. A bundle's code
-    /// stays: it names no artifact, so a method of it on the stack is unseen.</summary>
+    /// point of its code, or a method of its code on the stack.</summary>
     internal void ReleaseRetiredUnreached()
     {
         if (_retired.Count == 0 || _releasing > 0) return;
@@ -484,8 +490,7 @@ public sealed partial class IlPromotionStore
             for (int i = 0; i < _retired.Count; i++)
             {
                 var a = _retired[i];
-                bool reached = a.Permanent
-                    || reachedFid[System.Array.BinarySearch(fidArray, a.FunctorId)]
+                bool reached = reachedFid[System.Array.BinarySearch(fidArray, a.FunctorId)]
                     || a.ReachedBy(running, held);
                 if (reached)
                 {

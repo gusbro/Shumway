@@ -18,12 +18,9 @@ namespace Shumway.Compiler.Il;
 ///
 /// <para>Self-referential IL choice-points (used by multi-clause and
 /// non-leaf single-clause predicates) point at a static
-/// <c>PredicateDelegate[]</c> field in the emitted type rather than
-/// the process-wide
-/// <see cref="IlPredicateCompiler.IndexedDelegateHolder"/> table. At
-/// load time the engine fills the array with delegates created from
-/// each <c>MethodInfo</c>, giving each bundle a self-contained
-/// indirection that doesn't collide with other bundles' keys.</para>
+/// <c>PredicateDelegate[]</c> field of the emitted type, where a dynamic
+/// method has its literal table. At load time the engine fills the array
+/// with delegates created from each <c>MethodInfo</c>.</para>
 /// </summary>
 public static class PersistedIlBuilder
 {
