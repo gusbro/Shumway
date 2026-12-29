@@ -46,6 +46,9 @@ reads them.
 |---|---|
 | `SHUMWAY_GC_THRESHOLD` | Heap size (in cells) that triggers the first collection; `0` disables automatic collection. |
 | `SHUMWAY_GC_STRESS` | `=1` collects at every safe point: slow, for flushing out GC-safety bugs. |
+| `SHUMWAY_ATOM_GC` | `=0` keeps every atom for the life of the process. By default the atoms made while a program runs are collected when nothing uses them (ADR-003). |
+| `SHUMWAY_ATOM_GC_THRESHOLD` | Bytes of new atoms, their names included, that make a collection of atoms due. Default 32 MB. |
+| `SHUMWAY_ATOM_GC_POISON` | `=1` keeps the ids of dead atoms out of use, so that a use of one fails with its name: for finding a holder the collection does not see. |
 | `SHUMWAY_GC_AT`, `SHUMWAY_GC_UPTO` | Fuzz/bisect bounds: collect only within a range of GC opportunities, to bracket the one that corrupts state. |
 
 ### Debugger

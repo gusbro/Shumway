@@ -39,6 +39,7 @@ public static class BundleWriter
         IReadOnlyCollection<(string Module, PredicateRef Pred)>? regionPruneSeeds = null)
     {
         ArgumentNullException.ThrowIfNull(bundle);
+        using var held = Shumway.Core.AtomTable.HoldCollections();
         ValidateOrThrow(bundle);
         // --strip-wam only makes sense alongside IL: it drops the WAM bodies of
         // IL-promoted predicates, which only exist when IL is built.

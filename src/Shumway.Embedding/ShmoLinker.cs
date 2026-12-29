@@ -44,6 +44,7 @@ public static class ShmoLinker
     public static LinkResult Link(LinkConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
+        using var held = Shumway.Core.AtomTable.HoldCollections();
         StandardBuiltins.EnsureRegistered();
         // The engine-resident meta-builtins (assertz / asserta /
         // retract / call/N / findall / catch / etc.) are normally

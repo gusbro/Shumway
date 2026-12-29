@@ -1398,6 +1398,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         IlPromotion.OnDelegateEvicted = ClearLiveIlSlots;
         // Compiled code claims its atoms while it can run (ADR-003).
         IlPromotion.RetainAtoms = RetainCode;
+        IlPromotion.AsHostChange = HostChange;
         IlPromotion.DropAtoms = DropCode;
         IlPromotion.LiveActivations = () => ChainPatcher.LiveActivations();
         IlPromotion.DeoptRetired = DeoptRetired;

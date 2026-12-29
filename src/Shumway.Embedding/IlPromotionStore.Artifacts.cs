@@ -104,6 +104,10 @@ public sealed partial class IlPromotionStore
     /// through (ADR-003); null when collection is off.</summary>
     internal Action<int[]>? RetainAtoms, DropAtoms;
 
+    // Runs what the host asks for with no query running as a change of the engine's
+    // (ADR-003): it claims atoms.
+    internal Action<Action>? AsHostChange;
+
     /// <summary>The activations that may resume into this engine's compiled
     /// code.</summary>
     internal Func<IEnumerable<Activation>>? LiveActivations;
