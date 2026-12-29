@@ -26,8 +26,10 @@ public static class UnknownProcedure
 {
     /// <summary>Returns true when the caller should FAIL (flag is
     /// <c>fail</c>, or <c>warning</c> after printing one); throws the ISO
-    /// <c>existence_error</c> when the flag is <c>error</c>.</summary>
-    public static bool Fails(Activation engine, int functorId)
+    /// <c>existence_error</c> when the flag is <c>error</c>.
+    /// <paramref name="goalModule"/> is the atom of the module a goal held in a
+    /// variable was looked up in, -1 with none: the error names it.</summary>
+    public static bool Fails(Activation engine, int functorId, int goalModule = -1)
     {
         // A `:- discontiguous` / `:- multifile` declaration makes the
         // predicate known even before any clause exists, so the call fails
@@ -38,9 +40,9 @@ public static class UnknownProcedure
             case UnknownAction.Fail:
                 return true;
             case UnknownAction.Warning:
-                var (atomId, arity) = FunctorTable.Lookup(functorId);
-                System.Console.Error.WriteLine(
-                    $"warning: unknown procedure {AtomTable.GetById(atomId)?.Name ?? "?"}/{arity}");
+                var unknown = PrologRuntimeException.UndefinedProcedure(engine, InGoalModule(functorId, goalModule));
+                System.Console.Error.WriteLine("warning: unknown procedure "
+                    + (unknown.Module is null ? "" : unknown.Module + ":") + unknown.Detail);
                 return true;
             default:
                 if (System.Environment.GetEnvironmentVariable("SHUMWAY_UNDEF_DIAG") == "1")
@@ -58,7 +60,17 @@ public static class UnknownProcedure
                         + $" caller={engine.ResolveAddressToLabel?.Invoke(engine.P) ?? "?"}"
                         + $" {inMap} visible={vis}");
                 }
-                throw PrologRuntimeException.UndefinedProcedure(functorId);
+                throw PrologRuntimeException.UndefinedProcedure(engine, InGoalModule(functorId, goalModule));
         }
+    }
+
+    private static readonly int PreludeAtomId = AtomTable.Intern("$prelude", permanent: true).Id;
+
+    // A goal the prelude calls for the program is no goal of the prelude's.
+    private static int InGoalModule(int functorId, int goalModule)
+    {
+        if (goalModule < 0 || goalModule == PreludeAtomId || ModuleQualify.TryDemangle(functorId, out _, out _)) return functorId;
+        var (atomId, arity) = FunctorTable.Lookup(functorId);
+        return ModuleQualify.Mangle(goalModule, atomId, arity);
     }
 }

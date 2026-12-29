@@ -31,6 +31,31 @@ public sealed partial class PrologEngine
         return true;
     }
 
+    /// <inheritdoc/>
+    string? IModuleNames.ModuleOfPredicate(int functorId, out int bareFunctorId, out bool loaded)
+    {
+        loaded = true;
+        bareFunctorId = functorId;
+        if (!ModuleQualify.TryDemangle(functorId, out int moduleAtom, out int bare))
+            return IsSystemsOwn(functorId) ? null : DefaultModuleName;
+        bareFunctorId = bare;
+        string module = AtomTable.GetById(moduleAtom)?.Name ?? "";
+        loaded = _modules.TryGetValue(module, out var m);
+        return loaded && !m!.IsExportQualified ? DefaultModuleName : module;
+    }
+
+    // A builtin or a predicate of the prelude, and no public the program put
+    // in its place.
+    private bool IsSystemsOwn(int fid)
+    {
+        if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)) return true;
+        if (!_modules.TryGetValue(Prelude.ModuleName, out var prelude) || !prelude.PublicFunctors.Contains(fid))
+            return false;
+        foreach (var (name, m) in _modules)
+            if (name != Prelude.ModuleName && m.PublicFunctors.Contains(fid)) return false;
+        return true;
+    }
+
     internal static int MangleFunctor(string module, int bareFid)
     {
         var (atomId, arity) = FunctorTable.Lookup(bareFid);

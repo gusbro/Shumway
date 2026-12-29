@@ -288,11 +288,19 @@ public static partial class MetaBuiltins
     /// outside builtin dispatch (e.g. from the bytecode interpreter's
     /// undefined-procedure resolver) and the Context should fall back
     /// to a fresh anonymous variable.</summary>
-    private static Term? StampedContext(PrologRuntimeException re) =>
-        re.BuiltinName is string name
-            ? new CompoundTerm("/",
-                new Term[] { new AtomTerm(name), new IntTerm(re.BuiltinArity) })
-            : null;
+    private static Term? StampedContext(PrologRuntimeException re)
+    {
+        // An undefined predicate is its own context, whatever called it.
+        if (re.Kind == "existence_error" && re.Module is not null)
+            return InModule(re, ProcedureIndicatorTerm(re.Detail));
+        if (re.BuiltinName is not string name) return null;
+        Term builtin = new CompoundTerm("/",
+            new Term[] { new AtomTerm(name), new IntTerm(re.BuiltinArity) });
+        return re.Module is null ? builtin : InModule(re, builtin);
+    }
+
+    private static Term InModule(PrologRuntimeException re, Term indicator)
+        => new CompoundTerm(":", new[] { new AtomTerm(re.Module!), indicator });
 
     /// <summary>Stamps an error no builtin stamped with the builtin it names,
     /// by where it arose (<see cref="ErrorOrigin"/>): a builtin's own code
@@ -436,6 +444,7 @@ public static partial class MetaBuiltins
     private static Term BuildExistenceError(PrologRuntimeException re)
     {
         Term culprit = ProcedureIndicatorTerm(re.Detail);
+        if (re.ModuleIsMissing) culprit = InModule(re, culprit);
         if (culprit is CompoundTerm)
             return new CompoundTerm("existence_error",
                 new Term[] { new AtomTerm("procedure"), culprit });

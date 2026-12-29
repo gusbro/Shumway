@@ -20,7 +20,8 @@ namespace Shumway.Embedding;
 /// named module — re-consulting the same module overwrites the previous
 /// contents, matching ADR-008.</para>
 /// </summary>
-public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shumway.Builtins.IFlagHost, Shumway.Builtins.IDialectAwareHost, Shumway.Builtins.IRandomHost
+public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shumway.Builtins.IFlagHost, Shumway.Builtins.IDialectAwareHost, Shumway.Builtins.IRandomHost,
+    Shumway.Core.IModuleNames
 {
     public const string DefaultModuleName = "user";
 

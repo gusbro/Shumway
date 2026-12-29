@@ -907,9 +907,9 @@ public sealed partial class BytecodeInterpreter
         // No negative caching: an unresolved functor can become resolvable
         // later in the same query (auto-promotion).
         // honour the `unknown` flag (throws on error).
-        if (Shumway.Core.UnknownProcedure.Fails(_engine, functorId))
+        if (Shumway.Core.UnknownProcedure.Fails(_engine, functorId, resolutionModule))
             return TryBacktrack();
-        throw PrologRuntimeException.UndefinedProcedure(functorId);   // unreachable
+        throw PrologRuntimeException.UndefinedProcedure(_engine, functorId);   // unreachable
     }
 
     /// <summary>ADR-056 (amendment of 2026-12-05): the functor a compiled
@@ -1145,7 +1145,7 @@ public sealed partial class BytecodeInterpreter
         // fail/warning hand the caller the fail sentinel.
         if (Shumway.Core.UnknownProcedure.Fails(_engine, fid))
             return UnknownFailTarget;
-        throw PrologRuntimeException.UndefinedProcedure(fid);   // unreachable
+        throw PrologRuntimeException.UndefinedProcedure(_engine, fid);   // unreachable
     }
 
     /// <summary>sentinel returned by

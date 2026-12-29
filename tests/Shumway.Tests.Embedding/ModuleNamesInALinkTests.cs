@@ -155,19 +155,37 @@ public sealed partial class ModuleNamesInALinkTests : IDisposable
         Assert.True(e.Query("catch(go(_), error(existence_error(procedure, P), _), true), P == absent/1.").Success);
     }
 
-    [Fact]
-    public void AStaticPredicateOfAModule_IsNamedAsWritten()
+    // The error is as ISO has it in any module; its second argument says whose
+    // the predicate is.
+    [Theory]
+    [InlineData("nls", "")]
+    [InlineData("nls", "nls:")]
+    [InlineData("user", "")]
+    public void AnErrorAboutAPredicate_SaysItsModule(string module, string call)
     {
         var e = new PrologEngine();
-        e.ConsultFile(Write("nls", @"
-            :- module(nls, [try/2]).
+        e.ConsultFile(Write("nls", (module == "user" ? "" : ":- module(nls, [try/2]).\n") + @"
             own(1).
-            try(add, P) :- catch(assertz(own(2)), error(permission_error(modify, static_procedure, P), _), true).
-            try(remove, P) :- catch(retract(own(1)), error(permission_error(modify, static_procedure, P), _), true).
-            try(abolish, P) :- catch(abolish(own/1), error(permission_error(modify, static_procedure, P), _), true).
+            absent(X) :- no_such(X).
+            try(add, E) :- catch(assertz(own(2)), E, true).
+            try(remove, E) :- catch(retract(own(1)), E, true).
+            try(abolish, E) :- catch(abolish(own/1), E, true).
+            try(builtin, E) :- catch(assertz(atom_length(1, 2)), E, true).
+            try(call, E) :- catch(absent(_), E, true).
+            try(goal, E) :- G = no_such(_), catch(G, E, true).
+            try(none, E) :- G = none:no_such(_), catch(G, E, true).
             "));
-        foreach (string how in new[] { "add", "remove", "abolish" })
-            Assert.True(e.Query($"try({how}, P), P == own/1.").Success, how);
+        void Gives(string how, string error) => Assert.Equal(error,
+            e.Query($"{call}try({how}, E), with_output_to(atom(A), writeq(E)).")["A"]!.ToString()!.Trim('\''));
+        Gives("add", $"error(permission_error(modify,static_procedure,own/1),{module}:assertz/1)");
+        Gives("remove", $"error(permission_error(modify,static_procedure,own/1),{module}:retract/1)");
+        Gives("abolish", $"error(permission_error(modify,static_procedure,own/1),{module}:abolish/1)");
+        // A module may have a predicate of that name of its own.
+        if (module == "user")
+            Gives("builtin", "error(permission_error(modify,static_procedure,atom_length/2),assertz/1)");
+        Gives("call", $"error(existence_error(procedure,no_such/1),{module}:no_such/1)");
+        Gives("goal", $"error(existence_error(procedure,no_such/1),{module}:no_such/1)");
+        Gives("none", "error(existence_error(procedure,none:no_such/1),none:no_such/1)");
     }
 
     // What the module does not define, import or assert is undefined, with the

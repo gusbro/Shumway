@@ -124,7 +124,7 @@ public sealed partial class IlPredicateCompiler
                 // not place, resolved in the module's context now.
                 int inModule = engine.ResolveModuleFallback?.Invoke(functorId) ?? -1;
                 if (inModule >= 0) return inModule;
-                throw PrologRuntimeException.UndefinedProcedure(functorId);
+                throw PrologRuntimeException.UndefinedProcedure(engine, functorId);
             }
             return address;
         }
@@ -488,9 +488,9 @@ public sealed partial class IlPredicateCompiler
                 if (late < 0)
                 {
                     // honour the `unknown` flag (throws on error).
-                    if (UnknownProcedure.Fails(engine, functorId))
+                    if (UnknownProcedure.Fails(engine, functorId, resolutionModule))
                         return SyncFail;
-                    throw PrologRuntimeException.UndefinedProcedure(functorId);   // unreachable
+                    throw PrologRuntimeException.UndefinedProcedure(engine, functorId);   // unreachable
                 }
                 address = late;
             }

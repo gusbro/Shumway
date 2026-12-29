@@ -1626,17 +1626,18 @@ public sealed partial class PrologEngine
     /// <summary>The §7.12.2.h ball for modifying a static procedure or
     /// builtin, with the Name/Arity indicator riding in the Value slot so
     /// the translated permission_error carries the culprit.</summary>
-    internal static Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
+    private Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
     {
-        // Named as the program wrote it, without its module.
-        var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(Shumway.Core.ModuleQualify.DisplayFunctor(fid));
+        string? module = ((Shumway.Core.IModuleNames)this).ModuleOfPredicate(fid, out int bare, out _);
+        var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(bare);
         return new Shumway.Core.PrologRuntimeException(
             "permission_error", "modify,static_procedure",
             (object)new CompoundTerm("/", new Term[]
             {
                 new AtomTerm(Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "?"),
                 new IntTerm(arity),
-            }));
+            }))
+        { Module = module };
     }
 
     internal bool IsRetractAllModifiable(int fid)

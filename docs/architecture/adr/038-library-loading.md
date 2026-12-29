@@ -332,7 +332,13 @@ on the other systems too, and there a global dynamic is wrong.
     is not reported missing. A name that is a predicate the host registers
     in the process that loads the bundle is that builtin. A module that only
     re-exports stays in the bundle when another imports from it: `M:p` finds
-    `p` through its imports. The Tier-1 and wasm forms of a dynamic (ADR-023,
+    `p` through its imports. An error that names a module's predicate, an
+    undefined one or a static one a program tries to change, names the module
+    in its second argument, `user` included, and is as ISO has it in the
+    first: `error(existence_error(procedure, p/1), m:p/1)`,
+    `error(permission_error(modify, static_procedure, p/1), m:assertz/1)`.
+    Only a module that is not loaded goes in the first, since it is what is
+    missing: `existence_error(procedure, none:p/1)`. The Tier-1 and wasm forms of a dynamic (ADR-023,
     ADR-054) are untouched: a name changes, not a mechanism.
 
 ### What this amends
