@@ -22,23 +22,23 @@ public static partial class MetaBuiltins
             throw new ShumwayPrologException(IsoError.InstantiationError());
         if (!TryGetStringArg(engine, 1, out string file))
             throw new ShumwayPrologException(IsoError.InstantiationError());
-        try
-        {
-            byte[] data = HttpClientInstance.GetByteArrayAsync(url)
-                .GetAwaiter().GetResult();
-            System.IO.File.WriteAllBytes(engine.OsPath(file), data);
-        }
+        string target = engine.OsPath(file);
+        byte[] data;
+        try { data = HttpClientInstance.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
         catch (System.Exception ex) when (ex is System.Net.Http.HttpRequestException
             or System.Threading.Tasks.TaskCanceledException
             or System.UriFormatException
+            or System.NotSupportedException
+            or System.ArgumentException
             or System.InvalidOperationException
             or System.IO.IOException
-            or System.UnauthorizedAccessException
             or System.AggregateException)
         {
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("url", new AtomTerm(url)));
         }
+        try { System.IO.File.WriteAllBytes(target, data); }
+        catch (System.Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", file); }
         return true;
     }
 }

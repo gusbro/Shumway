@@ -3316,7 +3316,7 @@ public sealed partial class BytecodeInterpreter
     /// "backtrack failed, return InterpreterResult.Failed" out of the
     /// IL-chained dispatch loop without restructuring the outer
     /// switch.</summary>
-    private sealed class TopLevelFailure : Exception { }
+    private sealed class TopLevelFailure : Exception, Shumway.Core.IRunExit { }
 
     /// <summary>Operand read through the array the dispatch loop peeled for the
     /// opcode byte, not through the view's <c>in</c>-struct indirection.</summary>

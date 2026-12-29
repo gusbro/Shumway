@@ -12,6 +12,19 @@ public static partial class MetaBuiltins
     // existence / permission failures so catch/3 can match them.
     // ============================================================================
 
+    // What the platform raises when a file cannot be used, as an ISO error of
+    // the path the program gave.
+    private static bool IsFileFailure(Exception ex) => ex is IOException or UnauthorizedAccessException;
+
+    private static ShumwayPrologException FileError(Exception ex, string action, string type, string path)
+        => new(ex switch
+        {
+            FileNotFoundException or DirectoryNotFoundException =>
+                IsoError.ExistenceError(type, new AtomTerm(path)),
+            UnauthorizedAccessException => IsoError.PermissionError(action, type, new AtomTerm(path)),
+            _ => IsoError.SystemError(ex.Message),
+        });
+
     public static bool Mkdir1(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "mkdir/1");
@@ -96,7 +109,7 @@ public static partial class MetaBuiltins
     public static bool ExistsFile1(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "exists_file/1");
-        return System.IO.File.Exists(engine.OsPath(path));
+        return PrologPath.IsUsable(path) && System.IO.File.Exists(engine.OsPath(path));
     }
 
     /// <summary>GProlog-compatible <c>file_permission(+File, +Permission)</c>:
@@ -110,8 +123,9 @@ public static partial class MetaBuiltins
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "file_permission/2");
         string perm = RequireAtomPath(engine, register: 1, builtin: "file_permission/2");
-        bool isFile = System.IO.File.Exists(engine.OsPath(path));
-        bool isDir = System.IO.Directory.Exists(engine.OsPath(path));
+        bool usable = PrologPath.IsUsable(path);
+        bool isFile = usable && System.IO.File.Exists(engine.OsPath(path));
+        bool isDir = usable && System.IO.Directory.Exists(engine.OsPath(path));
         switch (perm)
         {
             case "read":
@@ -188,7 +202,7 @@ public static partial class MetaBuiltins
     public static bool ExistsDirectory1(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "exists_directory/1");
-        return System.IO.Directory.Exists(engine.OsPath(path));
+        return PrologPath.IsUsable(path) && System.IO.Directory.Exists(engine.OsPath(path));
     }
 
     // ============================================================================
@@ -302,12 +316,20 @@ public static partial class MetaBuiltins
             Tag.Int => c.AsInt,
             Tag.Float => Cell.DecodeFloat(c, engine.GetHeap(c.FloatPairedIndex)),
             Tag.Ref or Tag.AttVar => throw new ShumwayPrologException(IsoError.InstantiationError()),
-            _ => throw new ShumwayPrologException(IsoError.TypeError("number", new AtomTerm("sleep"))),
+            Tag.BigInt or Tag.Rational => Shumway.Builtins.ArithmeticEvaluator.Evaluate(engine, c).AsDouble(),
+            _ => throw new Shumway.Core.PrologRuntimeException("type_error", "number", engine, c),
         };
         if (seconds <= 0) return true;
         // Sleeping is not work: a host's clock of the engine's CPU time stops.
         bool working = engine.Host is PrologEngine { WorkClock: { } clock } && clock.Stop();
-        try { System.Threading.Thread.Sleep(TimeSpan.FromSeconds(seconds)); }
+        try
+        {
+            // The platform's sleep takes 24 days at most.
+            const double longest = 86_400;
+            for (; seconds > longest; seconds -= longest)
+                System.Threading.Thread.Sleep(TimeSpan.FromSeconds(longest));
+            System.Threading.Thread.Sleep(TimeSpan.FromSeconds(seconds));
+        }
         finally { if (working) ((PrologEngine)engine.Host!).WorkClock!.Start(); }
         return true;
     }
@@ -344,7 +366,9 @@ public static partial class MetaBuiltins
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("directory", new AtomTerm(path)));
         Term list = new AtomTerm("[]");
-        var entries = System.IO.Directory.GetFileSystemEntries(engine.OsPath(path));
+        string[] entries;
+        try { entries = System.IO.Directory.GetFileSystemEntries(engine.OsPath(path)); }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "access", "directory", path); }
         // Reverse source order so the cons chain lists them in order;
         // prepend '..' and '.' last so they head the list (SWI shape).
         for (int i = entries.Length - 1; i >= 0; i--)

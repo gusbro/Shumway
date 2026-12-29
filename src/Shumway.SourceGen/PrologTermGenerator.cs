@@ -229,7 +229,8 @@ public sealed class PrologTermGenerator : IIncrementalGenerator
             sb.Append(i1).Append("if (term is global::Shumway.Compiler.Ast.AtomTerm a && a.Name == \"")
               .Append(EscapeCs(model.Functor)).AppendLine("\")");
             sb.Append(i2).Append("return new ").Append(model.TypeName).AppendLine("();");
-            sb.Append(i1).Append("throw new global::System.InvalidCastException($\"Expected atom '")
+            sb.Append(i1).Append("throw global::Shumway.Embedding.RegisterMarshalling.WrongShape(\"")
+              .Append(EscapeCs(model.Functor)).Append("\", term, $\"Expected atom '")
               .Append(EscapeCs(model.Functor)).AppendLine("', got {term}.\");");
         }
         else
@@ -247,7 +248,8 @@ public sealed class PrologTermGenerator : IIncrementalGenerator
             sb.Append(i1).Append("if (term is global::Shumway.Compiler.Ast.AtomTerm a && a.Name == \"")
               .Append(EscapeCs(model.Functor)).AppendLine("\")");
             sb.Append(i2).Append("return new ").Append(model.TypeName).AppendLine("();");
-            sb.Append(i1).Append("throw new global::System.InvalidCastException($\"Expected atom '")
+            sb.Append(i1).Append("throw global::Shumway.Embedding.RegisterMarshalling.WrongShape(\"")
+              .Append(EscapeCs(model.Functor)).Append("\", term, $\"Expected atom '")
               .Append(EscapeCs(model.Functor)).AppendLine("', got {term}.\");");
         }
         else
@@ -255,7 +257,8 @@ public sealed class PrologTermGenerator : IIncrementalGenerator
             sb.Append(i1).Append("if (term is not global::Shumway.Compiler.Ast.CompoundTerm c || c.Functor != \"")
               .Append(EscapeCs(model.Functor)).Append("\" || c.Args.Length != ")
               .Append(model.Members.Length).AppendLine(")");
-            sb.Append(i2).Append("throw new global::System.InvalidCastException($\"Expected compound '")
+            sb.Append(i2).Append("throw global::Shumway.Embedding.RegisterMarshalling.WrongShape(\"")
+              .Append(EscapeCs(model.Functor)).Append("\", term, $\"Expected compound '")
               .Append(EscapeCs(model.Functor)).Append("/").Append(model.Members.Length)
               .AppendLine("', got {term}.\");");
 

@@ -51,7 +51,14 @@ engine.RegisterPredicates(typeof(MyPredicates));
 
 Parameter modes map from C# modifiers: plain → `+`, `out T` → `-`, `ref T?` →
 `?`. Return `IEnumerable<T>` with `NonDeterministic = true` for a backtrackable
-predicate. Errors: throw `PrologRuntimeException` to raise a catchable `error/2`.
+predicate.
+
+Errors: throw `PrologRuntimeException` to raise an error that `catch/3` takes.
+Any other exception your code throws is not a Prolog error. The program cannot
+catch it, and it comes out of the `Query` call as you threw it. If an argument
+does not fit its parameter, your method is not called and the program gets the
+usual error, for example `type_error(integer, foo)` or
+`representation_error(max_integer)`.
 
 **Advantage:** you write plain C#; no knowledge of the WAM. The common shapes
 go straight between the heap and C# values, with no intermediate tree: the

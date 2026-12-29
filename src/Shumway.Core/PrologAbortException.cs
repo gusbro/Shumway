@@ -8,7 +8,7 @@ namespace Shumway.Core;
 /// level goes back to its prompt, an executable exits with status 1, an
 /// embedding host sees it thrown from <c>Query</c> / <c>QueryAll</c>.
 /// </summary>
-public sealed class PrologAbortException : Exception
+public sealed class PrologAbortException : Exception, IRunExit
 {
     public PrologAbortException()
         : base("Prolog execution aborted.")

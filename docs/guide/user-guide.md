@@ -771,6 +771,12 @@ When a builtin or a foreign predicate raised the error, the
 `Shumway.Core.PrologRuntimeException` it threw is the `InnerException`, with
 the error's kind and detail as strings.
 
+If something fails inside Shumway in a way that no standard error describes,
+the program gets `error(system_error(Message), Name/Arity)`, and `catch/3` can
+take it. An exception thrown by your own C# code is different. `catch/3` never
+sees it, and it comes out of `Query` as you threw it. To raise an error the
+program can catch, throw a `PrologRuntimeException`.
+
 When a query calls `abort/0`, your code gets a
 `Shumway.Core.PrologAbortException` instead:
 

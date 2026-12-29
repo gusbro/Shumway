@@ -125,7 +125,7 @@ public class Chunk241Tests
         {
             new IntTerm(1), new IntTerm(2),
         });
-        Assert.Throws<InvalidCastException>(() => engine.FromTerm<C241Point>(bad));
+        Assert.ThrowsAny<InvalidCastException>(() => engine.FromTerm<C241Point>(bad));
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public class Chunk241Tests
     {
         var engine = new PrologEngine();
         var bad = new CompoundTerm("c241_point", new Term[] { new IntTerm(1) });
-        Assert.Throws<InvalidCastException>(() => engine.FromTerm<C241Point>(bad));
+        Assert.ThrowsAny<InvalidCastException>(() => engine.FromTerm<C241Point>(bad));
     }
 
     [Fact]

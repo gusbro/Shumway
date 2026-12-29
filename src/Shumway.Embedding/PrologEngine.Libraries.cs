@@ -1058,6 +1058,7 @@ public sealed partial class PrologEngine
         if (spec is AtomTerm fileAtom)
         {
             string path = fileAtom.Name;
+            CheckFileName(fileAtom);
             if (_consultBaseDir is not null && !PrologPath.IsRooted(path))
                 path = System.IO.Path.Combine(_consultBaseDir, path);
             path = _directory.Resolve(path);

@@ -226,6 +226,18 @@ which `catch/3` does not intercept. A loop that allocates no heap, such as
   `OperationCanceledException`, and `halt/0,1` ends the query with an exit code
   instead of throwing.
 
+- **Exceptions that are not Prolog errors.** One that comes from the engine's
+  code, whatever its type, is `error(system_error(Message), Name/Arity)`, and
+  `catch/3` takes it. An argument that does not convert to the C# type of a
+  foreign predicate's parameter is the ISO error of the term:
+  `type_error(integer, foo)`, `representation_error(max_integer)`. One that the
+  host's own code throws (a foreign predicate, an iterator it returned, a
+  converter, a method called from embedded C) is the host's: no `catch/3` takes
+  it and it reaches the host as it was thrown. The stack of the exception says
+  whose it is: the frame nearest the throw that is not .NET's
+  (`ExceptionOrigin`). The builtin that was running cannot say it, because a
+  foreign predicate can run goals of its own and be resumed on backtracking.
+
 There is one exception type and no hierarchy because the classification is the
 term: an ISO error term already says its kind, and a host tests the term as
 `catch/3` does. Until 2026-11-14 an error raised with no `catch/3` on the way

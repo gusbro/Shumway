@@ -986,8 +986,30 @@ public static class ArithmeticEvaluator
         return r / y == x;
     }
 
+    // The exact power: lowest terms stay lowest terms, and |a| is not 1, so a
+    // power past the platform's exponent has no representation.
+    private static Number RationalPower(in Rational a, in Number b)
+    {
+        if (!b.IsInt || b.IntValue > int.MaxValue || b.IntValue < -int.MaxValue)
+            throw new PrologRuntimeException("resource_error", "memory");
+        int e = (int)Math.Abs(b.IntValue);
+        BigInteger num = BigInteger.Pow(a.Num, e), den = BigInteger.Pow(a.Den, e);
+        return new Number(b.IntValue < 0 ? Rational.Create(den, num) : Rational.Create(num, den));
+    }
+
     private static Number Power(Number a, Number b, bool preferRationals = false)
     {
+        if (!b.IsFloat && !b.IsRat)
+        {
+            if (a.IsRat) return RationalPower(a.RatValue, in b);
+            // Past an int only the sign and the parity of an exponent count, so
+            // a big one answers as a smaller one of the same.
+            if (!a.IsFloat && !b.IsInt)
+            {
+                BigInteger exponent = b.AsBigInteger();
+                b = new Number(exponent.Sign * ((1L << 40) + (exponent.IsEven ? 0 : 1)));
+            }
+        }
         // ISO: if both operands are integers and exponent >= 0, the result is
         // integer; otherwise it's a float.
         if (!a.IsFloat && !b.IsFloat && b.IsInt && b.IntValue >= 0)
@@ -1015,7 +1037,7 @@ public static class ArithmeticEvaluator
         // 0 has no inverse (undefined), ±1 stay integer, and anything else
         // has no integer value: type_error(float, Base). Under
         // prefer_rationals (ADR-039) the exact rational 1/Base^|N| exists.
-        if (!a.IsFloat && !b.IsFloat && !a.IsRat && b.IsInt && b.IntValue < 0)
+        if (!a.IsFloat && !b.IsFloat && b.IsInt && b.IntValue < 0)
         {
             BigInteger baseInt = a.AsBigInteger();
             if (baseInt.IsZero) throw EvalError("undefined");

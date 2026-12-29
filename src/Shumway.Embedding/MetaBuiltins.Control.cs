@@ -611,7 +611,7 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "save_state/1 requires the engine to be hosted by a PrologEngine.");
         string path = RequireAtomPath(engine, register: 0, builtin: "save_state/1");
-        host.SaveState(path, dynamicOnly: false);
+        SaveTo(engine, path, target => host.SaveState(target, dynamicOnly: false));
         return true;
     }
 
@@ -625,7 +625,7 @@ public static partial class MetaBuiltins
         string path = RequireAtomPath(engine, register: 0, builtin: "save_state/2");
         Term opts = MaterializeRegister(engine, 1);
         bool dynamicOnly = ExtractDynamicOnly(opts);
-        host.SaveState(path, dynamicOnly);
+        SaveTo(engine, path, target => host.SaveState(target, dynamicOnly));
         return true;
     }
 
@@ -650,8 +650,14 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "save/1 requires the engine to be hosted by a PrologEngine.");
         string path = RequireAtomPath(engine, register: 0, builtin: "save/1");
-        host.SaveDbToFile(path);
+        SaveTo(engine, path, host.SaveDbToFile);
         return true;
+    }
+
+    private static void SaveTo(Activation engine, string path, Action<string> write)
+    {
+        try { write(engine.OsPath(path)); }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", path); }
     }
 
     /// <summary><c>restore/0</c> — Arity-compatible destructive replace:
@@ -682,12 +688,13 @@ public static partial class MetaBuiltins
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         try { host.RestoreDbFromFile(engine, path); }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
         {
             throw new Shumway.Core.PrologRuntimeException(
                 "type_error", "save_file",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", path); }
         return true;
     }
 
@@ -707,12 +714,13 @@ public static partial class MetaBuiltins
         var prevLive = host._liveConsultEngine;
         host._liveConsultEngine = engine;
         try { host.RestoreState(path); }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
         {
             throw new Shumway.Core.PrologRuntimeException(
                 "type_error", "save_state_file",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", path); }
         finally { host._liveConsultEngine = prevLive; }
         return true;
     }

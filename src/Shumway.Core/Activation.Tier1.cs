@@ -492,13 +492,28 @@ public sealed partial class Activation
 
     /// <summary>ADR-071: the path to hand to the operating system for a path
     /// a program supplied. Every builtin that touches the file system goes
-    /// through this.</summary>
-    public string OsPath(string path) => EngineDirectory?.Resolve(path) ?? path;
+    /// through this. Text that names no file is
+    /// <c>domain_error(source_sink, Path)</c>.</summary>
+    public string OsPath(string path)
+    {
+        CheckPath(path);
+        return EngineDirectory?.Resolve(path) ?? path;
+    }
+
+    private void CheckPath(string path)
+    {
+        if (!PrologPath.IsUsable(path))
+            throw new PrologRuntimeException("domain_error", "source_sink", this,
+                Cell.Atom(AtomTable.Intern(path).Id));
+    }
 
     /// <summary>ADR-071: the absolute, normalised form of a path a program
     /// supplied.</summary>
     public string FullOsPath(string path)
-        => EngineDirectory?.FullPath(path) ?? System.IO.Path.GetFullPath(path);
+    {
+        CheckPath(path);
+        return EngineDirectory?.FullPath(path) ?? System.IO.Path.GetFullPath(path);
+    }
 
     /// <summary>Free-list of dead-clause bytecode regions
     /// available for reuse by within-query incremental

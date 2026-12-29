@@ -27,10 +27,20 @@ public sealed partial class PrologEngine
         }
     }
 
+    private static void CheckFileName(AtomTerm file)
+    {
+        if (!PrologPath.IsUsable(file.Name))
+            throw new PrologRuntimeException("domain_error", "source_sink", (object)file);
+    }
+
     internal string UseModuleDirectiveText(Term spec, Term? imports)
     {
         // Resolved now: the state may be restored from another directory.
-        if (spec is AtomTerm file) spec = new AtomTerm(PrologPath.ToCanonical(_directory.FullPath(file.Name)));
+        if (spec is AtomTerm file)
+        {
+            CheckFileName(file);
+            spec = new AtomTerm(PrologPath.ToCanonical(_directory.FullPath(file.Name)));
+        }
         var goal = new CompoundTerm("use_module", imports is null ? new[] { spec } : new[] { spec, imports });
         return DirectiveText(goal);
     }

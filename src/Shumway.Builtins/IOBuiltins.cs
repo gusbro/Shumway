@@ -21,27 +21,12 @@ public static class IOBuiltins
         return true;
     }
 
-    /// <summary>The current output writer. Prefers the
-    /// per-engine stream registry's current_output (so
-    /// <c>set_output/1</c> redirects all the write-family builtins);
-    /// falls back to <see cref="Activation.Out"/> for engines without a
-    /// registry. Refuses a binary stream — text I/O on a binary
-    /// stream is permission_error(output, binary_stream, _).</summary>
     /// <summary>The writer of the current output stream, where every output
     /// predicate writes; the engine's own writer only without a stream
     /// registry. A binary current output is permission_error(output,
-    /// binary_stream).</summary>
+    /// binary_stream, S).</summary>
     public static System.IO.TextWriter CurrentWriter(Activation engine)
-    {
-        if (engine.Streams is { } reg)
-        {
-            var h = reg.CurrentOutput;
-            if (h.IsBinary)
-                throw new PrologRuntimeException("permission_error", "output,binary_stream");
-            if (h.Writer is not null) return h.Writer;
-        }
-        return engine.Out;
-    }
+        => engine.Streams is null ? engine.Out : StreamBuiltins.TextOutput(engine, streamReg: -1);
 
     /// <summary><c>nl</c> — writes a single newline character to the
     /// current output stream. With a per-engine stream registry,
@@ -49,14 +34,9 @@ public static class IOBuiltins
     /// falls back to <see cref="Activation.Out"/>.</summary>
     public static bool Nl(Activation engine)
     {
-        var cur = engine.Streams?.CurrentOutput;
-        if (cur is { IsBinary: true })
-            throw new PrologRuntimeException("permission_error", "output,binary_stream",
-                engine, StreamBuiltins.MakeStreamTerm(engine, cur));
-        var w = cur?.Writer ?? engine.Out;
         // A Prolog newline is LF on every platform (ADR-045); TextWriter's
         // WriteLine would emit the host's CRLF into an in-memory sink.
-        w.Write('\n');
+        CurrentWriter(engine).Write('\n');
         return true;
     }
 
@@ -84,15 +64,9 @@ public static class IOBuiltins
     /// ISO §8.14.2.</summary>
     public static bool Writeq2(Activation engine)
     {
-        var h = StreamBuiltins.ResolveStream(engine, engine.GetRegister(0));
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "output,binary_stream",
-                engine, engine.GetRegister(0));
-        if (h.Writer is null)
-            throw new PrologRuntimeException("permission_error", "output,stream",
-                engine, engine.GetRegister(0));
+        var writer = StreamBuiltins.TextOutput(engine, streamReg: 0);
         var opts = QuotedOptions(engine);
-        TermRenderer.Render(engine, engine.GetRegister(1), h.Writer, opts);
+        TermRenderer.Render(engine, engine.GetRegister(1), writer, opts);
         return true;
     }
 
@@ -129,15 +103,9 @@ public static class IOBuiltins
     /// §8.14.2.</summary>
     public static bool WriteTerm3(Activation engine)
     {
-        var h = StreamBuiltins.ResolveStream(engine, engine.GetRegister(0));
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "output,binary_stream",
-                engine, engine.GetRegister(0));
-        if (h.Writer is null)
-            throw new PrologRuntimeException("permission_error", "output,stream",
-                engine, engine.GetRegister(0));
+        var writer = StreamBuiltins.TextOutput(engine, streamReg: 0);
         var options = ReadWriteTermOptions(engine, optsReg: 2);
-        TermRenderer.Render(engine, engine.GetRegister(1), h.Writer, options);
+        TermRenderer.Render(engine, engine.GetRegister(1), writer, options);
         return true;
     }
 
@@ -408,14 +376,8 @@ public static class IOBuiltins
     /// <summary><c>write_canonical(+Stream, +Term)</c> — ISO §8.14.2.</summary>
     public static bool WriteCanonical2(Activation engine)
     {
-        var h = StreamBuiltins.ResolveStream(engine, engine.GetRegister(0));
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "output,binary_stream",
-                engine, engine.GetRegister(0));
-        if (h.Writer is null)
-            throw new PrologRuntimeException("permission_error", "output,stream",
-                engine, engine.GetRegister(0));
-        TermRenderer.Render(engine, engine.GetRegister(1), h.Writer,
+        var writer = StreamBuiltins.TextOutput(engine, streamReg: 0);
+        TermRenderer.Render(engine, engine.GetRegister(1), writer,
             CanonicalOptions(engine));
         return true;
     }
@@ -441,16 +403,10 @@ public static class IOBuiltins
     /// <summary><c>print(+Stream, +Term)</c>.</summary>
     public static bool Print2(Activation engine)
     {
-        var h = StreamBuiltins.ResolveStream(engine, engine.GetRegister(0));
-        if (h.IsBinary)
-            throw new PrologRuntimeException("permission_error", "output,binary_stream",
-                engine, engine.GetRegister(0));
-        if (h.Writer is null)
-            throw new PrologRuntimeException("permission_error", "output,stream",
-                engine, engine.GetRegister(0));
+        var writer = StreamBuiltins.TextOutput(engine, streamReg: 0);
         var opts = WriteOptions(engine);
         opts.Portray = engine.PortrayHook;
-        TermRenderer.Render(engine, engine.GetRegister(1), h.Writer, opts);
+        TermRenderer.Render(engine, engine.GetRegister(1), writer, opts);
         return true;
     }
 
@@ -468,19 +424,10 @@ public static class IOBuiltins
         FormatImpl(engine, CurrentWriter(engine), fmtReg: 0, argsReg: 1, "format/2");
 
     /// <summary><c>format(Stream, FormatString, Args)</c> — stream-aware
-    /// variant of <see cref="Format"/>. The stream handle must be a
-    /// foreign cell wrapping a <see cref="System.IO.StreamWriter"/>.</summary>
+    /// variant of <see cref="Format"/>.</summary>
     public static bool Format3(Activation engine)
-    {
-        // Streams are StreamHandle-wrapped via the per-engine
-        // StreamRegistry. Resolve through StreamBuiltins so atoms /
-        // aliases work too.
-        var h = StreamBuiltins.ResolveStream(engine, engine.GetRegister(0));
-        if (!h.IsWriter)
-            throw new PrologRuntimeException("permission_error", "output,stream",
-                engine, engine.GetRegister(0));
-        return FormatImpl(engine, h.Writer!, fmtReg: 1, argsReg: 2, "format/3");
-    }
+        => FormatImpl(engine, StreamBuiltins.TextOutput(engine, streamReg: 0),
+            fmtReg: 1, argsReg: 2, "format/3");
 
     private static bool FormatImpl(Activation engine, System.IO.TextWriter realOutput, int fmtReg, int argsReg, string name)
     {
@@ -512,11 +459,13 @@ public static class IOBuiltins
             // Optional column/count argument before the spec char: a literal
             // number (`~20|`, `~3c`), `*` (take it from the next argument), or
             // `` `c `` (a fill character for ~t).
-            int? num = null;
+            long? num = null;
             if (fmt[i] == '*')
             {
                 i++;
-                num = (int)FormatIntegerArg(engine, ConsumeArg(args, ref argIdx, name));
+                var given = FormatIntegerArg(engine, ConsumeArg(args, ref argIdx, name));
+                num = given > long.MaxValue ? long.MaxValue
+                    : given < long.MinValue ? long.MinValue : (long)given;
             }
             else if (fmt[i] == '`' && i + 1 < fmt.Length)
             {
@@ -525,9 +474,13 @@ public static class IOBuiltins
             }
             else
             {
-                int v = 0; bool any = false;
+                long v = 0; bool any = false;
                 while (i < fmt.Length && fmt[i] >= '0' && fmt[i] <= '9')
-                { v = v * 10 + (fmt[i] - '0'); i++; any = true; }
+                {
+                    // One digit past the limit tells as much as all of them.
+                    if (v <= MaxFormatCount) v = v * 10 + (fmt[i] - '0');
+                    i++; any = true;
+                }
                 if (any) num = v;
             }
             if (i >= fmt.Length)
@@ -541,7 +494,7 @@ public static class IOBuiltins
                 case 'n':
                     // ~Nn writes N newlines (the count already went through
                     // the arithmetic path when it came from ~*n).
-                    for (int r = 0; r < (num ?? 1); r++) output.Write('\n');
+                    for (int r = FormatCount(num, 1); r > 0; r--) output.Write('\n');
                     break;
                 case 'w':
                 {
@@ -608,12 +561,11 @@ public static class IOBuiltins
                 case 'd':
                 {
                     Cell arg = ConsumeArg(args, ref argIdx, name);
-                    if (num is int dneg && dneg < 0)
-                        throw new PrologRuntimeException("domain_error", "format_spec");
+                    int dd = FormatWidth(num, 0);
                     System.Numerics.BigInteger dv = FormatIntegerArg(engine, arg);
                     string ds = dv.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     // ~Nd inserts a decimal point N digits from the right.
-                    if (num is int dd && dd > 0)
+                    if (dd > 0)
                     {
                         bool neg = ds.StartsWith('-');
                         if (neg) ds = ds[1..];
@@ -675,8 +627,9 @@ public static class IOBuiltins
                     // ~Ns is a field width: longer text is cut to N, shorter
                     // text is padded out to N with spaces.
                     string sv = sb.ToString();
-                    if (num is int swidth)
+                    if (num is not null)
                     {
+                        int swidth = FormatWidth(num, 0);
                         int have = Utf16Text.CodePointLength(sv);
                         sv = swidth < have
                             ? sv[..Utf16Text.UnitIndexOf(sv, swidth)]
@@ -695,7 +648,7 @@ public static class IOBuiltins
                     // N fractional digits (default 6), C-printf style. An
                     // integer argument is accepted and widened.
                     double d = FormatFloatArg(engine, ConsumeArg(args, ref argIdx, name));
-                    int prec = num ?? 6;
+                    int prec = spec is 'g' or 'G' ? FormatCount(num, 6) : FormatWidth(num, 6);
                     // ~E / ~G are ~e / ~g with an upper-case exponent marker.
                     char lower = char.ToLowerInvariant(spec);
                     string fs;
@@ -748,9 +701,9 @@ public static class IOBuiltins
                 {
                     // ~Nr / ~NR — the integer argument in radix N (2..36),
                     // digits a-z (~r) or A-Z (~R).
-                    int radix = num ?? 8;
-                    if (radix < 2 || radix > 36)
-                        throw new PrologRuntimeException("domain_error", "radix");
+                    if (num is < 2 or > 36)
+                        throw new PrologRuntimeException("domain_error", "radix", (object)num.Value);
+                    int radix = (int)(num ?? 8);
                     System.Numerics.BigInteger iv =
                         FormatIntegerArg(engine, ConsumeArg(args, ref argIdx, name));
                     string r = ToRadix(iv, radix);
@@ -763,8 +716,7 @@ public static class IOBuiltins
                     // last N digits after a decimal point, and only the part
                     // to its left is grouped (`~2D` of 123456789 is
                     // 1,234,567.89).
-                    if (num is int Dneg && Dneg < 0)
-                        throw new PrologRuntimeException("domain_error", "format_spec");
+                    int places = FormatWidth(num, 0);
                     Cell deref = FormatIntegerCell(engine, ConsumeArg(args, ref argIdx, name));
                     System.Numerics.BigInteger Dv = deref.Tag switch
                     {
@@ -772,7 +724,7 @@ public static class IOBuiltins
                         Tag.BigInt => engine.AsBigInt(deref),
                         _ => throw new PrologRuntimeException("type_error", "integer"),
                     };
-                    output.Write(GroupedDecimal(Dv, num ?? 0));
+                    output.Write(GroupedDecimal(Dv, places));
                     break;
                 }
                 case 'c':
@@ -786,23 +738,24 @@ public static class IOBuiltins
                         throw new PrologRuntimeException(
                             "representation_error", "character_code");
                     string cch = Utf16Text.FromCodePoint((int)cv);
-                    int reps = num ?? 1;
-                    for (int r = 0; r < reps; r++) output.Write(cch);
+                    for (int r = FormatCount(num, 1); r > 0; r--) output.Write(cch);
                     break;
                 }
                 case 't':
                     // Fill point: ~t pads with spaces, ~`ct (or ~Nt) with
                     // the given character, when a later stop needs padding.
-                    column.AddFillPoint(num ?? ' ');
+                    if (num is long fill && !Utf16Text.IsScalarValue(fill))
+                        throw new PrologRuntimeException("representation_error", "character_code");
+                    column.AddFillPoint((int)(num ?? ' '));
                     break;
                 case '|':
                     // Absolute column stop; bare ~| means "here".
-                    column.ColumnStop(num ?? column.CurrentColumn);
+                    column.ColumnStop(FormatCount(num, column.CurrentColumn));
                     break;
                 case '+':
                     // Relative stop: N columns past where this segment began
                     // (default 8) — the standard table-column idiom.
-                    column.ColumnStop(column.SegmentStartColumn + (num ?? 8));
+                    column.ColumnStop(column.SegmentStartColumn + FormatCount(num, 8));
                     break;
                 default:
                     // An unknown ~X spec is an ISO domain_error on the
@@ -817,6 +770,24 @@ public static class IOBuiltins
             throw new PrologRuntimeException("domain_error", "format_arguments");
         return true;
     }
+
+    // The most a numeric argument may ask for: the platform takes no float with
+    // more decimals, and a column past it is past the memory there is.
+    private const int MaxFormatCount = 999_999_999;
+
+    // The numeric argument of a directive as a count, where a negative one
+    // asks for nothing.
+    private static int FormatCount(long? num, int dflt)
+    {
+        if (num is not long n) return dflt;
+        if (n > MaxFormatCount) throw new PrologRuntimeException("resource_error", "memory");
+        return (int)System.Math.Max(n, -MaxFormatCount);
+    }
+
+    // The same where a negative one means nothing.
+    private static int FormatWidth(long? num, int dflt)
+        => num is < 0 ? throw new PrologRuntimeException("domain_error", "format_spec", (object)num.Value)
+            : FormatCount(num, dflt);
 
     /// <summary>format/2's column engine. Text accumulates in a pending
     /// segment; <c>~t</c> records a fill point (with its fill character)

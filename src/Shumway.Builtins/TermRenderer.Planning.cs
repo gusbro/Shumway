@@ -25,9 +25,9 @@ public static partial class TermRenderer
         {
             Cell nCell = engine.GetHeap(functorIdx + 1);
             Resolve(engine, ref nCell);
-            if (nCell.Tag == Tag.Int && nCell.AsInt >= 0)
+            if (IsNumbervar(engine, nCell))
             {
-                output.Write(NumbervarsName(nCell.AsInt));
+                output.Write(NumbervarsName(engine, nCell));
                 return;
             }
         }

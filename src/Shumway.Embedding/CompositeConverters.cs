@@ -235,7 +235,7 @@ internal static class CompositeConverters
                 result = engine.FromTermDynamic(inner, sc.Args[0]);
                 return true;
             }
-            throw new InvalidCastException(
+            throw new TermTypeException("optional", term,
                 $"FromTerm<{type.Name}> expects 'none' or 'some(_)', got {term}.");
         }
 
@@ -282,7 +282,7 @@ internal static class CompositeConverters
             if (def == typeof(Tuple<,>))
             {
                 if (term is not CompoundTerm { Functor: "-", Args.Length: 2 } pc)
-                    throw new InvalidCastException(
+                    throw new TermTypeException("pair", term,
                         $"FromTerm<Tuple<,>> expects '-(A,B)', got {term}.");
                 var a = engine.FromTermDynamic(args[0], pc.Args[0]);
                 var b = engine.FromTermDynamic(args[1], pc.Args[1]);
@@ -293,7 +293,7 @@ internal static class CompositeConverters
             if (def == typeof(ValueTuple<,>))
             {
                 if (term is not CompoundTerm { Functor: "-", Args.Length: 2 } pc)
-                    throw new InvalidCastException(
+                    throw new TermTypeException("pair", term,
                         $"FromTerm<(,)> expects '-(A,B)', got {term}.");
                 var a = engine.FromTermDynamic(args[0], pc.Args[0]);
                 var b = engine.FromTermDynamic(args[1], pc.Args[1]);
@@ -304,7 +304,7 @@ internal static class CompositeConverters
             if (def == typeof(KeyValuePair<,>))
             {
                 if (term is not CompoundTerm { Functor: "-", Args.Length: 2 } pc)
-                    throw new InvalidCastException(
+                    throw new TermTypeException("pair", term,
                         $"FromTerm<KeyValuePair<,>> expects '-(K,V)', got {term}.");
                 var k = engine.FromTermDynamic(args[0], pc.Args[0]);
                 var v = engine.FromTermDynamic(args[1], pc.Args[1]);
@@ -408,7 +408,7 @@ internal static class CompositeConverters
             cursor = c.Args[1];
         }
         if (cursor is not AtomTerm { Name: "[]" })
-            throw new InvalidCastException(
+            throw new TermTypeException("list", cursor is VarTerm ? cursor : term,
                 $"Expected a proper Prolog list, got tail {cursor}.");
         return result;
     }

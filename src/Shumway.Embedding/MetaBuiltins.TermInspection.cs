@@ -9,34 +9,44 @@ public static partial class MetaBuiltins
     /// <summary><c>stamp_date_time(+Stamp, -DateTime, +TimeZone)</c> —
     /// converts a Unix-epoch stamp (float seconds) into the SWI
     /// <c>date(Y, M, D, H, Mi, S, Off, TZ, DST)</c> compound. The
-    /// TimeZone arg is honoured for the atoms <c>'UTC'</c> and
-    /// <c>local</c>; any other atom is treated as the local zone
-    /// (full IANA-name lookup isn't worth the System.TimeZoneInfo
-    /// wiring for the typical caller).</summary>
+    /// TimeZone is <c>'UTC'</c> or <c>local</c>, which an unbound one
+    /// means too.</summary>
     public static bool StampDateTime(Activation engine)
     {
         Cell stampCell = ResolveLocal(engine, engine.GetRegister(0));
         Cell tzCell = ResolveLocal(engine, engine.GetRegister(2));
-        if (stampCell.Tag == Tag.Ref)
+        if (stampCell.Tag is Tag.Ref or Tag.AttVar)
             throw new PrologRuntimeException("instantiation_error");
         double stamp = stampCell.Tag switch
         {
             Tag.Float => Cell.DecodeFloat(stampCell, engine.GetHeap(stampCell.FloatPairedIndex)),
             Tag.Int => stampCell.AsInt,
-            _ => throw new PrologRuntimeException("type_error", "number"),
+            Tag.BigInt or Tag.Rational => ArithmeticEvaluator.Evaluate(engine, stampCell).AsDouble(),
+            _ => throw new PrologRuntimeException("type_error", "number", engine, stampCell),
         };
-        string tzName = tzCell.Tag == Tag.Atom
-            ? (AtomTable.GetById(tzCell.AsAtomId)?.Name ?? "local")
-            : "local";
+        string tzName = tzCell.Tag switch
+        {
+            Tag.Atom => AtomTable.GetById(tzCell.AsAtomId)?.Name ?? "",
+            Tag.Ref or Tag.AttVar => "local",
+            _ => "",
+        };
+        bool isUtc = string.Equals(tzName, "UTC", StringComparison.OrdinalIgnoreCase);
+        if (!isUtc && tzName != "local")
+            throw new PrologRuntimeException("domain_error", "timezone", engine, tzCell);
 
-        DateTime utc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
-            .AddSeconds(stamp);
-        DateTime local = string.Equals(tzName, "UTC", StringComparison.OrdinalIgnoreCase)
-            ? utc
-            : utc.ToLocalTime();
-        TimeSpan offset = string.Equals(tzName, "UTC", StringComparison.OrdinalIgnoreCase)
-            ? TimeSpan.Zero
-            : TimeZoneInfo.Local.GetUtcOffset(utc);
+        DateTime local;
+        TimeSpan offset;
+        try
+        {
+            DateTime utc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(stamp);
+            offset = isUtc ? TimeSpan.Zero : TimeZoneInfo.Local.GetUtcOffset(utc);
+            local = utc + offset;
+        }
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or OverflowException)
+        {
+            // The platform's calendar is that of the years 1 to 9999.
+            throw new PrologRuntimeException("representation_error", "date");
+        }
 
         var dt = new CompoundTerm("date", new Term[]
         {
@@ -754,12 +764,11 @@ public static partial class MetaBuiltins
             : startC;
         // ISO precedence — var second arg →
         // instantiation_error; bound non-int → type_error(integer, _).
-        if (startDeref.Tag == Tag.Ref)
+        if (startDeref.Tag is Tag.Ref or Tag.AttVar)
             throw new Shumway.Core.PrologRuntimeException("instantiation_error");
-        if (startDeref.Tag != Tag.Int)
+        if (startDeref.Tag is not (Tag.Int or Tag.BigInt))
             throw new Shumway.Core.PrologRuntimeException(
                 "type_error", "integer", engine, startDeref);
-        long start = startDeref.AsInt;
 
         // The End argument is an output, but a bound non-integer is still
         // type_error(integer, End) — it can never be the next free number.
@@ -775,10 +784,9 @@ public static partial class MetaBuiltins
         engine.SetHeap(rootSlot, engine.GetRegister(0));
 
         var visited = new HashSet<int>();
-        long counter = start;
-        WalkAndNumber(engine, rootSlot, visited, ref counter);
+        long numbered = WalkAndNumber(engine, rootSlot, visited, startDeref);
 
-        return engine.UnifyRegisterWithCell(2, Cell.Int(counter));
+        return engine.UnifyRegisterWithCell(2, IntegerAfter(engine, startDeref, numbered));
     }
 
     /// <summary><c>term_variables(+Term, -Variables)</c> — ISO §8.5.5. Unifies
@@ -863,9 +871,17 @@ public static partial class MetaBuiltins
         }
     }
 
-    private static void WalkAndNumber(
-        Activation engine, int rootIdx, HashSet<int> visited, ref long counter)
+    // start + n as an integer cell: past the 60 bits of an Int cell, or from a
+    // start that is, a big one.
+    private static Cell IntegerAfter(Activation engine, Cell start, long n)
+        => start.Tag == Tag.Int ? new Number(start.AsInt + n).ToCell(engine)
+            : new Number(engine.AsBigInt(start) + n).ToCell(engine);
+
+    // How many variables it numbered, from start on.
+    private static long WalkAndNumber(
+        Activation engine, int rootIdx, HashSet<int> visited, Cell start)
     {
+        long numbered = 0;
         var work = new List<int>(32) { rootIdx };
         while (work.Count > 0)
         {
@@ -879,11 +895,11 @@ public static partial class MetaBuiltins
                 // Unbound — bind to '$VAR'(counter).
                 int varAtom = AtomTable.Intern("$VAR", permanent: true).Id;
                 int functorId = FunctorTable.Intern(varAtom, 1);
+                Cell number = IntegerAfter(engine, start, numbered++);
                 int strBase = engine.AllocateHeap(3);
                 engine.SetHeap(strBase, Cell.Str(strBase + 1));
                 engine.SetHeap(strBase + 1, Cell.Functor(functorId));
-                engine.SetHeap(strBase + 2, Cell.Int(counter));
-                counter++;
+                engine.SetHeap(strBase + 2, number);
                 // Bind addr to the new STR via a Ref to it (so trail catches it).
                 int strRefSlot = engine.AllocateHeap(1);
                 engine.SetHeap(strRefSlot, Cell.Ref(strBase));
@@ -892,6 +908,7 @@ public static partial class MetaBuiltins
             }
             PushArgsInOrder(engine, cell, work);
         }
+        return numbered;
     }
 
     // ============================================================================
@@ -1540,7 +1557,7 @@ public static partial class MetaBuiltins
     /// produce).</summary>
     public static bool PortrayClause2(Activation engine)
     {
-        TextWriter writer = ResolveTextWriter(engine, engine.GetRegister(0));
+        TextWriter writer = Shumway.Builtins.StreamBuiltins.TextOutput(engine, streamReg: 0);
         Term term = MaterializeRegister(engine, 1);
         ClausePortrayer.Print(writer, term);
         return true;
