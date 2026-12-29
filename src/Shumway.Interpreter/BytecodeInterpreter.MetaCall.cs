@@ -972,9 +972,14 @@ public sealed partial class BytecodeInterpreter
         // CallBuiltin would spin — Proceed does not advance Cp.
         // A Deallocate alone does not make it the final goal: it stands
         // before the Execute of a last goal with no arguments to load.
+        // The frame goes before the goal runs, and what only it held with it.
         Opcode following = (Opcode)code[pc + 9];
         bool tail = following == Opcode.Proceed;
-        if (following == Opcode.Deallocate && (Opcode)code[pc + 10] == Opcode.Proceed)
+        if ((following == Opcode.DeallocateProceed
+                || following == Opcode.Deallocate && (Opcode)code[pc + 10] == Opcode.Proceed)
+            // A debugger reads the clause's variables from the frame.
+            && (_engine.LastCallOptimisation
+                || _engine.Host is Shumway.Core.IDebuggableCode shown && !shown.IsDebuggable(pc)))
         {
             _engine.Deallocate();              // last goal, frame: pop it
             tail = true;

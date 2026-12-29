@@ -21,7 +21,7 @@ namespace Shumway.Embedding;
 /// contents, matching ADR-008.</para>
 /// </summary>
 public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shumway.Builtins.IFlagHost, Shumway.Builtins.IDialectAwareHost, Shumway.Builtins.IRandomHost,
-    Shumway.Core.IModuleNames
+    Shumway.Core.IModuleNames, Shumway.Core.IDebuggableCode
 {
     public const string DefaultModuleName = "user";
 

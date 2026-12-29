@@ -1148,15 +1148,16 @@ public sealed partial class IlPredicateCompiler
                     bool tailCall = nextOp < code.Length
                         && (Opcode)code[nextOp] == Opcode.Proceed
                         && !suppressProceedReturn;
-                    if (!tailCall && nextOp + 1 <= code.Length
-                        && (Opcode)code[nextOp] == Opcode.Deallocate)
-                    {
-                        // Deallocate restores the env frame's saved Cp;
-                        // the meta-call still threads but Cp's restore
-                        // is handled by the Deallocate emit downstream.
-                        // No special handling here — the non-tail path
-                        // is correct.
-                    }
+                    // A last goal of a clause with a frame: the frame goes
+                    // before the goal runs, and what only it held with it.
+                    // A goal answered here (a builtin) goes on at the
+                    // epilogue, which pops it.
+                    bool framedTailCall = !tailCall && !suppressProceedReturn
+                        && nextOp < code.Length
+                        && ((Opcode)code[nextOp] == Opcode.DeallocateProceed
+                            || (Opcode)code[nextOp] == Opcode.Deallocate
+                               && nextOp + 1 < code.Length
+                               && (Opcode)code[nextOp + 1] == Opcode.Proceed);
                     // inside a region the cursor comes from the
                     // plan (keyed by this site's pc) and the marker carries
                     // the REGION's fid, so the dispatch loop re-enters the
@@ -1259,7 +1260,14 @@ public sealed partial class IlPredicateCompiler
                     // caller's, and the callee's proceed jumps straight
                     // there — same last-call optimisation Tier-0 has
                     // for CallBuiltin followed by Proceed.
-                    if (!tailCall)
+                    // Tail with a frame: the pop restores the outer
+                    // caller's Cp.
+                    if (framedTailCall)
+                    {
+                        emit.LoadArgument(0);
+                        EmitHelperCall(emit, EngineDeallocateMethod);
+                    }
+                    else if (!tailCall)
                     {
                         emit.LoadArgument(0);
                         EmitResumeMarker(emit, markerOwnerFid, resumeCursor);
