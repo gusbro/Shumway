@@ -247,7 +247,10 @@ public sealed partial class PrologEngine
         RefuseSharedNames(bundle, name);
         _bundlesAttachedByName.TryAdd(name, path);
         _attachedLibraryPaths.Add(path);
-        AttachBundle(bundle, System.IO.Path.GetDirectoryName(path), name);
+        RecordingImport(
+            () => DirectiveText(new CompoundTerm("ensure_loaded", new Term[]
+                { new CompoundTerm("bundle", new Term[] { new AtomTerm(name) }) })),
+            () => AttachBundle(bundle, System.IO.Path.GetDirectoryName(path), name));
     }
 
     /// <summary>ADR-075, decision 6: attaches a library a bundle was linked

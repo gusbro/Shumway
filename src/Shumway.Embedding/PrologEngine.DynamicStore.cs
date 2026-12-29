@@ -2328,6 +2328,7 @@ public sealed partial class PrologEngine
             if (_dynStore.IsDynamic(pred.FunctorId)) continue;
             if (addrMap.TryGetValue(pred.FunctorId, out int a)
                 && !Shumway.Core.CallTarget.IsUnresolved(a)
+                && !IsUnlinkedEntry(engine, a)
                 && !IsBareAliasOfUserLocal(addrMap, pred.FunctorId, a))
                 continue;
             preds.Add(pred);

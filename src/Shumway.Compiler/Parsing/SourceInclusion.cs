@@ -38,9 +38,10 @@ public static class SourceInclusion
     /// name: a relative one resolves against <paramref name="baseDir"/> (the
     /// process directory when null), and one with no extension that is not a
     /// file is tried with <c>.pl</c>. <c>library(Name)</c> is asked of
-    /// <paramref name="library"/>.</summary>
+    /// <paramref name="library"/>. <paramref name="exists"/> answers for the
+    /// disk when given.</summary>
     public static string? Resolve(Term spec, string? baseDir, Func<string, string?>? library,
-        out Term? error)
+        out Term? error, Func<string, bool>? exists = null)
     {
         error = null;
         switch (spec)
@@ -52,7 +53,7 @@ public static class SourceInclusion
             case AtomTerm or StringTerm:
             {
                 string name = spec is AtomTerm a ? a.Name : ((StringTerm)spec).Content;
-                string? path = Existing(name, baseDir);
+                string? path = Existing(name, baseDir, exists);
                 if (path is null) error = Existence(spec);
                 return path;
             }
@@ -70,16 +71,17 @@ public static class SourceInclusion
 
     /// <summary>The file <paramref name="name"/> names, relative to
     /// <paramref name="dir"/>, or null when there is none.</summary>
-    public static string? Existing(string name, string? dir)
+    public static string? Existing(string name, string? dir, Func<string, bool>? exists = null)
     {
+        exists ??= File.Exists;
         try
         {
             string resolved = Shumway.Core.PrologPath.IsRooted(name)
                 ? name
                 : Path.Combine(dir ?? Directory.GetCurrentDirectory(), name);
-            if (!File.Exists(resolved) && !Path.HasExtension(resolved))
+            if (!exists(resolved) && !Path.HasExtension(resolved))
                 resolved += ".pl";
-            return File.Exists(resolved) ? Path.GetFullPath(resolved) : null;
+            return exists(resolved) ? Path.GetFullPath(resolved) : null;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException
                                    or NotSupportedException or UnauthorizedAccessException)
@@ -112,7 +114,10 @@ public static class SourceInclusion
     /// <summary>A lexer over the text of <paramref name="file"/>, whose
     /// positions name it.</summary>
     public static Lexer.Lexer LexerFor(string file, PrologFlags flags)
-        => new(Shumway.Core.TextFile.ReadAllText(file, flags.DefaultTextEncoding),
+        => LexerFor(file, Shumway.Core.TextFile.ReadAllText(file, flags.DefaultTextEncoding), flags);
+
+    public static Lexer.Lexer LexerFor(string file, string text, PrologFlags flags)
+        => new(text,
                flags.CharConversionEnabled ? flags.CharConversion : null)
            { FileId = Shumway.Core.DebugSiteTable.InternFile(file) };
 

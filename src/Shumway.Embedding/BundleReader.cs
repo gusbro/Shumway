@@ -261,13 +261,21 @@ public static class BundleReader
             {
                 bool dynamicOnly = br.ReadByte() != 0;
                 uint consultCount = br.ReadUInt32();
-                var consultHistory = new List<string>((int)consultCount);
+                var sources = new List<SavedSource>((int)consultCount);
                 for (uint i = 0; i < consultCount; i++)
-                    consultHistory.Add(ReadLengthPrefixedUtf8(br));
+                {
+                    byte how = br.ReadByte();
+                    string path = ReadLengthPrefixedUtf8(br);
+                    string module = ReadLengthPrefixedUtf8(br);
+                    sources.Add(new SavedSource(ReadLengthPrefixedUtf8(br),
+                        path.Length > 0 ? path : null, module.Length > 0 ? module : null,
+                        intoModule: (how & 4) != 0, reconsult: (how & 2) != 0, nested: (how & 1) != 0));
+                }
                 uint dynamicCount = br.ReadUInt32();
-                var dynamicClauses = new List<ShmoDynamicSeed>((int)dynamicCount);
+                var dynamics = new List<SavedDynamic>((int)dynamicCount);
                 for (uint i = 0; i < dynamicCount; i++)
                 {
+                    string owner = ReadLengthPrefixedUtf8(br);
                     string seedName = ReadLengthPrefixedUtf8(br);
                     int seedArity = (int)br.ReadUInt32();
                     uint clauseCount = br.ReadUInt32();
@@ -282,10 +290,10 @@ public static class BundleReader
                                 + $"{seedName}/{seedArity} (expected {byteCount}, got {bytes.Length}).");
                         encoded[k] = bytes;
                     }
-                    dynamicClauses.Add(new ShmoDynamicSeed(
+                    dynamics.Add(new SavedDynamic(owner.Length > 0 ? owner : null,
                         new PredicateRef(seedName, seedArity), encoded));
                 }
-                snapshot = new BundleSnapshot(dynamicOnly, consultHistory, dynamicClauses);
+                snapshot = new BundleSnapshot(dynamicOnly, sources, dynamics);
             }
         }
         // Librarian archive trailer (shumway-lib): the verbatim .shmo objects

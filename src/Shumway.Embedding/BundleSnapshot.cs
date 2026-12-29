@@ -10,10 +10,8 @@ namespace Shumway.Embedding;
 ///
 /// <para>The snapshot deliberately holds source-level Prolog text and
 /// term-encoded clauses rather than the engine's internal compiled
-/// representation: <c>RestoreState</c> re-consults sources and re-asserts
-/// dynamic clauses, so the snapshot survives engine internals evolving
-/// (bytecode layout changes, atom-table reshuffles, etc.) and the same
-/// snapshot can be loaded by a different Shumway minor version.</para>
+/// representation: <c>RestoreState</c> loads the sources again and puts the
+/// clauses in the database.</para>
 /// </summary>
 public sealed class BundleSnapshot
 {
@@ -24,26 +22,70 @@ public sealed class BundleSnapshot
     /// pass.</summary>
     public bool DynamicOnly { get; }
 
-    /// <summary>Every source string previously passed to
-    /// <see cref="PrologEngine.ConsultString"/>, in order. Excludes
-    /// the prelude (the engine ctor reloads it automatically).
-    /// Empty when <see cref="DynamicOnly"/> is true.</summary>
-    public IReadOnlyList<string> ConsultHistory { get; }
+    /// <summary>Every source loaded before the save, in order. Excludes the
+    /// prelude and the engine's own libraries. Empty when
+    /// <see cref="DynamicOnly"/> is true.</summary>
+    public IReadOnlyList<SavedSource> Sources { get; }
 
-    /// <summary>One entry per dynamic predicate that has at least one
-    /// asserted clause at snapshot time. Clauses are term-encoded via
-    /// <see cref="TermCodec"/>, preserving structural sharing but
-    /// not the original source layout (the engine's internal AST is
-    /// what gets round-tripped).</summary>
-    public IReadOnlyList<ShmoDynamicSeed> DynamicClauses { get; }
+    /// <summary>The dynamic predicates and their clauses, term-encoded via
+    /// <see cref="TermCodec"/>. A full snapshot also names those with no
+    /// clause.</summary>
+    public IReadOnlyList<SavedDynamic> Dynamics { get; }
 
     public BundleSnapshot(
         bool dynamicOnly,
-        IReadOnlyList<string> consultHistory,
-        IReadOnlyList<ShmoDynamicSeed> dynamicClauses)
+        IReadOnlyList<SavedSource> sources,
+        IReadOnlyList<SavedDynamic> dynamics)
     {
         DynamicOnly = dynamicOnly;
-        ConsultHistory = consultHistory;
-        DynamicClauses = dynamicClauses;
+        Sources = sources;
+        Dynamics = dynamics;
+    }
+}
+
+/// <summary>A source text a saved state holds, and how it was loaded.</summary>
+public sealed class SavedSource
+{
+    public string Text { get; }
+
+    /// <summary>The file it came from; null for text given as a string.</summary>
+    public string? Path { get; }
+
+    /// <summary>The module a text that declares none was loaded into.</summary>
+    public string? Module { get; }
+    public bool IntoModule { get; }
+
+    /// <summary>Loaded by <c>reconsult/1</c>, which replaces.</summary>
+    public bool Reconsult { get; }
+
+    /// <summary>Loaded or included by the source before it, which does so
+    /// again when the state is restored.</summary>
+    public bool Nested { get; }
+
+    public SavedSource(string text, string? path = null, string? module = null,
+        bool intoModule = false, bool reconsult = false, bool nested = false)
+    {
+        Text = text;
+        Path = path;
+        Module = module;
+        IntoModule = intoModule;
+        Reconsult = reconsult;
+        Nested = nested;
+    }
+}
+
+/// <summary>A dynamic predicate of a saved state. <see cref="Owner"/> is the
+/// module that owns it (ADR-038, amendment); null when none does.</summary>
+public sealed class SavedDynamic
+{
+    public string? Owner { get; }
+    public PredicateRef Indicator { get; }
+    public IReadOnlyList<byte[]> EncodedClauses { get; }
+
+    public SavedDynamic(string? owner, PredicateRef indicator, IReadOnlyList<byte[]> encodedClauses)
+    {
+        Owner = owner;
+        Indicator = indicator;
+        EncodedClauses = encodedClauses;
     }
 }

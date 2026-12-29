@@ -31,7 +31,7 @@ public sealed class Bundle
 
     /// <summary>Save-state non-null when this bundle was
     /// produced by <see cref="PrologEngine.SaveState"/> rather than
-    /// the regular shumway-link path. Carries consult history +
+    /// the regular shumway-link path. Carries the sources loaded and the
     /// dynamic clauses; <see cref="PrologEngine.RestoreState"/>
     /// consumes it. Bundles built by shumway-link have this null.</summary>
     public BundleSnapshot? Snapshot { get; }
