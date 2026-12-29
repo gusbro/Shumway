@@ -128,6 +128,10 @@ public sealed partial class PrologEngine
         => HostChange(() => Consults.ConsultStringInner(source, recordInHistory, moduleNameFallback,
             librarySource: librarySource));
 
+    internal string ResolveSourcePath(string path, bool arity = false) => Consults.ResolveSourcePath(path, arity);
+
+    internal void LoadAgain(SavedSource source) => HostChange(() => Consults.LoadAgain(source));
+
     internal void MarkModuleNonDebuggable(string moduleName)
         => Consults.MarkModuleNonDebuggable(moduleName);
 

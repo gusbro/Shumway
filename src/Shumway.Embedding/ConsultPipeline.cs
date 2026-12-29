@@ -61,8 +61,11 @@ internal sealed class ConsultPipeline
         path = ResolveSourcePath(path, E._flags.ArityCompat);
         if (path.EndsWith(".shum", StringComparison.OrdinalIgnoreCase))
         {
-            E.LoadBundleLinkingLive(() => E.LoadBundle(path));
-            E.ImportLoadedBundleIntoUser();
+            E.RecordingImport(() => E.LoadBundleDirectiveText("consult", path), () =>
+            {
+                E.LoadBundleLinkingLive(() => E.LoadBundleFile(path));
+                E.ImportLoadedBundleIntoUser();
+            });
             return;
         }
         try { LoadSourceFile(path, reconsult: false, intoModule); }
@@ -96,12 +99,12 @@ internal sealed class ConsultPipeline
     /// exist but <c>algo.pl</c> does; under <paramref name="arity"/>,
     /// Arity's <c>algo.ari</c> is looked for before it. An existing exact
     /// path, or any path that already carries an extension, is untouched.</summary>
-    internal static string ResolveSourcePath(string path, bool arity = false)
+    internal string ResolveSourcePath(string path, bool arity = false)
     {
-        if (File.Exists(path) || Path.HasExtension(path)) return path;
-        if (arity && File.Exists(path + ".ari")) return path + ".ari";
+        if (E.SourceFileExists(path) || Path.HasExtension(path)) return path;
+        if (arity && E.SourceFileExists(path + ".ari")) return path + ".ari";
         string withPl = path + ".pl";
-        return File.Exists(withPl) ? withPl : path;
+        return E.SourceFileExists(withPl) ? withPl : path;
     }
 
     /// <summary>The shared body of consulting and RE-consulting a source file:
@@ -154,9 +157,8 @@ internal sealed class ConsultPipeline
             string fullPath = E._directory.FullPath(path);
             E._loadingFiles.Add(loading);
             ConsultStringInner(
-                E._sourcesInMemory is { } inMemory && inMemory.TryGetValue(fullPath, out string? held)
-                    ? held
-                    : Shumway.Core.TextFile.ReadAllText(path, E._flags.DefaultTextEncoding),
+                E.SourceInMemory(fullPath)
+                    ?? Shumway.Core.TextFile.ReadAllText(path, E._flags.DefaultTextEncoding),
                 recordInHistory: true,
                 moduleNameFallback: moduleNameFallback ?? intoModule,
                 reconsult: reconsult,
@@ -1711,8 +1713,11 @@ internal sealed class ConsultPipeline
                 foreach (int fid in defined)
                     AbolishPredicateInModule(targetModule, fid);
             }
-            E.LoadBundleLinkingLive(() => E.LoadBundle(bundle));
-            E.ImportLoadedBundleIntoUser();
+            E.RecordingImport(() => E.LoadBundleDirectiveText("reconsult", path), () =>
+            {
+                E.LoadBundleLinkingLive(() => E.LoadBundleCore(bundle, bundleDir: null));
+                E.ImportLoadedBundleIntoUser();
+            });
         }
         else
         {
@@ -1986,6 +1991,10 @@ internal sealed class ConsultPipeline
             // (RunConsultGoal), and a load one of them makes leaves it lifted.
             bool wasSuspended = E.IlPromotion.PromotionsSuspended;
             E.IlPromotion.PromotionsSuspended = true;
+            if (recordInHistory)
+                E._consultHistory.Add(new SavedSource(source, file?.Path, moduleNameFallback,
+                    intoModule, reconsult, nested: _recordedConsults > 0));
+            if (recordInHistory) _recordedConsults++;
             // One operator-collection frame per consult: a `:- op` applied
             // during this source's parse is attributed to the module it
             // commits (nested use_module loads get their own frame).
@@ -1995,10 +2004,11 @@ internal sealed class ConsultPipeline
             _contiguity = new ContiguityState();
             try
             {
-                ConsultStringLocked(source, recordInHistory, moduleNameFallback, reconsult, intoModule, file);
+                ConsultStringLocked(source, moduleNameFallback, reconsult, intoModule, file);
             }
             finally
             {
+                if (recordInHistory) _recordedConsults--;
                 _multifileSource = prevMultifileSource;
                 _contiguity = prevContiguity;
                 E.PopOpCollection();
@@ -2008,6 +2018,29 @@ internal sealed class ConsultPipeline
                 E.IlPromotion.PromotionsSuspended = wasSuspended;
             }
         }
+    }
+
+    // The consults in progress that save_state/1 records. One inside another
+    // is made by it again when the state is restored.
+    private int _recordedConsults;
+
+    internal bool RecordingConsult => _recordedConsults > 0;
+
+    internal void InsideRecorded(Action load)
+    {
+        _recordedConsults++;
+        try { load(); }
+        finally { _recordedConsults--; }
+    }
+
+    /// <summary>Loads a source of a saved state as it was loaded the first
+    /// time. The text of a file is in <c>_sourcesInMemory</c>.</summary>
+    internal void LoadAgain(SavedSource source)
+    {
+        string? into = source.IntoModule ? source.Module : null;
+        if (source.Path is { } path) LoadSourceFile(path, source.Reconsult, into);
+        else ConsultStringInner(source.Text, recordInHistory: true, moduleNameFallback: source.Module,
+            reconsult: source.Reconsult, intoModule: source.IntoModule);
     }
 
     // Set (and consumed) by ConsultStringInner for shim/compat sources —
@@ -2044,15 +2077,8 @@ internal sealed class ConsultPipeline
         public readonly HashSet<int> Closed = new();
     }
 
-    private void ConsultStringLocked(string source, bool recordInHistory,
-        string? moduleNameFallback, bool reconsult, bool intoModule, LoadingFile? file)
+    private void ConsultStringLocked(string source, string? moduleNameFallback, bool reconsult, bool intoModule, LoadingFile? file)
     {
-        // Save-state record every user-visible consult so
-        // SaveState can serialize it. The prelude (auto-loaded by the
-        // ctor) and any other engine-internal source go through this
-        // private path with recordInHistory=false to stay out of the
-        // snapshot.
-        if (recordInHistory) E._consultHistory.Add(source);
         long editsBefore = E.StaticClauseEdits;
         // The static program is about to change. The compiled-predicate cache
         // is not cleared wholesale: the per-module transform cache fingerprints
@@ -4026,7 +4052,8 @@ internal sealed class ConsultPipeline
             // ADR-071: text with no file of its own includes relative to the
             // engine's directory when it has one.
             : E._consultBaseDir ?? (E._directory.IsPerEngine ? E._directory.Current : null);
-        string? file = Shumway.Compiler.Parsing.SourceInclusion.Resolve(spec, dir, LibraryText, out Term? formal);
+        string? file = Shumway.Compiler.Parsing.SourceInclusion.Resolve(spec, dir, LibraryText, out Term? formal,
+            E.SourceFileExists);
         if (file is not null)
         {
             var open = new List<string?>(reader.IncludedFiles) { E._currentLoadFile };
@@ -4036,7 +4063,11 @@ internal sealed class ConsultPipeline
         {
             try
             {
-                reader.Include(Shumway.Compiler.Parsing.SourceInclusion.LexerFor(file!, E._flags), file!);
+                string text = E.SourceInMemory(file!)
+                    ?? Shumway.Core.TextFile.ReadAllText(file!, E._flags.DefaultTextEncoding);
+                reader.Include(Shumway.Compiler.Parsing.SourceInclusion.LexerFor(file!, text, E._flags), file!);
+                if (_recordedConsults > 0)
+                    E._consultHistory.Add(new SavedSource(text, file, nested: true));
                 return;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -4053,7 +4084,7 @@ internal sealed class ConsultPipeline
         string? LibraryText(string name)
         {
             foreach (string libDir in E.EnumerateLibraryDirs())
-                if (Shumway.Compiler.Parsing.SourceInclusion.Existing(name, libDir) is { } found)
+                if (Shumway.Compiler.Parsing.SourceInclusion.Existing(name, libDir, E.SourceFileExists) is { } found)
                     return found;
             return null;
         }

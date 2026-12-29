@@ -9,7 +9,7 @@ public sealed partial class PrologEngine
     /// <see cref="DynamicCodePatcher"/>. Lazy so construction needs no
     /// ctor edit; the engine forwards the surface below.</summary>
     private DynamicCodePatcher? _chainPatcher;
-    private DynamicCodePatcher ChainPatcher => _chainPatcher ??= new DynamicCodePatcher(this);
+    internal DynamicCodePatcher ChainPatcher => _chainPatcher ??= new DynamicCodePatcher(this);
 
     internal DynChainTable? GetChainTable(Activation engine) => ChainPatcher.GetChainTable(engine);
     internal long ReleasePassEntries => ChainPatcher.ReleasePassEntries;

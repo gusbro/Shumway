@@ -119,6 +119,7 @@ public sealed partial class PrologEngine
                         residuesCell);
                     built = true;
                 }
+                catch (OutOfMemoryException oom) { throw new ShumwayPrologException(OutOfMemoryBall, oom); }
                 finally { engine.LeaveAtomRun(built); }
                 yield return solution;
                 // A known-last solution: don't backtrack — there's nothing
@@ -203,11 +204,21 @@ public sealed partial class PrologEngine
         BytecodeInterpreter interp, Shumway.Core.ProgramView program, Activation engine,
         Func<InterpreterResult> step)
     {
+        // The recovery a caught ball goes on at. Not a closure in step: C#
+        // allocates one on entry to the catch block, before the block can give
+        // back the memory whose lack brought it there. GoBack: the call failed.
+        const int GoBack = -2;
+        int recovery = -1;
         while (true)
         {
             try
             {
-                return step();
+                return recovery switch
+                {
+                    -1 => step(),
+                    GoBack => interp.Backtrack(program),
+                    _ => interp.RunRecovery(program, recovery),
+                };
             }
             catch (ShumwayPrologException ex)
             {
@@ -216,35 +227,24 @@ public sealed partial class PrologEngine
                 // engine was not in hand, and the engine still says which
                 // builtin was running.
                 ex.CloseContext(engine);
-                if (FailsUnderArity(ex.Term))
-                {
-                    step = () => interp.Backtrack(program);
-                    continue;
-                }
-                int addr = TryCatch(engine, Ball.Of(ex), out _, IsResourceBall(ex.Term));
-                if (addr < 0) throw;
+                if (FailsUnderArity(ex.Term)) { recovery = GoBack; continue; }
+                recovery = TryCatch(engine, Ball.Of(ex), out _, IsResourceBall(ex.Term));
+                if (recovery < 0) throw;
                 if (CatchDiag)
                     Console.Error.WriteLine(
-                        $"[CATCH-RESUME] ball={ex.Term} addr=0x{addr:X}");
-                step = () => interp.RunRecovery(program, addr);
+                        $"[CATCH-RESUME] ball={ex.Term} addr=0x{recovery:X}");
             }
-            catch (PrologRuntimeException ex)
+            catch (Exception ex) when (ex is PrologRuntimeException or OutOfMemoryException)
             {
-                MetaBuiltins.StampContext(ex, engine);
-                Term ball = MetaBuiltins.TranslateRuntimeError(ex);
-                if (FailsUnderArity(ball))
-                {
-                    step = () => interp.Backtrack(program);
-                    continue;
-                }
-                int addr = TryCatch(engine, new Ball(ball), out _,
-                    lowMemory: ex.Kind == "resource_error");
-                if (addr >= 0)
-                    step = () => interp.RunRecovery(program, addr);
-                else
-                    // The host gets the ball catch/3 would have unified with,
-                    // whether or not a catch/3 was on the way.
-                    throw new ShumwayPrologException(ball, ex);
+                Term ball = BallOf(ex, engine, out bool lowMemory);
+                if (FailsUnderArity(ball)) { recovery = GoBack; continue; }
+                recovery = TryCatch(engine, new Ball(ball), out _, lowMemory);
+                if (recovery >= 0) continue;
+                // Nothing goes on, and the exception itself takes memory.
+                engine.AbandonSolutions(0);
+                // The host gets the ball catch/3 would have unified with,
+                // whether or not a catch/3 was on the way.
+                throw new ShumwayPrologException(ball, ex);
             }
         }
     }
@@ -276,6 +276,31 @@ public sealed partial class PrologEngine
             default:
                 return false;
         }
+    }
+
+    // error(resource_error(memory), _), made while there is memory to make it.
+    private static readonly Term OutOfMemoryBall = new CompoundTerm("error", new Term[]
+    {
+        new CompoundTerm("resource_error", new Term[] { new AtomTerm("memory") }),
+        new VarTerm("_"),
+    });
+
+    /// <summary>The ISO error term of an exception of the engine's own, or of
+    /// the platform's when it finds no memory. Then nothing can be built until
+    /// something is given back: <paramref name="lowMemory"/> says so to <see
+    /// cref="TryCatchFrom"/>.</summary>
+    private static Term BallOf(Exception ex, Activation engine, out bool lowMemory)
+    {
+        lowMemory = true;
+        if (ex is not PrologRuntimeException re) return OutOfMemoryBall;
+        try
+        {
+            MetaBuiltins.StampContext(re, engine);
+            Term ball = MetaBuiltins.TranslateRuntimeError(re);
+            lowMemory = re.Kind == "resource_error";
+            return ball;
+        }
+        catch (OutOfMemoryException) { return OutOfMemoryBall; }
     }
 
     /// <summary>Walks the catch-frame stack from the innermost frame out,
@@ -2172,6 +2197,7 @@ public sealed partial class PrologEngine
         };
         if (LoadProfEnabled)
             ProfActCtorTicks += System.Diagnostics.Stopwatch.GetTimestamp() - profAc0;
+        engine.MemoryLimit = QueryMemoryLimit;
         // Heap-buffer pool: seed the fresh activation with the recycled
         // buffer (if any) before anything materializes onto the heap.
         _heapPool.Adopt(engine);
@@ -2200,7 +2226,7 @@ public sealed partial class PrologEngine
         engine.RetiredBuildResolver = _retiredBuildResolver ??= RetiredBuildAddress;
         engine.ResolveLateHelper = fid =>
         {
-            int address = TryMaterializeAssertHelper(engine, fid);
+            int address = LinkLateHelper(engine, fid);
             return address != -1 ? address : ResolveFromAttachedLibraries(engine, fid);
         };
         engine.ResolveModuleFallback = fid => ResolveModuleFallback(engine, fid);
@@ -2282,26 +2308,17 @@ public sealed partial class PrologEngine
         // Activation.NestedCatchResolver.
         engine.NestedCatchResolver = (ex, minFrameIndex) =>
         {
-            if (ex is Shumway.Core.PrologRuntimeException unstamped)
-                MetaBuiltins.StampContext(unstamped, engine);
-            Term? nestedBall = ex switch
+            if (ex is ShumwayPrologException thrown)
             {
-                ShumwayPrologException spe => spe.Term,
-                Shumway.Core.PrologRuntimeException pre =>
-                    MetaBuiltins.TranslateRuntimeError(pre),
-                _ => null,
-            };
-            if (nestedBall is null) return -1;
-            if (ex is ShumwayPrologException surfacing)
-            {
-                surfacing.CloseContext(engine);
-                nestedBall = surfacing.Term;
+                thrown.CloseContext(engine);
+                if (FailsUnderArity(thrown.Term)) return Activation.NestedCallFails;
+                return TryCatchFrom(engine, Ball.Of(thrown), minFrameIndex, out _,
+                    IsResourceBall(thrown.Term));
             }
+            if (ex is not (PrologRuntimeException or OutOfMemoryException)) return -1;
+            Term nestedBall = BallOf(ex, engine, out bool nestedLowMem);
             if (FailsUnderArity(nestedBall)) return Activation.NestedCallFails;
-            bool nestedLowMem = ex is Shumway.Core.PrologRuntimeException
-                { Kind: "resource_error" } || IsResourceBall(nestedBall);
-            Ball planted = ex is ShumwayPrologException thrown ? Ball.Of(thrown) : new Ball(nestedBall);
-            return TryCatchFrom(engine, planted, minFrameIndex, out _, nestedLowMem);
+            return TryCatchFrom(engine, new Ball(nestedBall), minFrameIndex, out _, nestedLowMem);
         };
         // Cheap throw: a throw/1 whose catcher was opened in the same dispatch
         // invocation resolves to a PC jump — no .NET exception construction or
@@ -3282,10 +3299,9 @@ public sealed partial class PrologEngine
             completed = true;
             return r;
         }
-        catch (PrologRuntimeException ex)
+        catch (Exception ex) when (ex is PrologRuntimeException or OutOfMemoryException)
         {
-            MetaBuiltins.StampContext(ex, engine);
-            throw new ShumwayPrologException(MetaBuiltins.TranslateRuntimeError(ex), ex);
+            throw new ShumwayPrologException(BallOf(ex, engine, out _), ex);
         }
         finally
         {

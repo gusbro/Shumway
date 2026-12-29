@@ -66,6 +66,20 @@ public sealed class ArityLibraryProgramNamesTests
         Assert.True(engine.Query("ctr_inc(1, V), V == programs.").Success);
     }
 
+    // A restore loads the program again.
+    [Theory]
+    [InlineData("static")]
+    [InlineData("definer_meta")]
+    public void AfterARestoredState_ItsDefinitionRunsStill(string from)
+    {
+        var (engine, _) = Link();
+        byte[] state = engine.SaveStateToBytes();
+        engine.RestoreStateFromBytes(state);
+        Assert.True(engine.Query($"ask({from}, V), V == programs.").Success);
+        Assert.True(engine.Query("ctr_inc(1, V), V == programs.").Success);
+        Assert.True(engine.Query("ask(librarys, V), V =:= 39.").Success);
+    }
+
     [Fact]
     public void TheNamesItDoesNotDefine_StayTheLibrarys()
     {

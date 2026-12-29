@@ -2352,12 +2352,9 @@ internal sealed class BundleLoader
     /// state to <paramref name="path"/> as a V6 .shum bundle.
     ///
     /// <para>Full mode (<paramref name="dynamicOnly"/> = false, the
-    /// default) captures every source previously passed to
-    /// <see cref="ConsultString"/> (in order, excluding the auto-
-    /// loaded prelude) plus every currently asserted dynamic clause.
-    /// <see cref="RestoreState"/> on a fresh engine reconstitutes
-    /// equivalent state by replaying the consults and re-asserting
-    /// the dynamic clauses.</para>
+    /// default) captures the text of every source loaded, in order, and
+    /// the clauses of every dynamic predicate. A bundle a goal loaded is
+    /// named by its path; one the host loaded is not in the state.</para>
     ///
     /// <para>Dynamic-only mode (<paramref name="dynamicOnly"/> = true)
     /// skips the consult history and captures only the dynamic
@@ -2369,48 +2366,20 @@ internal sealed class BundleLoader
     public void SaveState(string path, bool dynamicOnly = false)
     {
         ArgumentNullException.ThrowIfNull(path);
-        BundleWriter.WriteToFile(BuildSnapshotBundle(dynamicOnly), path);
+        BundleWriter.WriteToFile(E.BuildSnapshotBundle(dynamicOnly), path);
     }
 
     /// <summary>Save-state in-memory variant returning the
     /// serialized bundle bytes. Used by tests; the file-path overload
     /// is what user code typically calls.</summary>
     public byte[] SaveStateToBytes(bool dynamicOnly = false)
-        => BundleWriter.ToBytes(BuildSnapshotBundle(dynamicOnly));
-
-    private Bundle BuildSnapshotBundle(bool dynamicOnly)
-    {
-        E.InstallAllPendingClauses(null);
-        var consultHistory = dynamicOnly
-            ? (IReadOnlyList<string>)Array.Empty<string>()
-            : E._consultHistory.ToArray();
-        var dynamicSeeds = new List<ShmoDynamicSeed>();
-        foreach (var (fid, clauses) in E._dynStore.Slots)
-        {
-            if (clauses.Count == 0) continue;
-            var (atomId, arity) = FunctorTable.Lookup(fid);
-            string name = AtomTable.GetById(atomId)?.Name
-                ?? throw new InvalidOperationException(
-                    $"SaveState: functor id {fid} has no atom-table entry.");
-            var encoded = new byte[clauses.Count][];
-            for (int i = 0; i < clauses.Count; i++)
-                encoded[i] = TermCodec.EncodeClause(clauses[i]);
-            dynamicSeeds.Add(new ShmoDynamicSeed(
-                new PredicateRef(name, arity), encoded));
-        }
-        var snapshot = new BundleSnapshot(dynamicOnly, consultHistory, dynamicSeeds);
-        // A saved state is the state of an engine: nothing builds it again.
-        return new Bundle(Array.Empty<BundleEntry>(), foreignAssemblies: null, snapshot)
-        {
-            Recipe = new BundleRecipe { Tool = "save_state" },
-        };
-    }
+        => BundleWriter.ToBytes(E.BuildSnapshotBundle(dynamicOnly));
 
     /// <summary>Save-state restores a snapshot previously
-    /// written by <see cref="SaveState"/>. Full-mode snapshots reset
-    /// this engine's state first (clearing every consulted module,
-    /// dynamic clause, and operator declaration not in the parser
-    /// default) and then replay the saved consults + clauses.
+    /// written by <see cref="SaveState"/>. A full one replaces this
+    /// engine's program: the bundles the host loaded are loaded again,
+    /// without their initialization goals, then the saved sources, and
+    /// each dynamic predicate has the saved clauses.
     /// Dynamic-only snapshots merge their clauses into the current
     /// state via <c>assertz</c>, leaving consults and operators
     /// untouched.
@@ -2439,51 +2408,6 @@ internal sealed class BundleLoader
             throw new InvalidDataException(
                 "RestoreState: bundle has no save-state snapshot trailer "
                 + "(was it produced by shumway-link rather than SaveState?).");
-
-        if (!snap.DynamicOnly)
-        {
-            // Full reset: drop every consulted module (keep only the
-            // default 'user' module), every dynamic clause, the
-            // static-predicate cache, the cached static link region, the
-            // persistent dynamic buffer, and the consult-history log.
-            // Then re-consult the prelude (the ctor's first step) and
-            // replay the saved history.
-            E._modules.Clear();
-            E._modules[PrologEngine.DefaultModuleName] = new ModuleManifest(PrologEngine.DefaultModuleName);
-            E._dynStore.ClearAllSlots();
-            E.ForgetAttachedLibraries();
-            E.ResetDynChains();
-            E._staticPredicateCache.Clear();
-            E.ClearDynamicCompiles();
-            E._skipCompileMergedCache = null;   // both caches cleared
-            E._precompiledStaticPredicates.Clear();
-            E._staticLink = null;
-            E.InvalidatePersistent();
-            E._consultHistory.Clear();
-            E.InstallPrelude();
-            foreach (var src in snap.ConsultHistory)
-                E.ConsultString(src);
-        }
-
-        // Re-assert the snapshot's dynamic clauses. In full mode this
-        // restores the post-snapshot state on top of the replayed
-        // consults; in dynamic-only mode it merges into the engine as-is.
-        // We bypass the AppendDynamicClauseIncremental in-place path
-        // (which needs a live Activation) and just bookkeep via Assertz +
-        // invalidate the persistent buffer once at the end. The next
-        // query rebuilds dispatch from scratch and sees every restored
-        // clause through the normal trampoline path.
-        bool anyRestored = false;
-        foreach (var seed in snap.DynamicClauses)
-        {
-            foreach (var encoded in seed.EncodedClauses)
-            {
-                var clause = TermCodec.DecodeClause(encoded);
-                E.Assertz(clause);
-                anyRestored = true;
-            }
-        }
-        if (anyRestored) E.InvalidatePersistent();
+        E.RestoreSnapshot(snap);
     }
-
 }

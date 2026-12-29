@@ -2415,6 +2415,7 @@ public sealed partial class PrologEngine
             if (_dynStore.IsDynamic(pred.FunctorId)) continue;
             if (addrMap.TryGetValue(pred.FunctorId, out int a)
                 && !Shumway.Core.CallTarget.IsUnresolved(a)
+                && !IsUnlinkedEntry(engine, a)
                 && !IsBareAliasOfUserLocal(addrMap, pred.FunctorId, a))
                 continue;
             preds.Add(pred);
@@ -3441,7 +3442,7 @@ public sealed partial class PrologEngine
     /// compile — kept so any live activation can link one on demand
     /// (<see cref="TryMaterializeAssertHelper"/>). Grows monotonically (helper ids
     /// are never reused); each entry is a small one-or-two-clause predicate.</summary>
-    private readonly Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>
+    internal readonly Dictionary<int, Shumway.Compiler.Wam.CompiledPredicate>
         _runtimeAssertHelperPreds = new();
 
     /// <summary>The head fids a dynamic predicate's last derivation produced
@@ -3618,6 +3619,18 @@ public sealed partial class PrologEngine
         }
         RefreshLiteralPoolsIfChanged(engine);
         return addr;
+    }
+
+    /// <summary><see cref="TryMaterializeAssertHelper"/> for a call that found
+    /// no address. No mutation follows it to tell the host how long its buffer
+    /// is now, and the next query's code would go over the copy.</summary>
+    private int LinkLateHelper(Activation engine, int fid)
+    {
+        bool owned = EngineOwnsHostBuffer(engine);
+        int length = engine.ProgramLength;
+        int address = TryMaterializeAssertHelper(engine, fid);
+        if (owned && engine.ProgramLength != length) SyncPersistentFromEngine(engine);
+        return address;
     }
 
     /// <summary>Records that <paramref name="engine"/>'s buffer holds a copy of

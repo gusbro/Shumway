@@ -524,7 +524,11 @@ public sealed partial class Activation
         if (_safePointRequests != 0)
             ApplySafePointRequests();
         bool collect = _gcDiagActive || (_gcThreshold > 0 && _heapTop >= _gcThreshold);
-        if (!collect) RearmSafePointLimit();
+        if (!collect)
+        {
+            if (_releaseDue) ReleaseUnused();
+            RearmSafePointLimit();
+        }
         return collect;
     }
 
@@ -641,7 +645,7 @@ public sealed partial class Activation
 
     // Requests from other threads, one bit each, read at every safe point. One
     // field, so every safe point pays one read whatever is asked of it.
-    private const int SafePointDebugArm = 1, SafePointAtomMark = 2;
+    private const int SafePointDebugArm = 1, SafePointAtomMark = 2, SafePointRelease = 4;
     private volatile int _safePointRequests;
     // ADR-035 D5+ — the pending arm, set from the session's watcher thread.
     private System.Action<Activation>? _debugArmAction;
@@ -676,6 +680,7 @@ public sealed partial class Activation
             arm?.Invoke(this);
         }
         if ((requests & SafePointAtomMark) != 0) ServeAtomMarkRequest(heapCollectionFollows: true);
+        if ((requests & SafePointRelease) != 0) _releaseDue = true;
     }
 
     // At a backtrack safe point only the atom mark is served: a debug arm waits
@@ -734,11 +739,11 @@ public sealed partial class Activation
         HeapGcPolicy.Entry? previous = _gcLogCount > 0
             ? _gcLog[(_gcLogCount - 1) % HeapGcPolicy.LogSize] : null;
         long margin = HeapGcPolicy.Margin(last, previous, floor);
-        if (_gcCeiling == 0) _gcCeiling = HeapGcPolicy.Ceiling(_config.MaxHeapSize);
-        long next = HeapGcPolicy.NextThreshold(_heapTop, margin, _gcCeiling);
+        long next = HeapGcPolicy.NextThreshold(_heapTop, margin, HeapCeiling());
         next = System.Math.Min(next, HeapGcPolicy.ArrayLimit(_heapTop, _heap.Length, floor));
         _gcLog[_gcLogCount++ % HeapGcPolicy.LogSize] = last with { Margin = next - _heapTop };
         _gcThreshold = next > int.MaxValue ? int.MaxValue : (int)next;
+        if (_releaseDue) ReleaseUnused();
     }
 
     // ADR-016's adaptive trigger: the last collections, oldest first once the

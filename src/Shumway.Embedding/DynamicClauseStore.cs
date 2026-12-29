@@ -254,6 +254,14 @@ internal sealed class DynamicClauseStore
         _tombstones.Clear();
         _tombRank.Clear();
     }
+    /// <summary>No clause and no dynamic predicate, as when new.</summary>
+    public void Reset()
+    {
+        ClearAllSlots();
+        _functors.Clear();
+        Abolished.Clear();
+        ImplicitOnly.Clear();
+    }
     public IEnumerable<int> ClauseFunctors => _clauses.Keys;
     public int ClauseFunctorCount => _clauses.Count;
     public IEnumerable<KeyValuePair<int, List<Clause>>> Slots

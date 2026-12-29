@@ -332,8 +332,8 @@ public sealed partial class IlPredicateCompiler
         Row(ArithPushIntMethod, MachineRegs.None, MachineRegs.None);
         Row(ArithPushRegMethod, MachineRegs.All, MachineRegs.All);
         Row(ArithPushYMethod, MachineRegs.All, MachineRegs.All);
-        Row(ArithSetPermMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
-        Row(ArithSetRegMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(ArithSetPermMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
+        Row(ArithSetRegMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
         Row(ArithUnMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop, MachineRegs.None);
         Row(BuiltinEntryImplGetter, MachineRegs.None, MachineRegs.None);
         Row(BuiltinImplInvokeMethod, MachineRegs.All, MachineRegs.All);
@@ -359,8 +359,8 @@ public sealed partial class IlPredicateCompiler
         Row(DbgCheckPutVariableXMethod, MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.None);
         Row(DbgCheckPutVariableYMethod, MachineRegs.E | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.None);
 #endif
-        Row(EngineAllocateHeapUnboundMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
-        Row(EngineAllocateMethod, MachineRegs.E | MachineRegs.Cp | MachineRegs.B | MachineRegs.StackTop | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray, MachineRegs.E | MachineRegs.StackTop | MachineRegs.StackArray);
+        Row(EngineAllocateHeapUnboundMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
+        Row(EngineAllocateMethod, MachineRegs.E | MachineRegs.Cp | MachineRegs.B | MachineRegs.StackTop | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.E | MachineRegs.StackTop | MachineRegs.StackArray);
         Row(EngineBGetter, MachineRegs.B, MachineRegs.None);
         Row(EngineBacktrackSafePointDueMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop, MachineRegs.None);
         Row(EngineBacktrackSafePointMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop, MachineRegs.None);
@@ -392,7 +392,7 @@ public sealed partial class IlPredicateCompiler
         Row(EngineHeapTopGetter, MachineRegs.HeapTop, MachineRegs.None);
         Row(EngineIlTailCallPendingSetter, MachineRegs.None, MachineRegs.None);
         Row(EngineIsDynMutatedMethod, MachineRegs.None, MachineRegs.None);
-        Row(EngineMakeFloatMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
+        Row(EngineMakeFloatMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
         Row(EngineMaybeCollectHeapAtCallMethod, MachineRegs.All, MachineRegs.All);
         Row(EngineMaybeCollectHeapMethod, MachineRegs.All, MachineRegs.All);
         Row(EngineSelfTailSafePointMethod, MachineRegs.All, MachineRegs.All);
@@ -402,18 +402,18 @@ public sealed partial class IlPredicateCompiler
         Row(GuardedBuiltinCallDirectMethod, MachineRegs.All, MachineRegs.All);
         Row(GuardedBuiltinCallMethod, MachineRegs.All, MachineRegs.All);
         Row(RegisterAtMethod, MachineRegs.None, MachineRegs.None);
-        Row(EngineTrailBindMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.TrailArray, MachineRegs.TrailTop | MachineRegs.TrailArray);
+        Row(EngineTrailBindMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.TrailTop | MachineRegs.TrailArray);
         Row(EngineUnifyHeapWithCellMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.TrailTop | MachineRegs.HeapArray | MachineRegs.TrailArray);
         Row(EnginePopGuardContFailMethod, MachineRegs.None, MachineRegs.None);
         Row(EnginePopGuardContOkMethod, MachineRegs.None, MachineRegs.None);
-        Row(EnginePushChoicePointMethod, MachineRegs.E | MachineRegs.Cp | MachineRegs.B | MachineRegs.B0 | MachineRegs.StackTop | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.RegisterArray, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
+        Row(EnginePushChoicePointMethod, MachineRegs.All, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
         Row(EnginePushGuardContMethod, MachineRegs.None, MachineRegs.None);
-        Row(EnginePushIlCpMethod, MachineRegs.E | MachineRegs.Cp | MachineRegs.B | MachineRegs.B0 | MachineRegs.StackTop | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.RegisterArray, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
-        Row(EnginePushIlCpWithMarksMethod, MachineRegs.E | MachineRegs.Cp | MachineRegs.B | MachineRegs.B0 | MachineRegs.StackTop | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.RegisterArray, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
+        Row(EnginePushIlCpMethod, MachineRegs.All, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
+        Row(EnginePushIlCpWithMarksMethod, MachineRegs.All, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
         Row(EnginePutListMethod, MachineRegs.HeapTop | MachineRegs.RegisterArray, MachineRegs.RegisterArray);
-        Row(EnginePutListReservedMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
-        Row(EnginePutStructureMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
-        Row(EnginePutStructureReservedMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(EnginePutListReservedMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(EnginePutStructureMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(EnginePutStructureReservedMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
         Row(EngineRegionReturnCursorMethod, MachineRegs.Cp, MachineRegs.None);
         Row(EngineContinuationMethod, MachineRegs.HeapTop, MachineRegs.None);
         Row(ContinuationInvokeMethod, MachineRegs.All, MachineRegs.All);
@@ -426,8 +426,8 @@ public sealed partial class IlPredicateCompiler
         Row(EngineTagIlCpCpsMethod, MachineRegs.None, MachineRegs.None);
         Row(EnginePushIlCpEntryCpsMethod, MachineRegs.B, MachineRegs.None);
         Row(EngineResumeMarkerOfMethod, MachineRegs.None, MachineRegs.None);
-        Row(EnginePushCpWithMarksMethod, MachineRegs.E | MachineRegs.Cp | MachineRegs.B | MachineRegs.B0 | MachineRegs.StackTop | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.RegisterArray, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
-        Row(EnginePushLateChoicePointMethod, MachineRegs.E | MachineRegs.Cp | MachineRegs.B | MachineRegs.B0 | MachineRegs.StackTop | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.RegisterArray, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
+        Row(EnginePushCpWithMarksMethod, MachineRegs.All, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
+        Row(EnginePushLateChoicePointMethod, MachineRegs.All, MachineRegs.B | MachineRegs.StackTop | MachineRegs.Hb | MachineRegs.StackArray | MachineRegs.RegisterArray);
         Row(EngineRegistersIdenticalMethod, MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.None);
         Row(EngineCellsIdenticalMethod, MachineRegs.HeapArray, MachineRegs.None);
         Row(EngineRetryMeElseMethod, MachineRegs.All, MachineRegs.All);
@@ -459,9 +459,9 @@ public sealed partial class IlPredicateCompiler
         Row(EngineUnifyStructureMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.TrailTop | MachineRegs.HeapArray | MachineRegs.TrailArray);
         Row(EngineUnifyValueXMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.TrailTop | MachineRegs.HeapArray | MachineRegs.TrailArray);
         Row(EngineUnifyValueYMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.TrailTop | MachineRegs.HeapArray | MachineRegs.TrailArray);
-        Row(EngineUnifyVariableXMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
-        Row(EngineUnifyVariableYMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
-        Row(EngineUnifyVoidMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
+        Row(EngineUnifyVariableXMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(EngineUnifyVariableYMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
+        Row(EngineUnifyVoidMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray);
         Row(EngineUnwindTrailsMethod, MachineRegs.All, MachineRegs.All);
         Row(EngineDropUndoneWakesMethod, MachineRegs.HeapTop | MachineRegs.HeapArray, MachineRegs.None);
         Row(EngineWakeBoundaryCallMethod, MachineRegs.All, MachineRegs.All);
@@ -478,11 +478,11 @@ public sealed partial class IlPredicateCompiler
         Row(EngineFactCallMethod, MachineRegs.All, MachineRegs.All);
         Row(IlMetaCallHelperReadIntRegisterMethod, MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.None);
         Row(IlProfileCountersBump, MachineRegs.None, MachineRegs.None);
-        Row(IlPutPstrLiteralHelperMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
-        Row(IlPutPstrHelperMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(IlPutPstrLiteralHelperMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(IlPutPstrHelperMethod, MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
         // ADR-063: the reservation may grow or collect the heap, as put_pstr's.
-        Row(IlPutBlitLiteralHelperMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
-        Row(IlPutBlitGlobalHelperMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(IlPutBlitLiteralHelperMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
+        Row(IlPutBlitGlobalHelperMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.HeapArray | MachineRegs.RegisterArray);
         Row(IlGetBlitLiteralHelperMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.TrailTop | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray);
         Row(IlGetBlitGlobalHelperMethod, MachineRegs.E | MachineRegs.B | MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop | MachineRegs.StackArray | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray, MachineRegs.HeapTop | MachineRegs.TrailTop | MachineRegs.HeapArray | MachineRegs.RegisterArray | MachineRegs.TrailArray);
         Row(IlIsCopiedHelperMethod, MachineRegs.RegisterArray, MachineRegs.None);

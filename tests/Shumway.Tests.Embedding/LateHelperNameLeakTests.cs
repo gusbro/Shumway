@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using Shumway.Compiler.Wam;
+using Shumway.Core;
 using Shumway.Embedding;
 using Xunit;
 
@@ -69,5 +72,28 @@ public sealed class LateHelperNameLeakTests
         Assert.True(e.Query("lhl_d(a).").Success);
         Assert.True(e.Query("lhl_d(b).").Success);
         Assert.False(e.Query("lhl_d(c).").Success);
+    }
+
+    // A helper a call links on demand goes at the end of the buffer the next
+    // queries use too: the host has to know, or their code goes over it.
+    [Fact]
+    public void AHelperLinkedByACall_IsPartOfTheHostsBuffer()
+    {
+        var e = new PrologEngine();
+        using var open = e.QueryAll("member(X, [1, 2]).").GetEnumerator();
+        Assert.True(open.MoveNext());
+        Assert.True(e.Query("assertz((r(Y) :- findall(Z, ((Z = 1 ; Z = 2), Z < Y), [_|_]))).").Success);
+        // One the goal has not linked: a helper's code under another name.
+        int late = FunctorTable.Intern(AtomTable.Intern("late_one", permanent: true).Id, 0);
+        foreach (var helper in new List<CompiledPredicate>(e._runtimeAssertHelperPreds.Values))
+            e._runtimeAssertHelperPreds[late] = helper;
+        var goal = Assert.Single(e.ChainPatcher.LiveActivations());
+        int length = goal.ProgramLength;
+        Assert.InRange(goal.ResolveLateHelper!(late), 1, int.MaxValue);
+        Assert.True(goal.ProgramLength > length);
+        Assert.Equal(goal.ProgramLength, e._persistentLength);
+        Assert.Same(goal.CurrentProgram, e._persistentProgram);
+        Assert.True(e.Query("atom_codes(abcdef, L), length(L, 6).").Success);
+        Assert.True(open.MoveNext());
     }
 }

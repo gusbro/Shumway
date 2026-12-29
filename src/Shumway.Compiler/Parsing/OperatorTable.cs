@@ -67,6 +67,13 @@ public sealed class OperatorTable
         OnDefine?.Invoke(name, precedence, type);
     }
 
+    /// <summary>Back to the operators of <see cref="Default"/>.</summary>
+    public void Reset()
+    {
+        _byName.Clear();
+        foreach (var (name, info) in Default()._byName) _byName[name] = info;
+    }
+
     /// <summary>Fired after every successful <see cref="Define"/>. The embedding
     /// layer uses it to attribute each operator to the module whose consult
     /// defined it (a <c>:- op</c> is applied here, at parse time), so

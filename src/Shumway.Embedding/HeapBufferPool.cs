@@ -50,6 +50,14 @@ internal sealed class HeapBufferPool
     /// materializes anything onto the heap.</summary>
     public void Adopt(Activation activation)
     {
+        // Under a limit, a buffer as long as the last query needed could leave
+        // this one no room for the rest.
+        if (activation.MemoryLimit > 0)
+        {
+            long most = activation.MemoryLimit / 4 / 8;
+            if (_pooledHeap?.LongLength > most) _pooledHeap = null;
+            if (_pooledStack?.LongLength > most) _pooledStack = null;
+        }
         var heap = _pooledHeap ?? new Cell[DefaultHeapCells];
         _pooledHeap = null;
         activation.AdoptHeapBuffer(heap);

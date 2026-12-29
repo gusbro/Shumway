@@ -82,9 +82,12 @@ public sealed partial class PrologEngine
     /// does for a program. A legacy library has nothing to import.</summary>
     private void UseLibraryIntoUser(string name)
     {
-        UseLibrary(name);
-        if (_modules.TryGetValue(name, out var manifest) && manifest.IsExportQualified)
-            ImportAllExportsIntoUser(name);
+        RecordingImport(() => UseModuleDirectiveText(new CompoundTerm("library", new Term[] { new AtomTerm(name) }), null), () =>
+        {
+            UseLibrary(name);
+            if (_modules.TryGetValue(name, out var manifest) && manifest.IsExportQualified)
+                ImportAllExportsIntoUser(name);
+        });
         if (name == LibraryBundles.Arity) KeepProgramNamesFromArityLibrary();
     }
 
@@ -130,7 +133,7 @@ public sealed partial class PrologEngine
         if (!_loadedEngineLibraries.Add(name)) return;
         LoadBundleLinkingLive(() =>
         {
-            LoadBundle(LibraryBundles.Get(name));
+            LoadBundleCore(LibraryBundles.Get(name), bundleDir: null);
             SeedMetaTemplatesFromSource(LibraryBundles.SourceOf(name));
             MarkModuleNonDebuggable(name);   // ADR-035 — a library, not the user's code
         });
@@ -930,9 +933,9 @@ public sealed partial class PrologEngine
         path = "";
         return false;
 
-        static string? Existing(string candidate)
+        string? Existing(string candidate)
         {
-            try { return System.IO.File.Exists(candidate) ? candidate : null; }
+            try { return SourceFileExists(candidate) ? candidate : null; }
             catch { return null; }   // an invalid path component
         }
 
@@ -1092,9 +1095,9 @@ public sealed partial class PrologEngine
             if (_consultBaseDir is not null && !PrologPath.IsRooted(path))
                 path = System.IO.Path.Combine(_consultBaseDir, path);
             path = _directory.Resolve(path);
-            if (!System.IO.Path.HasExtension(path) && System.IO.File.Exists(path + ".pl"))
+            if (!System.IO.Path.HasExtension(path) && SourceFileExists(path + ".pl"))
                 path += ".pl";
-            bool exists = System.IO.File.Exists(path);
+            bool exists = SourceFileExists(path);
             // A module that is loaded and is what the name means: importing it
             // again loads nothing.
             if (_modules.ContainsKey(fileAtom.Name) && IsLoadedModuleOf(fileAtom.Name, exists ? path : null))

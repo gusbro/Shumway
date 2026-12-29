@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Shumway.Core;
 
@@ -189,10 +190,21 @@ public sealed partial class Activation
     {
         SolutionBuffersPushed++;
         (_allSolutions ??= new List<SolutionBuffer>()).Add(buffer);
+        if (_memoryLimit > 0) buffer.ChargedTo = this;
         _topSolutions = buffer;
     }
 
     public SolutionBuffer PopSolutions()
+    {
+        var buffer = PopSolutionsStillCounted();
+        if (_memoryLimit > 0) buffer.ChargedTo = null;
+        return buffer;
+    }
+
+    /// <summary>As <see cref="PopSolutions"/> for a buffer that is still read:
+    /// <see cref="MemoryLimit"/> counts it until <see
+    /// cref="SolutionBuffer.Release"/>.</summary>
+    public SolutionBuffer PopSolutionsStillCounted()
     {
         var buffer = _topSolutions
             ?? throw new InvalidOperationException("No findall/bagof/setof call is collecting.");
@@ -400,7 +412,7 @@ public sealed partial class Activation
 
     [System.Runtime.CompilerServices.MethodImpl(
         System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static void GrowIfNeeded<T>(ref T[] buffer, int top, int extra, int maxSize, string name)
+    private void GrowIfNeeded<T>(ref T[] buffer, int top, int extra, int maxSize, string name)
     {
         long required = (long)top + extra;
         if (required <= buffer.Length) return;
@@ -414,19 +426,17 @@ public sealed partial class Activation
         // must leave the query alive.
         if (maxSize > 0 && newSize > maxSize)
         {
-            if (required > maxSize)
-            {
-                LastExhausted = name;
-                throw new PrologRuntimeException("resource_error", "memory") { Origin = ErrorOrigin.Engine };
-            }
+            if (required > maxSize) throw MemoryExhausted(name);
             newSize = maxSize;
         }
-        if (newSize > int.MaxValue)
+        if (_memoryLimit > 0)
         {
-            LastExhausted = name;
-            throw new PrologRuntimeException("resource_error", "memory") { Origin = ErrorOrigin.Engine };
+            long allowed = LengthAllowed(buffer.Length, Unsafe.SizeOf<T>());
+            if (required > allowed) throw MemoryExhausted(name);
+            newSize = SizeUnderLimit(required, newSize, allowed);
         }
-        Profiler.Realloc(name, (long)newSize * System.Runtime.CompilerServices.Unsafe.SizeOf<T>());
+        if (newSize > int.MaxValue) throw MemoryExhausted(name);
+        Profiler.Realloc(name, (long)newSize * Unsafe.SizeOf<T>());
         // A machine that cannot hold the doubled buffer raises .NET's OOM
         // from the resize itself, long before the int.MaxValue guard — the
         // buffer is untouched (Resize allocates before copying), so it maps
@@ -434,11 +444,8 @@ public sealed partial class Activation
         // what makes length(L,L)'s enumeration end in the ISO-sanctioned
         // outcome on any machine, not only ones with 16 GB to burn.
         try { Array.Resize(ref buffer, (int)newSize); }
-        catch (OutOfMemoryException)
-        {
-            LastExhausted = name;
-            throw new PrologRuntimeException("resource_error", "memory") { Origin = ErrorOrigin.Engine };
-        }
+        catch (OutOfMemoryException) { throw MemoryExhausted(name); }
+        if (_memoryLimit > 0) CollectBeforeTheLimit();
     }
 
     // ----- Internal / test hooks -----

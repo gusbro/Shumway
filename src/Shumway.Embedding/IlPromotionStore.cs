@@ -290,6 +290,15 @@ public sealed partial class IlPromotionStore
     }
 
     /// <summary>Whether a bundle offers compiled code for the functor, not yet bound.</summary>
+    /// <summary>The predicates with code, installed or offered.</summary>
+    internal List<int> FunctorsWithCode()
+    {
+        var fids = new List<int>(_delegates.Keys);
+        fids.AddRange(_offers.Keys);
+        fids.AddRange(_bundleCode);
+        return fids;
+    }
+
     public bool HasOffer(int functorId) => _offers.ContainsKey(functorId);
 
     /// <summary>Whether any offer stands: a promotion can install mid-query.</summary>
