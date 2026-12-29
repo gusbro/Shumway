@@ -235,10 +235,12 @@ public sealed partial class PrologEngine
             return new DynamicShadow(null, 0, "dynamic with a precompiled float pool");
         if (engine.CurrentProgram is null
             || engine.CurrentFunctorAddresses is not Shumway.Core.LayeredIntMap<int> addrMap
-            || engine.SwitchTables is not { } switchTables)
+            || engine.SwitchTables is null
+            || !ChainPatcher.OpenQueriesHaveRoom(engine, 0))
             return new DynamicShadow(null, 0);
         var snap = taken ?? BuildDynamicSnapshot(fid);
-        if (snap is null) return new DynamicShadow(null, 0);
+        if (snap is null || !ChainPatcher.OpenQueriesHaveRoom(engine, snap.Bytecode.Length))
+            return new DynamicShadow(null, 0);
 
         var (atomId, arity) = FunctorTable.Lookup(fid);
         string name = AtomTable.GetById(atomId)?.Name ?? "";
@@ -252,17 +254,18 @@ public sealed partial class PrologEngine
 
         bool ownsHost = EngineOwnsHostBuffer(engine);
         int loadOffset = engine.ProgramLength;
+        int tableBase = ChainPatcher.SharedTableBase(engine);
         var link = new Shumway.Compiler.Wam.Linker().Link(
             new[] { clone }, loadOffset,
             externalSymbols: new OutlivingSymbols(engine, addrMap),
-            switchTableIdBase: switchTables.Count);
+            switchTableIdBase: tableBase);
         int at = engine.AppendCode(link.Bytecode);
         var table = GetOrCreateChainTable(engine);
         ChainPatcher.NoteCodeUnit(table, link.Bytecode, LinkAtomIds(link));
         // ADR-049 (point 17): a load patches it for the calls running in it.
         (table.SnapshotCopies ??= new()).Add(new SnapshotCopy(at, at + snap.Bytecode.Length, fid,
             new WeakReference<Shumway.Compiler.Wam.CompiledPredicate>(snap)));
-        switchTables.AddRange(link.SwitchTables);
+        ChainPatcher.ShareTables(engine, link.SwitchTables, tableBase, adopt: ownsHost);
         SyncOrInvalidateAfterMutation(engine, ownsHost);
         RefreshLiteralPoolsIfChanged(engine);
         engine.BumpProgramGeneration();
