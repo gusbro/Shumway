@@ -1548,7 +1548,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     internal PrologEngine CreateSubEngine()
     {
         InstallAllPendingClauses(null);
-        var sub = new PrologEngine { Out = Out, _madeBy = this };
+        var sub = new PrologEngine { Out = Out, _madeBy = this, QueryMemoryLimit = QueryMemoryLimit };
         // Replace the sub-engine's default empty module set with deep copies
         // of ours so modifications in the sub-engine never bleed back.
         sub._modules.Clear();

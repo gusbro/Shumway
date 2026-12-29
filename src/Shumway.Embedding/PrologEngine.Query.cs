@@ -2123,6 +2123,7 @@ public sealed partial class PrologEngine
         };
         if (LoadProfEnabled)
             ProfActCtorTicks += System.Diagnostics.Stopwatch.GetTimestamp() - profAc0;
+        engine.MemoryLimit = QueryMemoryLimit;
         // Heap-buffer pool: seed the fresh activation with the recycled
         // buffer (if any) before anything materializes onto the heap.
         _heapPool.Adopt(engine);

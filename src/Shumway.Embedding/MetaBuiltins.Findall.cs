@@ -41,9 +41,10 @@ public static partial class MetaBuiltins
     /// and unifies <c>List</c> with the list of its solutions.</summary>
     public static bool FindallCollect(Activation engine)
     {
-        var solutions = CloseSolutions(engine);
+        // Closed after the copy: both are there while it is made.
+        var solutions = OpenSolutions(engine);
         Cell list = solutions.EmitList(engine, openTail: false, out _);
-        engine.RecycleSolutions(solutions);
+        engine.RecycleSolutions(CloseSolutions(engine));
         return engine.UnifyRegisterWithCell(0, list);
     }
 
@@ -51,9 +52,9 @@ public static partial class MetaBuiltins
     /// the solutions, then <c>Tail</c>.</summary>
     public static bool FindallCollectWithTail(Activation engine)
     {
-        var solutions = CloseSolutions(engine);
+        var solutions = OpenSolutions(engine);
         Cell list = solutions.EmitList(engine, openTail: true, out Cell tail);
-        engine.RecycleSolutions(solutions);
+        engine.RecycleSolutions(CloseSolutions(engine));
         return engine.UnifyRegisterWithCell(0, list) && engine.UnifyRegisterWithCell(1, tail);
     }
 
@@ -88,7 +89,7 @@ public static partial class MetaBuiltins
         sb.Clear();
         AppendHeapWitnessKey(engine, witness, vars, path, sb);
         var solutions = OpenSolutions(engine);
-        (solutions.Keys ??= new List<string>()).Add(sb.ToString());
+        solutions.AddKey(sb.ToString());
         solutions.Add(engine, engine.GetRegister(0));
         return true;
     }
@@ -254,9 +255,7 @@ public static partial class MetaBuiltins
     /// with the group representative's — which is exactly the
     /// bind-bagof-keys step, aliasing witness variables shared with the
     /// templates — so a caller that cuts after the first group never pays
-    /// for the rest. The cursor holds the solution buffer, never heap
-    /// addresses, so a heap collection between two groups moves nothing it
-    /// relies on. Kind <c>setof</c> sorts and de-duplicates each bag;
+    /// for the rest. Kind <c>setof</c> sorts and de-duplicates each bag;
     /// <c>bagof</c> keeps generation order. Fails when the goal produced no
     /// solutions.</summary>
     public static bool BagofNext(Activation engine)
@@ -264,41 +263,128 @@ public static partial class MetaBuiltins
         Cell kindCell = ResolveLocal(engine, engine.GetRegister(0));
         bool sortBags = kindCell.Tag == Tag.Atom
             && AtomTable.GetById(kindCell.AsAtomId)?.Name == "setof";
-        var solutions = CloseSolutions(engine);
-        if (solutions.Count == 0) return false;
+        // Open until the groups have a choice point that lets go of it: an
+        // error before drops it with the call.
+        var solutions = OpenSolutions(engine);
+        if (solutions.Count == 0)
+        {
+            CloseSolutions(engine);
+            return false;
+        }
+        var (members, starts) = GroupByWitness(engine, solutions);
+        var groups = new BagofGroups(solutions, members, starts, sortBags, engine.BuiltinReturnPc);
+        return groups.Start(engine);
+    }
 
-        var byKey = new Dictionary<string, List<int>>(StringComparer.Ordinal);
-        var groups = new List<List<int>>();
-        for (int s = 0; s < solutions.Count; s++)
+    /// <summary>The solutions, group after group in standard order of the
+    /// witness, each group's in the order they were found; and where each group
+    /// starts, with the end of the last one.</summary>
+    private static (int[] Members, int[] Starts) GroupByWitness(Activation engine, SolutionBuffer solutions)
+    {
+        int n = solutions.Count;
+        var groupOf = new int[n];
+        var first = new List<int>();
+        var size = new List<int>();
+        var byKey = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int s = 0; s < n; s++)
         {
             string key = solutions.Keys![s];
-            if (!byKey.TryGetValue(key, out List<int>? group))
+            if (!byKey.TryGetValue(key, out int g))
             {
-                group = new List<int>();
-                byKey[key] = group;
-                groups.Add(group);
+                g = first.Count;
+                byKey.Add(key, g);
+                first.Add(s);
+                size.Add(0);
             }
-            group.Add(s);
+            groupOf[s] = g;
+            size[g]++;
+        }
+        int count = first.Count;
+        solutions.ReplaceKeys((n + count + 1L) * sizeof(int));
+
+        var order = new int[count];
+        for (int g = 0; g < count; g++) order[g] = g;
+        if (count > 1)
+        {
+            // Standard order of the witness: emit each group's representative
+            // pair once and compare witnesses with the engine comparator. The
+            // emitted cells are used only within this call (builtins run
+            // between safe points — no collection moves them) and then become
+            // ordinary garbage.
+            var reps = new Cell[count];
+            for (int g = 0; g < count; g++)
+                reps[g] = WitnessOf(engine, solutions.Emit(engine, first[g]));
+            System.Array.Sort(order, (x, y) =>
+                StandardOrderComparator.Compare(engine, reps[x], reps[y]));
         }
 
-        // Standard order of the witness: emit each group's representative
-        // pair once and compare witnesses with the engine comparator. The
-        // emitted cells are used only within this call (builtins run
-        // between safe points — no collection moves them) and then become
-        // ordinary garbage.
-        var reps = new Cell[groups.Count];
-        for (int i = 0; i < groups.Count; i++)
-            reps[i] = WitnessOf(engine, solutions.Emit(engine, groups[i][0]));
-        var order = new int[groups.Count];
-        for (int i = 0; i < order.Length; i++) order[i] = i;
-        System.Array.Sort(order, (x, y) =>
-            StandardOrderComparator.Compare(engine, reps[x], reps[y]));
-        var ordered = new List<int>[groups.Count];
-        for (int i = 0; i < order.Length; i++) ordered[i] = groups[order[i]];
+        var starts = new int[count + 1];
+        var next = new int[count];
+        for (int rank = 0; rank < count; rank++)
+        {
+            next[order[rank]] = starts[rank];
+            starts[rank + 1] = starts[rank] + size[order[rank]];
+        }
+        var members = new int[n];
+        for (int s = 0; s < n; s++) members[next[groupOf[s]]++] = s;
+        return (members, starts);
+    }
 
-        int returnPc = engine.BuiltinReturnPc;
-        return IndexEnumCursor.Start(engine, ordered.Length, arity: 2, returnPc,
-            (e, i) => UnifyGroup(e, solutions, ordered[i], sortBags));
+    /// <summary>The groups of a bagof/3 or setof/3 call, one per solution. It
+    /// holds the solution buffer and never a heap address, so a collection
+    /// between two groups moves nothing it relies on. The memory limit counts
+    /// the buffer until the last group is given or the rest are dropped.</summary>
+    private sealed class BagofGroups : IAtomHolder, IReturnHolder
+    {
+        private readonly SolutionBuffer _solutions;
+        private readonly int[] _members;
+        private readonly int[] _starts;
+        private readonly bool _sortBags;
+        private readonly int _returnPc;
+        private int _next;
+
+        internal BagofGroups(SolutionBuffer solutions, int[] members, int[] starts, bool sortBags, int returnPc)
+        {
+            _solutions = solutions;
+            _members = members;
+            _starts = starts;
+            _sortBags = sortBags;
+            _returnPc = returnPc;
+        }
+
+        int IReturnHolder.ReturnPc => _returnPc;
+
+        public void MarkAtoms(AtomMarkSet set) => _solutions.MarkAtoms(set);
+
+        internal bool Start(Activation engine)
+        {
+            if (_starts.Length == 2)
+            {
+                bool only = UnifyGroup(engine, _solutions, _members, _sortBags);
+                CloseSolutions(engine);
+                return only;
+            }
+            engine.ArmBuiltinChoicePoint(Resume, arity: 2, more: true, isResume: false, onPrune: _solutions.Release);
+            engine.PopSolutionsStillCounted();
+            _next = 1;
+            return UnifyGroup(engine, _solutions, Group(0), _sortBags);
+        }
+
+        private ReadOnlySpan<int> Group(int g) => _members.AsSpan(_starts[g], _starts[g + 1] - _starts[g]);
+
+        private bool Resume(Activation engine, int _)
+        {
+            int g = _next++;
+            _solutions.Given(Group(g - 1), _members.AsSpan(_starts[g]));
+            bool more = _next < _starts.Length - 1;
+            engine.ArmBuiltinChoicePoint(Resume, arity: 2, more, isResume: true);
+            bool ok;
+            // Without the choice point nothing else lets go of the buffer.
+            try { ok = UnifyGroup(engine, _solutions, Group(g), _sortBags); }
+            finally { if (!more) _solutions.Release(); }
+            if (ok) engine.ResumeAtReturnPc(_returnPc);
+            return ok;
+        }
     }
 
     private static Cell WitnessOf(Activation engine, Cell pair)
@@ -316,15 +402,15 @@ public static partial class MetaBuiltins
     /// <summary>Materialises one witness group and unifies register 1 with
     /// its <c>Witness-Bag</c> pair.</summary>
     private static bool UnifyGroup(
-        Activation engine, SolutionBuffer solutions, List<int> group, bool sortBags)
+        Activation engine, SolutionBuffer solutions, ReadOnlySpan<int> group, bool sortBags)
     {
         Cell repPair = solutions.Emit(engine, group[0]);
         Cell witness = WitnessOf(engine, repPair);
         int witnessSlot = engine.AllocateHeap(1);
         engine.SetHeap(witnessSlot, witness);
 
-        var bag = new List<Cell>(group.Count) { TemplateOf(engine, repPair) };
-        for (int i = 1; i < group.Count; i++)
+        var bag = new List<Cell>(group.Length) { TemplateOf(engine, repPair) };
+        for (int i = 1; i < group.Length; i++)
         {
             Cell p = solutions.Emit(engine, group[i]);
             // bind_bagof_keys: aliasing this pair's witness into the shared

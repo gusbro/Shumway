@@ -108,7 +108,7 @@ public sealed class CellsAllocatedDerivationTests
         ite 763 763
         cut 24 24
         catch 13265 13265
-        colls 326 326
+        colls 318 318
         gc 120005 120005
         autogc 2400061 2400061
         asserts 20619 20619

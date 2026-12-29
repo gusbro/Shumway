@@ -646,6 +646,7 @@ public sealed partial class Activation
         _e = f.RecoveryE;
         _cp = f.RecoveryCp;
         _stackTop = f.SnapE;
+        ReleaseUnderPressure();
         Debug?.OnUnwind(this);   // ADR-035: the goals the ball left have no port
     }
 
@@ -660,6 +661,7 @@ public sealed partial class Activation
         // call would record into one.
         if (_allSolutions is { } open && open.Count > allSolutions)
         {
+            for (int i = allSolutions; i < open.Count; i++) open[i].ChargedTo = null;
             open.RemoveRange(allSolutions, open.Count - allSolutions);
             _topSolutions = open.Count > 0 ? open[^1] : null;
         }

@@ -122,6 +122,7 @@ public sealed partial class Activation
     public Cell MakeRational(Rational value)
     {
         if (value.IsInteger) return MakeBigInt(value.Num);
+        if (_memoryLimit > 0) ChargeRational(RationalBytes(value));
         int id = _rationalTable.Count;
         _rationalTable.Add(value);
         EnsureExtraTrailCapacity(1);
@@ -248,6 +249,7 @@ public sealed partial class Activation
     private void NumericSweepUnmarked(bool[]? ratLive)
     {
         SweepSideTable(_rationalTable, ratLive);
+        if (_memoryLimit > 0) CountLiveRationals();
     }
 
     /// <summary>Releases every entry the collector disproved. Dead entries
@@ -1708,7 +1710,12 @@ public sealed partial class Activation
                 break;
             case TrailType.RationalAlloc:
                 if (_rationalTable.Count > entry.HeapIdx)
+                {
+                    if (_memoryLimit > 0)
+                        for (int r = entry.HeapIdx; r < _rationalTable.Count; r++)
+                            _rationalBytes -= RationalBytes(_rationalTable[r]);
                     _rationalTable.RemoveRange(entry.HeapIdx, _rationalTable.Count - entry.HeapIdx);
+                }
                 break;
             case TrailType.MutableSet:
             {
