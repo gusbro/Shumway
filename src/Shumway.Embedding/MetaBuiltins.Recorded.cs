@@ -54,7 +54,7 @@ public static partial class MetaBuiltins
         PrologEngine host = RequireHost(engine, "recorded/3");
         var (atomId, keyTerm) = ReadRecordedKey(engine, 0, "recorded/3");
         int returnPc = engine.BuiltinReturnPc;
-        return new RecordedCursor(host, atomId, keyTerm, returnPc).Start(engine);
+        return new RecordedCursor(host, atomId, keyTerm, returnPc, LiveFlags(engine).ArityCompat).Start(engine);
     }
 
     // The snapshot keeps records the consumer may have erased: their atoms are
@@ -75,10 +75,16 @@ public static partial class MetaBuiltins
         private List<(long Ref, SolutionBuffer Value)>? _snapshot;
         private int _snapIdx;
         private long _lastYieldedRef = -1;
+        // Under arity_compat a retry reads the chain as it is then, from the
+        // record after the one it gave (ADR-015): a loop that records under
+        // the key it reads goes on to what it added. No snapshot.
+        private readonly bool _live;
+        private RecordedDatabase.RecordEntry? _last;
         public readonly Func<Activation, int, bool> Resume;
 
-        public RecordedCursor(PrologEngine host, int atomId, Term? key, int returnPc)
+        public RecordedCursor(PrologEngine host, int atomId, Term? key, int returnPc, bool live = false)
         {
+            _live = live;
             _host = host;
             _atomId = atomId;
             _key = key;
@@ -107,8 +113,37 @@ public static partial class MetaBuiltins
                 foreach (var (_, value) in snapshot) value.MarkAtoms(set);
         }
 
+        // The record after one this cursor gave, as the chain is now. An
+        // erased record leads to the one that followed it when it was erased:
+        // erased as the last one, it leads nowhere, whatever is recorded later.
+        private static LinkedListNode<RecordedDatabase.RecordEntry>? After(RecordedDatabase.RecordEntry given)
+        {
+            var node = given.Erased ? given.NextWhenErased : given.Node!.Next;
+            while (node is not null && node.Value.Erased) node = node.Value.NextWhenErased;
+            return node;
+        }
+
+        private bool AttemptLive(Activation engine, bool isResume)
+        {
+            int patSlot = engine.AllocateHeap(1);
+            engine.SetHeap(patSlot, engine.GetRegister(1));
+            Cell patCell = engine.GetHeap(engine.Deref(patSlot));
+            bool patIsVar = patCell.Tag == Tag.Ref || patCell.Tag == Tag.AttVar;
+            for (var n = isResume ? After(_last!) : Chain()?.First; n is not null; n = n.Next)
+            {
+                var cand = n.Value;
+                if (!patIsVar && !TrialUnifies(engine, patSlot, cand.Value)) continue;
+                _last = cand;
+                // Always a choice point: a record added after this one is
+                // found by the retry.
+                return YieldCandidate(engine, (cand.Ref, cand.Value), isResume, more: true);
+            }
+            return false;
+        }
+
         private bool Attempt(Activation engine, bool isResume)
         {
+            if (_live) return AttemptLive(engine, isResume);
             if (isResume && _snapshot is null)
             {
                 // Lazy tail snapshot: exactly one entry has been yielded so

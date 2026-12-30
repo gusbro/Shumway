@@ -1331,6 +1331,23 @@ Tests: `DirectiveOrderTests`;
 `BundleFlagDirectivesTests`;
 `LoadInAGoalAdoptionTests.AQueryADirectiveStartsFromTheHost_AdoptsTheLoad`.
 
+## Amendment (2026-12-30): under arity_compat a retry of recorded/3 reads the chain as it is
+
+The mode's view of a dynamic predicate is each clause as it is when the call
+reaches it. The recorded database had the other view: the first retry of
+`recorded/3` copied the rest of the chain, and no choice point was left when
+no later record matched yet. A loop that reads a record, records what
+follows from it under the same key and fails, which is how a program of the
+dialect keeps a work list, stopped after its first round.
+
+Under the mode a retry goes to the record after the one it gave, in the chain
+as it is then, and `recorded/3` always leaves its choice point. An erased
+record leads to the one that followed it when it was erased; erased as the
+last of its chain it leads nowhere, whatever is recorded later. Without the
+mode nothing changes.
+
+Tests: `ArityRecordedLoopTests`.
+
 ## Quick reference
 
 | Decision | See |

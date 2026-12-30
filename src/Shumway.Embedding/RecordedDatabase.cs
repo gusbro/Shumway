@@ -51,6 +51,10 @@ internal sealed class RecordedDatabase
         // dictionary <c>Erase</c> cleans up when the chain empties.
         internal int AtomId = -1;
         internal LinkedListNode<RecordEntry>? Node;
+        // Once erased, the record that followed it then: a cursor that stands
+        // on an erased record goes on from there.
+        internal bool Erased;
+        internal LinkedListNode<RecordEntry>? NextWhenErased;
 
         internal RecordEntry(long @ref, Term key, SolutionBuffer value)
         {
@@ -97,6 +101,8 @@ internal sealed class RecordedDatabase
     {
         if (!_byRef.TryGetValue(@ref, out var entry)) return false;
         var list = entry.Node!.List!;
+        entry.NextWhenErased = entry.Node.Next;
+        entry.Erased = true;
         list.Remove(entry.Node);
         _byRef.Remove(@ref);
         if (list.Count == 0)
@@ -111,7 +117,7 @@ internal sealed class RecordedDatabase
     public void EraseAll(Term key)
     {
         if (!_byKey.TryGetValue(key, out var list)) return;
-        foreach (var e in list) _byRef.Remove(e.Ref);
+        foreach (var e in list) { _byRef.Remove(e.Ref); e.Erased = true; }
         _byKey.Remove(key);
     }
 
@@ -119,7 +125,7 @@ internal sealed class RecordedDatabase
     public void EraseAllAtom(int atomId)
     {
         if (!_byAtom.TryGetValue(atomId, out var list)) return;
-        foreach (var e in list) _byRef.Remove(e.Ref);
+        foreach (var e in list) { _byRef.Remove(e.Ref); e.Erased = true; }
         _byAtom.Remove(atomId);
     }
 
