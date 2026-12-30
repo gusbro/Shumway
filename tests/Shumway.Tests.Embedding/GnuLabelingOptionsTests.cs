@@ -25,6 +25,8 @@ public class GnuLabelingOptionsTests
     [InlineData("fd_domain([X,Y],1,3), fd_labeling([X,Y], [variable_method(ff)]), X == 1")]
     [InlineData("fd_domain([X,Y],1,3), fd_labeling([X,Y], [variable_method(first_fail)]), X == 1")]
     [InlineData("fd_domain([X,Y],1,3), fd_labeling([X,Y], [variable_method(standard)]), X == 1")]
+    [InlineData("fd_domain([X,Y],1,3), fd_labeling([X,Y], [value_method(bisect)]), X == 1, Y == 1")]
+    [InlineData("fd_domain([X,Y],1,3), fd_labeling([X,Y], [variable_method(max_regret)]), X == 1")]
     // A single FD variable is a valid argument, as in GNU Prolog.
     [InlineData("fd_domain(X,1,3), fd_labeling(X, [value_method(max)]), X == 3")]
     public void TheSupportedOptionsSteerTheSearch(string goal)
@@ -34,18 +36,17 @@ public class GnuLabelingOptionsTests
     // GNU's own domain name for a bad option.
     [InlineData("fd_domain([X],1,3), fd_labeling([X], [bogus])",
                 "domain_error(fd_labeling_option, bogus)")]
-    // Honest about a heuristic we do not implement: it changes which
-    // solution comes first, so silently substituting another would answer a
-    // different question.
-    [InlineData("fd_domain([X],1,3), fd_labeling([X], [value_method(bisect)])",
-                "domain_error(fd_labeling_option, value_method(bisect))")]
-    [InlineData("fd_domain([X],1,3), fd_labeling([X], [variable_method(max_regret)])",
-                "domain_error(fd_labeling_option, variable_method(max_regret))")]
+    // A heuristic it does not know changes which solution comes first:
+    // taking another in its place would answer a different question.
+    [InlineData("fd_domain([X],1,3), fd_labeling([X], [value_method(no_such_order)])",
+                "domain_error(fd_labeling_option, value_method(no_such_order))")]
+    [InlineData("fd_domain([X],1,3), fd_labeling([X], [variable_method(no_such_choice)])",
+                "domain_error(fd_labeling_option, variable_method(no_such_choice))")]
     public void AnOptionItCannotHonourIsRefused(string goal, string expected)
     {
         var e = Clpfd();
         Assert.True(e.Query(
-            $"catch(({goal}), error(E, _), true), E = {expected}.").Success);
+            $"catch(({goal}), error(E, _), true), E == {expected}.").Success);
     }
 
     [Theory]

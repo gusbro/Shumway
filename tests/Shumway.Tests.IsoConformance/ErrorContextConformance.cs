@@ -15,7 +15,7 @@ public class ErrorContextConformance
     private static void Succeeds(string query)
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query(query).Success, $"Query failed: {query}");
+        Assert.True(engine.Ask(query).Success, $"Query failed: {query}");
     }
 
     [Fact]

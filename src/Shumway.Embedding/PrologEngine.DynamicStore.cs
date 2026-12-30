@@ -1320,21 +1320,46 @@ public sealed partial class PrologEngine
     /// ones. The AST retains the original <see cref="VarTerm.Name"/>
     /// the parser captured — listing prints them as the user wrote
     /// them, without a heap round-trip that would replace them with
-    /// synthetic <c>_GN</c> names.</summary>
-    internal IEnumerable<Shumway.Compiler.Ast.Clause> ClausesForListing(int functorId)
+    /// synthetic <c>_GN</c> names. Those of <paramref name="module"/>, or of
+    /// every module when it is null.</summary>
+    internal IEnumerable<Shumway.Compiler.Ast.Clause> ClausesForListing(int functorId, string? module = null)
     {
         InstallPendingClauses(null, functorId);
+        // The modules whose dynamic predicates are global share one of the name.
+        bool shared = module is not null && _dynStore.IsDynamic(functorId) && IsOfModule(functorId, module);
         foreach (var (name, manifest) in _modules)
         {
             if (IsLibraryModule(name)) continue;
+            if (module is not null && name != module && !(shared && !manifest.OwnsDynamics)) continue;
             foreach (var c in manifest.InspectableClauses)
             {
                 if (TryDefinedHeadFid(c, out int fid) && fid == functorId)
                     yield return TranslatedForListing(c);
             }
         }
-        if (_dynStore.TryGetClauses(functorId, out var dyn))
+        if (_dynStore.TryGetClauses(functorId, out var dyn) && (module is null || IsOfModule(functorId, module)))
             foreach (var c in dyn) yield return c;
+    }
+
+    /// <summary>The module whose predicate a goal of <c>user</c> calls by this bare
+    /// name, or null when it is none that <c>user</c> defines or imports.</summary>
+    internal string? ModuleUserCalls(int bareFid)
+    {
+        var user = _modules[DefaultModuleName];
+        if (_dynStore.IsDynamic(bareFid) || DefinedHeads(DefaultModuleName, user).Contains(bareFid))
+            return DefaultModuleName;
+        return user.Imports.TryGetValue(bareFid, out string? from) ? from : PublicOwner(bareFid);
+    }
+
+    /// <summary>Whether the predicate stored as <paramref name="fid"/> is one of
+    /// <paramref name="module"/>'s: by its mangled name, as the bare public it
+    /// declares, or as the global dynamic it shares.</summary>
+    internal bool IsOfModule(int fid, string module)
+    {
+        if (TryDemangleModule(fid, out string of, out _)) return of == module;
+        if (_dynStore.IsDynamic(fid))
+            return !_modules.TryGetValue(module, out var m) || !m.OwnsDynamics;
+        return (PublicOwner(fid) ?? DefaultModuleName) == module;
     }
 
     internal IEnumerable<(int FunctorId, bool IsDynamic)> ListablePredicates()

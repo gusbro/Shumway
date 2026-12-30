@@ -14,13 +14,13 @@ public class BatteryRoundThreeConformance
     private static void Succeeds(string query)
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query(query).Success, $"Query failed: {query}");
+        Assert.True(engine.Ask(query).Success, $"Query failed: {query}");
     }
 
     private static string Formatted(string directives, string args)
     {
         var engine = new PrologEngine();
-        var sol = engine.Query(
+        var sol = engine.Ask(
             $"format_to_atom(A, '{directives}', {args}).");
         Assert.True(sol.Success, $"format failed: {directives}");
         return ((Shumway.Compiler.Ast.AtomTerm)sol["A"]!).Name;
@@ -261,11 +261,11 @@ public class BatteryRoundThreeConformance
         // fails instead of raising existence_error.
         var engine = new PrologEngine();
         engine.ConsultString(":- discontiguous(scat/2). :- multifile(mfe/1).");
-        Assert.False(engine.Query("scat(_, _).").Success);
-        Assert.True(engine.Query("current_predicate(scat/2).").Success);
-        Assert.True(engine.Query("current_predicate(mfe/1).").Success);
+        Assert.False(engine.Ask("scat(_, _).").Success);
+        Assert.True(engine.Ask("current_predicate(scat/2).").Success);
+        Assert.True(engine.Ask("current_predicate(mfe/1).").Success);
         // An undeclared, undefined predicate still raises.
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "catch(nosuchpred(_), error(existence_error(procedure, _), _), true).").Success);
     }
 
@@ -302,8 +302,8 @@ public class BatteryRoundThreeConformance
                 ":- ensure_loaded(dep).\nel_c(3).\n:- ensure_loaded(dep).\n");
             var engine = new PrologEngine();
             engine.ConsultFile(System.IO.Path.Combine(dir, "main.pl"));
-            Assert.True(engine.Query("findall(X, el_a(X), L), L == [1].").Success);
-            Assert.True(engine.Query("el_c(3).").Success);
+            Assert.True(engine.Ask("findall(X, el_a(X), L), L == [1].").Success);
+            Assert.True(engine.Ask("el_c(3).").Success);
         }
         finally { System.IO.Directory.Delete(dir, recursive: true); }
     }
@@ -363,9 +363,9 @@ public class BatteryRoundThreeConformance
         // and the source-declared route (GNU and SWI agree exactly).
         var engine = new PrologEngine();
         engine.ConsultString(":- dynamic(legs/2).\nlegs(A, 7) :- A, call(A).\n");
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "clause(legs(_, 7), B), B = ','(call(X), call(X)).").Success);
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "assertz((q(X) :- X, call(X))), clause(q(_), B), "
             + "B = ','(call(Y), call(Y)).").Success);
     }
@@ -434,16 +434,16 @@ public class BatteryRoundThreeConformance
         // point survives.
         var engine = new PrologEngine();
         engine.ConsultString("cb(1).\ncb(2).\n");
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "findall(Z-X, call((Z = (!), cb(X), Z)), L), L == [(!)-1, (!)-2].").Success);
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "findall(X, call((C = (!), (X = 1, C ; X = 2))), L), L == [1, 2].").Success);
         // A cut written literally inside the called term still commits to it.
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "findall(X, call((cb(X), !)), L), L == [1].").Success);
-        Assert.False(engine.Query("call((cb(_), !, fail)).").Success);
+        Assert.False(engine.Ask("call((cb(_), !, fail)).").Success);
         // …and a whole-goal variable commits within its own call, no further.
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "G = (cb(X), !), findall(X, call(G), L), L == [1].").Success);
     }
 
@@ -459,15 +459,15 @@ public class BatteryRoundThreeConformance
         // and Scryer all agree the predicate is not one of them yet.
         var engine = new PrologEngine();
         engine.ConsultString("scan_p :- assertz(scan_foo(bar)).\n");
-        Assert.False(engine.Query("current_predicate(scan_foo/_).").Success);
+        Assert.False(engine.Ask("current_predicate(scan_foo/_).").Success);
         // Calling it goes through the `unknown` flag like any undefined
         // procedure — error by default…
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "catch(scan_foo(_), error(existence_error(procedure, _), _), true).").Success);
         // …and the first assert makes it real: enumerable, and its clauses
         // are there.
-        Assert.True(engine.Query("scan_p, current_predicate(scan_foo/1).").Success);
-        Assert.True(engine.Query("scan_foo(bar).").Success);
+        Assert.True(engine.Ask("scan_p, current_predicate(scan_foo/1).").Success);
+        Assert.True(engine.Ask("scan_foo(bar).").Success);
     }
 
     [Fact]
@@ -478,8 +478,8 @@ public class BatteryRoundThreeConformance
         // it fails rather than raising, whatever the `unknown` flag says.
         var engine = new PrologEngine();
         engine.ConsultString(":- dynamic(decl_empty/1).\n");
-        Assert.True(engine.Query("current_predicate(decl_empty/1).").Success);
-        Assert.False(engine.Query("decl_empty(_).").Success);
+        Assert.True(engine.Ask("current_predicate(decl_empty/1).").Success);
+        Assert.False(engine.Ask("decl_empty(_).").Success);
     }
 
     [Fact]
@@ -492,8 +492,8 @@ public class BatteryRoundThreeConformance
         var engine = new PrologEngine();
         engine.ConsultString(":- set_prolog_flag(unknown, fail).\n"
             + "scan_q :- assertz(scan_bar(1)).\n");
-        Assert.False(engine.Query("scan_bar(_).").Success);
-        Assert.False(engine.Query("never_mentioned_at_all(_, _).").Success);
+        Assert.False(engine.Ask("scan_bar(_).").Success);
+        Assert.False(engine.Ask("never_mentioned_at_all(_, _).").Success);
     }
 
     [Fact]
@@ -501,6 +501,6 @@ public class BatteryRoundThreeConformance
     {
         Succeeds("format_to_atom(A, '~w', [ok]), A == ok.");
         var engine = new PrologEngine();
-        Assert.True(engine.Query("current_output(S), print(S, hello).").Success);
+        Assert.True(engine.Ask("current_output(S), print(S, hello).").Success);
     }
 }

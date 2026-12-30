@@ -40,7 +40,7 @@ public class ByteIoConformance : IDisposable
         File.WriteAllBytes(_tempPath, new byte[] { 0x41 });  // 'A'
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S, [type(binary)]), get_byte(S, B), close(S).");
         Assert.True(sol.Success);
         Assert.Equal(Int(0x41), sol["B"]);
@@ -52,7 +52,7 @@ public class ByteIoConformance : IDisposable
         File.WriteAllBytes(_tempPath, Array.Empty<byte>());
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S, [type(binary)]), get_byte(S, B), close(S).");
         Assert.True(sol.Success);
         Assert.Equal(Int(-1), sol["B"]);
@@ -64,7 +64,7 @@ public class ByteIoConformance : IDisposable
         File.WriteAllBytes(_tempPath, new byte[] { 0xAA, 0xBB });
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S, [type(binary)]), "
             + "get_byte(S, X), get_byte(S, Y), close(S).");
         Assert.True(sol.Success);
@@ -78,7 +78,7 @@ public class ByteIoConformance : IDisposable
         File.WriteAllText(_tempPath, "x");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S), "
             + "catch(get_byte(S, _B), error(permission_error(_, T, _), _), Caught = ok), "
             + "close(S).");
@@ -95,7 +95,7 @@ public class ByteIoConformance : IDisposable
         File.WriteAllBytes(_tempPath, new byte[] { 0x42 });
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S, [type(binary)]), "
             + "peek_byte(S, P), get_byte(S, G), close(S).");
         Assert.True(sol.Success);
@@ -110,7 +110,7 @@ public class ByteIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S, [type(binary)]), "
             + "put_byte(S, 0), put_byte(S, 255), put_byte(S, 127), close(S).").Success);
         Assert.Equal(new byte[] { 0, 255, 127 }, File.ReadAllBytes(_tempPath));
@@ -121,7 +121,7 @@ public class ByteIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', write, S, [type(binary)]), "
             + "catch(put_byte(S, 256), error(type_error(T, _), _), Caught = ok), "
             + "close(S).");
@@ -135,7 +135,7 @@ public class ByteIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', write, S, [type(binary)]), "
             + "catch(put_byte(S, -1), error(type_error(T, _), _), Caught = ok), "
             + "close(S).");
@@ -148,7 +148,7 @@ public class ByteIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', write, S, [type(binary)]), "
             + "catch(put_byte(S, _B), error(E, _), Caught = ok), "
             + "close(S).");
@@ -161,7 +161,7 @@ public class ByteIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', write, S), "
             + "catch(put_byte(S, 65), error(permission_error(_, T, _), _), Caught = ok), "
             + "close(S).");
@@ -177,7 +177,7 @@ public class ByteIoConformance : IDisposable
         File.WriteAllBytes(_tempPath, new byte[] { 0x41 });
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S, [type(binary)]), "
             + "catch(get_char(S, _C), error(permission_error(_, T, _), _), Caught = ok), "
             + "close(S).");
@@ -192,7 +192,7 @@ public class ByteIoConformance : IDisposable
         var e = new PrologEngine();
         // write/2 should fail on a binary stream — it tries to render
         // a term as text.
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', write, S, [type(binary)]), "
             + "catch(write(S, hello), error(permission_error(_, _, _), _), Caught = ok), "
             + "close(S).");
@@ -208,11 +208,11 @@ public class ByteIoConformance : IDisposable
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
         // Write three bytes, then read them back.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S, [type(binary)]), "
             + "put_byte(S, 1), put_byte(S, 254), put_byte(S, 128), close(S).").Success);
 
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S, [type(binary)]), "
             + "get_byte(S, A), get_byte(S, B), get_byte(S, C), close(S).");
         Assert.True(sol.Success);

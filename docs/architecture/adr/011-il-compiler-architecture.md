@@ -539,6 +539,53 @@ that waits as to a completion, and the worker runs the next item) and
 `TierOneJitLimitsTests` (a predicate past the JIT's limits ends the same
 compiled in the background, by a caller that waits and by a warm-up).
 
+## Amendment (2026-12-30): where compiled code raised an error
+
+The trace of an error names the predicate it was raised in and those that
+wait for it. The interpreter reads them from the program counter and the
+continuation chain. Compiled code has no program counter: a region runs its
+members in one method, a callee compiled inline has no continuation, and
+.NET gives no IL offset for a dynamic method. The trace of an error in
+compiled code named the predicate the interpreter had entered, or nothing.
+
+- Before it calls a builtin, compiled code stores the builtin's id, which the
+  error's context reads. The id it stores now names the place too
+  (`Activation.EncodeBuiltinSite`): the predicate whose bytecode holds the
+  call and the pc of it, then each predicate that code is compiled into at a
+  call that returns to it. It is the same store of a constant, a row of a
+  process-wide table as a resume marker is, and `CurrentBuiltinId` reads the
+  builtin through it. Persisted IL carries the place by name (patch kind
+  `BuiltinSite`), which raised the mark of the bundle format.
+- An arithmetic goal makes the store where it leaves the inline integer
+  lane: in the cold path of a fused operation, and at the start of a sequence
+  that runs on the evaluation stack. The integer lane stores nothing.
+- The trace uses the place when the error's context is the builtin the place
+  names, and otherwise falls back to the entry the program counter gives.
+  What waits is the continuation chain: a marker's cursor gives the member of
+  a region and the pc (`IlPromotionStore.TryPlaceOf`), and a wasm build's
+  marker gives the pc by address.
+- A call from compiled code to a predicate there is not leaves no frame of
+  that predicate.
+
+An embedded block (ADR-022) compiled into a method divided with the bare
+instruction, so a zero divisor was a .NET exception and the smallest integer
+by -1 an overflow. Every form of the block now divides as
+`NativeBlockArith.Quotient` does: the compiled form tests the divisor in
+line and calls it only for zero, where it raises
+`evaluation_error(zero_divisor)` at the block's call.
+
+A bundle written from sources carries the helpers of its clauses as its build
+numbered them. The load derives the module from the source again, under its
+own numbers, and after a later load the program has the bundle's helpers only
+as the code the bundle offers. A call from compiled code to a predicate with
+no definition and such an offer installs the offer and runs it
+(`ITier1Dispatcher.TakeOfferedCode`).
+
+Tests: `CompiledClauseTests.ATraceNamesWhatRaises` and
+`AnEmbeddedBlockRaisesTheSameError`, `CompiledClauseOnTheTierTests`,
+`PersistedIlBuiltinPatchTests`, and
+`BigIndexedPredicateTests.InABundle_CodeTakenWhenHot_CallsItsHelpersAfterAConsult`.
+
 ## Related ADRs
 
 - ADR-006 (Bytecode Encoding): the IL compiler consumes bytecode.

@@ -1624,6 +1624,9 @@ internal sealed class BundleLoader
                 case Shumway.Compiler.Il.IlPatchKind.Builtin:
                     expect = ResolveBuiltinPatch(s.Name, s.Arity);
                     break;
+                case Shumway.Compiler.Il.IlPatchKind.BuiltinSite:
+                    expect = ResolveBuiltinSitePatch(s);
+                    break;
                 case Shumway.Compiler.Il.IlPatchKind.ResumeMarkerRange:
                     expect = ResolveMarkerRun(s);
                     break;
@@ -1658,6 +1661,18 @@ internal sealed class BundleLoader
                 $"Persisted IL references builtin {name}/{arity}, which is not "
                 + "registered in this process.");
         return builtinId;
+    }
+
+    private static int ResolveBuiltinSitePatch(Shumway.Compiler.Il.IlPatchSite s)
+    {
+        var frames = new (int, int)[s.Frames!.Count];
+        for (int i = 0; i < frames.Length; i++)
+        {
+            var (name, arity, pc) = s.Frames[i];
+            frames[i] = (Shumway.Core.FunctorTable.Intern(
+                Shumway.Core.AtomTable.Intern(name, permanent: true).Id, arity), pc);
+        }
+        return Shumway.Core.Activation.EncodeBuiltinSite(ResolveBuiltinPatch(s.Name, s.Arity), frames);
     }
 
     /// <summary>Reserves every run of markers a region of the module decodes by
@@ -1711,6 +1726,9 @@ internal sealed class BundleLoader
                     break;
                 case Shumway.Compiler.Il.IlPatchKind.Builtin:
                     runtimeValue = ResolveBuiltinPatch(s.Name, s.Arity);
+                    break;
+                case Shumway.Compiler.Il.IlPatchKind.BuiltinSite:
+                    runtimeValue = ResolveBuiltinSitePatch(s);
                     break;
                 case Shumway.Compiler.Il.IlPatchKind.ResumeMarkerRange:
                     runtimeValue = ResolveMarkerRun(s);
@@ -2003,7 +2021,7 @@ internal sealed class BundleLoader
         // each predicate id is at most once in the precompiled set.
         if (!E._modules.TryGetValue(entry.ModuleName, out var manifest))
         {
-            manifest = new ModuleManifest(entry.ModuleName);
+            manifest = new ModuleManifest(entry.ModuleName) { Linked = true };
             E._modules[entry.ModuleName] = manifest;
         }
 
@@ -2012,7 +2030,7 @@ internal sealed class BundleLoader
         if (entry.Dialect is not null)
         {
             manifest.Dialect = entry.Dialect;
-            E.NoteDialectedModule();
+            E.NoteDialectedModule(entry.ModuleName);
         }
 
         // ADR-038 — reconstruct the export-qualification + import table so runtime

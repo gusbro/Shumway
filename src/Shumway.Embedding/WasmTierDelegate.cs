@@ -887,9 +887,20 @@ public sealed class WasmTierDelegate
                 // (execute_builtin, ret -1, never trims).
                 if (ret >= 0) engine.TrimEnv(trim);
                 engine.CurrentBuiltinId = builtinId;
-                engine.BuiltinReturnPc = ret >= 0
-                    ? Activation.EncodeResumeMarker(currentFid, ret)
-                    : engine.Cp;
+                // P names the predicate that asks, as it does for a builtin the
+                // interpreter runs: the one that entered may be hops behind.
+                if (ret >= 0)
+                {
+                    int back = Activation.EncodeResumeMarker(currentFid, ret);
+                    engine.BuiltinReturnPc = back;
+                    engine.SetPc(back);
+                }
+                else
+                {
+                    int at = (int)cx.ReadSlot(WasmAbi.Pc);
+                    engine.BuiltinReturnPc = engine.Cp;
+                    engine.SetPc(Activation.EncodeResumeMarker(cx.OwnerFunctorOf(at), at));
+                }
                 bool ok;
                 Profiler.BuiltinEnter(builtinId);
                 long tb = BuiltinClockStart();

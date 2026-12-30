@@ -37,6 +37,11 @@ public interface ITier1Dispatcher
     /// began in compiled code finishes there.</summary>
     Func<Activation, int, bool>? ResolveCallByFunctorId(int functorId);
 
+    /// <summary>The code a bundle brought for the functor and nothing has
+    /// taken yet, installed now, or null: compiled code of the bundle calls a
+    /// predicate of it that the program has no other form of.</summary>
+    Func<Activation, int, bool>? TakeOfferedCode(int functorId);
+
     /// <summary>Where the code of the predicate with this functor id starts
     /// in the running program, or -1.</summary>
     int AddressOfFunctor(int functorId);

@@ -141,10 +141,11 @@ public sealed class ClauseLookupIndexTests
     [InlineData("\\+ clause(other:pq(_), _).")]
     // The enumerator behind clause/2 is a $-named helper; a ball it raises
     // must not name it, the program called clause/2.
-    [InlineData("catch(clause(q(_), _), error(permission_error(access, private_procedure, q/1), C), true),"
+    [InlineData("catch(clause(q(_), _), error(E, C), true), E == permission_error(access, private_procedure, q/1),"
                 + " \\+ ( C = N/_, atom(N), sub_atom(N, 0, 1, _, '$') ).")]
-    [InlineData("catch(clause(user:q(_), _), error(permission_error(access, private_procedure, q/1), C), true),"
-                + " \\+ ( C = N/_, atom(N), sub_atom(N, 0, 1, _, '$') ).")]
+    // The qualified form is the module's own view of its clauses (ADR-038):
+    // it reads them, and raises nothing.
+    [InlineData("findall(X-B, clause(user:q(X), B), L), L == [1-true].")]
     public void PrivacyAndErrorsAreAsBefore(string query)
     {
         var e = Engine();

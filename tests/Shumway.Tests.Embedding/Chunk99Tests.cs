@@ -116,9 +116,11 @@ public class Chunk99Tests
     }
 
     [Fact]
-    public void InequalityConstraint_NotYetSupported()
+    public void AnInequalityConstraint_BoundsTheVariable()
     {
-        Assert.True(Holds(
-            "catch({X < 3}, error(type_error(clpr_constraint, _), _), true)."));
+        Assert.True(Holds("{X < 3}, {X >= 2}, sup(X, S), S =:= 3."));
+        Assert.True(Holds("{X < 3}, X = 2.5."));
+        Assert.False(Holds("{X < 3}, X = 3.0."));
+        Assert.False(Holds("{X < 3}, {X > 5}."));
     }
 }

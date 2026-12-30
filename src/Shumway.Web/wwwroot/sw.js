@@ -196,7 +196,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       const hit = await cached(request);
       if (hit) return isolated(hit, url);
-      const fresh = await fetch(request);
+      let fresh = await fetch(request);
+      // The runtime asks for its files with `force-cache`, which takes a bad
+      // answer the browser kept as readily as a good one, and the browser
+      // keeps a 404: the page would not start until its data is cleared.
+      if (!fresh.ok) fresh = await fetch(request, { cache: 'reload' }).catch(() => fresh);
       if (fresh.ok) stash(request, fresh);
       return isolated(fresh, url);
     })());

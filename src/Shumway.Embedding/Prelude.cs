@@ -2205,7 +2205,7 @@ internal static class Prelude
                 write('% nothing to list for '), write(M), write(':'),
                 write(Name),
                 ( integer(Arity) -> write('/'), write(Arity) ; true ), nl
-            ;   '$listing_qpis'(PIs)
+            ;   '$listing_qpis'(PIs, M)
             ).
         % A non-terminal is named the way it is written: greeting//0 lists
         % the predicate the grammar rule defines, greeting/2.
@@ -2217,8 +2217,8 @@ internal static class Prelude
             !,
             '$dynlib_bring_in'([], Name, Arity),
             '$listable_predicates'(All),
-            ( member(pi(Name, Arity, Dyn), All) ->
-                '$listing_pred'(Name, Arity, Dyn)
+            ( memberchk(pi(Name, Arity), All) ->
+                '$listing_pred'(Name, Arity, [])
             ;
                 write('% '), write(Name), write('/'), write(Arity),
                 write(' not defined'), nl
@@ -2246,23 +2246,23 @@ internal static class Prelude
             nonvar(Q), Q = ':'(_, _),
             '$strip_module'(Q, M, Name).
 
-        '$listing_qpis'([]).
-        '$listing_qpis'([qpi(N, A)|Rest]) :-
+        '$listing_qpis'([], _).
+        '$listing_qpis'([qpi(N, A)|Rest], M) :-
             '$listable_predicates'(All),
-            (   member(pi(N, A, Dyn), All) -> '$listing_pred'(N, A, Dyn)
+            (   memberchk(pi(N, A), All) -> '$listing_pred'(N, A, M)
             ;   true
             ),
-            '$listing_qpis'(Rest).
+            '$listing_qpis'(Rest, M).
 
         '$listing_all'([]).
-        '$listing_all'([pi(Name, Arity, Dyn)|Rest]) :-
-            '$listing_pred'(Name, Arity, Dyn),
+        '$listing_all'([pi(Name, Arity)|Rest]) :-
+            '$listing_pred'(Name, Arity, *),
             '$listing_all'(Rest).
 
         '$listing_named'([], _, Found, Found).
-        '$listing_named'([pi(Name, Arity, Dyn)|Rest], Want, FoundIn, FoundOut) :-
+        '$listing_named'([pi(Name, Arity)|Rest], Want, FoundIn, FoundOut) :-
             ( Name == Want ->
-                '$listing_pred'(Name, Arity, Dyn),
+                '$listing_pred'(Name, Arity, []),
                 Found1 = true
             ;
                 Found1 = FoundIn
@@ -2275,13 +2275,10 @@ internal static class Prelude
         % the engine's '$listing_pred_source'/2 which walks the AST
         % directly so variable names from the source survive
         % (clause/2 + write/1 lost them through the heap round-trip).
-        '$listing_pred'(Name, Arity, Dyn) :-
-            ( Dyn == true ->
-                write(':- dynamic '), write(Name), write('/'), write(Arity),
-                write('.'), nl
-            ; true
-            ),
-            '$listing_pred_source'(Name, Arity),
+        % In is the module that defines it, * for every module that has the
+        % name, [] for the one a goal of user calls.
+        '$listing_pred'(Name, Arity, In) :-
+            '$listing_pred_source'(In, Name, Arity),
             nl.
 
         %! format(+Format) | Input / output | Like format/2 with no arguments.

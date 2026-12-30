@@ -670,11 +670,7 @@ public static class NativeBlockRunner
         return Expression.Lambda<Func<object?[], object?>>(body, argsParam).Compile();
     }
 
-    // C leaves a zero divisor undefined; here it is the error of (//)/2. The
-    // smallest integer by -1 wraps, as the other operations do.
-    internal static long Quotient(long a, long b)
-        => b == 0 ? throw new Shumway.Core.PrologRuntimeException("evaluation_error", "zero_divisor")
-            : b == -1 ? unchecked(-a) : a / b;
+    internal static long Quotient(long a, long b) => Shumway.Core.NativeBlockArith.Quotient(a, b);
 
     private static object EvalBinary(char op, object? l, object? r)
     {

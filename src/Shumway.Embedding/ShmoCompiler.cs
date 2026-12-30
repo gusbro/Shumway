@@ -1506,6 +1506,14 @@ public static class ShmoCompiler
                     CollectCalls(c.Args[0], edges, qualifiedRefs);
                     return;
                 }
+                // '$call'(Goal, Whole, V1..Vk) names the helper it calls when
+                // Goal does not convert, with Goal as its last argument.
+                if (c.Functor == "$call" && c.Args.Length >= 3 && c.Args[1] is AtomTerm wholeC)
+                {
+                    edges.Add(new PredicateRef("$call", c.Args.Length));
+                    edges.Add(new PredicateRef(wholeC.Name, c.Args.Length - 1));
+                    return;
+                }
                 // call/N closure, as a raw (dynamic) body still has it: the
                 // target is the closure with the extra arguments, as in
                 // MarkCalls. A transformed body has it rewritten already.
@@ -1641,6 +1649,11 @@ public static class ShmoCompiler
                 if (c.Functor == "call" && c.Args.Length == 1)
                 {
                     MarkCalls(c.Args[0], inMeta: true, metaRefs, directRefs);
+                    return;
+                }
+                if (c.Functor == "$call" && c.Args.Length >= 3 && c.Args[1] is AtomTerm wholeM)
+                {
+                    metaRefs.Add(new PredicateRef(wholeM.Name, c.Args.Length - 1));
                     return;
                 }
                 // call/N closure: the effective runtime target is the

@@ -2131,17 +2131,77 @@ public sealed partial class PrologEngine
     /// <see cref="LastErrorStackTrace"/> when a runtime error escapes
     ///.</summary>
     private (IReadOnlyList<(string, int)> Plain, IReadOnlyList<StackFrame> WithPositions)
-        CaptureStackTrace(Activation engine)
+        CaptureStackTrace(Activation engine, Exception? error = null)
     {
+        // An error of a builtin compiled code called: the call says where it
+        // was made, and what waits for it is the continuation chain.
+        if (error is not null && BuiltinSiteOf(engine, error) is { } site)
+            return ResolveAddressesWithPositions(engine.EnumerateCallReturnAddresses(),
+                PredicatesByAddressOf(engine), addr => DynamicChunkOwner(engine, addr), site);
+
         // Innermost address: the predicate the engine's PC is sitting
         // inside. Walk the env chain via the engine helper for the
         // ancestors.
-        var addresses = new List<int>();
-        addresses.Add(engine.P);
+        var map = PredicatesByAddressOf(engine);
+        int running = RunningAddress(engine, map);
+        var addresses = new List<int> { running };
+        bool innermost = true;
         foreach (int retAddr in engine.EnumerateCallReturnAddresses())
+        {
+            // A region's code runs its members with P at the region's entry,
+            // and the return address names the member.
+            if (innermost && Activation.IsResumeMarker(running) && Activation.IsResumeMarker(retAddr)
+                && Activation.DecodeResumeMarker(retAddr) is var (region, cursor)
+                && region == Activation.DecodeResumeMarker(running).FunctorId
+                && IlPromotion.TryPlaceOf(region, cursor, out _, out _))
+                addresses.Clear();
+            innermost = false;
             addresses.Add(retAddr);
-        return ResolveAddressesWithPositions(addresses, PredicatesByAddressOf(engine),
+        }
+        return ResolveAddressesWithPositions(addresses, map,
             addr => DynamicChunkOwner(engine, addr));
+    }
+
+    // The place compiled code called the builtin from, when the error's
+    // context is that builtin: the engine keeps the last call it made, and an
+    // error raised elsewhere since names another.
+    private static List<(int CodeFid, int Pc)>? BuiltinSiteOf(Activation engine, Exception error)
+    {
+        var frames = new List<(int, int)>(2);
+        // The ball of an error keeps the error it was made from.
+        if ((error as PrologRuntimeException ?? error.InnerException as PrologRuntimeException)
+                is { BuiltinSite: >= 0 } placed)
+            return Activation.TryDecodeBuiltinSite(placed.BuiltinSite, out _, frames) ? frames : null;
+        if (!engine.TryGetBuiltinSite(out int builtinId, frames)) return null;
+        var entry = Shumway.Builtins.BuiltinsRegistry.GetById(builtinId);
+        bool same = error switch
+        {
+            PrologRuntimeException pre => pre.BuiltinName == entry.Name && pre.BuiltinArity == entry.Arity,
+            ShumwayPrologException pex => (entry.Name == "throw" && entry.Arity == 1)
+                || (pex.Term is CompoundTerm { Functor: "error", Args: [_, CompoundTerm { Functor: "/", Args: [AtomTerm name, IntTerm arity] }] }
+                    && name.Name == entry.Name && arity.Value == entry.Arity),
+            _ => false,
+        };
+        return same ? frames : null;
+    }
+
+    /// <summary>An address of the predicate that runs, or its marker. Compiled code leaves P
+    /// where the interpreter entered it, at the call of it when that is
+    /// bytecode: only code of the predicate that instruction calls runs with P
+    /// there.</summary>
+    private static int RunningAddress(Activation engine,
+        IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? map)
+    {
+        int p = engine.P;
+        if (engine.CurrentProgram is not { } prog || p < 0 || p + 5 > engine.ProgramLength) return p;
+        int operand = Shumway.Core.BytecodeIO.ReadInt32(prog, p + 1);
+        return (Opcode)prog[p] switch
+        {
+            Opcode.CallIl or Opcode.ExecuteIl => Activation.EncodeResumeMarker(operand, 0),
+            Opcode.Call or Opcode.Execute when map is not null && map.TryGetValue(operand, out var callee)
+                => Activation.EncodeResumeMarker(callee.FunctorId, 0),
+            _ => p,
+        };
     }
 
     /// <summary>The dynamic predicate whose clause chunk in
@@ -2167,7 +2227,7 @@ public sealed partial class PrologEngine
              IReadOnlyList<StackFrame> WithPositions)
         ResolveAddressesWithPositions(IEnumerable<int> addresses,
             IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate>? map,
-            Func<int, int>? chunkOwner = null)
+            Func<int, int>? chunkOwner = null, IReadOnlyList<(int CodeFid, int Pc)>? site = null)
     {
         if (map is null)
             return (Array.Empty<(string, int)>(), Array.Empty<StackFrame>());
@@ -2176,30 +2236,46 @@ public sealed partial class PrologEngine
         var frames = new List<StackFrame>();
         var seen = new HashSet<int>();
         Dictionary<int, int>? entryByFunctor = null;
+
+        // A frame of compiled code: the predicate fid, at pc of its bytecode
+        // when that is known (-1 otherwise). An entry is the target of a call,
+        // which may be of a predicate there is not: no frame of it.
+        void Compiled(int fid, int pc, bool entry = false)
+        {
+            if (entryByFunctor is null)
+            {
+                entryByFunctor = new Dictionary<int, int>(map.Count);
+                foreach (var (a, p) in map) entryByFunctor.TryAdd(p.FunctorId, a);
+            }
+            bool known = entryByFunctor.TryGetValue(fid, out int at);
+            if (entry && !known && !IlPromotion.HasCodeOf(fid)) return;
+            if (!seen.Add(known ? at : -(fid + 1))) return;
+            var (atom, arity) = FunctorTable.Lookup(fid);
+            var (name, isInternal) = FrameNameOf(atom, fid);
+            if (name == "__query__") return;
+            plain.Add((name, arity));
+            // With no place in the bytecode, which clause it is in is not
+            // known: only a predicate of one clause has a position.
+            var compiled = known ? map[at] : null;
+            frames.Add(new StackFrame(name, arity,
+                compiled is null ? SourcePosition.Start
+                : pc >= 0 && pc < compiled.Bytecode.Length ? FindClausePosition(compiled, pc)
+                : compiled.ClauseCount == 1 ? compiled.SourcePosition : SourcePosition.Start,
+                isInternal));
+        }
+
+        if (site is not null)
+            foreach (var (fid, pc) in site) Compiled(fid, pc);
         foreach (int addr in addresses)
         {
             // A resume marker is a continuation into compiled code: a frame of
             // the predicate it names, with no bytecode address to search for.
+            // The place it stands for is after a call: one byte back is in it.
             if (Activation.IsResumeMarker(addr))
             {
-                int fid = Activation.DecodeResumeMarker(addr).FunctorId;
-                if (entryByFunctor is null)
-                {
-                    entryByFunctor = new Dictionary<int, int>(map.Count);
-                    foreach (var (a, p) in map) entryByFunctor.TryAdd(p.FunctorId, a);
-                }
-                bool known = entryByFunctor.TryGetValue(fid, out int at);
-                if (!seen.Add(known ? at : -(fid + 1))) continue;
-                var (markerAtom, markerArity) = FunctorTable.Lookup(fid);
-                var (markerName, markerInternal) = FrameNameOf(markerAtom, fid);
-                if (markerName == "__query__") continue;
-                plain.Add((markerName, markerArity));
-                // The cursor does not say which clause: only a predicate of
-                // one clause has a position to report.
-                var compiled = known ? map[at] : null;
-                frames.Add(new StackFrame(markerName, markerArity,
-                    compiled is { ClauseCount: 1 } ? compiled.SourcePosition : SourcePosition.Start,
-                    markerInternal));
+                var (fid, cursor) = Activation.DecodeResumeMarker(addr);
+                bool placed = IlPromotion.TryPlaceOf(fid, cursor, out fid, out int placedAt);
+                Compiled(fid, placed ? placedAt - 1 : -1, entry: cursor == 0);
                 continue;
             }
             int idx = Array.BinarySearch(sortedEntries, addr);

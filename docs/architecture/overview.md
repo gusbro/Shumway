@@ -138,7 +138,7 @@ Each Prolog source file is one module. Modules have a simple visibility model in
 
 - **Local by default**: predicates are visible only within their module.
 - **Public on declaration**: `:- public foo/N` exports the predicate to a flat global namespace.
-- **Public uniqueness**: a `foo/N` declared public in two modules (the flat model) is a linker error.
+- **Public uniqueness**: a `foo/N` declared public in two modules (the flat model) is a linker error. A text loaded over a linked file keeps its own (ADR-056).
 - **Builtins are implicitly public** and cannot be overridden globally (but library builtins can be shadowed locally).
 - **Export-qualified scoped modules** (ADR-038): `:- module(Name, [Exports])` makes *every* predicate module-private (internally mangled `Name$pred`), exposes only the listed exports, and resolves a call local → imports → global. Two such modules may export the same name without colliding, so libraries from different Prolog systems coexist in one engine.
 

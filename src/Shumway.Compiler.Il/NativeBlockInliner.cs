@@ -23,8 +23,10 @@ internal static class NativeBlockInliner
 {
     private static int _localSeq;
 
+    /// <param name="loadSite">Loads the site of the block's call, which an
+    /// error raised inside the block names.</param>
     public static bool TryEmit(IlEmit emit, NativeInlineContext ctx,
-        int regZeroAtom, IlLabel failLabel)
+        int regZeroAtom, IlLabel failLabel, Action<IlEmit> loadSite)
     {
         if (regZeroAtom < 0) return false;
         string? name = AtomTable.GetById(regZeroAtom)?.Name;
@@ -37,7 +39,7 @@ internal static class NativeBlockInliner
         {
             typing = NativeBlockTyping.Compute(block.Vars, block.Stmts, ctx.InteropResolver,
                 ctx.TypedefsProvider?.Invoke());
-            new Emitter(null, ctx, typing, block, failLabel, 0).Run();   // validate (no emit)
+            new Emitter(null, ctx, typing, block, failLabel, 0, loadSite).Run();   // validate (no emit)
         }
         catch (NativeBlockBailException)
         {
@@ -45,7 +47,7 @@ internal static class NativeBlockInliner
         }
 
         int salt = System.Threading.Interlocked.Increment(ref _localSeq);
-        new Emitter(emit, ctx, typing, block, failLabel, salt).Run();    // emit for real
+        new Emitter(emit, ctx, typing, block, failLabel, salt, loadSite).Run();    // emit for real
         return true;
     }
 
@@ -96,9 +98,12 @@ internal static class NativeBlockInliner
         private readonly Dictionary<string, IlLocal> _locals = new();
         private readonly Dictionary<string, bool> _scalarFloat = new();   // ADR-022 scalar globals
 
+        private readonly Action<IlEmit> _loadSite;
+
         public Emitter(IlEmit? emit, NativeInlineContext ctx,
-            NativeBlockTyping typing, NativeBlockBody block, IlLabel fail, int salt)
+            NativeBlockTyping typing, NativeBlockBody block, IlLabel fail, int salt, Action<IlEmit> loadSite)
         {
+            _loadSite = loadSite;
             _emit = emit; _ctx = ctx; _typing = typing; _block = block; _fail = fail; _salt = salt;
             for (int i = 0; i < block.Vars.Length; i++) _varIndex[block.Vars[i].Name] = i;
             foreach (var g in block.ScalarGlobals) _scalarFloat[g.Name] = g.IsFloat;
@@ -381,12 +386,51 @@ internal static class NativeBlockInliner
                     case '+': _emit.Add(); break;
                     case '-': _emit.Subtract(); break;
                     case '*': _emit.Multiply(); break;
+                    // Not the bare instruction: a zero divisor is the block's
+                    // error in every form it runs in (NativeBlockArith).
+                    case '/' when result == typeof(long):
+                        EmitQuotient();
+                        break;
                     case '/': _emit.Divide(); break;
                     default: throw new NativeBlockBailException();
                 }
             else if (b.Op is not ('+' or '-' or '*' or '/'))
                 throw new NativeBlockBailException();
             return result;
+        }
+
+        // a / b with both on the stack, as NativeBlockArith.Quotient: the
+        // instruction when the divisor is neither 0 nor -1, which raise in
+        // .NET; -a for -1; the helper, which raises at the block's call, for 0.
+        private void EmitQuotient()
+        {
+            int n = System.Threading.Interlocked.Increment(ref _localSeq);
+            var a = _emit!.DeclareLocal(typeof(long), $"nb_qa_{n}");
+            var b = _emit.DeclareLocal(typeof(long), $"nb_qb_{n}");
+            var zero = _emit.DefineLabel($"nb_qzero_{n}");
+            var minusOne = _emit.DefineLabel($"nb_qneg_{n}");
+            var done = _emit.DefineLabel($"nb_qdone_{n}");
+            _emit.StoreLocal(b);
+            _emit.StoreLocal(a);
+            _emit.LoadLocal(b);
+            _emit.BranchIfFalse(zero);
+            _emit.LoadLocal(b);
+            _emit.LoadConstant(-1L);
+            _emit.BranchIfEqual(minusOne);
+            _emit.LoadLocal(a);
+            _emit.LoadLocal(b);
+            _emit.Divide();
+            _emit.Branch(done);
+            _emit.MarkLabel(minusOne);
+            _emit.LoadLocal(a);
+            _emit.Negate();
+            _emit.Branch(done);
+            _emit.MarkLabel(zero);
+            _emit.LoadLocal(a);
+            _emit.LoadLocal(b);
+            _loadSite(_emit);
+            IlPredicateCompiler.EmitHelperCall(_emit, IlPredicateCompiler.NativeQuotientAtMethod);
+            _emit.MarkLabel(done);
         }
 
         // Resolves + emits an interop call (args coerced to the parameter types);
