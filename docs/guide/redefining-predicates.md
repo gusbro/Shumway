@@ -153,6 +153,26 @@ The flag `arithmetic_errors`, which exists only while `arity_compat` is on,
 decides it: `err`, the default, or `error`, which keeps the standard's
 errors. Turning `arity_compat` on sets it back to `err`.
 
+Three names of arithmetic mean what they mean in Arity: `mod` is the
+remainder of the division that truncates (`-7 mod 2` is `-1`), `log/1` is the
+logarithm in base 10, and `ln/1` is the natural logarithm. This holds in the
+program's own clauses. The engine's libraries, and a module that starts with
+`:- module/2`, keep the standard's meanings.
+
+`get0/1,2`, `get/1,2` and `skip/1,2` fail at the end of the input, so a loop
+that reads characters until one of them fails ends with the file. The
+standard's `get_code/2` and `get_char/2` give the end of file as they always
+do.
+
+A backslash is a character like any other in a quoted atom, in `$...$` and
+in a double-quoted string: `"C:\dir\new.txt"` is that path, with one
+backslash at each place.
+
+A key of the recorded database is its name and arity. `recordz(cust(1), a, _)`
+and `recordz(cust(2), b, _)` go to the same chain, `recorded(cust(_), X, _)`
+gives both, and `eraseall(cust(_))` empties it. A loop that reads a record
+and records another under the same key goes on to the one it added.
+
 ## Introspection after a redefinition
 
 | query | result |

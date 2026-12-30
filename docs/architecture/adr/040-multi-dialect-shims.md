@@ -327,7 +327,7 @@ Every way of turning the mode on goes through
 `shumway-compile --arity` and the load of a bundle compiled under it. It
 sets `double_quotes` to `codes`, `unknown` to `fail` and `arithmetic_errors`
 to `err`, and an engine under the mode opens its files with
-`eof_action(eof_code)`. A host that goes on to
+`eof_action(eof_code)`, which the standard's reads follow. A host that goes on to
 consult standard files sets the flag off after loading the bundle.
 
 Under the flag:
@@ -358,6 +358,25 @@ Under the flag:
   define it, so the prelude answers for the mode.
 - `directory/6` takes a name or a pattern (`*`, `?`), gives the matching
   entries with `time/4` and `date/3` terms, and fails when nothing matches.
+- A backslash is a character of a double-quoted string too, and `read/1`
+  and the top level end a term where the lexer ends its tokens: no escape
+  inside a quoted token, `$...$` a quoted token, a backquote and the
+  character after it a code (`SentenceScanner`).
+- `get0/1,2`, `get/1,2` and `skip/1,2` fail at the end of the input. The
+  standard's `get_code/2` and `get_char/2` follow the stream's `eof_action`.
+- `mod` is the remainder of the truncating division, `log/1` the base 10
+  logarithm and `ln/1` the natural one. The program's clauses are compiled
+  with those operations (`ClauseCompiler.ArityArithmetic`), so a call pays
+  nothing; the prelude and a module with `module/2` keep the standard's. An
+  expression evaluated as a term reads the engine's flag
+  (`Activation.ArityArithmetic`), and a wasm module leaves those three names
+  to the engine.
+- A key of the recorded database is its name and arity: the arguments of the
+  key are not looked at, bound or not. A retry of `recorded/3` reads the
+  chain as it is then (ADR-015).
+- A condition of `:- if` on what a `define` stands for is answered from the
+  text: two ground terms, two numbers, `defined/1`. This holds without the
+  flag too.
 
 ### Arity has no exceptions
 
