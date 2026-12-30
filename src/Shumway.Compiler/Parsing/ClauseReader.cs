@@ -73,12 +73,7 @@ public sealed class ClauseReader
     /// downstream it's an unrecognised directive and surfaces as an
     /// arity_compat warning rather than a parse error.</summary>
     private static void DefineArityCompatOperators(OperatorTable operators)
-    {
-        operators.Define("extrn", 1150, OperatorType.Fx);
-        // Arity spells negation `not Goal`; the standard tables keep `not`
-        // a plain atom (ISO/GNU/SWI — `X == not` must parse).
-        operators.Define("not", 900, OperatorType.Fy);
-    }
+        => operators.UseArityOperators(true);
 
     // ------------------------------------------------------------------
     // ISO 7.4.2.7 `:- include(File)`: the text of File stands where the
@@ -214,6 +209,12 @@ public sealed class ClauseReader
     /// arguments (callers consume defines before calling this).</item>
     /// </list></summary>
     private Clause ApplyDefines(Clause clause)
+    {
+        clause = SubstituteDefinesIn(clause);
+        return _flags.ArityCompat ? ArityCase.Lower(clause) : clause;
+    }
+
+    private Clause SubstituteDefinesIn(Clause clause)
     {
         // A condition asks whether a name is defined before the name is
         // replaced by what it stands for.
@@ -597,7 +598,7 @@ public sealed class ClauseReader
             if (on) _flags.TurnOnArityCompat();
             else _flags.ArityCompat = false;
             _parser.CurrentLexer.ArityCompat = on;
-            if (on) DefineArityCompatOperators(_operators);
+            _operators.UseArityOperators(on);
         }
         // Unknown flags are silently ignored at parse time — the
         // runtime builtin raises a domain_error instead, which is

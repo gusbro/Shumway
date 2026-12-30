@@ -67,6 +67,53 @@ public sealed class OperatorTable
         OnDefine?.Invoke(name, precedence, type);
     }
 
+    // The operators of Arity/Prolog32 that the standard table has otherwise,
+    // or not at all, as its current_op/3 lists them. The bit operators and
+    // the comparisons bind looser than + and -, `->` tighter than a comma,
+    // and a prefix minus looser than `*`: the same text is another term.
+    private static readonly (string Name, int Precedence, OperatorType Type)[] ArityOperators =
+    {
+        ("..", 200, OperatorType.Yfx),
+        ("&", 300, OperatorType.Fy), ("*", 300, OperatorType.Fy), ("\\", 300, OperatorType.Fy),
+        ("^", 300, OperatorType.Xfy),
+        ("+", 500, OperatorType.Fx), ("-", 500, OperatorType.Fx), (":", 500, OperatorType.Xfy),
+        ("<<", 550, OperatorType.Yfx), (">>", 550, OperatorType.Yfx),
+        ("<", 600, OperatorType.Xfx), ("=<", 600, OperatorType.Xfx),
+        (">", 600, OperatorType.Xfx), (">=", 600, OperatorType.Xfx),
+        ("=:=", 650, OperatorType.Xfx), ("=\\=", 650, OperatorType.Xfx),
+        ("/\\", 655, OperatorType.Yfx), ("\\+/", 660, OperatorType.Yfx), ("\\/", 665, OperatorType.Yfx),
+        ("and", 670, OperatorType.Yfx), ("or", 675, OperatorType.Yfx),
+        ("=", 700, OperatorType.Xfy), ("->", 800, OperatorType.Xfy),
+        ("case", 900, OperatorType.Fx), ("\\+", 900, OperatorType.Fy), ("not", 900, OperatorType.Fy),
+        ("spy", 900, OperatorType.Fy), ("nospy", 900, OperatorType.Fy),
+        ("define", 1150, OperatorType.Fy), ("extrn", 1150, OperatorType.Fy), ("mode", 1150, OperatorType.Fy),
+        ("module", 1150, OperatorType.Fy), ("public", 1150, OperatorType.Fy), ("visible", 1150, OperatorType.Fy),
+    };
+
+    /// <summary>Sets the operators of Arity/Prolog32 over this table
+    /// (arity_compat), or puts back what <see cref="Default"/> has for each of
+    /// them. The operators the standard has and that dialect has not stay.</summary>
+    public void UseArityOperators(bool on)
+    {
+        OperatorTable? standard = on ? null : Default();
+        foreach (var (name, precedence, type) in ArityOperators)
+        {
+            if (on)
+            {
+                Define(name, precedence, type);
+                continue;
+            }
+            int was = 0;
+            OperatorType wasType = type;
+            if (type.IsPrefix())
+            {
+                if (standard!.TryGetPrefix(name, out int p, out var t)) (was, wasType) = (p, t);
+            }
+            else if (standard!.TryGetInfix(name, out int p, out var t)) (was, wasType) = (p, t);
+            Define(name, was, wasType);
+        }
+    }
+
     /// <summary>Back to the operators of <see cref="Default"/>.</summary>
     public void Reset()
     {

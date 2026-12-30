@@ -11,7 +11,7 @@
 
 :- module(arity_compat, [string/1, ctr_set/2, ctr_inc/2, ctr_dec/2, ctr_is/2,
                          chmod/2, read_line/2, assert/2, recorded/3,
-                         recorded_tro/3, hard_erase/1,
+                         recorded_tro/3, hard_erase/1, case/1,
                          concat/2, concat/3, int_text/2, float_text/3, list_text/2,
                          atom_string/2, string_length/2,
                          substring/4, nth_char/3, string_upper/2, string_lower/2,
@@ -25,6 +25,7 @@
 :- meta_predicate(assert(:, *)).
 :- meta_predicate(recorded(:, *, *)).
 :- meta_predicate(recorded_tro(:, *, *)).
+:- meta_predicate(case(:)).
 :- meta_predicate(time_goal(0)).
 
 %! string(@Term) | Arity compatibility | True if Term is a string of the program. Under arity_compat a `$text$` is read as an atom, so it is true of an atom and of nothing else: a list of characters or codes is not one.
@@ -75,6 +76,25 @@ recorded(Qualified, Term, Ref) :-
 recorded(Qualified, Term, Ref) :-
     arity_key(Qualified, Module, Key),
     arity_clause(Module, Key, Term, Ref).
+
+%! case(+Cases) | Arity compatibility | Cases is a list of Condition -> Action, with an optional default goal after a bar. Runs the Action of the first Condition that holds, committed to that Condition; with none, the default, or succeeds when there is none. Fails when an element is not of that form.
+case(Qualified) :-
+    arity_key(Qualified, Module, Cases),
+    nonvar(Cases),
+    arity_case(Cases, Module).
+
+arity_case([], _).
+arity_case([(Condition -> Action)|Rest], Module) :- !,
+    (   call(Module:Condition) -> call(Module:Action)
+    ;   arity_case_rest(Rest, Module)
+    ).
+
+arity_case_rest(Rest, Module) :-
+    nonvar(Rest),
+    (   Rest = [] -> true
+    ;   Rest = [_|_] -> arity_case(Rest, Module)
+    ;   call(Module:Rest)
+    ).
 
 %! recorded_tro(+Key, ?Term, -Ref) | Arity compatibility | As recorded/3.
 recorded_tro(Key, Term, Ref) :- recorded(Key, Term, Ref).

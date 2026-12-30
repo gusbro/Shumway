@@ -384,6 +384,21 @@ Under the flag:
 - A key of the recorded database is its name and arity: the arguments of the
   key are not looked at, bound or not. A retry of `recorded/3` reads the
   chain as it is then (ADR-015).
+- A text is read with the operators of the dialect, as its `current_op/3`
+  lists them (`OperatorTable.UseArityOperators`): the bit operators (655 to
+  675) and the comparisons (600 and 650) bind looser than `+`, `->` (800)
+  tighter than a comma, a prefix minus (500, `fx`) looser than `*`, `=` is
+  `xfy`, and `case`, `and`, `or`, `spy`, `nospy`, `module` and `..` are
+  operators. So `X is A /\ B + 1` is `A /\ (B + 1)`, and `p, q -> r` is
+  `p, (q -> r)`. The reader of a file, the engine's table for `read/1`,
+  `op/3` and the writers, and the load of a bundle compiled under the mode
+  all take it; turning the flag off puts the standard table back. The
+  operators the standard has and the dialect has not stay.
+- `case([C1 -> A1, ..., Cn -> An | Default])` written as a goal is the chain
+  `( C1 -> A1 ; ... ; Cn -> An ; Default )`, with `true` for a list that ends
+  in `[]`, and `fail` from an element that is no `->`. The reader writes the
+  chain (`ArityCase`), as it writes `once/1` for a snip. A list built as the
+  program runs goes to `case/1` of the library.
 - A condition of `:- if` on what a `define` stands for is answered from the
   text: two ground terms, two numbers, `defined/1`. This holds without the
   flag too.

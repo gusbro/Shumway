@@ -716,7 +716,11 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// file and expect end_of_file again, so a stream opened under the mode
     /// defaults to eof_action(eof_code).</summary>
     internal void UseArityStreamDefaults(bool on)
-        => Streams.DefaultEofAction = on ? "eof_code" : "error";
+    {
+        Streams.DefaultEofAction = on ? "eof_code" : "error";
+        // What the program reads as it runs is written as its sources are.
+        _operators.UseArityOperators(on);
+    }
 
     /// <summary>Closes every stream the program left open, the standard ones
     /// apart, so that what it wrote reaches its files. For a host that is done

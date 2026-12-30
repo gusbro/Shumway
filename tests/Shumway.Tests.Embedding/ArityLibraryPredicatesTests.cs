@@ -55,6 +55,7 @@ public sealed class ArityLibraryPredicatesTests
     [InlineData(@"\+ ctr_is(-1, _).")]
     public void ACounterThatIsNoCounter_Fails(string goal) => Holds(Engine(), goal);
 
+    // The mask in parentheses: in the dialect `/\` binds looser than `=:=`.
     [Fact]
     public void Chmod_ReadsAndSetsTheAttributes()
     {
@@ -66,11 +67,11 @@ public sealed class ArityLibraryPredicatesTests
         try
         {
             var engine = Engine();
-            Holds(engine, $"chmod('{f}', A), A /\\ 16 =:= 0, A /\\ 1 =:= 0.");
-            Holds(engine, $"chmod('{d}', A), A /\\ 16 =:= 16.");
-            Holds(engine, $"chmod('{f}', 1), chmod('{f}', A), A /\\ 1 =:= 1.");
+            Holds(engine, $"chmod('{f}', A), (A /\\ 16) =:= 0, (A /\\ 1) =:= 0.");
+            Holds(engine, $"chmod('{d}', A), (A /\\ 16) =:= 16.");
+            Holds(engine, $"chmod('{f}', 1), chmod('{f}', A), (A /\\ 1) =:= 1.");
             Assert.True((File.GetAttributes(file) & FileAttributes.ReadOnly) != 0);
-            Holds(engine, $"chmod('{f}', 0), chmod('{f}', A), A /\\ 1 =:= 0.");
+            Holds(engine, $"chmod('{f}', 0), chmod('{f}', A), (A /\\ 1) =:= 0.");
             Assert.True((File.GetAttributes(file) & FileAttributes.ReadOnly) == 0);
             Holds(engine, $"\\+ chmod('{d}/nothing.txt', _).");
         }

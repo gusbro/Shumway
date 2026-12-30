@@ -178,6 +178,28 @@ A backslash is a character like any other in a quoted atom, in `$...$` and
 in a double-quoted string: `"C:\dir\new.txt"` is that path, with one
 backslash at each place.
 
+A text is read with the operators of the dialect. The ones that matter in
+practice:
+
+| Operators | Under the flag | Standard |
+|---|---|---|
+| `/\`, `\/`, `and`, `or` | 655 to 675, looser than `+` and the comparisons | 500 |
+| `<<`, `>>` | 550, looser than `+` | 400 |
+| `<`, `>`, `=<`, `>=` | 600 | 700 |
+| `=:=`, `=\=` | 650 | 700 |
+| `->` | 800, tighter than a comma | 1050 |
+| prefix `-`, `+` | 500 | 200 |
+| `\+`, `not` | 900 | 200, and `not` is no operator |
+
+So `X is A /\ 3 + 1` computes `A /\ (3 + 1)`, a goal `(A /\ 16) =:= 0`
+needs its parentheses, `p, q -> r` is `p, (q -> r)`, and `- A mod 2` is
+`-(A mod 2)`. `current_op/3` lists the whole table. Terms written with
+`writeq/1` read back as they were.
+
+`case([C1 -> A1, C2 -> A2 | Default])` runs the action of the first
+condition that holds, and `Default` when none does; without a default it
+succeeds. It commits to the condition it took, as `ifthenelse/3` does.
+
 A key of the recorded database is its name and arity. `recordz(cust(1), a, _)`
 and `recordz(cust(2), b, _)` go to the same chain, `recorded(cust(_), X, _)`
 gives both, and `eraseall(cust(_))` empties it. A loop that reads a record
