@@ -49,6 +49,18 @@ public static partial class MetaBuiltins
     // resume are visible to the continuation (the lazy snapshot reads the
     // live chain then) — the drain idiom relies on seeing its own erasures;
     // the old eager snapshot hid them until the next fresh call.
+    /// <summary>recorded/3 for the dialect's library: without arity_compat a
+    /// compound key that is not ground has no records, where recorded/3
+    /// raises.</summary>
+    public static bool ArityRecorded(Activation engine)
+    {
+        Cell key = MaterializeRegisterAsCell(engine, 0);
+        if (key.Tag is Tag.Str or Tag.Lis && !LiveFlags(engine).ArityCompat
+            && !IsDeepGround(MaterializeRegister(engine, 0)))
+            return false;
+        return Recorded3(engine);
+    }
+
     public static bool Recorded3(Activation engine)
     {
         PrologEngine host = RequireHost(engine, "recorded/3");
@@ -125,10 +137,16 @@ public static partial class MetaBuiltins
 
         private bool AttemptLive(Activation engine, bool isResume)
         {
-            int patSlot = engine.AllocateHeap(1);
-            engine.SetHeap(patSlot, engine.GetRegister(1));
-            Cell patCell = engine.GetHeap(engine.Deref(patSlot));
+            // An unbound pattern takes any record: no cell is parked for a trial.
+            Cell patCell = engine.GetRegister(1);
+            if (patCell.Tag == Tag.Ref) patCell = engine.GetHeap(engine.Deref(patCell.AsHeapIndex));
             bool patIsVar = patCell.Tag == Tag.Ref || patCell.Tag == Tag.AttVar;
+            int patSlot = -1;
+            if (!patIsVar)
+            {
+                patSlot = engine.AllocateHeap(1);
+                engine.SetHeap(patSlot, engine.GetRegister(1));
+            }
             for (var n = isResume ? After(_last!) : Chain()?.First; n is not null; n = n.Next)
             {
                 var cand = n.Value;

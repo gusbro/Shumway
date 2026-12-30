@@ -67,7 +67,7 @@ public sealed partial class IlPredicateCompiler
                 if (!ArithBounds.IsLaneBinOp(bin)) return false;
                 if (depth < 2) return false;
                 long? ac = consts[^2], bc = consts[^1];
-                if (bin is BinOp.IntDiv or BinOp.Mod && bc == 0) return false;
+                if (bin is BinOp.IntDiv or BinOp.Mod or BinOp.Rem && bc == 0) return false;
                 consts.RemoveRange(consts.Count - 2, 2);
                 consts.Add(ac is { } av && bc is { } bv ? FoldInt(bin, av, bv) : null);
                 depth--;
@@ -221,7 +221,7 @@ public sealed partial class IlPredicateCompiler
         if (!InlineFusedArith || !ArithBounds.IsLaneBinOp(bin) || RegisterFileOf(emit) is not { } rf) return false;
         if (aKind is not (0 or 3 or 4) || bKind is not (0 or 3 or 4) || tKind is not (3 or 4 or 5 or 6)) return false;
         // A literal zero divisor is the evaluator's error, not a lane.
-        if (bin is BinOp.IntDiv or BinOp.Mod && bKind == 0 && bVal == 0) return false;
+        if (bin is BinOp.IntDiv or BinOp.Mod or BinOp.Rem && bKind == 0 && bVal == 0) return false;
         System.Threading.Interlocked.Increment(ref InlineFusedSites);
         int n = NextLabelSeq();
         var slow = emit.DefineLabel($"fbl_slow_{n}");
@@ -442,6 +442,7 @@ public sealed partial class IlPredicateCompiler
                     r = a % b;
                     if (r != 0 && (r ^ b) < 0) r += b;
                     break;
+                case BinOp.Rem: if (b == 0) return null; r = a % b; break;
                 case BinOp.Min: r = System.Math.Min(a, b); break;
                 default: r = System.Math.Max(a, b); break;
             }
@@ -476,6 +477,7 @@ public sealed partial class IlPredicateCompiler
         {
             case BinOp.IntDiv:
             case BinOp.Mod:
+            case BinOp.Rem:
             {
                 // A literal divisor is never zero here: the lanes decline one.
                 if (b.Local is not null)
@@ -493,6 +495,7 @@ public sealed partial class IlPredicateCompiler
                 }
                 emit.Remainder();                        // the sign of the dividend
                 emit.StoreLocal(r);
+                if (op == BinOp.Rem) break;
                 // ISO mod takes the sign of the divisor: add it back when they differ.
                 var done = emit.DefineLabel($"mod_done_{NextLabelSeq()}");
                 emit.LoadLocal(r);

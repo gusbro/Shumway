@@ -413,8 +413,16 @@ public static class ArithmeticEvaluator
     /// is that integer, as the dialect keeps it, whatever computed it. Called
     /// where a result that is no small integer becomes a cell, never on the
     /// integer lane.</summary>
-    public static Number IsResult(Activation engine, Number n)
-        => engine.ArityArithmetic && n.IsFloat ? WholeAsInteger(n) : n;
+    public static Cell ResultCell(Activation engine, in Number n)
+    {
+        // No copy of the number: it is a wide struct.
+        if (engine.ArityArithmetic && n.IsFloat)
+        {
+            double d = n.FloatValue;
+            if (d >= int.MinValue && d <= int.MaxValue && d == Math.Truncate(d)) return Cell.Int((long)d);
+        }
+        return n.ToCell(engine);
+    }
 
     /// <summary>The integer a whole float of 32 bits is; any other number as
     /// it is.</summary>

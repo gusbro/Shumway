@@ -32,7 +32,7 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$arity_world_drop", 1, ArityWorldDrop);
         // The engine's recorded database, under a name the library's own
         // recorded/3 does not hide.
-        BuiltinsRegistry.Register("$arity_recorded", 3, Recorded3);
+        BuiltinsRegistry.Register("$arity_recorded", 3, ArityRecorded);
     }
 
     /// <summary><c>'$assert_at'(+Clause, +Position)</c>: adds Clause to its

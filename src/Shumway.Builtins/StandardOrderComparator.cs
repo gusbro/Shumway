@@ -178,6 +178,25 @@ public static class StandardOrderComparator
     private static int CompareNumbers(Activation engine, Cell a, Cell b)
     {
         if (a.Tag == Tag.Int && b.Tag == Tag.Int) return a.AsInt.CompareTo(b.AsInt);
+        return CompareNumbersBoxed(engine, a, b);
+    }
+
+    // Apart, and never inlined: two small integers are compared above at the
+    // cost they always had.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int CompareNumbersBoxed(Activation engine, Cell a, Cell b)
+    {
+        // Under arity_compat numbers are ordered by value, whatever their
+        // type: a small integer and a float compare as doubles, with no
+        // Number made. Equal in value, the float first, so that compare/3 and
+        // ==/2 agree.
+        if (engine.ArityArithmetic && a.Tag is Tag.Int or Tag.Float && b.Tag is Tag.Int or Tag.Float)
+        {
+            double x = a.Tag == Tag.Int ? a.AsInt : Cell.DecodeFloat(a, engine.GetHeap(a.FloatPairedIndex));
+            double y = b.Tag == Tag.Int ? b.AsInt : Cell.DecodeFloat(b, engine.GetHeap(b.FloatPairedIndex));
+            int byValue = x.CompareTo(y);
+            return byValue != 0 || a.Tag == b.Tag ? byValue : a.Tag == Tag.Float ? -1 : 1;
+        }
         Number na = ToNumber(engine, a);
         Number nb = ToNumber(engine, b);
         // ISO §7.2.1: a Float always precedes an Integer, whatever the
@@ -187,9 +206,7 @@ public static class StandardOrderComparator
         // so they sort with the integers.
         if (na.IsFloat != nb.IsFloat)
         {
-            // Under arity_compat numbers are ordered by value, whatever their
-            // type; the float first only when the two are equal, so that
-            // compare/3 and ==/2 agree.
+            // The same rule for a float and a big integer or a rational.
             if (engine.ArityArithmetic && Number.Compare(na, nb) is int byValue and not 0) return byValue;
             return na.IsFloat ? -1 : 1;
         }

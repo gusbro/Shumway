@@ -66,11 +66,11 @@ recorded(Qualified, Term, Ref) :-
     var(Key), !,
     '$arity_recorded'(Key, Term, Ref).
 % Under the mode a key is its name and arity, whatever its arguments are;
-% without it the key is the whole term, which has to be ground.
+% without it the key is the whole term, and one that is not ground has no
+% records.
 recorded(Qualified, Term, Ref) :-
     arity_key(Qualified, _, Key),
     nonvar(Key),
-    ( ground(Key) -> true ; current_prolog_flag(arity_compat, true) ),
     '$arity_recorded'(Key, Term, Ref).
 recorded(Qualified, Term, Ref) :-
     arity_key(Qualified, Module, Key),

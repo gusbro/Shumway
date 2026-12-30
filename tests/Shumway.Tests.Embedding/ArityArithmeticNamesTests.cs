@@ -109,4 +109,26 @@ public sealed class ArityArithmeticNamesTests
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
+
+    // rem/2, and mod under the mode, run on the integer lane of every tier:
+    // the sign of the dividend, and a zero divisor is the evaluator's error.
+    [Theory]
+    [InlineData("A = -7, B = 2, X is A rem B", "-1")]
+    [InlineData("A = 7, B = -2, X is A rem B", "1")]
+    [InlineData("A = -7, X is A rem 2 + 10", "9")]
+    [InlineData("A = 7, B = 0, catch(X is A rem B, error(E, _), X = E)", "evaluation_error(zero_divisor)")]
+    [InlineData("A = 1.5, catch(X is A rem 2, error(type_error(T, _), _), X = T)", "integer")]
+    public void TheRemainder_IsTheSameOnEveryTier(string body, string expected)
+    {
+        foreach (int threshold in new[] { 0, 1 })
+        {
+            var e = Engine($":- public rem_case/1.\nrem_case(X) :- {body}.\n", threshold);
+            for (int round = 0; round < 3; round++)
+            {
+                var r = e.Query("rem_case(X), with_output_to(atom(T), write(X)).");
+                Assert.True(r.Success, body);
+                Assert.Equal(expected, r["T"]!.ToString()!.Trim('\''));
+            }
+        }
+    }
 }

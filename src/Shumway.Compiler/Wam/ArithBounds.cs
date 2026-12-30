@@ -91,7 +91,8 @@ public static class ArithBounds
     /// <summary>The binary operators the compiled tiers evaluate on integers
     /// without the evaluator.</summary>
     public static bool IsLaneBinOp(BinOp op)
-        => op is BinOp.Add or BinOp.Sub or BinOp.Mul or BinOp.IntDiv or BinOp.Mod or BinOp.Min or BinOp.Max;
+        => op is BinOp.Add or BinOp.Sub or BinOp.Mul or BinOp.IntDiv or BinOp.Mod or BinOp.Rem
+            or BinOp.Min or BinOp.Max;
 
     /// <summary>The unary operators the compiled tiers evaluate on integers
     /// without the evaluator.</summary>
@@ -135,7 +136,8 @@ public static class ArithBounds
                     // a // b is at most |a| in magnitude (a zero divisor is an
                     // error, not a value); a mod b is less than |b|.
                     case BinOp.IntDiv: r = (-aMag, aMag); break;
-                    case BinOp.Mod: r = (-bMag, bMag); break;
+                    case BinOp.Mod:
+                    case BinOp.Rem: r = (-bMag, bMag); break;
                     case BinOp.Min: r = (System.Math.Min(a.Lo, b.Lo), System.Math.Min(a.Hi, b.Hi)); break;
                     default: r = (System.Math.Max(a.Lo, b.Lo), System.Math.Max(a.Hi, b.Hi)); break;   // Max
                 }
