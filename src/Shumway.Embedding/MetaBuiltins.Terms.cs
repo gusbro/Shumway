@@ -256,6 +256,7 @@ public static partial class MetaBuiltins
             {
                 live.ImmediateView = valueName == "true";
                 live.ArithmeticAnswersErr = host.Flags.ArithmeticAnswersErr;
+                live.ArityArithmetic = host.Flags.ArityCompat;
             }
             return true;
         }

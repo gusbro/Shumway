@@ -43,9 +43,9 @@ public static class ControlBuiltins
         return a.AsInt switch
         {
             0 => name is "pi" or "e" or "epsilon" or "random_float",
-            1 => ArithmeticEvaluator.TryUnOp(name, out _)
+            1 => ArithmeticEvaluator.TryUnOp(name, engine.ArityArithmetic, out _)
                  || name is "msb" or "lsb" or "popcount" or "random",
-            2 => ArithmeticEvaluator.TryBinOp(name, out _),
+            2 => ArithmeticEvaluator.TryBinOp(name, engine.ArityArithmetic, out _),
             _ => false,
         };
     }

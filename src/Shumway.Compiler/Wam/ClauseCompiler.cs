@@ -125,6 +125,11 @@ public sealed partial class ClauseCompiler
     /// Off by default: this is not what release code should look like.</summary>
     public bool DebugCodegen { get; set; }
 
+    /// <summary>The clauses are of a text under arity_compat: the names of
+    /// arithmetic are compiled as that dialect reads them
+    /// (<see cref="Shumway.Builtins.ArithmeticEvaluator.TryBinOp(string, bool, out Shumway.Builtins.ArithmeticEvaluator.BinOp)"/>).</summary>
+    public bool ArityArithmetic { get; set; }
+
     /// <summary>ADR-035 — the file to blame when a position does not know its own
     /// (<see cref="Shumway.Compiler.Lexer.SourcePosition.FileId"/> is 0). Only read under
     /// <see cref="DebugCodegen"/>.

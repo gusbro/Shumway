@@ -127,7 +127,7 @@ public static class ArithmeticEvaluator
                              $"Functor {functorId} has no name.");
         if (ar == 1)
         {
-            if (TryUnOp(name, out UnOp u)) return OpUnary | (int)u;
+            if (TryUnOp(name, engine.ArityArithmetic, out UnOp u)) return OpUnary | (int)u;
             switch (name)
             {
                 case "random": return OpRandom;
@@ -138,7 +138,7 @@ public static class ArithmeticEvaluator
         }
         // Any arity but 1 and 2 in arithmetic position is a non-evaluable
         // compound: ISO type_error(evaluable, Name/Arity).
-        else if (ar == 2 && TryBinOp(name, out BinOp b))
+        else if (ar == 2 && TryBinOp(name, engine.ArityArithmetic, out BinOp b))
         {
             return OpBinary | (int)b;
         }
@@ -304,7 +304,7 @@ public static class ArithmeticEvaluator
     /// runs once the operand has come off the value stack.</summary>
     private static Number ApplyUnaryNamed(Activation engine, string name, Number a)
     {
-        if (TryUnOp(name, out UnOp op)) return ApplyUn(op, a);
+        if (TryUnOp(name, engine.ArityArithmetic, out UnOp op)) return ApplyUn(op, a);
         int code = name switch
         {
             "random" => OpRandom,
@@ -372,7 +372,7 @@ public static class ArithmeticEvaluator
     private static Number ApplyBinaryNamed(
         Activation engine, string name, Number a, Number b)
     {
-        if (TryBinOp(name, out BinOp op)) return ApplyBin(op, a, b, engine.PreferRationals);
+        if (TryBinOp(name, engine.ArityArithmetic, out BinOp op)) return ApplyBin(op, a, b, engine.PreferRationals);
         // Unknown binary arithmetic function — ISO type_error(evaluable, Name/2).
         throw EvaluableTypeError(engine, name, 2);
     }
@@ -407,6 +407,29 @@ public static class ArithmeticEvaluator
     }
 
     public enum RelOp : byte { Eq, Neq, Lt, Gt, Le, Ge }
+
+    /// <summary><see cref="TryBinOp(string, out BinOp)"/> as the name reads
+    /// under arity_compat when <paramref name="arity"/>: <c>mod</c> is the
+    /// remainder of the truncating division there.</summary>
+    public static bool TryBinOp(string name, bool arity, out BinOp op)
+    {
+        if (arity && name == "mod") { op = BinOp.Rem; return true; }
+        return TryBinOp(name, out op);
+    }
+
+    /// <summary><see cref="TryUnOp(string, out UnOp)"/> as the name reads
+    /// under arity_compat when <paramref name="arity"/>: <c>log</c> is the
+    /// base 10 logarithm there and <c>ln</c> the natural one.</summary>
+    public static bool TryUnOp(string name, bool arity, out UnOp op)
+    {
+        if (arity)
+            switch (name)
+            {
+                case "log": op = UnOp.Log10; return true;
+                case "ln": op = UnOp.Log; return true;
+            }
+        return TryUnOp(name, out op);
+    }
 
     /// <summary>Functor name → binary op code; false for a non-arithmetic name.</summary>
     public static bool TryBinOp(string name, out BinOp op)

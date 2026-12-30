@@ -1329,10 +1329,10 @@ public sealed partial class ClauseCompiler
     /// <c>pi</c>, non-arithmetic compound) or one that raises at evaluation (a
     /// zero divisor, an overflow guard) — those are left to runtime so the
     /// behaviour / error fires exactly as <c>is/2</c> would.</summary>
-    private static bool TryFoldConstExpr(Term expr, out Term folded)
+    private static bool TryFoldConstExpr(Term expr, bool arity, out Term folded)
     {
         folded = null!;
-        if (!TryEvalConst(expr, out Shumway.Builtins.Number n)) return false;
+        if (!TryEvalConst(expr, arity, out Shumway.Builtins.Number n)) return false;
         // A rational result (ADR-039) is left to the runtime eval path rather
         // than baked as a literal: it needs no WAM rational-literal emission,
         // and it keeps `/`'s prefer_rationals flag (a runtime property) out of
@@ -1344,7 +1344,7 @@ public sealed partial class ClauseCompiler
         return true;
     }
 
-    private static bool TryEvalConst(Term expr, out Shumway.Builtins.Number result)
+    private static bool TryEvalConst(Term expr, bool arity, out Shumway.Builtins.Number result)
     {
         result = default;
         switch (expr)
@@ -1353,8 +1353,8 @@ public sealed partial class ClauseCompiler
             case BigIntTerm b: result = new Shumway.Builtins.Number(b.Value); return true;
             case FloatTerm f: result = new Shumway.Builtins.Number(f.Value); return true;
             case CompoundTerm c when c.Args.Length == 2
-                    && Shumway.Builtins.ArithmeticEvaluator.TryBinOp(c.Functor, out var bop):
-                if (!TryEvalConst(c.Args[0], out var a2) || !TryEvalConst(c.Args[1], out var b2))
+                    && Shumway.Builtins.ArithmeticEvaluator.TryBinOp(c.Functor, arity, out var bop):
+                if (!TryEvalConst(c.Args[0], arity, out var a2) || !TryEvalConst(c.Args[1], arity, out var b2))
                     return false;
                 // `/` on two non-float operands is flag-dependent (ADR-039:
                 // prefer_rationals decides float vs rational, even for an exact
@@ -1366,8 +1366,8 @@ public sealed partial class ClauseCompiler
                 try { result = Shumway.Builtins.ArithmeticEvaluator.ApplyBin(bop, a2, b2); return true; }
                 catch (Exception) { return false; }
             case CompoundTerm c when c.Args.Length == 1
-                    && Shumway.Builtins.ArithmeticEvaluator.TryUnOp(c.Functor, out var uop):
-                if (!TryEvalConst(c.Args[0], out var a1)) return false;
+                    && Shumway.Builtins.ArithmeticEvaluator.TryUnOp(c.Functor, arity, out var uop):
+                if (!TryEvalConst(c.Args[0], arity, out var a1)) return false;
                 try { result = Shumway.Builtins.ArithmeticEvaluator.ApplyUn(uop, a1); return true; }
                 catch (Exception) { return false; }
             default: return false;
@@ -1393,7 +1393,7 @@ public sealed partial class ClauseCompiler
         // float coercion are bit-identical to evaluating at run time. An
         // expression that would raise (zero divisor, non-evaluable leaf) is not
         // folded — it falls through so the error fires at the right time.
-        if (TryFoldConstExpr(expr, out Term folded))
+        if (TryFoldConstExpr(expr, ArityArithmetic, out Term folded))
         {
             if (TryCompileUnifyInline(s, target, folded))
             {
@@ -1411,7 +1411,7 @@ public sealed partial class ClauseCompiler
         // first-occurrence target allocation never shadows an operand). Falls
         // through to the postfix a_eval_* sequence for nested / non-leaf cases.
         if (expr is CompoundTerm fc && fc.Args.Length == 2
-            && Shumway.Builtins.ArithmeticEvaluator.TryBinOp(fc.Functor, out var fbop)
+            && Shumway.Builtins.ArithmeticEvaluator.TryBinOp(fc.Functor, ArityArithmetic, out var fbop)
             && TryResolveLeaf(s, fc.Args[0], out int faK, out int faV)
             && TryResolveLeaf(s, fc.Args[1], out int fbK, out int fbV)
             && TryResolveTarget(s, target, out int ftK, out int ftV))
@@ -1497,13 +1497,13 @@ public sealed partial class ClauseCompiler
                 s.Emitter.EmitAEvalPush(3, s.Xs.GetSlot(v.Name));
                 return;
             case CompoundTerm c when c.Args.Length == 2
-                    && Shumway.Builtins.ArithmeticEvaluator.TryBinOp(c.Functor, out var bop):
+                    && Shumway.Builtins.ArithmeticEvaluator.TryBinOp(c.Functor, ArityArithmetic, out var bop):
                 CompileArithExpr(s, c.Args[0]);
                 CompileArithExpr(s, c.Args[1]);
                 s.Emitter.EmitAEvalBin((int)bop);
                 return;
             case CompoundTerm c when c.Args.Length == 1
-                    && Shumway.Builtins.ArithmeticEvaluator.TryUnOp(c.Functor, out var uop):
+                    && Shumway.Builtins.ArithmeticEvaluator.TryUnOp(c.Functor, ArityArithmetic, out var uop):
                 CompileArithExpr(s, c.Args[0]);
                 s.Emitter.EmitAEvalUn((int)uop);
                 return;

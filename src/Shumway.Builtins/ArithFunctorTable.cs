@@ -28,13 +28,17 @@ public static class ArithFunctorTable
     // which is sound: a row other than 0 names a permanent atom, never replaced,
     // and on a 0 the module declines and the engine evaluates.
     private static Atom?[] _rowAtoms = new Atom?[256];
+    // The rows a module takes in an engine under arity_compat: no row for a
+    // name that dialect reads another way, so the module declines and the
+    // engine evaluates it.
+    private static int[] _arityRows = new int[256];
     private static int _filled;
     private static readonly object Lock = new();
 
     // Rows and fill as one object, so a reader without the lock never takes a
     // length from after a growth with the array from before it.
-    private sealed record Image(int[] Rows, int Filled);
-    private static Image _image = new(_rows, 0);
+    private sealed record Image(int[] Rows, int[] ArityRows, int Filled);
+    private static Image _image = new(_rows, _arityRows, 0);
 
     /// <summary>Rows for every functor id interned so far, and how many are
     /// live, from the same fill. The array is replaced on growth, so a caller
@@ -50,6 +54,17 @@ public static class ArithFunctorTable
         length = image.Filled;
         return image.Rows;
     }
+
+    /// <summary><see cref="Current(out int)"/> for an engine whose expressions
+    /// read their names as arity_compat does when <paramref name="arity"/>.</summary>
+    public static int[] Current(bool arity, out int length)
+    {
+        int[] rows = Current(out length);
+        return arity ? Volatile.Read(ref _image).ArityRows : rows;
+    }
+
+    private static bool ReadsAnotherWayUnderArity(Atom? atom, int arity)
+        => atom is not null && ((arity == 2 && atom.Name == "mod") || (arity == 1 && atom.Name is "log" or "ln"));
 
     public static int[] Rows => Current(out _);
 
@@ -72,6 +87,7 @@ public static class ArithFunctorTable
             if (!ReferenceEquals(atom, _rowAtoms[functorId]))
             {
                 _rows[functorId] = atom is null ? 0 : RowFor(atom, arity);
+                _arityRows[functorId] = ReadsAnotherWayUnderArity(atom, arity) ? 0 : _rows[functorId];
                 _rowAtoms[functorId] = atom;
             }
             return _rows[functorId];
@@ -96,6 +112,7 @@ public static class ArithFunctorTable
             int n = _rows.Length;
             while (n < limit) n *= 2;
             System.Array.Resize(ref _rows, n);
+            System.Array.Resize(ref _arityRows, n);
             System.Array.Resize(ref _rowAtoms, n);
         }
         for (int id = _filled; id < limit; id++)
@@ -103,10 +120,11 @@ public static class ArithFunctorTable
             var (atomId, arity) = FunctorTable.Lookup(id);
             var atom = AtomTable.ProbeById(atomId);
             _rows[id] = atom is null ? 0 : RowFor(atom, arity);
+            _arityRows[id] = ReadsAnotherWayUnderArity(atom, arity) ? 0 : _rows[id];
             _rowAtoms[id] = atom;
         }
         _filled = limit;
-        Volatile.Write(ref _image, new Image(_rows, limit));
+        Volatile.Write(ref _image, new Image(_rows, _arityRows, limit));
     }
 
     // A row stays as written, and a dead atom's id goes to another name (ADR-003):

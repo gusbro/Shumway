@@ -2280,6 +2280,7 @@ public sealed partial class PrologEngine
                     DebugFileId = _debugFileId,                      // ADR-035
                     NonDebuggableFunctors = _nonDebuggableFunctors,  // ADR-035
                     ElideRedundantCuts = _flags.ElideRedundantCuts,   // ADR-030
+                    ArityArithmeticOf = ArityArithmeticOf,
                 }.Compile(
                 rewritten, cache: null,
                 _literalPools, dynamicFunctors: _dynStore.Functors,

@@ -134,7 +134,8 @@ public static class ArithmeticBuiltins
                 {
                     if (bv == 0) return false;
                     long r = av % bv;
-                    if ((r != 0) && ((r < 0) != (bv < 0))) r += bv;  // ISO mod
+                    // ISO mod; under arity_compat it is the remainder as it is.
+                    if (r != 0 && (r < 0) != (bv < 0) && !engine.ArityArithmetic) r += bv;
                     result = r;
                 }
                 else return false;

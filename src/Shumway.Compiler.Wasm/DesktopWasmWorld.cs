@@ -344,7 +344,7 @@ public sealed class DesktopWasmWorld : IWasmExecutionWorld, IDisposable
             long[] findall = _engine.WasmFindallRingView;
             long[] globalWrites = _engine.WasmGlobalWriteRingView;
             long[] funRev = FunctorReverseTable.Current(out int funRevMask);
-            int[] arithRows = Shumway.Builtins.ArithFunctorTable.Current(out int arithLen);
+            int[] arithRows = Shumway.Builtins.ArithFunctorTable.Current(_engine.ArityArithmetic, out int arithLen);
             int[] attrLogHomes = _engine.AttrLogHomes;
             int attrLogCount = _engine.AttrLogCount;
             // Rounded up to 8 for speed, not correctness: a wasm i64.load

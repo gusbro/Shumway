@@ -802,6 +802,18 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     internal bool IsPreludeFunctor(int functorId)
         => _preludeFunctors.Contains(functorId) && !_redefinedFunctors.Contains(functorId);
 
+    /// <summary>Whether the predicate is compiled with the names of arithmetic
+    /// as arity_compat reads them (<c>mod</c>, <c>log</c>, <c>ln</c>): the
+    /// program's under the mode. The prelude and a module with module/2 keep
+    /// the standard's.</summary>
+    internal bool ArityArithmeticOf(int functorId)
+    {
+        if (!_flags.ArityCompat || _preludeFunctors.Contains(functorId)) return false;
+        return !TryDemangleModule(functorId, out string module, out _)
+            || (module != Prelude.ModuleName
+                && !(_modules.TryGetValue(module, out var manifest) && manifest.IsExportQualified));
+    }
+
     /// <summary>ADR-059 — library predicates a file in the global module
     /// redefined. Their clauses are the program's, so the introspection
     /// reports them as such.</summary>

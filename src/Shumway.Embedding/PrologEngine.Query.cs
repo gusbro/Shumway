@@ -1613,6 +1613,7 @@ public sealed partial class PrologEngine
             DebugFileId = _debugFileId,                      // ADR-035
             NonDebuggableFunctors = _nonDebuggableFunctors,  // ADR-035
             ElideRedundantCuts = false,   // ADR-030 — pre-elided above
+            ArityArithmeticOf = ArityArithmeticOf,
         }.Compile(
             allRewritten, skipCompileCache, _literalPools,
             dynamicFunctors: _dynStore.Functors, failStubAddr: failStubAddr);
@@ -1839,6 +1840,7 @@ public sealed partial class PrologEngine
             DebugFileId = _debugFileId,                      // ADR-035
             NonDebuggableFunctors = _nonDebuggableFunctors,  // ADR-035
             ElideRedundantCuts = _flags.ElideRedundantCuts,   // ADR-030
+            ArityArithmeticOf = ArityArithmeticOf,
         }.Compile(
             queryClauses, cache: null, _literalPools,
             dynamicFunctors: _dynStore.Functors, failStubAddr: failStubAddr);
@@ -2195,6 +2197,7 @@ public sealed partial class PrologEngine
             // ADR-039 — snapshot the prefer_rationals flag for '/' semantics.
             PreferRationals = _flags.PreferRationals,
             ArithmeticAnswersErr = _flags.ArithmeticAnswersErr,
+            ArityArithmetic = _flags.ArityCompat,
             // occurs_check: 0 = false (default), 1 = true (sound unification
             // fails an occurs violation), 2 = error (raises
             // representation_error(term)). Snapshotted per query, like the

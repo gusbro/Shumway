@@ -83,6 +83,9 @@ public sealed class PredicateCompiler
     /// otherwise change codegen for every existing caller.</summary>
     public bool DebugCodegen { get; set; }
 
+    /// <summary>Propagated to <see cref="ClauseCompiler.ArityArithmetic"/>.</summary>
+    public bool ArityArithmetic { get; set; }
+
     /// <summary>ADR-035 — the <see cref="DebugSiteTable"/> file id these clauses
     /// came from; stamped into every stop site emitted under
     /// <see cref="DebugCodegen"/>.</summary>
@@ -222,6 +225,7 @@ public sealed class PredicateCompiler
         // working collections from clause to clause.
         ClauseCompiler compiler = _clauseCompiler ??= new ClauseCompiler();
         compiler.DebugCodegen = DebugCodegen;
+        compiler.ArityArithmetic = ArityArithmetic;
         compiler.DebugFileId = DebugFileId;
         foreach (var c in clauses)
             compiledClauses.Add(compiler.Compile(c, stringLiterals, floatLiterals, bigIntLiterals, imageLiterals));

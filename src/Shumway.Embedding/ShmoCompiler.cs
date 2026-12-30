@@ -1084,6 +1084,8 @@ public static class ShmoCompiler
                 ? Shumway.Core.DebugSiteTable.InternFile(moduleName + ".pl")
                 : 0,
             ElideRedundantCuts = !debugBuild,
+            // A module with module/2 is of the standard's world.
+            ArityArithmetic = arityCompat && !isExportQualified,
         };
         var module = moduleCompiler.Compile(rewritten);
         byte[] bytecode = CompiledModuleCodec.Encode(module);

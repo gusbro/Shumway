@@ -599,7 +599,7 @@ internal sealed class BrowserWasmWorld : IWasmExecutionWorld
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private long ArithTableAddress(out int length)
         {
-            int[] r = Shumway.Builtins.ArithFunctorTable.Current(out length);
+            int[] r = Shumway.Builtins.ArithFunctorTable.Current(_engine.ArityArithmetic, out length);
             if (r.Length == 0) return 0;
             return ReferenceEquals(_arithPinned, r) ? _arithPinAddr
                 : Repin(ref _arithPin, ref _arithPinned, r, ref _arithPinAddr);

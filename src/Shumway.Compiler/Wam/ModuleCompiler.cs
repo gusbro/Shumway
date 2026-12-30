@@ -40,6 +40,14 @@ public sealed class ModuleCompiler
     /// and a runtime-switchable last call.</summary>
     public bool DebugCodegen { get; set; }
 
+    /// <summary>Propagated to <see cref="PredicateCompiler.ArityArithmetic"/>.</summary>
+    public bool ArityArithmetic { get; set; }
+
+    /// <summary>When set, answers <see cref="ArityArithmetic"/> for each
+    /// predicate by its functor: one compile holds the program and code that
+    /// keeps the standard's names.</summary>
+    public Func<int, bool>? ArityArithmeticOf { get; set; }
+
     /// <summary>ADR-035 — propagated to
     /// <see cref="PredicateCompiler.DebugFileId"/>.</summary>
     public int DebugFileId { get; set; }
@@ -170,6 +178,7 @@ public sealed class ModuleCompiler
         {
             EmitDebugInfo = EmitDebugInfo,
             DebugCodegen = DebugCodegen,
+            ArityArithmetic = ArityArithmetic,
             DebugFileId = DebugFileId,
         };
         foreach (int fid in order)
@@ -195,6 +204,7 @@ public sealed class ModuleCompiler
             bool isDynamic = dynamicFunctors is not null && dynamicFunctors.Contains(fid);
             // ADR-035 — debuggability is per predicate, not per module: the
             // `:- disable_debug.` / `:- enable_debug.` directives are positional.
+            if (ArityArithmeticOf is { } arityOf) predicateCompiler.ArityArithmetic = arityOf(fid);
             predicateCompiler.DebugCodegen =
                 DebugCodegen && NonDebuggableFunctors?.Contains(fid) != true;
             long profPd0 = System.Diagnostics.Stopwatch.GetTimestamp();

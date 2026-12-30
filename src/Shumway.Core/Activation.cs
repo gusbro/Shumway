@@ -79,6 +79,11 @@ public sealed partial class Activation
     /// Read only once an evaluation has raised.</summary>
     public bool ArithmeticAnswersErr { get; set; }
 
+    /// <summary>The names of arithmetic read as under arity_compat in an
+    /// expression evaluated as a term: <c>mod</c>, <c>log</c>, <c>ln</c>. Code
+    /// compiled under the mode has them in its instructions already.</summary>
+    public bool ArityArithmetic { get; set; }
+
     // ----- Attributed-variable storage -----
     // Maps the heap home index of an attributed variable to its
     // attribute record — itself a map from a module's atom id to the
