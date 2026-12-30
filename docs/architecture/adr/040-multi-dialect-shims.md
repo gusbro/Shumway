@@ -371,6 +371,16 @@ Under the flag:
   expression evaluated as a term reads the engine's flag
   (`Activation.ArityArithmetic`), and a wasm module leaves those three names
   to the engine.
+- A result of `is/2` that is a float, a whole number and within 32 bits is
+  that integer, whatever computed it (`12 / 2` is `6`, `sqrt(16)` is `4`), as
+  the dialect keeps its numbers. It is decided where a result that is no
+  small integer becomes a cell (`ArithmeticEvaluator.IsResult`), never on the
+  integer lane, and a constant expression folds the same way. A wasm module
+  leaves a float result to the engine (`WasmAbi.WholeFloats`). A float written
+  in the text stays a float, and `1` does not unify with `1.0` (ADR-015).
+- The standard order compares two numbers by value, whatever their type; a
+  float and an integer of the same value keep the float first, so that
+  `compare/3` and `==/2` agree.
 - A key of the recorded database is its name and arity: the arguments of the
   key are not looked at, bound or not. A retry of `recorded/3` reads the
   chain as it is then (ADR-015).

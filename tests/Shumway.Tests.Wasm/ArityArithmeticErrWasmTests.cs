@@ -66,7 +66,7 @@ public sealed class ArityArithmeticErrWasmTests
             HoldsTwice(e, $"is_case({name}, X), X == err.");
         foreach (string name in CmpCases)
             HoldsTwice(e, $@"\+ cmp_case({name}).");
-        HoldsTwice(e, "after_err(Y, Z), Y == 3.0, Z == 4.5.");
+        HoldsTwice(e, "after_err(Y, Z), Y == 3, Z == 4.5.");
     }
 
     [Fact]

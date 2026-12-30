@@ -14201,6 +14201,11 @@ public static class WasmPredicateCompiler
         /// step aside costs nothing.</summary>
         private void EmitDeliverFloat(uint bitsLocal, int tKind, int tVal, int pcDeopt)
         {
+            // Under arity_compat the engine decides what the result is.
+            LoadSlot32(WasmAbi.WholeFloats);
+            OpenIf();
+            EmitDeopt(pcDeopt, 31);
+            CloseNested();
             EmitHeapGuard(pcDeopt, 2);
             EmitWriteFloatBitsAtH(bitsLocal);
             void RefToHeader()

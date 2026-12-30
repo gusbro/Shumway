@@ -121,7 +121,8 @@ public sealed class ArityArithmeticErrTests
     public void AnErrAnswer_LeavesTheArithmeticAfterItAlone(string tier)
     {
         var e = Engine(tier, arity: true);
-        HoldsEachTime(e, "after_err(Y, Z), Y == 3.0, Z == 4.5.");
+        // A whole result is an integer under the mode.
+        HoldsEachTime(e, "after_err(Y, Z), Y == 3, Z == 4.5.");
     }
 
     // Under error, and without the mode, each case raises: it is one of an

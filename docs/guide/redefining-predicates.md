@@ -159,6 +159,16 @@ logarithm in base 10, and `ln/1` is the natural logarithm. This holds in the
 program's own clauses. The engine's libraries, and a module that starts with
 `:- module/2`, keep the standard's meanings.
 
+A result of `is/2` that is a whole number is an integer, whatever computed
+it: `X is 12 / 2` gives `6`, and `X is sqrt(16)` gives `4`. So the quotient
+of an exact division can go on as a position, a count or an argument number.
+This holds for a whole number that fits in 32 bits; a fraction stays a float,
+and so does a float written in the text, such as `3.0`.
+
+The standard order compares numbers by their value: `sort([3.5, 2, 10, 0.5], L)`
+gives `[0.5, 2, 3.5, 10]`. Without the flag every float comes before every
+integer.
+
 `get0/1,2`, `get/1,2` and `skip/1,2` fail at the end of the input, so a loop
 that reads characters until one of them fails ends with the file. The
 standard's `get_code/2` and `get_char/2` give the end of file as they always

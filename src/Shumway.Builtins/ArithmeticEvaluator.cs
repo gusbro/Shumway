@@ -408,6 +408,23 @@ public static class ArithmeticEvaluator
 
     public enum RelOp : byte { Eq, Neq, Lt, Gt, Le, Ge }
 
+    /// <summary>What <c>is/2</c> gives for the value <paramref name="n"/> it
+    /// computed: under arity_compat a float that is a whole number of 32 bits
+    /// is that integer, as the dialect keeps it, whatever computed it. Called
+    /// where a result that is no small integer becomes a cell, never on the
+    /// integer lane.</summary>
+    public static Number IsResult(Activation engine, Number n)
+        => engine.ArityArithmetic && n.IsFloat ? WholeAsInteger(n) : n;
+
+    /// <summary>The integer a whole float of 32 bits is; any other number as
+    /// it is.</summary>
+    public static Number WholeAsInteger(Number n)
+    {
+        if (!n.IsFloat) return n;
+        double d = n.FloatValue;
+        return d >= int.MinValue && d <= int.MaxValue && d == Math.Truncate(d) ? new Number((long)d) : n;
+    }
+
     /// <summary><see cref="TryBinOp(string, out BinOp)"/> as the name reads
     /// under arity_compat when <paramref name="arity"/>: <c>mod</c> is the
     /// remainder of the truncating division there.</summary>

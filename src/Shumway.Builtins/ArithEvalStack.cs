@@ -299,7 +299,7 @@ public static class ArithEvalStack
         if (_err) { _err = false; return ErrCell; }
         // What ToCell raises is the machine's (a heap that cannot grow): it
         // raises under AnswersErr too.
-        try { return _n![ai].ToCell(engine); }
+        try { return ArithmeticEvaluator.IsResult(engine, _n![ai]).ToCell(engine); }
         catch (PrologRuntimeException re) { Abandon(re); throw; }
     }
 
@@ -376,9 +376,9 @@ public static class ArithEvalStack
             if (aInt && bInt && TryFastBin(op, ai, bi, out long r))
                 result = Cell.Int(r);
             else
-                result = ArithmeticEvaluator.ApplyBin((ArithmeticEvaluator.BinOp)op,
+                result = ArithmeticEvaluator.IsResult(engine, ArithmeticEvaluator.ApplyBin((ArithmeticEvaluator.BinOp)op,
                     aInt ? new Number(ai) : an, bInt ? new Number(bi) : bn,
-                    engine.PreferRationals).ToCell(engine);
+                    engine.PreferRationals)).ToCell(engine);
         }
         catch (PrologRuntimeException re) when (AnswersErr(engine, re)) { result = ErrCell; }
         catch (PrologRuntimeException re) { Abandon(re); throw; }

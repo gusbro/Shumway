@@ -185,7 +185,14 @@ public static class StandardOrderComparator
         // numeric order (verified against GNU; SICStus and Scryer agree).
         // Only within one type does the value decide. Rationals are exact,
         // so they sort with the integers.
-        if (na.IsFloat != nb.IsFloat) return na.IsFloat ? -1 : 1;
+        if (na.IsFloat != nb.IsFloat)
+        {
+            // Under arity_compat numbers are ordered by value, whatever their
+            // type; the float first only when the two are equal, so that
+            // compare/3 and ==/2 agree.
+            if (engine.ArityArithmetic && Number.Compare(na, nb) is int byValue and not 0) return byValue;
+            return na.IsFloat ? -1 : 1;
+        }
         return Number.Compare(na, nb);
     }
 

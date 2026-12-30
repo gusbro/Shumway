@@ -28,7 +28,7 @@ public static class ArithmeticBuiltins
             return engine.UnifyRegisterWithCell(0, rhs);   // `X is 7`.
 
         Cell cell;
-        try { cell = ArithmeticEvaluator.Evaluate(engine, rhs).ToCell(engine); }
+        try { cell = ArithmeticEvaluator.IsResult(engine, ArithmeticEvaluator.Evaluate(engine, rhs)).ToCell(engine); }
         catch (PrologRuntimeException re) when (ArithEvalStack.AnswersErr(engine, re))
         {
             cell = ArithEvalStack.ErrCell;

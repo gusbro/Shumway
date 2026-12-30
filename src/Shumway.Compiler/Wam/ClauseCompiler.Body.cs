@@ -1333,6 +1333,7 @@ public sealed partial class ClauseCompiler
     {
         folded = null!;
         if (!TryEvalConst(expr, arity, out Shumway.Builtins.Number n)) return false;
+        if (arity) n = Shumway.Builtins.ArithmeticEvaluator.WholeAsInteger(n);
         // A rational result (ADR-039) is left to the runtime eval path rather
         // than baked as a literal: it needs no WAM rational-literal emission,
         // and it keeps `/`'s prefer_rationals flag (a runtime property) out of

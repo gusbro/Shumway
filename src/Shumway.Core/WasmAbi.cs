@@ -807,7 +807,12 @@ public static class WasmAbi
     /// (Activation.ReconcileIlChoicePointsToB).</summary>
     public const int LowestCut = 109;
 
-    public const int SlotCount = 110;
+    /// <summary>Non-zero under arity_compat, where a float result of is/2 that
+    /// is a whole number is an integer: the module leaves a float result to
+    /// the engine.</summary>
+    public const int WholeFloats = 110;
+
+    public const int SlotCount = 111;
     public const int SlotSize = 8;
     public const int ByteSize = SlotCount * SlotSize;
 

@@ -616,6 +616,7 @@ public sealed partial class Activation
         m[WasmAbi.CleanupReach] = WasmCleanupReach;
         m[WasmAbi.CutReach] = WasmCutReach;
         m[WasmAbi.LowestCut] = int.MaxValue;
+        m[WasmAbi.WholeFloats] = ArityArithmetic ? 1 : 0;
         m[WasmAbi.AttrWriteBase] = bases.AttrWriteBase;
         m[WasmAbi.AttrWriteLimit] = bases.AttrWriteLimit;
         m[WasmAbi.AttrWriteTop] = 0;
