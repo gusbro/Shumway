@@ -2314,10 +2314,25 @@ internal static class Prelude
 
         '$tbl_role'(complete, Id, Goal, _) :- '$tbl_answer'(Id, Goal).
         '$tbl_role'(consume, Id, Goal, _) :- '$tbl_answer'(Id, Goal).
+        '$tbl_role'(constrained, Id, Goal, _) :- '$tbl_read'(constrained, Id, Goal).
+        % The clauses run on a copy of the call, whose variables are plain:
+        % the caller's constraints act when it reads each answer.
         '$tbl_role'(generate, Id, Goal, Clauses) :-
             copy_term(Goal-Clauses, Copy),
             '$tbl_rounds'(Id, Copy),
-            '$tbl_answer'(Id, Goal).
+            '$tbl_kind'(Id, Kind),
+            '$tbl_read'(Kind, Id, Goal).
+
+        % An answer with constrained variables is stored with its
+        % constraints as goals, which are called when it is read.
+        '$tbl_read'(plain, Id, Goal) :- '$tbl_answer'(Id, Goal).
+        '$tbl_read'(constrained, Id, Goal) :- '$tbl_answer'(Id, Goal).
+        '$tbl_read'(constrained, Id, Goal) :-
+            '$tbl_constrained'(Id, Goal, Goals),
+            '$tbl_post'(Goals).
+
+        '$tbl_post'([]).
+        '$tbl_post'([Goal|Goals]) :- call(Goal), '$tbl_post'(Goals).
 
         % A round runs the clauses to exhaustion. '$tbl_round_end' says
         % whether the generator leads a component that gained an answer, and
@@ -2326,7 +2341,13 @@ internal static class Prelude
         '$tbl_rounds'(Id, Copy) :-
             Copy = Call-Run,
             '$tbl_round_begin'(Id),
-            ( call(Run), '$tbl_add'(Id, Call), fail ; true ),
+            (   call(Run),
+                '$tbl_add'(Id, Call),
+                copy_term(Call, Answer, Goals),
+                '$tbl_add_goals'(Id, Answer-Goals),
+                fail
+            ;   true
+            ),
             '$tbl_round_end'(Id, Copy, Next),
             '$tbl_next'(Next, Id, Copy).
 

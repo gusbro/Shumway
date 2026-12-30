@@ -12,6 +12,8 @@ public static partial class MetaBuiltins
     private static readonly int TblGenerateAtom = AtomTable.Intern("generate", permanent: true).Id;
     private static readonly int TblConsumeAtom = AtomTable.Intern("consume", permanent: true).Id;
     private static readonly int TblNoneAtom = AtomTable.Intern("none", permanent: true).Id;
+    private static readonly int TblConstrainedAtom = AtomTable.Intern("constrained", permanent: true).Id;
+    private static readonly int TblPlainAtom = AtomTable.Intern("plain", permanent: true).Id;
     private static readonly int TblPassesAtom = AtomTable.Intern("passes", permanent: true).Id;
     private static readonly int TblTrueAtom = AtomTable.Intern("true", permanent: true).Id;
     private static readonly int TblFalseAtom = AtomTable.Intern("false", permanent: true).Id;
@@ -21,6 +23,9 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$tbl_open", 4, TableOpen);
         BuiltinsRegistry.Register("$tbl_round_begin", 1, TableRoundBegin);
         BuiltinsRegistry.Register("$tbl_add", 2, TableAdd);
+        BuiltinsRegistry.Register("$tbl_add_goals", 2, TableAddGoals);
+        BuiltinsRegistry.Register("$tbl_kind", 2, TableKind);
+        BuiltinsRegistry.Register("$tbl_constrained", 3, TableConstrained);
         BuiltinsRegistry.Register("$tbl_round_end", 3, TableRoundEnd);
         BuiltinsRegistry.Register("$tbl_answer", 2, TableAnswer);
         BuiltinsRegistry.Register("$tbl_pass_step", 2, TablePassStep);
@@ -71,10 +76,11 @@ public static partial class MetaBuiltins
             predicate + " " + VariantKey(engine, 1), out TableSpace.Role role);
         int roleAtom = role switch
         {
-            TableSpace.Role.Complete => TblCompleteAtom,
             TableSpace.Role.Generate => TblGenerateAtom,
-            TableSpace.Role.Consume => TblConsumeAtom,
-            _ => TblNoneAtom,
+            TableSpace.Role.None => TblNoneAtom,
+            _ when s!.HasConstrained => TblConstrainedAtom,
+            TableSpace.Role.Complete => TblCompleteAtom,
+            _ => TblConsumeAtom,
         };
         return engine.UnifyRegisterWithCell(2, Cell.Int(s?.Id ?? 0))
             && engine.UnifyRegisterWithCell(3, Cell.Atom(roleAtom));
@@ -88,13 +94,36 @@ public static partial class MetaBuiltins
     }
 
     /// <summary><c>'$tbl_add'(+Id, +Answer)</c>: adds an answer that is no
-    /// variant of one the table has. Always succeeds.</summary>
+    /// variant of one the table has, and fails: the round goes on to the
+    /// next solution. Succeeds, adding nothing, for an answer with
+    /// constrained variables, which <c>'$tbl_add_goals'/2</c> adds.</summary>
     public static bool TableAdd(Activation engine)
     {
+        if (engine.AttrRecordCount > 0)
+        {
+            var attributed = new List<int>();
+            CollectAttvars(engine, engine.GetRegister(1), attributed, new HashSet<int>(), new HashSet<int>());
+            if (attributed.Count > 0) return true;
+        }
         var s = SubgoalOf(engine, 0);
         Tables(engine).Add(engine, s, VariantKey(engine, 1), engine.GetRegister(1));
+        return false;
+    }
+
+    /// <summary><c>'$tbl_add_goals'(+Id, +Answer-Goals)</c>: adds an answer
+    /// with its constraints as goals (<c>copy_term/3</c>). Always succeeds.</summary>
+    public static bool TableAddGoals(Activation engine)
+    {
+        var s = SubgoalOf(engine, 0);
+        Tables(engine).Add(engine, s, VariantKey(engine, 1), engine.GetRegister(1), constrained: true);
         return true;
     }
+
+    /// <summary><c>'$tbl_kind'(+Id, -Kind)</c>: <c>constrained</c> for a
+    /// table with a constrained answer, else <c>plain</c>.</summary>
+    public static bool TableKind(Activation engine)
+        => engine.UnifyRegisterWithCell(1,
+            Cell.Atom(SubgoalOf(engine, 0).HasConstrained ? TblConstrainedAtom : TblPlainAtom));
 
     /// <summary><c>'$tbl_round_end'(+Id, +Call, -Next)</c>: the round is
     /// over; Call is the call and the goal that runs its clauses. Next is
@@ -151,14 +180,22 @@ public static partial class MetaBuiltins
         return true;
     }
 
-    /// <summary><c>'$tbl_answer'(+Id, ?Goal)</c>: the answers of the table,
-    /// one at each retry, those added while it reads too.</summary>
-    public static bool TableAnswer(Activation engine)
+    /// <summary><c>'$tbl_answer'(+Id, ?Goal)</c>: the answers of the table
+    /// that hold no constrained variable, one at each retry, those added
+    /// while it reads too.</summary>
+    public static bool TableAnswer(Activation engine) => ReadTable(engine, constrained: false);
+
+    /// <summary><c>'$tbl_constrained'(+Id, ?Goal, -Goals)</c>: the answers
+    /// of the table that hold constrained variables, each with the goals
+    /// that put its constraints back.</summary>
+    public static bool TableConstrained(Activation engine) => ReadTable(engine, constrained: true);
+
+    private static bool ReadTable(Activation engine, bool constrained)
     {
         var tables = Tables(engine);
         var s = SubgoalOf(engine, 0);
         tables.Read(engine, s, out bool over, out bool guarded);
-        return new AnswerCursor(tables, s, over, guarded, engine.BuiltinReturnPc).Start(engine);
+        return new AnswerCursor(tables, s, over, guarded, constrained, engine.BuiltinReturnPc).Start(engine);
     }
 
     private sealed class AnswerCursor : IAtomHolder, IReturnHolder
@@ -166,17 +203,22 @@ public static partial class MetaBuiltins
         int IReturnHolder.ReturnPc => _returnPc;
 
         private readonly TableSpace.Subgoal _subgoal;
-        private readonly bool _over;
+        private readonly bool _over, _constrained;
         private readonly int _returnPc;
         private readonly System.Func<Activation, int, bool> _resume;
         // A cut over a read the evaluation still needs is an error (ADR-077).
         private readonly System.Action? _onPrune;
-        private int _next;
+        // Where the read is: in the answers or in the undefined ones, the next
+        // answer there, and the next constrained one.
+        private bool _inUndefined;
+        private int _next, _nextConstrained;
 
-        public AnswerCursor(TableSpace tables, TableSpace.Subgoal subgoal, bool over, bool guarded, int returnPc)
+        public AnswerCursor(TableSpace tables, TableSpace.Subgoal subgoal, bool over, bool guarded,
+            bool constrained, int returnPc)
         {
             _subgoal = subgoal;
             _over = over;
+            _constrained = constrained;
             _returnPc = returnPc;
             _resume = (e, _) => Attempt(e, isResume: true);
             if (guarded)
@@ -194,19 +236,69 @@ public static partial class MetaBuiltins
             _subgoal.Undefined?.MarkAtoms(set);
         }
 
-        private int Total => _subgoal.Answers.Count + (_over ? _subgoal.Undefined?.Count ?? 0 : 0);
+        // The next answer of the kind this cursor reads, or false.
+        private bool Advance(out SolutionBuffer from, out int index)
+        {
+            while (true)
+            {
+                from = _inUndefined ? _subgoal.Undefined! : _subgoal.Answers;
+                List<int>? marked = _inUndefined ? _subgoal.UndefinedConstrained : _subgoal.Constrained;
+                if (_constrained)
+                {
+                    if (marked is not null && _nextConstrained < marked.Count)
+                    {
+                        index = marked[_nextConstrained++];
+                        return true;
+                    }
+                }
+                else
+                {
+                    while (_next < from.Count)
+                    {
+                        index = _next++;
+                        if (marked is not null && _nextConstrained < marked.Count && marked[_nextConstrained] == index)
+                        {
+                            _nextConstrained++;
+                            continue;
+                        }
+                        return true;
+                    }
+                }
+                if (_inUndefined || !_over || _subgoal.Undefined is null)
+                {
+                    index = -1;
+                    return false;
+                }
+                _inUndefined = true;
+                _next = 0;
+                _nextConstrained = 0;
+            }
+        }
+
+        private bool More()
+        {
+            (bool inUndefined, int next, int nextConstrained) = (_inUndefined, _next, _nextConstrained);
+            bool more = Advance(out _, out _);
+            (_inUndefined, _next, _nextConstrained) = (inUndefined, next, nextConstrained);
+            return more;
+        }
 
         private bool Attempt(Activation engine, bool isResume)
         {
-            if (_next >= Total) return false;
-            int at = _next++;
+            if (!Advance(out SolutionBuffer from, out int at)) return false;
             // The list of an incomplete table can grow before the retry, and
             // a guarded read keeps its choice point for the cut to find.
-            if (_onPrune is not null || !_subgoal.Complete || _next < Total)
-                engine.PushBuiltinChoicePoint(_resume, arity: 2, _onPrune);
-            int own = _subgoal.Answers.Count;
-            Cell answer = at < own ? _subgoal.Answers.Emit(engine, at) : _subgoal.Undefined!.Emit(engine, at - own);
-            if (!engine.UnifyRegisterWithCell(1, answer)) return false;
+            if (_onPrune is not null || !_subgoal.Complete || More())
+                engine.PushBuiltinChoicePoint(_resume, arity: _constrained ? 3 : 2, _onPrune);
+            Cell answer = from.Emit(engine, at);
+            if (_constrained)
+            {
+                // Answer-Goals.
+                int pair = answer.AsHeapIndex;
+                if (!engine.UnifyRegisterWithCell(1, engine.GetHeap(pair + 1))
+                    || !engine.UnifyRegisterWithCell(2, engine.GetHeap(pair + 2))) return false;
+            }
+            else if (!engine.UnifyRegisterWithCell(1, answer)) return false;
             if (isResume) engine.ResumeAtReturnPc(_returnPc);
             return true;
         }

@@ -55,9 +55,16 @@ internal sealed class TableSpace : IExternalTrailTarget
         /// <summary>The variants answered, and in the order of the answers.</summary>
         public HashSet<string>? Seen = new();
         public List<string>? Order = new();
+        /// <summary>Which of the answers hold constrained variables: those
+        /// are stored as <c>Answer-Goals</c>, with the constraints as goals
+        /// to call when the answer is read. In order.</summary>
+        public List<int>? Constrained;
         /// <summary>Of a final table: the answers that are neither true nor
-        /// false.</summary>
+        /// false, and which of them are constrained.</summary>
         public SolutionBuffer? Undefined;
+        public List<int>? UndefinedConstrained;
+        /// <summary>Some answer of it is constrained.</summary>
+        public bool HasConstrained => Constrained is not null || UndefinedConstrained is not null;
         public bool Complete;
         /// <summary>Its place among the running generators, or -1.</summary>
         public int StackIndex = -1;
@@ -182,7 +189,7 @@ internal sealed class TableSpace : IExternalTrailTarget
                 }
                 if (top is null || !ReferenceEquals(gen.Owner, engine)) throw InAnotherQuery(entry);
                 if (engine.SolutionsInProgress > gen.Aggregates)
-                    throw AggregateInALoop(gen.Entry, entry);
+                    throw AggregateInALoop(gen.Entry, top.Entry);
                 if (gen.StackIndex < top.Link) top.Link = gen.StackIndex;
                 role = s.StackIndex >= 0 || s.RoundStart > gen.RoundStart ? Role.Consume : Role.Generate;
                 return s;
@@ -192,7 +199,7 @@ internal sealed class TableSpace : IExternalTrailTarget
             if (entry.Running > 0 && entry.Passes is not null)
                 foreach (Subgoal other in entry.Passes.Values)
                     if (other.StackIndex >= 0 && engine.SolutionsInProgress > other.Aggregates)
-                        throw AggregateInALoop(other.Entry, entry);
+                        throw AggregateInALoop(other.Entry, top?.Entry ?? entry);
             // A subgoal of the recursion through negation, in a pass before
             // the first: nothing is true yet (odd), or everything may be (even).
             if (pass < 0 && (entry.PassKnown || entry.Running > 0))
@@ -307,10 +314,12 @@ internal sealed class TableSpace : IExternalTrailTarget
         s.Aggregates = engine.SolutionsInProgress;
     }
 
-    /// <summary>Adds an answer; false for a variant of one already there.</summary>
-    public bool Add(Activation engine, Subgoal s, string variant, Cell answer)
+    /// <summary>Adds an answer; false for a variant of one already there.
+    /// A constrained one is <c>Answer-Goals</c>.</summary>
+    public bool Add(Activation engine, Subgoal s, string variant, Cell answer, bool constrained = false)
     {
         if (s.Complete || s.Seen is null || !s.Seen.Add(variant)) return false;
+        if (constrained) (s.Constrained ??= new List<int>()).Add(s.Answers.Count);
         s.Order!.Add(variant);
         s.Answers.Add(engine, answer);
         s.Changed = true;
@@ -480,10 +489,14 @@ internal sealed class TableSpace : IExternalTrailTarget
             if (!entry.Passes.TryGetValue(truePass, out var t) || !t.Complete
                 || !entry.Passes.TryGetValue(overPass, out var u) || !u.Complete) continue;
             SolutionBuffer? undefined = null;
+            int nextConstrained = 0;
             for (int i = 0; i < u.Order!.Count; i++)
             {
+                bool constrained = u.Constrained is { } cs && nextConstrained < cs.Count && cs[nextConstrained] == i;
+                if (constrained) nextConstrained++;
                 if (t.Seen!.Contains(u.Order[i])) continue;
                 undefined ??= new SolutionBuffer();
+                if (constrained) (t.UndefinedConstrained ??= new List<int>()).Add(undefined.Count);
                 undefined.Add(engine, u.Answers.Emit(engine, i));
             }
             if (undefined is not null && error is null)
