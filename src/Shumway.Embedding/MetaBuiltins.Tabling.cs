@@ -72,8 +72,11 @@ public static partial class MetaBuiltins
         }
         else throw new PrologRuntimeException("type_error", "callable", engine, goal);
         string predicate = moduleName + ":" + name + "/" + arity;
-        var s = Tables(engine).Open(engine, predicate, name, arity,
+        var tables = Tables(engine);
+        var s = tables.Open(engine, predicate, name, arity,
             predicate + " " + VariantKey(engine, 1), out TableSpace.Role role);
+        if (role == TableSpace.Role.Generate && tables.NeedsReach(predicate))
+            TablingHost(engine).NoteTableReach(predicate, name, arity);
         int roleAtom = role switch
         {
             TableSpace.Role.Generate => TblGenerateAtom,

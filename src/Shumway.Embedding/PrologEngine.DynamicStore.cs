@@ -1085,6 +1085,7 @@ public sealed partial class PrologEngine
     /// <see cref="StaticClausesAppended"/>).</summary>
     internal void DropStaticClauseCaches()
     {
+        TablesSeeProgramChange();
         _staticHeadFunctorsCache = null;
         _staticClausesByHead = null;
         _headParts = null;
@@ -1212,6 +1213,7 @@ public sealed partial class PrologEngine
     /// program's size per load.</summary>
     internal void StaticClausesAppended(ModuleManifest manifest, int from)
     {
+        TablesSeeProgramChange();
         if (_staticClausesByHead is { } index && !index.Extend(manifest, from))
             _staticClausesByHead = null;
         if (_staticHeadFunctorsCache is null) return;

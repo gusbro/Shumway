@@ -105,6 +105,7 @@ internal sealed class TableSpace : IExternalTrailTarget
     private const int AliveKey = 0, DriverKey = 1, DepthKey = 2;
 
     private readonly Dictionary<string, Entry> _byKey = new();
+    private readonly Dictionary<string, HashSet<Entry>> _byPredicate = new();
     private readonly Dictionary<int, Subgoal> _byId = new();
     private readonly List<Subgoal> _stack = new();
     // The entries that have tables of a pass.
@@ -149,11 +150,15 @@ internal sealed class TableSpace : IExternalTrailTarget
     {
         Recover(engine);
         Subgoal? top = Top(engine);
-        // Nothing runs: what an evaluation that was left kept is no table.
-        if (_stack.Count == 0 && (_driver is not null || _passEntries.Count > 0 || _forwarded.Count > 0))
+        if (_stack.Count == 0)
         {
-            _driver = null;
-            DropPassTables(forward: false);
+            // Nothing runs: what an evaluation that was left kept is no table.
+            if (_driver is not null || _passEntries.Count > 0 || _forwarded.Count > 0)
+            {
+                _driver = null;
+                DropPassTables(forward: false);
+            }
+            if (_stale.Count > 0) DropStale();
         }
         while (true)
         {
@@ -161,6 +166,9 @@ internal sealed class TableSpace : IExternalTrailTarget
             {
                 entry = new Entry { Predicate = predicate, Name = name, Arity = arity, Key = key };
                 _byKey[key] = entry;
+                if (!_byPredicate.TryGetValue(predicate, out var own))
+                    _byPredicate[predicate] = own = new HashSet<Entry>();
+                own.Add(entry);
             }
             if (entry.Final is { } final)
             {
@@ -541,7 +549,7 @@ internal sealed class TableSpace : IExternalTrailTarget
             entry.PassKnown = false;
             entry.Running = 0;
             entry.Call = null;
-            if (entry.Final is null) _byKey.Remove(entry.Key);
+            if (entry.Final is null) Forget(entry);
         }
         _passEntries.Clear();
         _forced.Clear();
@@ -627,7 +635,110 @@ internal sealed class TableSpace : IExternalTrailTarget
         entry.Passes = null;
         entry.PassKnown = false;
         _passEntries.Remove(entry);
-        if (entry.Final is null) _byKey.Remove(entry.Key);
+        if (entry.Final is null) Forget(entry);
+    }
+
+    private void Forget(Entry entry)
+    {
+        _byKey.Remove(entry.Key);
+        if (_byPredicate.TryGetValue(entry.Predicate, out var own) && own.Remove(entry) && own.Count == 0)
+            _byPredicate.Remove(entry.Predicate);
+    }
+
+    // ----- clauses that change (ADR-077, section 8) -----
+
+    // The tabled predicates whose tables a change of a dynamic predicate
+    // empties, by the dynamic's key; those that reach code whose text the
+    // engine does not have, which any change empties; and, by predicate, the
+    // tabled ones that call it.
+    private readonly Dictionary<int, HashSet<string>> _watch = new();
+    private readonly HashSet<string> _opaque = new();
+    private readonly Dictionary<string, HashSet<string>> _dependents = new();
+    private readonly HashSet<string> _reachKnown = new();
+    private readonly HashSet<int> _knownDynamics = new();
+    // Marked: its tables are emptied when no evaluation runs.
+    private readonly HashSet<string> _stale = new();
+
+    /// <summary>Some table depends on a dynamic predicate: the one field a
+    /// change of the database reads.</summary>
+    public bool Watching;
+
+    /// <summary>Whether what <paramref name="predicate"/> reaches is to be
+    /// found: its generator is about to run its clauses.</summary>
+    public bool NeedsReach(string predicate) => !_reachKnown.Contains(predicate);
+
+    /// <summary>What the clauses of <paramref name="predicate"/> reach
+    /// through the text: the dynamic predicates, by key; the tabled ones;
+    /// and whether some code it calls has no text.</summary>
+    public void SetReach(string predicate, List<int> dynamics, List<string> tabled, bool opaque,
+        IEnumerable<int> everyDynamic)
+    {
+        _reachKnown.Add(predicate);
+        foreach (int key in everyDynamic) _knownDynamics.Add(key);
+        foreach (int key in dynamics)
+        {
+            if (!_watch.TryGetValue(key, out var watchers)) _watch[key] = watchers = new HashSet<string>();
+            watchers.Add(predicate);
+        }
+        foreach (string callee in tabled)
+        {
+            if (!_dependents.TryGetValue(callee, out var callers)) _dependents[callee] = callers = new HashSet<string>();
+            callers.Add(predicate);
+        }
+        if (opaque) _opaque.Add(predicate);
+        Watching = true;
+    }
+
+    /// <summary>A clause of the dynamic predicate of <paramref name="key"/>
+    /// was added or removed.</summary>
+    public void DynamicChanged(int key)
+    {
+        // A predicate that was none when the reach was found may be one a
+        // clause names.
+        if (_knownDynamics.Add(key))
+        {
+            ProgramChanged();
+            return;
+        }
+        if (_watch.TryGetValue(key, out var watchers))
+            foreach (string predicate in watchers) Mark(predicate);
+        foreach (string predicate in _opaque) Mark(predicate);
+    }
+
+    /// <summary>The text of the program changed: every table may depend on
+    /// what did.</summary>
+    public void ProgramChanged()
+    {
+        if (_byPredicate.Count == 0 && _reachKnown.Count == 0) return;
+        foreach (string predicate in _byPredicate.Keys) _stale.Add(predicate);
+        _reachKnown.Clear();
+        _watch.Clear();
+        _opaque.Clear();
+        _dependents.Clear();
+        _knownDynamics.Clear();
+        Watching = false;
+    }
+
+    private void Mark(string predicate)
+    {
+        if (!_stale.Add(predicate)) return;
+        var work = new List<string> { predicate };
+        while (work.Count > 0)
+        {
+            string p = work[^1];
+            work.RemoveAt(work.Count - 1);
+            _reachKnown.Remove(p);
+            if (!_dependents.TryGetValue(p, out var callers)) continue;
+            foreach (string caller in callers)
+                if (_stale.Add(caller)) work.Add(caller);
+        }
+    }
+
+    // No evaluation runs: the tables of the marked predicates go.
+    private void DropStale()
+    {
+        foreach (string predicate in _stale) Clear(predicate);
+        _stale.Clear();
     }
 
     // ----- abolish -----
@@ -646,16 +757,14 @@ internal sealed class TableSpace : IExternalTrailTarget
     /// <summary>The predicates that have a table.</summary>
     public List<string> Predicates()
     {
-        var seen = new HashSet<string>();
-        var list = new List<string>();
-        foreach (Entry e in _byKey.Values)
-            if (seen.Add(e.Predicate)) list.Add(e.Predicate);
-        return list;
+        return new List<string>(_byPredicate.Keys);
     }
 
     public void Clear()
     {
         _byKey.Clear();
+        _byPredicate.Clear();
+        _stale.Clear();
         _byId.Clear();
         _stack.Clear();
         _passEntries.Clear();
@@ -669,14 +778,13 @@ internal sealed class TableSpace : IExternalTrailTarget
     /// <summary>Removes the tables of one predicate.</summary>
     public void Clear(string predicate)
     {
-        var gone = new List<Entry>();
-        foreach (Entry e in _byKey.Values)
-            if (e.Predicate == predicate) gone.Add(e);
-        foreach (Entry e in gone)
+        if (!_byPredicate.TryGetValue(predicate, out var own)) return;
+        foreach (Entry e in own)
         {
             if (e.Final is { } f) _byId.Remove(f.Id);
             _byKey.Remove(e.Key);
         }
+        _byPredicate.Remove(predicate);
     }
 
     public void MarkAtoms(AtomMarkSet set)

@@ -2250,6 +2250,8 @@ internal sealed class BundleLoader
     internal void LoadEntryCode(BundleEntry entry, bool shippedClausesRead, bool broughtIn = false)
     {
         E.DropStaticClauseCaches();
+        if (entry.ModuleName != Prelude.ModuleName && entry.ClauseTerms.Count == 0 && entry.Defined.Count > 0)
+            E.CodeWithoutTextLoaded(entry.Defined);
         if (!shippedClausesRead && entry.ModuleName != Prelude.ModuleName
             && E._modules.TryGetValue(entry.ModuleName, out var manifest))
             foreach (var encoded in entry.ClauseTerms)

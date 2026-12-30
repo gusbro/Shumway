@@ -201,6 +201,7 @@ public sealed partial class PrologEngine
     /// than by an append: a clause removed, replaced or inserted.</summary>
     internal void StaticClausesEdited(ModuleManifest m)
     {
+        TablesSeeProgramChange();
         StaticClauseEdits++;
         if (_manifestHeads.TryGetValue(m, out var heads)) heads.Drop();
     }

@@ -1,0 +1,137 @@
+using Shumway.Compiler.Ast;
+using Shumway.Core;
+
+namespace Shumway.Embedding;
+
+// ADR-077, section 8: a table is emptied when clauses it was computed from
+// change. What a tabled predicate can reach is read off the text of the
+// program, when its generator first runs.
+public sealed partial class PrologEngine
+{
+    // Every predicate of the program by the atom of its name: the static
+    // ones with their clauses, the dynamic ones by key, the tabled ones.
+    private sealed class NamedPredicate
+    {
+        public int Functor, Arity;
+        public bool Dynamic;
+        /// <summary>Code of a bundle that came with no clause terms.</summary>
+        public bool NoText;
+    }
+
+    private Dictionary<string, List<NamedPredicate>>? _tableNameIndex;
+    private int _tableNameIndexDynamics;
+
+    private Dictionary<string, List<NamedPredicate>> TableNameIndex()
+    {
+        if (_tableNameIndex is { } known && _tableNameIndexDynamics == _dynStore.Functors.Count) return known;
+        var index = new Dictionary<string, List<NamedPredicate>>();
+        void Add(string name, NamedPredicate p)
+        {
+            if (!index.TryGetValue(name, out var list)) index[name] = list = new List<NamedPredicate>();
+            list.Add(p);
+        }
+        foreach (int fid in StaticHeadFunctors())
+        {
+            var (atomId, arity) = FunctorTable.Lookup(fid);
+            Add(AtomTable.GetById(atomId)!.Name, new NamedPredicate { Functor = fid, Arity = arity });
+        }
+        foreach (int key in _dynStore.Functors)
+        {
+            int bare = ModuleQualify.TryDemangle(key, out int moduleAtom, out int demangled)
+                && _modules.ContainsKey(AtomTable.GetById(moduleAtom)?.Name ?? "") ? demangled : key;
+            var (atomId, arity) = FunctorTable.Lookup(bare);
+            Add(AtomTable.GetById(atomId)!.Name, new NamedPredicate { Functor = key, Arity = arity, Dynamic = true });
+        }
+        foreach (var (name, arity) in _codeWithoutText)
+            Add(name, new NamedPredicate
+            {
+                Functor = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity),
+                Arity = arity,
+                NoText = true,
+            });
+        _tableNameIndexDynamics = _dynStore.Functors.Count;
+        return _tableNameIndex = index;
+    }
+
+    /// <summary>Finds what the clauses of the tabled predicate
+    /// <paramref name="name"/>/<paramref name="arity"/> reach, and tells the
+    /// table space. A name in a clause reaches every predicate of that name
+    /// with as many arguments or more, which covers a closure and a
+    /// non-terminal; a term that is data counts as a call, which only empties
+    /// a table more often.</summary>
+    internal void NoteTableReach(string predicate, string name, int arity)
+    {
+        var index = TableNameIndex();
+        var dynamics = new List<int>();
+        var tabled = new List<string>();
+        var seen = new HashSet<int>();
+        var work = new List<int>();
+        bool opaque = false;
+        int own = FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+        int kept = FunctorTable.Intern(
+            AtomTable.Intern(GeneratedNames.TableBase + name, permanent: true).Id, arity);
+        seen.Add(own);
+        seen.Add(kept);
+        work.Add(kept);
+        // The module of the table, for the tabled predicates it calls.
+        string module = predicate.Substring(0, predicate.IndexOf(':'));
+        var terms = new List<Term>(32);
+        while (work.Count > 0)
+        {
+            int fid = work[^1];
+            work.RemoveAt(work.Count - 1);
+            terms.Clear();
+            foreach (Clause c in StaticClausesFor(fid)) terms.Add(c.Term);
+            if (_dynStore.IsDynamic(fid))
+                foreach (Clause c in ClausesInStore(fid)) terms.Add(c.Term);
+            while (terms.Count > 0)
+            {
+                Term t = terms[^1];
+                terms.RemoveAt(terms.Count - 1);
+                string? called = null;
+                int with = 0;
+                if (t is CompoundTerm compound)
+                {
+                    called = compound.Functor;
+                    with = compound.Args.Length;
+                    for (int i = 0; i < with; i++) terms.Add(compound.Args[i]);
+                }
+                else if (t is AtomTerm atom) called = atom.Name;
+                if (called is null || !index.TryGetValue(called, out var named)) continue;
+                foreach (NamedPredicate p in named)
+                {
+                    if (p.Arity < with || !seen.Add(p.Functor)) continue;
+                    // What it calls cannot be read: any change may reach it.
+                    if (p.NoText) opaque = true;
+                    else if (p.Dynamic)
+                    {
+                        dynamics.Add(p.Functor);
+                        work.Add(p.Functor);
+                    }
+                    else if (Tables.Declared.Contains(p.Functor))
+                        tabled.Add(module + ":" + called + "/" + p.Arity);
+                    else work.Add(p.Functor);
+                }
+            }
+        }
+        Tables.SetReach(predicate, dynamics, tabled, opaque, _dynStore.Functors);
+    }
+
+    // The predicates of the bundles loaded with no clause terms.
+    private readonly List<(string Name, int Arity)> _codeWithoutText = new();
+
+    /// <summary>A module of a bundle was loaded with its code and no clause
+    /// terms.</summary>
+    internal void CodeWithoutTextLoaded(IReadOnlyList<ShmoDefinedPredicate> defined)
+    {
+        foreach (var d in defined) _codeWithoutText.Add((d.Indicator.Name, d.Indicator.Arity));
+        _tableNameIndex = null;
+    }
+
+    // The static clauses of the program changed (ADR-077, section 8).
+    private void TablesSeeProgramChange()
+    {
+        _tableNameIndex = null;
+        Tables.ProgramChanged();
+    }
+}

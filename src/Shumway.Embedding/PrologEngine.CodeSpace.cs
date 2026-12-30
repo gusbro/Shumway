@@ -875,6 +875,7 @@ public sealed partial class PrologEngine
         // ADR-015 generation clock has to advance and the
         // auto-compaction mutation counter ticks.
         _dbGeneration.Value++;
+        if (Tables.Watching) Tables.DynamicChanged(functorId);
         _persistentMutationsSinceCompact++;
         _snapshotStaleFids.Add(functorId);
         _snapshotWaitsForBuild.Remove(functorId);
