@@ -14,9 +14,9 @@ namespace Shumway.Tests.IsoConformance;
 public sealed class ConformanceArcRegressionTests
 {
     private static void True(string q) =>
-        Assert.True(new PrologEngine().Query(q).Success, q);
+        Assert.True(new PrologEngine().Ask(q).Success, q);
     private static void False(string q) =>
-        Assert.False(new PrologEngine().Query(q).Success, q);
+        Assert.False(new PrologEngine().Ask(q).Success, q);
     private static void Raises(string goal, string pattern) =>
         True($"catch(({goal}), error({pattern}, _), true), "
            + $"\\+ catch(({goal}), _, fail).");
@@ -31,7 +31,7 @@ public sealed class ConformanceArcRegressionTests
         File.WriteAllText(f, data);
         try
         {
-            Assert.Equal(expect, new PrologEngine().Query(q.Replace("{F}", f)).Success);
+            Assert.Equal(expect, new PrologEngine().Ask(q.Replace("{F}", f)).Success);
         }
         finally
         {
@@ -290,7 +290,7 @@ public sealed class ConformanceArcRegressionTests
           + "j6(A, B, C, D, E, A-B-C-D-E).\n"
           + "j7(A, B, C, D, E, F, A-B-C-D-E-F).\n"
           + "acc3(X, Y, Z, S0, S) :- S is S0 + X*Y*Z.\n");
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "maplist(j4, [1], [2], [3], [1-2-3]), "
           + "maplist(j5, [1], [2], [3], [4], [1-2-3-4]), "
           + "maplist(j6, [1], [2], [3], [4], [5], [1-2-3-4-5]), "

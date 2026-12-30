@@ -76,6 +76,16 @@ jobs:
         run: dotnet test tests/Shumway.Tests.Compiler -c Release -f net10.0
       - name: IsoConformance
         run: dotnet test tests/Shumway.Tests.IsoConformance -c Release -f net10.0
+      # The same goals as the body of a clause, and that clause compiled: other
+      # code than a query's.
+      - name: IsoConformance, in a clause
+        env:
+          SHUMWAY_GOAL_FORM: clause
+        run: dotnet test tests/Shumway.Tests.IsoConformance -c Release -f net10.0
+      - name: IsoConformance, in a compiled clause
+        env:
+          SHUMWAY_GOAL_FORM: compiled
+        run: dotnet test tests/Shumway.Tests.IsoConformance -c Release -f net10.0
       # net10 only: the wasm backend targets the browser and the package it
       # builds on has no net48 assets, so the netfx lanes do not carry it.
       # ShumwayDiag: the tier's counters are [Conditional] and a stock build

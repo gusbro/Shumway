@@ -21,7 +21,7 @@ public class ImplementationHooksConformance
     public void CurrentPrologFlag_DoubleQuotes_HasDefault()
     {
         var e = new PrologEngine();
-        var sol = e.Query("current_prolog_flag(double_quotes, V).");
+        var sol = e.Ask("current_prolog_flag(double_quotes, V).");
         Assert.True(sol.Success);
         // The default value is an atom — one of codes / chars /
         // atom / string. Don't pin which (the default is
@@ -33,8 +33,8 @@ public class ImplementationHooksConformance
     public void SetPrologFlag_DoubleQuotes_Roundtrips()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("set_prolog_flag(double_quotes, chars).").Success);
-        var sol = e.Query("current_prolog_flag(double_quotes, V).");
+        Assert.True(e.Ask("set_prolog_flag(double_quotes, chars).").Success);
+        var sol = e.Ask("current_prolog_flag(double_quotes, V).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("chars"), sol["V"]);
     }
@@ -43,7 +43,7 @@ public class ImplementationHooksConformance
     public void SetPrologFlag_UnknownFlag_RaisesDomainError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(set_prolog_flag(no_such_flag, x), error(domain_error(D, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("prolog_flag"), sol["D"]);
@@ -53,7 +53,7 @@ public class ImplementationHooksConformance
     public void SetPrologFlag_VarFlag_RaisesInstantiationError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(set_prolog_flag(_F, codes), error(E, _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("instantiation_error"), sol["E"]);
@@ -63,7 +63,7 @@ public class ImplementationHooksConformance
     public void SetPrologFlag_InvalidDoubleQuotesValue_RaisesDomainError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(set_prolog_flag(double_quotes, nonsense), "
             + "error(domain_error(D, _), _), true).");
         Assert.True(sol.Success);
@@ -77,8 +77,8 @@ public class ImplementationHooksConformance
     {
         var e = new PrologEngine();
         // Define a new infix op `~~~~`, then parse + use it.
-        Assert.True(e.Query("op(700, xfx, ~~~~).").Success);
-        var sol = e.Query("T = (foo ~~~~ bar).");
+        Assert.True(e.Ask("op(700, xfx, ~~~~).").Success);
+        var sol = e.Ask("T = (foo ~~~~ bar).");
         Assert.True(sol.Success);
         var t = Assert.IsType<CompoundTerm>(sol["T"]);
         Assert.Equal("~~~~", t.Functor);
@@ -90,7 +90,7 @@ public class ImplementationHooksConformance
     {
         var e = new PrologEngine();
         // Priority above 1200 is out of range.
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(op(2000, xfx, foo), error(domain_error(D, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("operator_priority"), sol["D"]);
@@ -100,7 +100,7 @@ public class ImplementationHooksConformance
     public void Op_InvalidType_RaisesDomainError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(op(500, foo, bar), error(domain_error(D, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("operator_specifier"), sol["D"]);
@@ -110,7 +110,7 @@ public class ImplementationHooksConformance
     public void Op_NegativePriority_RaisesDomainError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(op(-1, xfx, foo), error(domain_error(D, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("operator_priority"), sol["D"]);
@@ -124,11 +124,11 @@ public class ImplementationHooksConformance
         // a third argument that is neither atom nor list is
         // type_error(list, N).
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(op(_P, xfx, foo), error(instantiation_error, _), true).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(op(max, xfx, foo), error(type_error(integer, max), _), true).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(op(200, xfx, 0), error(type_error(list, 0), _), true).").Success);
     }
 
@@ -138,9 +138,9 @@ public class ImplementationHooksConformance
         // ISO §8.17.1: the Name arg can be a list, defining several
         // operators with the same priority + type.
         var e = new PrologEngine();
-        Assert.True(e.Query("op(700, xfx, [op_a, op_b]).").Success);
-        Assert.True(e.Query("T = (1 op_a 2), T = op_a(1, 2).").Success);
-        Assert.True(e.Query("T = (1 op_b 2), T = op_b(1, 2).").Success);
+        Assert.True(e.Ask("op(700, xfx, [op_a, op_b]).").Success);
+        Assert.True(e.Ask("T = (1 op_a 2), T = op_a(1, 2).").Success);
+        Assert.True(e.Ask("T = (1 op_b 2), T = op_b(1, 2).").Success);
     }
 
     // ---------- current_op/3 ----------
@@ -151,7 +151,7 @@ public class ImplementationHooksConformance
         // `,` is the canonical infix conjunction operator — priority
         // 1000, type xfy.
         var e = new PrologEngine();
-        Assert.True(e.Query("current_op(1000, xfy, ',').").Success);
+        Assert.True(e.Ask("current_op(1000, xfy, ',').").Success);
     }
 
     [Fact]
@@ -159,17 +159,17 @@ public class ImplementationHooksConformance
     {
         var e = new PrologEngine();
         // `+` is yfx infix at priority 500.
-        Assert.True(e.Query("current_op(500, yfx, +).").Success);
+        Assert.True(e.Ask("current_op(500, yfx, +).").Success);
         // `*` is yfx infix at priority 400.
-        Assert.True(e.Query("current_op(400, yfx, *).").Success);
+        Assert.True(e.Ask("current_op(400, yfx, *).").Success);
     }
 
     [Fact]
     public void CurrentOp_NewlyDefined_IsVisible()
     {
         var e = new PrologEngine();
-        e.Query("op(700, xfx, ===).");
-        Assert.True(e.Query("current_op(700, xfx, ===).").Success);
+        e.Ask("op(700, xfx, ===).");
+        Assert.True(e.Ask("current_op(700, xfx, ===).").Success);
     }
 
     // ---------- halt/0, halt/1 ----------
@@ -181,7 +181,7 @@ public class ImplementationHooksConformance
         // surfaces this as the query yielding no further solutions and
         // exposing LastHaltExitCode.
         var e = new PrologEngine();
-        var sols = e.QueryAll("halt.").ToList();
+        var sols = e.AskAll("halt.").ToList();
         Assert.Empty(sols);
         Assert.True(e.LastHaltExitCode.HasValue);
         Assert.Equal(0, e.LastHaltExitCode.Value);
@@ -191,7 +191,7 @@ public class ImplementationHooksConformance
     public void Halt1_ExitCodeIsSurfaced()
     {
         var e = new PrologEngine();
-        var sols = e.QueryAll("halt(42).").ToList();
+        var sols = e.AskAll("halt(42).").ToList();
         Assert.Empty(sols);
         Assert.True(e.LastHaltExitCode.HasValue);
         Assert.Equal(42, e.LastHaltExitCode.Value);

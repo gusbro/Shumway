@@ -26,14 +26,14 @@ public class LogicAndControlConformance
     public void NotProvable_FailsForProvable()
     {
         var e = new PrologEngine();
-        Assert.False(e.Query("\\+ true.").Success);
+        Assert.False(e.Ask("\\+ true.").Success);
     }
 
     [Fact]
     public void NotProvable_SucceedsForUnprovable()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("\\+ fail.").Success);
+        Assert.True(e.Ask("\\+ fail.").Success);
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public class LogicAndControlConformance
         // it succeeds, the binding is unwound, the outer X=2 takes.
         var e = new PrologEngine();
         e.ConsultString("bind_and_fail(X) :- X = 1, fail.");
-        var sol = e.Query("\\+ bind_and_fail(X), X = 2.");
+        var sol = e.Ask("\\+ bind_and_fail(X), X = 2.");
         Assert.True(sol.Success);
         Assert.Equal(Int(2), sol["X"]);
     }
@@ -59,8 +59,8 @@ public class LogicAndControlConformance
         // that fails and therefore succeeds, while `\+ (true, true)`
         // negates a goal that succeeds and therefore fails.
         var e = new PrologEngine();
-        Assert.True(e.Query("\\+ (fail, true).").Success);
-        Assert.False(e.Query("\\+ (true, true).").Success);
+        Assert.True(e.Ask("\\+ (fail, true).").Success);
+        Assert.False(e.Ask("\\+ (true, true).").Success);
     }
 
     [Fact]
@@ -72,7 +72,7 @@ public class LogicAndControlConformance
         // literal `\+/2` can't be written in source — `\+/` is one graphic
         // token under maximal munch — so the catcher leaves the PI a var.)
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(\\+(fail, true), error(existence_error(procedure, _), _), true).").Success);
     }
 
@@ -80,7 +80,7 @@ public class LogicAndControlConformance
     public void NotProvable_VarGoal_RaisesInstantiationError()
     {
         var e = new PrologEngine();
-        var sol = e.Query("catch(\\+ _G, error(E, _), true).");
+        var sol = e.Ask("catch(\\+ _G, error(E, _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("instantiation_error"), sol["E"]);
     }
@@ -93,7 +93,7 @@ public class LogicAndControlConformance
         // once(G) commits to the first solution — no backtracking
         // into G even if more solutions exist.
         var e = new PrologEngine();
-        var sols = e.QueryAll("once(member(X, [1,2,3])).").ToList();
+        var sols = e.AskAll("once(member(X, [1,2,3])).").ToList();
         Assert.Single(sols);
         Assert.Equal(Int(1), sols[0]["X"]);
     }
@@ -102,7 +102,7 @@ public class LogicAndControlConformance
     public void Once_FailsIfGoalFails()
     {
         var e = new PrologEngine();
-        Assert.False(e.Query("once(fail).").Success);
+        Assert.False(e.Ask("once(fail).").Success);
     }
 
     // ---------- repeat/0 ----------
@@ -115,7 +115,7 @@ public class LogicAndControlConformance
         var e = new PrologEngine();
         // Use an asserted counter to keep state across re-runs.
         e.ConsultString(":- dynamic seen/1.");
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "assertz(seen(0)), "
             + "( repeat, "
             + "  retract(seen(N0)), N is N0 + 1, assertz(seen(N)), "
@@ -129,7 +129,7 @@ public class LogicAndControlConformance
     public void IfThenElse_ConditionTrue_RunsThen()
     {
         var e = new PrologEngine();
-        var sol = e.Query("( true -> X = then ; X = else ).");
+        var sol = e.Ask("( true -> X = then ; X = else ).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("then"), sol["X"]);
     }
@@ -138,7 +138,7 @@ public class LogicAndControlConformance
     public void IfThenElse_ConditionFalse_RunsElse()
     {
         var e = new PrologEngine();
-        var sol = e.Query("( fail -> X = then ; X = else ).");
+        var sol = e.Ask("( fail -> X = then ; X = else ).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("else"), sol["X"]);
     }
@@ -150,7 +150,7 @@ public class LogicAndControlConformance
         // first one. Backtracking past the if-then-else does not
         // explore further condition solutions.
         var e = new PrologEngine();
-        var sols = e.QueryAll(
+        var sols = e.AskAll(
             "( member(X, [1, 2, 3]) -> Y = first ; Y = none ).").ToList();
         Assert.Single(sols);
         Assert.Equal(Int(1), sols[0]["X"]);
@@ -164,7 +164,7 @@ public class LogicAndControlConformance
     {
         var e = new PrologEngine();
         e.ConsultString("p(X) :- member(X, [1, 2, 3]), !.");
-        var sols = e.QueryAll("p(X).").ToList();
+        var sols = e.AskAll("p(X).").ToList();
         Assert.Single(sols);
         Assert.Equal(Int(1), sols[0]["X"]);
     }
@@ -178,7 +178,7 @@ public class LogicAndControlConformance
         // '\+ (member(_, [1]), !)' is now read as unary \+ applied
         // to the parenthesised conjunction, not as binary '\+'/2.
         var e = new PrologEngine();
-        var sols = e.QueryAll(
+        var sols = e.AskAll(
             "(\\+ (member(_, [1]), !) ; X = b).").ToList();
         // \+ (member(_, [1]), !) fails (the inner conjunction
         // succeeds — there is a member of [1]), so the first
@@ -193,15 +193,15 @@ public class LogicAndControlConformance
     public void Call1_RunsAtom()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("call(true).").Success);
-        Assert.False(e.Query("call(fail).").Success);
+        Assert.True(e.Ask("call(true).").Success);
+        Assert.False(e.Ask("call(fail).").Success);
     }
 
     [Fact]
     public void Call1_RunsCompound()
     {
         var e = new PrologEngine();
-        var sol = e.Query("call(=(X, hello)).");
+        var sol = e.Ask("call(=(X, hello)).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("hello"), sol["X"]);
     }
@@ -211,7 +211,7 @@ public class LogicAndControlConformance
     {
         // call(member, X, L) ≡ member(X, L).
         var e = new PrologEngine();
-        var sol = e.Query("call(member, X, [a, b, c]).");
+        var sol = e.Ask("call(member, X, [a, b, c]).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("a"), sol["X"]);
     }
@@ -220,7 +220,7 @@ public class LogicAndControlConformance
     public void Call_VarGoal_RaisesInstantiationError()
     {
         var e = new PrologEngine();
-        var sol = e.Query("catch(call(_G), error(E, _), true).");
+        var sol = e.Ask("catch(call(_G), error(E, _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("instantiation_error"), sol["E"]);
     }
@@ -229,7 +229,7 @@ public class LogicAndControlConformance
     public void Call_NonCallableGoal_RaisesTypeError()
     {
         var e = new PrologEngine();
-        var sol = e.Query("catch(call(123), error(type_error(T, _), _), true).");
+        var sol = e.Ask("catch(call(123), error(type_error(T, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("callable"), sol["T"]);
     }
@@ -240,7 +240,7 @@ public class LogicAndControlConformance
     public void Catch_CatchesMatching()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(throw(my_error(42)), my_error(N), Caught = N).");
         Assert.True(sol.Success);
         Assert.Equal(Int(42), sol["Caught"]);
@@ -252,7 +252,7 @@ public class LogicAndControlConformance
         // If the ball doesn't unify with the catcher, the throw
         // propagates outward.
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch( "
             + "  catch(throw(inner), outer, X = wrong), "
             + "  inner, "
@@ -267,7 +267,7 @@ public class LogicAndControlConformance
         // No exception → catch is transparent, the goal's bindings
         // flow out.
         var e = new PrologEngine();
-        var sol = e.Query("catch(X = 1, _, X = 99).");
+        var sol = e.Ask("catch(X = 1, _, X = 99).");
         Assert.True(sol.Success);
         Assert.Equal(Int(1), sol["X"]);
     }
@@ -277,7 +277,7 @@ public class LogicAndControlConformance
     {
         // ISO §7.8.10.3.a: a var ball is instantiation_error.
         var e = new PrologEngine();
-        var sol = e.Query("catch(throw(_X), error(E, _), true).");
+        var sol = e.Ask("catch(throw(_X), error(E, _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("instantiation_error"), sol["E"]);
     }
@@ -287,7 +287,7 @@ public class LogicAndControlConformance
     {
         // The recovery goal's bindings leak out of catch/3.
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(throw(oops), oops, R = recovered).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("recovered"), sol["R"]);
@@ -300,7 +300,7 @@ public class LogicAndControlConformance
         // throw fires the recovery.
         var e = new PrologEngine();
         e.ConsultString(":- dynamic logged/1.");
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch( ( assertz(logged(1)), throw(oops) ), "
             + "      oops, true), "
             + "logged(1).").Success);

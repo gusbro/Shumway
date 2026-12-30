@@ -13,7 +13,7 @@ public class OperatorTableAlignmentConformance
     private static void Succeeds(string query)
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query(query).Success, $"Query failed: {query}");
+        Assert.True(engine.Ask(query).Success, $"Query failed: {query}");
     }
 
     [Fact]
@@ -38,8 +38,8 @@ public class OperatorTableAlignmentConformance
         var engine = new PrologEngine();
         engine.ConsultString(
             ":- multifile user:mf_both/1.\n:- discontiguous user:dc_both/2.\n");
-        Assert.True(engine.Query("current_predicate(mf_both/1).").Success);
-        Assert.True(engine.Query("current_predicate(dc_both/2).").Success);
+        Assert.True(engine.Ask("current_predicate(mf_both/1).").Success);
+        Assert.True(engine.Ask("current_predicate(dc_both/2).").Success);
     }
 
     [Fact]
@@ -59,7 +59,7 @@ public class OperatorTableAlignmentConformance
         // (lib/ops_and_meta_predicates.pl); Shumway's scryer shim does the
         // same, globally, instead of building it in.
         var engine = new PrologEngine();
-        Assert.False(engine.Query("current_op(_, _, non_counted_backtracking).").Success);
+        Assert.False(engine.Ask("current_op(_, _, non_counted_backtracking).").Success);
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public class OperatorTableAlignmentConformance
             + "error(permission_error(create, operator, '|'), _), true).");
         // Removed, the bar is a syntax error everywhere, DCG bodies included.
         var engine = new PrologEngine();
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "op(0, xfy, '|'), "
             + "catch((atom_to_term('(a|b)', _, _), fail), error(syntax_error(_), _), true), "
             + "catch((atom_to_term('(a --> b | c)', _, _), fail), error(syntax_error(_), _), true), "
@@ -95,9 +95,9 @@ public class OperatorTableAlignmentConformance
         // procedure raises, and not a disjunction.
         var engine = new PrologEngine();
         engine.ConsultString(":- dynamic(a/0).\nb.\nc.\na :- b | c.\n");
-        Assert.True(engine.Query("clause(a, B), B == '|'(b, c).").Success);
+        Assert.True(engine.Ask("clause(a, B), B == '|'(b, c).").Success);
         // ('|')/2: an operator atom as an operand takes parentheses (6.3.1.3).
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "catch(a, error(existence_error(procedure, ('|')/2), _), true).").Success);
     }
 
@@ -112,11 +112,11 @@ public class OperatorTableAlignmentConformance
             "greeting --> [hello] | [hi].\n"
             + "pair([A,B]) --> ( [A], [B] | [A] ), { B = none }.\n"
             + "opt --> [] | [q].\n");
-        Assert.True(engine.Query("phrase(greeting, [hi]).").Success);
-        Assert.True(engine.Query("phrase(greeting, [hello]).").Success);
-        Assert.True(engine.Query("phrase(opt, []).").Success);
-        Assert.True(engine.Query("phrase(pair(_), [x]).").Success);
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask("phrase(greeting, [hi]).").Success);
+        Assert.True(engine.Ask("phrase(greeting, [hello]).").Success);
+        Assert.True(engine.Ask("phrase(opt, []).").Success);
+        Assert.True(engine.Ask("phrase(pair(_), [x]).").Success);
+        Assert.True(engine.Ask(
             "atom_to_term('(p :- q | r)', T, _), T == (p :- '|'(q, r)).").Success);
     }
 }

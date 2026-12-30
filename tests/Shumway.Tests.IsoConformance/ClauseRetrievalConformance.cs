@@ -31,7 +31,7 @@ public class ClauseRetrievalConformance
         // agree; SWI-dialect modules keep SWI's laxer introspection).
         var e = new PrologEngine();
         e.ConsultString("p(1). p(2).");
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(clause(p(1), _), error(permission_error(access, private_procedure, PI), _), true).");
         Assert.True(sol.Success);
         var pi = Assert.IsType<CompoundTerm>(sol["PI"]);
@@ -44,7 +44,7 @@ public class ClauseRetrievalConformance
         // A `:- public` static is readable (ISO's public-procedure notion).
         var e = new PrologEngine();
         e.ConsultString(":- public p/1.\np(1). p(2).");
-        var sol = e.Query("clause(p(1), B).");
+        var sol = e.Ask("clause(p(1), B).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("true"), sol["B"]);
     }
@@ -54,7 +54,7 @@ public class ClauseRetrievalConformance
     {
         var e = new PrologEngine();
         e.ConsultString(":- public p/1.\np(X) :- q(X), r(X). q(1). r(1).");
-        var sol = e.Query("clause(p(X), Body).");
+        var sol = e.Ask("clause(p(X), Body).");
         Assert.True(sol.Success);
         // Body unifies with q(X), r(X) — Body has structure ','(...).
         var body = Assert.IsType<CompoundTerm>(sol["Body"]);
@@ -67,7 +67,7 @@ public class ClauseRetrievalConformance
         // Backtracking visits each clause head matching the pattern.
         var e = new PrologEngine();
         e.ConsultString(":- public p/1.\np(1). p(2). p(3).");
-        var xs = e.QueryAll("clause(p(X), _).")
+        var xs = e.AskAll("clause(p(X), _).")
             .Select(s => (s["X"] as IntTerm)!.Value)
             .ToList();
         Assert.Equal(new long[] { 1, 2, 3 }, xs);
@@ -78,7 +78,7 @@ public class ClauseRetrievalConformance
     {
         var e = new PrologEngine();
         e.ConsultString(":- dynamic d/1.");
-        Assert.True(e.Query("assertz(d(7)), clause(d(7), true).").Success);
+        Assert.True(e.Ask("assertz(d(7)), clause(d(7), true).").Success);
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public class ClauseRetrievalConformance
     {
         var e = new PrologEngine();
         e.ConsultString(":- public p/1.\np(1).");
-        Assert.False(e.Query("clause(p(99), _).").Success);
+        Assert.False(e.Ask("clause(p(99), _).").Success);
     }
 
     // ---------- §8.8.2 current_predicate/1 ----------
@@ -96,8 +96,8 @@ public class ClauseRetrievalConformance
     {
         var e = new PrologEngine();
         e.ConsultString("foo(1). bar(_, _).");
-        Assert.True(e.Query("current_predicate(foo/1).").Success);
-        Assert.True(e.Query("current_predicate(bar/2).").Success);
+        Assert.True(e.Ask("current_predicate(foo/1).").Success);
+        Assert.True(e.Ask("current_predicate(bar/2).").Success);
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public class ClauseRetrievalConformance
     {
         var e = new PrologEngine();
         // A predicate the user never defined.
-        Assert.False(e.Query("current_predicate(nope/3).").Success);
+        Assert.False(e.Ask("current_predicate(nope/3).").Success);
     }
 
     [Fact]
@@ -117,7 +117,7 @@ public class ClauseRetrievalConformance
         // change doesn't break it.
         var e = new PrologEngine();
         e.ConsultString("foo(1).");
-        var indicators = e.QueryAll("current_predicate(I).")
+        var indicators = e.AskAll("current_predicate(I).")
             .Select(s => s["I"])
             .OfType<CompoundTerm>()
             .Where(c => c.Functor == "/" && c.Args.Length == 2)
@@ -140,7 +140,7 @@ public class ClauseRetrievalConformance
         // PrologRuntimeException path, so it surfaces as a
         // ShumwayPrologException.
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(current_predicate(foo), error(type_error(T, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("predicate_indicator"), sol["T"]);
@@ -153,9 +153,9 @@ public class ClauseRetrievalConformance
         // only — GNU-verified (current_predicate(atom/1) fails there).
         // predicate_property/2 is how a program asks about a builtin.
         var e = new PrologEngine();
-        Assert.False(e.Query("current_predicate((is)/2).").Success);
-        Assert.True(e.Query("predicate_property(is(_, _), built_in).").Success);
+        Assert.False(e.Ask("current_predicate((is)/2).").Success);
+        Assert.True(e.Ask("predicate_property(is(_, _), built_in).").Success);
         e.ConsultString("cr_user(1).");
-        Assert.True(e.Query("current_predicate(cr_user/1).").Success);
+        Assert.True(e.Ask("current_predicate(cr_user/1).").Success);
     }
 }

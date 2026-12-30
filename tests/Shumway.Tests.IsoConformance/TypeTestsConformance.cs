@@ -13,7 +13,7 @@ public class TypeTestsConformance
     private static bool Q(string src)
     {
         var engine = new PrologEngine();
-        return engine.Query(src).Success;
+        return engine.Ask(src).Success;
     }
 
     [Fact]
