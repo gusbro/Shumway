@@ -203,14 +203,21 @@ public static partial class MetaBuiltins
         int code;
         do { code = reader.ReadCodePoint(); }
         while (code >= 0 && code < 32);
+        if (code < 0 && FailsAtEnd(engine)) return false;
         int regOut = useStreamReg ? 1 : 0;
         return engine.UnifyRegisterWithCell(regOut, Cell.Int(code));
     }
+
+    // Under arity_compat get0, get and skip fail at the end of the input, as
+    // in that dialect: a loop that reads until one fails ends. Without the
+    // mode they give the end code, as the stream's eof_action says.
+    private static bool FailsAtEnd(Activation engine) => LiveFlags(engine).ArityCompat;
 
     private static bool ReadAnyCodeImpl(Activation engine, bool useStreamReg)
     {
         var reader = Shumway.Builtins.StreamBuiltins.TextInput(engine, useStreamReg ? 0 : -1);
         int code = reader.ReadCodePoint();
+        if (code < 0 && FailsAtEnd(engine)) return false;
         int regOut = useStreamReg ? 1 : 0;
         return engine.UnifyRegisterWithCell(regOut, Cell.Int(code));
     }
@@ -245,7 +252,7 @@ public static partial class MetaBuiltins
         int code;
         do { code = reader.ReadCodePoint(); }
         while (code >= 0 && code != target);
-        return true;
+        return code >= 0 || !FailsAtEnd(engine);
     }
 
     public static bool Tab2(Activation engine)

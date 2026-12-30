@@ -248,7 +248,7 @@ public sealed class ArityOwnMeaningsTests
             Holds(B("abc"), "opn(H, FILE, a), write(H, de), close(H).", B("abcde"));
             Holds(B("abcdef"), "opn(H, FILE, rw), get0(H, 97), write(H, 'XY'), get0(H, 100), close(H).",
                 B("aXYdef"));
-            Holds(B("abc"), "opn(H, FILE, ra), get0(H, 97), write(H, z), get0(H, -1), close(H).", B("abcz"));
+            Holds(B("abc"), "opn(H, FILE, ra), get0(H, 97), write(H, z), \\+ get0(H, _), close(H).", B("abcz"));
             // A write goes where the program's reading stands, past what a peek read ahead.
             Holds(B("a\r\nbc"), "opn(H, FILE, rw), get0(H, 97), peek_code(H, _), write(H, x), close(H).",
                 B("ax\nbc"));
