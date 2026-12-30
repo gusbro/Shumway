@@ -2925,6 +2925,16 @@ internal sealed class ConsultPipeline
                 var redefined = new HashSet<int>(segmentMentions);
                 if (pendingMultifile is not null) redefined.ExceptWith(pendingMultifile);
                 redefined.ExceptWith(headsAbove);
+                // ADR-077: a tabled predicate's clauses are under its kept
+                // name, and go with it; the load gives again the clause that
+                // calls the evaluation.
+                if (E.Tables.Declared.Count > 0)
+                    foreach (int fid in segmentMentions)
+                        if (redefined.Contains(fid) && E.Tables.Declared.Contains(fid))
+                        {
+                            redefined.Add(TableSpace.KeptFunctor(fid));
+                            E.Tables.Driven.Remove((moduleName, fid));
+                        }
                 // A `:- dynamic` in this source has already run; abolishing
                 // would undo the declaration the file just made and route
                 // its own clauses as static. Only the clauses go — including
@@ -3147,10 +3157,16 @@ internal sealed class ConsultPipeline
         // and a clause that calls the evaluation takes their place; negations
         // over a tabled goal are marked. After the dynamic routing: only the
         // static clauses are read.
-        if (tabledFunctors is { Count: > 0 }) E.Tables.Declared.UnionWith(tabledFunctors);
+        if (tabledFunctors is { Count: > 0 })
+        {
+            E.Tables.Declared.UnionWith(tabledFunctors);
+            foreach (int fid in tabledFunctors) E.Tables.DeclaredIn.Add((moduleName, fid));
+            // A text may declare again what the module has tabled.
+            foreach (int fid in TabledIn(moduleName)) tabledFunctors.Add(fid);
+        }
         if (E.Tables.Declared.Count > 0)
-            clauses = TransformTabledPredicates(clauses, tabledFunctors ?? NoFunctors, moduleName, headsAbove,
-                E.Tables.Declared);
+            clauses = TransformTabledPredicates(clauses, tabledFunctors ?? TabledIn(moduleName), moduleName,
+                headsAbove, E.Tables.Declared, E.Tables.Driven);
 
         // implicit_dynamic pre-scan. When the flag is on
         // (the default), walk every clause body for a literal
@@ -4225,9 +4241,12 @@ internal sealed class ConsultPipeline
     /// those of the text and those loaded before it. Null: those of the text.</param>
     /// <param name="driven">The tabled predicates an earlier segment of the
     /// source gave clauses, and so the clause that calls the evaluation.</param>
+    /// <param name="given">The tabled predicates, by module, that have the
+    /// clause that calls the evaluation; those given one here are added.</param>
     internal static List<Clause> TransformTabledPredicates(
         List<Clause> clauses, HashSet<int> tabled, string module,
-        HashSet<int>? driven = null, HashSet<int>? known = null)
+        HashSet<int>? driven = null, HashSet<int>? known = null,
+        HashSet<(string Module, int Functor)>? given = null)
     {
         var names = new HashSet<(string Name, int Arity)>();
         foreach (int fid in known ?? tabled)
@@ -4257,7 +4276,10 @@ internal sealed class ConsultPipeline
         }
         foreach (int fid in present)
         {
+            // One clause that calls the evaluation, whatever the texts that
+            // give the predicate clauses.
             if (driven?.Contains(fid) == true) continue;
+            if (given is not null && !given.Add((module, fid))) continue;
             var (atomId, arity) = FunctorTable.Lookup(fid);
             result.Add(MakeTableDriverClause(AtomTable.GetById(atomId)!.Name, arity, module));
         }
@@ -4431,7 +4453,15 @@ internal sealed class ConsultPipeline
         return false;
     }
 
-    private static readonly HashSet<int> NoFunctors = new();
+    // The predicates a text loaded before this one declared tabled in the
+    // module: a text that adds clauses to one adds them to its kept name.
+    private HashSet<int> TabledIn(string module)
+    {
+        var own = new HashSet<int>();
+        foreach (var (declaredIn, fid) in E.Tables.DeclaredIn)
+            if (declaredIn == module) own.Add(fid);
+        return own;
+    }
 
     private static Clause MakeRule(Term head, Term body)
         => Clause.From(new CompoundTerm(":-", new[] { head, body }));

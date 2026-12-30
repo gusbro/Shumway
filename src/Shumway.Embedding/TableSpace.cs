@@ -130,6 +130,21 @@ internal sealed class TableSpace : IExternalTrailTarget
     /// functor: a negation over one of them is compiled as a marked one.</summary>
     public readonly HashSet<int> Declared = new();
 
+    /// <summary>The same, with the module of the text that declared each.</summary>
+    public readonly HashSet<(string Module, int Functor)> DeclaredIn = new();
+
+    /// <summary>The tabled predicates, by module, that have the clause that
+    /// calls the evaluation.</summary>
+    public readonly HashSet<(string Module, int Functor)> Driven = new();
+
+    /// <summary>The functor a tabled predicate's clauses are kept under.</summary>
+    public static int KeptFunctor(int functor)
+    {
+        var (atomId, arity) = FunctorTable.Lookup(functor);
+        return FunctorTable.Intern(
+            AtomTable.Intern(GeneratedNames.TableBase + AtomTable.GetById(atomId)!.Name, permanent: true).Id, arity);
+    }
+
     /// <summary>A read outside any evaluation takes the undefined answers of
     /// a table with the true ones (<c>well_founded/2</c>).</summary>
     public bool ReadOver;
