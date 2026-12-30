@@ -11,6 +11,7 @@ documentation index; start with the [user guide](guide/user-guide.md).
 | [webshumway.md](guide/webshumway.md) | Prolog in the browser: the top level, workspaces, imported libraries, sharing, hosting |
 | [jupyter.md](guide/jupyter.md) | Jupyter notebooks in the browser: queries and answers, magics, tables, graphs and plots, files, libraries, sessions |
 | [network-and-processes.md](guide/network-and-processes.md) | TCP and UDP sockets, TLS, and running other programs through pipes |
+| [tabling.md](guide/tabling.md) | Tabled predicates: what a call sees, cuts, negation and `tnot/1`, aggregates, constraints, and when a table is emptied |
 | [interop.md](guide/interop.md) | C# ↔ Prolog interop: typed foreign predicates, typed queries, re-entrant `SolveOnce`, and the zero-copy cell-access hot path |
 | [predicates.md](guide/predicates.md) | Reference of every builtin and library predicate (auto-generated — do not edit) |
 | [redefining-predicates.md](guide/redefining-predicates.md) | Which system predicates a program may redefine, in a file and in a module, and what the tools report after it |

@@ -74,6 +74,9 @@ internal sealed class TableSpace : IExternalTrailTarget
         public int Link;
         /// <summary>It, or a subgoal it called, gained an answer this round.</summary>
         public bool Changed;
+        /// <summary>A consumer read its table, or a member's, this round:
+        /// only then can an answer of the round have been missed.</summary>
+        public bool Read;
         /// <summary>When its clauses last started to run.</summary>
         public long RoundStart;
         /// <summary>The subgoals that left the stack incomplete under it.</summary>
@@ -214,6 +217,7 @@ internal sealed class TableSpace : IExternalTrailTarget
                 if (engine.SolutionsInProgress > gen.Aggregates)
                     throw AggregateInALoop(gen.Entry, top.Entry);
                 if (gen.StackIndex < top.Link) top.Link = gen.StackIndex;
+                gen.Read = true;
                 role = s.StackIndex >= 0 || s.RoundStart > gen.RoundStart ? Role.Consume : Role.Generate;
                 return s;
             }
@@ -332,6 +336,7 @@ internal sealed class TableSpace : IExternalTrailTarget
         }
         s.Link = s.StackIndex;
         s.Changed = false;
+        s.Read = false;
         s.RoundStart = ++_serial;
         s.DepthBase = _negDepth;
         s.Aggregates = engine.SolutionsInProgress;
@@ -356,7 +361,8 @@ internal sealed class TableSpace : IExternalTrailTarget
         if (s.StackIndex < 0 || s.StackIndex != _stack.Count - 1) return Next.Done;
         if (s.Link == s.StackIndex)
         {
-            if (s.Changed) return Next.Again;
+            // A round that read no table of the component missed nothing.
+            if (s.Changed && s.Read) return Next.Again;
             bool dependent = s.PassDependent, forced = s.ForcedRead;
             if (s.Members is not null)
                 foreach (Subgoal m in s.Members)
