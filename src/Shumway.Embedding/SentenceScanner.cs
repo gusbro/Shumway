@@ -57,9 +57,12 @@ public static class SentenceScanner
     /// user donated a closing quote and a dot). The scan stops at the
     /// poisoning character; parsing the returned text reports the exact
     /// lexer error. The <c>\</c>-newline line continuation is the legal
-    /// wait and stays one. <paramref name="allowRawControls"/> disables
-    /// poisoning — Arity-era sources embed literal control bytes in quoted
-    /// text, mirroring the lexer's <c>ArityCompat</c> exemption.</para></summary>
+    /// wait and stays one. <paramref name="allowRawControls"/> is the
+    /// lexer's <c>ArityCompat</c>, whose tokens end where the lexer's do: no
+    /// poisoning (such sources embed literal control bytes in quoted text),
+    /// a backslash inside a quoted token is a character and escapes nothing,
+    /// <c>$...$</c> is a quoted token, and a backquote takes the character
+    /// after it.</para></summary>
     public static string? ReadSentenceText(
         System.IO.TextReader reader, out SentenceEnd end,
         bool allowRawControls = false)
@@ -142,7 +145,7 @@ public static class SentenceScanner
                     }
                     continue;
                 }
-                if (c == '\\') { escNext = true; continue; }
+                if (c == '\\' && !allowRawControls) { escNext = true; continue; }
                 if (c == quote)
                 {
                     // '' doubling: peek — a second quote continues the token.
@@ -220,6 +223,15 @@ public static class SentenceScanner
                     quote = '\'';
                     prev = '\0';
                     continue;
+                case '`' when allowRawControls:
+                {
+                    // A character code: whatever follows is its character.
+                    int code = reader.Read();
+                    if (code >= 0) sb.Append((char)code);
+                    prev2 = prev; prev = '0';
+                    continue;
+                }
+                case '$' when allowRawControls:
                 case '"':
                 case '`':
                     quote = c;

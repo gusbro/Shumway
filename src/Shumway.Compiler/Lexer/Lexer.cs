@@ -1142,8 +1142,10 @@ public sealed class Lexer
                     return new Token(TokenKind.String, pos, sb.ToString());
                 }
             }
-            else if (c == '\\')
+            else if (c == '\\' && !ArityCompat)
             {
+                // Under arity_compat a backslash is a character of the
+                // string, as it is of a quoted atom.
                 Advance();
                 int e = ReadEscapeSequence(pos);
                 // An astral escape builds its surrogate pair — appending
