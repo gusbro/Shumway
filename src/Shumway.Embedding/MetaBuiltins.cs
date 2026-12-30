@@ -126,6 +126,8 @@ public static partial class MetaBuiltins
         // `!` in a runtime compound goal cuts to the enclosing call's
         // barrier. Like call/N it is intercepted by the interpreter.
         BuiltinsRegistry.Register("$call", 2, CallWithBarrier);
+        for (int n = 3; n <= Shumway.Compiler.Parsing.MetaTransform.WidestCallIn; n++)
+            BuiltinsRegistry.Register("$call", n, CallWithBarrier);
         BuiltinsRegistry.Register("repeat", 0, Repeat,
             Control, "repeat",
             "Succeeds, and succeeds again on every backtrack: an unbounded choice point.", kind: PredicateKind.Iso);

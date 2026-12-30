@@ -183,7 +183,7 @@ public static class MetaTransform
             return WithPosition(BodyConversionThrow(culprit), goal.Position);
         }
 
-        if (GuardVariableGoals(goal) is { } guarded)
+        if (GuardVariableGoals(goal, ref counter, helpers) is { } guarded)
             return TransformGoal(guarded, ref counter, helpers, cutK);
 
         // Conjunction: transform every conjunct. Along the right spine — which
@@ -827,8 +827,16 @@ public static class MetaTransform
     /// <c>\+ G</c> is
     /// <code>( '$runs_as_called'(X, Place) -&gt; \+ G' ; \+ call(G) )</code>
     /// with G' the goal that has <c>call(X)</c> written. Null when no goal of the
-    /// construct has a variable beside other goals.</summary>
-    private static Term? GuardVariableGoals(Term goal)
+    /// construct has a variable beside other goals.
+    ///
+    /// <para>A variable that is the first goal of the argument, under
+    /// conjunctions only, needs no test: nothing of the argument ran before
+    /// it, so a cut in it reaches what <c>call(X)</c> reaches. The one
+    /// difference is the culprit when X does not convert, which is the whole
+    /// argument. So it is written <c>'$call'(X, Whole, V1..Vk)</c>, with
+    /// Whole a helper that calls the argument as written, which the dispatch
+    /// runs in that case only.</para></summary>
+    private static Term? GuardVariableGoals(Term goal, ref int counter, List<Clause> helpers)
     {
         if (goal is not CompoundTerm c) return null;
         (int first, int second) = (c.Functor, c.Args.Length) switch
@@ -841,9 +849,43 @@ public static class MetaTransform
         };
         if (first < 0) return null;
         Dictionary<string, int>? places = null;
-        VariableGoals(StripExistentials(c.Args[first], null), ref places);
-        if (second >= 0) VariableGoals(c.Args[second], ref places);
-        if (places is null) return null;
+        Term written = StripExistentials(c.Args[first], null);
+        VarTerm? lead = LeadingVariableGoal(written);
+        Term? leadCall = null;
+        if (lead is not null)
+        {
+            VariableGoals(written, ref places, lead);
+            var held = new List<string>();
+            CollectNamedVars(written, held, new HashSet<string> { lead.Name });
+            if (places?.ContainsKey(lead.Name) == true || held.Count > WidestCallIn - 2)
+            {
+                lead = null;
+                places = null;
+            }
+            else
+            {
+                // The helper's arguments: the variables of the argument, then X.
+                var args = new List<Term>(held.Count + 2);
+                foreach (string name in held) args.Add(new VarTerm(name));
+                if (args.Count == 0) args.Add(new AtomTerm("[]"));
+                string whole = HelperName("whole", ref counter);
+                var site = new List<Term>(args.Count + 2) { lead, new AtomTerm(whole) };
+                site.AddRange(args);
+                leadCall = new CompoundTerm("$call", site.ToArray()) { Position = lead.Position };
+                args.Add(new VarTerm(lead.Name));
+                helpers.Add(new Clause(
+                    ClauseKind.Rule,
+                    new CompoundTerm(":-", new[]
+                    {
+                        (Term)new CompoundTerm(whole, args.ToArray()),
+                        new CompoundTerm("call", new[] { written }) { Position = written.Position },
+                    }),
+                    c.Position));
+            }
+        }
+        if (lead is null) VariableGoals(written, ref places, null);
+        if (second >= 0) VariableGoals(c.Args[second], ref places, null);
+        if (places is null && lead is null) return null;
 
         var inPlace = (Term[])c.Args.Clone();
         var called = (Term[])c.Args.Clone();
@@ -857,7 +899,8 @@ public static class MetaTransform
             if (inner is not CompoundTerm { Functor: "," or ";" or "->" or "*->", Args.Length: 2 }) continue;
             Term direct = GoalTreeRewrite.Apply(inner,
                 t => t.Args.Length == 2 && t.Functor is "," or ";" or "->" or "*->",
-                t => t is VarTerm ? new CompoundTerm("call", new[] { t }) { Position = t.Position } : t);
+                t => ReferenceEquals(t, lead) ? leadCall!
+                    : t is VarTerm ? new CompoundTerm("call", new[] { t }) { Position = t.Position } : t);
             Term late = new CompoundTerm("call", new[] { inner }) { Position = inner.Position };
             for (int i = quantified.Count - 1; i >= 0; i--)
             {
@@ -868,7 +911,7 @@ public static class MetaTransform
             called[at] = late;
         }
         Term? guards = null;
-        foreach (var (name, place) in places)
+        if (places is not null) foreach (var (name, place) in places)
         {
             Term guard = new CompoundTerm("$runs_as_called", new Term[] { new VarTerm(name), new IntTerm(place) });
             guards = guards is null ? guard : new CompoundTerm(",", new[] { guard, guards });
@@ -885,15 +928,27 @@ public static class MetaTransform
             _freshResults.Add(fast);
             _freshResults.Add(slow);
         }
+        if (guards is null) return fast;
         return new CompoundTerm(";", new[]
         {
-            new CompoundTerm("->", new[] { guards!, fast }) { Position = c.Position }, slow,
+            new CompoundTerm("->", new[] { guards, fast }) { Position = c.Position }, slow,
         }) { Position = c.Position };
+    }
+
+    /// <summary>The widest <c>'$call'(Goal, Whole, V1..Vk)</c>.</summary>
+    public const int WidestCallIn = 8;
+
+    // The variable that is the first goal of a conjunction, or null.
+    private static VarTerm? LeadingVariableGoal(Term goal)
+    {
+        Term g = goal;
+        while (g is CompoundTerm { Functor: ",", Args.Length: 2 } conj) g = conj.Args[0];
+        return !ReferenceEquals(g, goal) && g is VarTerm { Name: not "_" } v ? v : null;
     }
 
     // Each variable that is a goal inside a control construct, and its place: 1
     // where a cut in it would reach the construct, 2 where it is left of a ;.
-    private static void VariableGoals(Term goal, ref Dictionary<string, int>? places)
+    private static void VariableGoals(Term goal, ref Dictionary<string, int>? places, VarTerm? except)
     {
         if (goal is not CompoundTerm { Functor: "," or ";" or "->" or "*->", Args.Length: 2 }) return;
         var work = new List<(Term Goal, int Place)> { (goal, 1) };
@@ -901,6 +956,7 @@ public static class MetaTransform
         {
             var (g, place) = work[work.Count - 1];
             work.RemoveAt(work.Count - 1);
+            if (ReferenceEquals(g, except)) continue;
             if (g is VarTerm v)
             {
                 places ??= new Dictionary<string, int>();
@@ -1517,7 +1573,7 @@ public static class MetaTransform
             }));
         // The recovery becomes a body once the ball has bound its variables.
         Dictionary<string, int>? places = null;
-        VariableGoals(recovery, ref places);
+        VariableGoals(recovery, ref places, null);
         if (places is not null)
             recovery = new CompoundTerm("call", new[] { recovery }) { Position = recovery.Position };
         Term transformedRecovery = BarrierBody(recovery, ref counter, helpers);

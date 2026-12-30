@@ -1291,7 +1291,12 @@ public sealed partial class IlPredicateCompiler
                     //   call/N : arity = N, barrier = engine.B
                     //   $call/2: arity = 1, barrier = X[1].AsInt
                     emit.LoadArgument(0);                    // engine
-                    if (builtinEntry.IsDollarCall)
+                    if (builtinEntry.CarriesWhole)
+                    {
+                        emit.LoadConstant(builtinArity);
+                        EmitHelperCall(emit, IlMetaCallHelperDispatchInMethod);
+                    }
+                    else if (builtinEntry.IsDollarCall)
                     {
                         emit.LoadConstant(1);                // arity 1
                         // barrier = ReadIntRegister(engine, 1) — derefs the
@@ -1308,8 +1313,11 @@ public sealed partial class IlPredicateCompiler
                     }
                     // convertBody: call/N converts (SS7.6.2); $call/2
                     // dispatches an already-converted body.
-                    emit.LoadConstant(!builtinEntry.IsDollarCall);
-                    EmitHelperCall(emit, IlMetaCallHelperDispatchMethod);
+                    if (!builtinEntry.CarriesWhole)
+                    {
+                        emit.LoadConstant(!builtinEntry.IsDollarCall);
+                        EmitHelperCall(emit, IlMetaCallHelperDispatchMethod);
+                    }
                     emit.StoreLocal(target);
 
                     // target == -1 → fail

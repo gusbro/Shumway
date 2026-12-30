@@ -46,6 +46,7 @@ internal static partial class IlInlineTable
         ["Shumway.Compiler.Il.IlIndexedDispatch::WalkSubOrMiss(Shumway.Core.Activation,Shumway.Core.Cell,System.Int32,System.Int32)"] = 4,   // inlined
         ["Shumway.Compiler.Il.IlPredicateCompiler+IlExecuteHelper::Resolve(Shumway.Core.Activation,System.Int32)"] = 0,   // unprofitable inline
         ["Shumway.Compiler.Il.IlPredicateCompiler+IlMetaCallHelper::Dispatch(Shumway.Core.Activation,System.Int32,System.Int32,System.Boolean)"] = 0,   // too many locals
+        ["Shumway.Compiler.Il.IlPredicateCompiler+IlMetaCallHelper::DispatchIn(Shumway.Core.Activation,System.Int32)"] = 0,   // unprofitable inline
         ["Shumway.Compiler.Il.IlPredicateCompiler+IlMetaCallHelper::ReadIntRegister(Shumway.Core.Activation,System.Int32)"] = 0,   // unprofitable inline
         ["Shumway.Compiler.Il.IlProfileCounters::Bump(System.Int32,System.Int32)"] = 0,   // unprofitable inline
         ["Shumway.Compiler.Il.IlRegisterCheck::Mismatch(System.String)"] = 0,   // unprofitable inline

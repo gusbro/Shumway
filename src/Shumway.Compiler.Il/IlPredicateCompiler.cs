@@ -538,6 +538,8 @@ public sealed partial class IlPredicateCompiler
     // meta-call dispatch helper.
     private static readonly MethodInfo IlMetaCallHelperDispatchMethod =
         typeof(IlMetaCallHelper).GetMethod(nameof(IlMetaCallHelper.Dispatch))!;
+    private static readonly MethodInfo IlMetaCallHelperDispatchInMethod =
+        typeof(IlMetaCallHelper).GetMethod(nameof(IlMetaCallHelper.DispatchIn))!;
     private static readonly MethodInfo IlMetaCallHelperReadIntRegisterMethod =
         typeof(IlMetaCallHelper).GetMethod(nameof(IlMetaCallHelper.ReadIntRegister))!;
     // ---------- get_structure / put_structure ----------

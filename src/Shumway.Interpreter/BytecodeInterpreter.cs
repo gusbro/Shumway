@@ -2673,6 +2673,13 @@ public sealed partial class BytecodeInterpreter
                     if (entry.IsDollarCall)
                     {
                         _engine.BuiltinReturnPc = pc + 9;   // see IsCall above
+                        if (entry.CarriesWhole)
+                        {
+                            Shumway.Core.MetaBodyConvert.PrepareCallIn(_engine, entry.Arity);
+                            if (!DispatchCall(code, 1, _engine.B))
+                                return InterpreterResult.Failed;
+                            break;
+                        }
                         // Cut-barrier-carrying meta-call from a $call_*
                         // control helper: X1 carries the barrier
                         // the enclosing call established for a `!` in X0.

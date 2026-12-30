@@ -164,6 +164,26 @@ the whole goal before any part of it runs. In place, the variable is
   would reach the construct, and no if-then-else condition left of a `;`.
   A goal argument with no such variable is compiled as before, with no
   guard.
+- A variable that is the first goal of the argument, under conjunctions
+  only, has no guard. Nothing of the argument ran before it, so a cut in it
+  reaches what the cut of `call(X)` reaches, and it is no condition. The one
+  difference left is the culprit when its value does not convert, which is
+  the whole argument and not the value. So it is compiled as
+  `'$call'(X, Whole, V1, ..., Vk)`: `Whole` names a helper of the clause,
+  `Whole(V1, ..., Vk, X) :- call(Goal)`, with `Goal` the argument as written
+  and `V1..Vk` its other variables. The dispatch runs X as `call/1` does,
+  and calls the helper only when X does not convert, which raises the error
+  of the whole goal. A call that succeeds pays for the extra registers and
+  no test in the clause. The wasm tier takes it as it takes `call/1`: a goal
+  that is a predicate is called inside the module, and the rest step aside
+  to the host. A variable that is also a goal elsewhere in the argument, or
+  an argument with more than six other variables, keeps the guard.
+- The culprit of a goal that does not convert is the goal as the program
+  wrote it. Its parts were compiled as goals of their module, under the names
+  they are stored by and with a module tag on each variable goal. The error
+  names each predicate of a loaded module by its own name and carries no
+  tag: `G = 1, call((G, own(3)))` raises
+  `type_error(callable, (1, own(3)))`.
 - `forall/2` and `catch/3` guard their first argument. The recovery of a
   `catch/3` becomes a body once the ball has bound its variables: one with a
   variable goal runs as `call(Recovery)`, and a cut in a branch of a recovery

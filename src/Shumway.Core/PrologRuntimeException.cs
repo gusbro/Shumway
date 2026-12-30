@@ -49,6 +49,9 @@ public sealed class PrologRuntimeException : Exception
     /// error term.</summary>
     public object? Value { get; private set; }
 
+    /// <summary>The culprit, as the host rewrote it.</summary>
+    internal void ReplaceValue(object value) => Value = value;
+
     public PrologRuntimeException(string kind, string detail = "")
         : base(string.IsNullOrEmpty(detail) ? kind : $"{kind}: {detail}")
     {

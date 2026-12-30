@@ -39,9 +39,15 @@ public sealed class BuiltinEntry
     /// <see cref="Name"/> against <c>"call"</c> per call.</summary>
     public bool IsCall { get; }
 
-    /// <summary>True for <c>'$call'/2</c>, the barrier-carrying
-    /// meta-call. Precomputed like <see cref="IsCall"/>.</summary>
+    /// <summary>True for <c>'$call'/N</c>: <c>'$call'/2</c>, the
+    /// barrier-carrying meta-call, and the wider ones, which carry the
+    /// helper of the argument they are in (<see cref="CarriesWhole"/>).
+    /// Precomputed like <see cref="IsCall"/>.</summary>
     public bool IsDollarCall { get; }
+
+    /// <summary>True for <c>'$call'(Goal, Whole, V1..Vk)</c>, which runs
+    /// Goal as <c>call/1</c> does.</summary>
+    public bool CarriesWhole => IsDollarCall && Arity > 2;
 
     /// <summary>True for <c>=/2</c>: a unification, which continues a stretch
     /// of unifications (ADR-049 point 11), so no wake runs in front of it.</summary>

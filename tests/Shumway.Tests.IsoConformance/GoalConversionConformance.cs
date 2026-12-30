@@ -130,7 +130,89 @@ public class GoalConversionConformance
             t(G) :- catch((G -> write(yes) ; write(no)), error(type_error(T, _), _), write(T)).
             ", goal, written);
 
+    // ISO 7.6.2 where the variable is the first goal of the argument: a cut
+    // in it has nothing of the argument to cut, and when it does not convert
+    // the culprit is the argument as written, not the variable's value.
+    [Theory]
+    [InlineData("first(1)", "(1, fail)", "whole")]
+    [InlineData("first((fail, 1))", "((fail, 1), fail)", "whole")]
+    [InlineData("first(true)", "_", "yes")]
+    [InlineData("first(fail)", "_", "yes")]
+    [InlineData("first(!)", "_", "yes")]
+    [InlineData("first((member(_, [a,b]), !))", "_", "yes")]
+    [InlineData("first((true ; fail))", "_", "yes")]
+    [InlineData("first((true -> fail))", "_", "yes")]
+    [InlineData("deep(1)", "((1, true), fail)", "whole")]
+    [InlineData("deep(true)", "_", "yes")]
+    [InlineData("all1(1)", "(1, true)", "whole")]
+    [InlineData("all1(true)", "_", "[k]yes")]
+    [InlineData("all1(!)", "_", "[k]yes")]
+    [InlineData("all1(member(_, [a,b]))", "_", "[k,k]yes")]
+    [InlineData("all1((member(_, [a,b]), !))", "_", "[k]yes")]
+    [InlineData("bag1(1)", "(1, member(_-_, [1-a, 2-b]))", "whole")]
+    [InlineData("bag1(true)", "_", "[a,b]yes")]
+    [InlineData("each1(1)", "(1, member(_, [1,2]))", "whole")]
+    [InlineData("each1(true)", "_", "12yes")]
+    [InlineData("each1(!)", "_", "12yes")]
+    [InlineData("one1(1)", "(1, write(c))", "whole")]
+    [InlineData("one1(true)", "_", "cyes")]
+    [InlineData("one1(!)", "_", "cyes")]
+    [InlineData("try1(1)", "(1, write(c))", "whole")]
+    [InlineData("try1(true)", "_", "cyes")]
+    [InlineData("two1(1, true)", "(1, true, fail)", "whole")]
+    [InlineData("two1(true, 1)", "(true, 1, fail)", "whole")]
+    [InlineData("two1(true, !)", "_", "yes")]
+    [InlineData("two1(member(_, [a,b]), !)", "_", "yes")]
+    [InlineData("same1(1)", "(1, 1, fail)", "whole")]
+    [InlineData("same1(true)", "_", "yes")]
+    [InlineData("wide(1, a, b, c, d, e, f, g)", "(1, a = b, c = d, e = f, g = g, fail)", "whole")]
+    [InlineData("wide(true, a, a, c, c, e, e, g)", "_", "yes")]
+    [InlineData("six(1, a, b, c, d, e, f)", "(1, a = b, c = d, e = f, fail)", "whole")]
+    [InlineData("six(true, a, a, c, c, e, e)", "_", "yes")]
+    [InlineData("used(1)", "(1, 1 == 1, fail)", "whole")]
+    [InlineData("used(true)", "_", "yes")]
+    public void AVariableThatIsTheFirstGoal_RunsAsCalled(string goal, string culprit, string written)
+        => Runs(@"
+            first(X) :- \+ (X, fail).
+            deep(X) :- \+ ((X, true), fail).
+            all1(X) :- findall(k, (X, true), L), write(L).
+            bag1(X) :- bagof(Y, Z^(X, member(Z-Y, [1-a, 2-b])), L), write(L).
+            each1(X) :- forall((X, member(Y, [1,2])), write(Y)).
+            one1(X) :- once((X, write(c))).
+            try1(X) :- catch((X, write(c)), foo, true).
+            two1(X, Y) :- \+ (X, Y, fail).
+            same1(X) :- \+ (X, X, fail).
+            wide(X, A, B, C, D, E, F, G) :- \+ (X, A = B, C = D, E = F, G = G, fail).
+            six(X, A, B, C, D, E, F) :- \+ (X, A = B, C = D, E = F, fail).
+            used(X) :- \+ (X, X == X, fail).
+            t(G, P) :- catch((G -> write(yes) ; write(no)), error(type_error(callable, C), _),
+                             ( C = P -> write(whole) ; write(other(C)) )).
+            ", $"t({goal}, {culprit})", written);
+
+    // ISO 7.8.3: the culprit is the goal as the program wrote it, with its
+    // own predicates under their names.
+    [Theory]
+    [InlineData("u(1)", "(1, own(3))")]
+    [InlineData("v(1)", "(own(3), 1)")]
+    [InlineData("f(1)", "(1, own(3))")]
+    [InlineData("d(1)", "(own(1), (1 ; own(2)))")]
+    [InlineData("n(1)", "(own(3), \\+ 1, findall(X, own(X), _), 1)")]
+    public void TheCulprit_IsTheGoalAsWritten(string goal, string culprit)
+        => Runs(@"
+            own(1).
+            u(G) :- call((G, own(3))).
+            v(G) :- \+ (own(3), G).
+            f(G) :- \+ (G, own(3)).
+            d(G) :- call((own(1), (G ; own(2)))).
+            n(G) :- \+ (own(3), \+ G, findall(X, own(X), _), G).
+            t(G, P) :- catch(G, error(type_error(callable, C), _),
+                             ( C =@= P -> write(same) ; write(other(C)) )).
+            ", $"t({goal}, {culprit})", "same");
+
     private static void Writes(string clauses, string goal, string written)
+        => Runs(clauses, $"t({goal})", written);
+
+    private static void Runs(string clauses, string query, string written)
     {
         foreach (int threshold in new[] { 0, 1 })
         {
@@ -142,7 +224,7 @@ public class GoalConversionConformance
             for (int round = 0; round < 2; round++)
             {
                 output.GetStringBuilder().Clear();
-                Assert.True(engine.Query($"t({goal}).").Success);
+                Assert.True(engine.Query(query + ".").Success);
                 Assert.Equal(written, output.ToString());
             }
         }

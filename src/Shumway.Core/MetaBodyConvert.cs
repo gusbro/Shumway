@@ -66,11 +66,48 @@ public static class MetaBodyConvert
         engine.SetHeap(strBase + 2, b);
         var ball = new PrologRuntimeException(
             "type_error", "callable", engine, Cell.Str(strBase));
+        // The culprit is the goal the program wrote: its parts were compiled
+        // as goals of their module, under the names they are stored by.
+        if (ball.Value is { } culprit && engine.Host is IModuleNames names)
+            ball.ReplaceValue(names.GoalAsWritten(culprit));
         // The conversion is call/N's: the ball's context reads call/1
         // (the shape Trealla and Scryer print), unless an inner throw
         // already owns the identity.
         ball.StampBuiltin("call", 1);
         throw ball;
+    }
+
+    /// <summary><c>'$call'(Goal, Whole, V1..Vk)</c>, a variable goal that is
+    /// the first of a goal argument compiled in place: Goal runs as
+    /// <c>call(Goal)</c> does. When it does not convert to a body, SS7.6.2
+    /// names the whole argument as the culprit, which the program did not
+    /// build: X0 becomes <c>Whole(V1..Vk, Goal)</c>, the clause's helper that
+    /// calls the argument as written and so raises that error.</summary>
+    public static void PrepareCallIn(Activation engine, int arity)
+    {
+        Cell goal = Deref(engine, engine.GetRegister(0));
+        Cell inner = goal;
+        bool tagged = goal.Tag == Tag.Str
+            && engine.GetHeap(goal.AsHeapIndex).AsFunctorId == MqualFid;
+        if (tagged) inner = Deref(engine, engine.GetHeap(goal.AsHeapIndex + 2));
+        if (Convertible(engine, inner, 0)) return;
+        Cell module = tagged ? engine.GetHeap(goal.AsHeapIndex + 1) : default;
+        int held = arity - 2;
+        int fid = FunctorTable.Intern(Deref(engine, engine.GetRegister(1)).AsAtomId, held + 1);
+        int at = engine.AllocateHeap(held + 2 + (tagged ? 3 : 0));
+        engine.SetHeap(at, Cell.Functor(fid));
+        for (int i = 0; i < held; i++) engine.SetHeap(at + 1 + i, engine.GetRegister(2 + i));
+        engine.SetHeap(at + 1 + held, inner);
+        Cell whole = Cell.Str(at);
+        if (tagged)
+        {
+            int q = at + held + 2;
+            engine.SetHeap(q, Cell.Functor(MqualFid));
+            engine.SetHeap(q + 1, module);
+            engine.SetHeap(q + 2, whole);
+            whole = Cell.Str(q);
+        }
+        engine.SetRegister(0, whole);
     }
 
     private static Cell StripQual(Activation engine, Cell c)
