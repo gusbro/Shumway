@@ -2912,12 +2912,14 @@ internal sealed class ConsultPipeline
                 if (c.Kind != ClauseKind.Directive && HeadFunctorIdOf(c) is int head && publics.Contains(head))
                     replaces.Add(head);
         }
-        E.RefuseSecondPublicOwner(moduleName, publics, fid =>
+        bool DeclaredMultifile(int fid) =>
             (addsTo is not null && PrologEngine.DeclaresMultifile(addsTo, moduleName, fid))
             || (pendingMultifileKeys is not null
                 && (pendingMultifileKeys.Contains((moduleName, fid))
                     || (ownsDynamics && pendingMultifileKeys.Contains(
-                        (moduleName, PrologEngine.MangleFunctor(moduleName, fid)))))),
+                        (moduleName, PrologEngine.MangleFunctor(moduleName, fid))))));
+        if (moduleName == PrologEngine.DefaultModuleName) E.KeepOwnOverLinked(publics, DeclaredMultifile);
+        E.RefuseSecondPublicOwner(moduleName, publics, DeclaredMultifile,
             replaces is null ? null : replaces.Contains);
 
         // Discontiguous enforcement: clauses for a given
@@ -3449,7 +3451,7 @@ internal sealed class ConsultPipeline
             // library pulled in under the swi/scryer dialect), for the runtime
             // dialect-sensitive builtin path.
             manifest.Dialect = E.ActiveLibraryDialect;
-            if (manifest.Dialect is not null) E.NoteDialectedModule();
+            if (manifest.Dialect is not null) E.NoteDialectedModule(manifest.Name);
             // ADR-038 — export-qualified module: record the importable surface and
             // this consult's imports.
             manifest.IsExportQualified = isExportQualified;

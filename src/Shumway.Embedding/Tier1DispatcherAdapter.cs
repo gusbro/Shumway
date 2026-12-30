@@ -144,6 +144,9 @@ internal sealed class Tier1DispatcherAdapter : ITier1Dispatcher
         => _store.CallsStayInterpreted && AddressOfFunctor(functorId) >= 0
             ? null : ResolveByFunctorId(functorId);
 
+    public Func<Activation, int, bool>? TakeOfferedCode(int functorId)
+        => _store.InstallOffered(functorId) ? _store.TryGetResumeWrapper(functorId) : null;
+
     // Built on the first miss only: a CallIl site losing its delegate is an
     // eviction between queries, not a per-dispatch event.
     private Dictionary<int, int>? _addressByFid;

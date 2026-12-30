@@ -314,6 +314,8 @@ public sealed partial class IlPredicateCompiler
     private static readonly MethodInfo ArithCmpMethod =
         typeof(Shumway.Builtins.ArithEvalStack).GetMethod(
             nameof(Shumway.Builtins.ArithEvalStack.Cmp), new[] { typeof(int) })!;
+    internal static readonly MethodInfo NativeQuotientAtMethod =
+        typeof(NativeBlockArith).GetMethod(nameof(NativeBlockArith.QuotientAt))!;
     private static readonly MethodInfo EngineGetYMethod =
         typeof(Activation).GetMethod(nameof(Activation.GetY), new[] { typeof(int) })!;
     private static readonly MethodInfo EngineSetYMethod =
@@ -542,6 +544,8 @@ public sealed partial class IlPredicateCompiler
     // meta-call dispatch helper.
     private static readonly MethodInfo IlMetaCallHelperDispatchMethod =
         typeof(IlMetaCallHelper).GetMethod(nameof(IlMetaCallHelper.Dispatch))!;
+    private static readonly MethodInfo IlMetaCallHelperDispatchInMethod =
+        typeof(IlMetaCallHelper).GetMethod(nameof(IlMetaCallHelper.DispatchIn))!;
     private static readonly MethodInfo IlMetaCallHelperReadIntRegisterMethod =
         typeof(IlMetaCallHelper).GetMethod(nameof(IlMetaCallHelper.ReadIntRegister))!;
     // ---------- get_structure / put_structure ----------

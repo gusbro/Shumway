@@ -32,6 +32,7 @@ internal static class BacktrackableDetector
 {
     private static readonly ConcurrentDictionary<MethodInfo, bool> _cache = new();
     private static readonly ConcurrentDictionary<MethodInfo, bool> _goalCache = new();
+    private static readonly ConcurrentDictionary<MethodInfo, bool> _dialectCache = new();
     private static readonly HashSet<MethodBase> _sinks = BuildSinks();
     private static readonly HashSet<MethodBase> _goalSinks = BuildGoalSinks();
 
@@ -85,6 +86,15 @@ internal static class BacktrackableDetector
         return _goalCache.GetOrAdd(impl.Method, m => Reaches(m, _goalSinks, new HashSet<MethodBase>(), 0));
     }
 
+    /// <summary>Whether the builtin can ask for the dialect of its caller's
+    /// module (<see cref="BuiltinEntry.AsksCallerDialect"/>). The host's own
+    /// builtins call the host's method and not the interface's: by name.</summary>
+    public static bool AsksDialect(BuiltinImpl impl)
+    {
+        if (!Shumway.Core.RuntimeCaps.SupportsRuntimeCodegen) return false;
+        return _dialectCache.GetOrAdd(impl.Method, m => Reaches(m, null, new HashSet<MethodBase>(), 0));
+    }
+
     public static bool IsBacktrackable(BuiltinImpl impl)
     {
         // A Tier-0-only host never reads IsBacktrackable (the IL compiler doesn't
@@ -99,10 +109,10 @@ internal static class BacktrackableDetector
 
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026",
         Justification = "Reached only when RuntimeCaps.SupportsRuntimeCodegen holds, never under Native AOT or in the browser.")]
-    private static bool Reaches(MethodBase method, HashSet<MethodBase> sinks, HashSet<MethodBase> seen, int depth)
+    private static bool Reaches(MethodBase method, HashSet<MethodBase>? sinks, HashSet<MethodBase> seen, int depth)
     {
         if (method is null || depth > MaxDepth || !seen.Add(method)) return false;
-        if (sinks.Contains(method)) return true;
+        if (sinks?.Contains(method) ?? method.Name == nameof(IDialectAwareHost.CallerModuleHasDialect)) return true;
 
         byte[]? il;
         try { il = method.GetMethodBody()?.GetILAsByteArray(); }

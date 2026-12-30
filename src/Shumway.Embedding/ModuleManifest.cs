@@ -75,6 +75,9 @@ public sealed class ModuleManifest
     /// (ADR-055).</summary>
     internal bool NamedOnly { get; set; }
 
+    /// <summary>The module came compiled, from a bundle.</summary>
+    internal bool Linked { get; set; }
+
     /// <summary>ADR-038 (amendment): the module's dynamic predicates are its
     /// own, kept in the store under <c>Name$p</c> as its statics are. True
     /// for an export-qualified module compiled with <c>arity_compat</c> off;

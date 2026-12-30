@@ -59,6 +59,7 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$findall_collect", 2, FindallCollectWithTail);
         BuiltinsRegistry.Register("$findall_collect", 2, FindallCollectWithTail);
         BuiltinsRegistry.Register("$check_partial_list", 3, CheckPartialList);
+        BuiltinsRegistry.Register("$runs_as_called", 2, RunsAsCalled2);
         // In-engine bagof/setof plumbing — reuse findall's solution
         // buffer ('$findall_push'); the record step adds the witness key and
         // the collect step groups the solutions by it.
@@ -125,6 +126,8 @@ public static partial class MetaBuiltins
         // `!` in a runtime compound goal cuts to the enclosing call's
         // barrier. Like call/N it is intercepted by the interpreter.
         BuiltinsRegistry.Register("$call", 2, CallWithBarrier);
+        for (int n = 3; n <= Shumway.Compiler.Parsing.MetaTransform.WidestCallIn; n++)
+            BuiltinsRegistry.Register("$call", n, CallWithBarrier);
         BuiltinsRegistry.Register("repeat", 0, Repeat,
             Control, "repeat",
             "Succeeds, and succeeds again on every backtrack: an unbounded choice point.", kind: PredicateKind.Iso);
@@ -278,7 +281,7 @@ public static partial class MetaBuiltins
         // clause/2 path materialises through the heap, where every
         // unbound var picks up a synthetic _G<addr> name and the
         // user's "X" or "Acc" is lost.
-        BuiltinsRegistry.Register("$listing_pred_source", 2, ListingPredSource);
+        BuiltinsRegistry.Register("$listing_pred_source", 3, ListingPredSource);
         // SWI / SICStus / GNU-style clause pretty-printer.
         BuiltinsRegistry.Register("portray_clause", 1, PortrayClause1,
             Io, "portray_clause(+Clause)",

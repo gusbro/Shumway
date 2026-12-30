@@ -276,7 +276,7 @@ public sealed partial class IlPredicateCompiler
     /// only the inlined body's choice points.</para></summary>
     internal static bool IsInlinableRule(CompiledPredicate pred, bool allowCut = false)
     {
-        if (pred.ClauseCount != 1) return false;
+        if (pred.ClauseCount != 1 || NeedsItsOwnMethod(pred)) return false;
         byte[] code = pred.BytecodeUnfused;
         int pc = 0;
         bool endsTerminal = false;   // last op was proceed / deallocate_proceed

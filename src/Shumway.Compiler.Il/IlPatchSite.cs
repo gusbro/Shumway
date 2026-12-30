@@ -48,6 +48,11 @@ public enum IlPatchKind : byte
     /// is not consecutive in the loading process. The loader reserves every run
     /// of a module before it interns any marker of it.</summary>
     ResumeMarkerRange = 6,
+
+    /// <summary>The store of the builtin an error names, with the place of the
+    /// call (<c>Activation.EncodeBuiltinSite</c>): the builtin by name and
+    /// arity, as <see cref="Builtin"/>, and <see cref="IlPatchSite.Frames"/>.</summary>
+    BuiltinSite = 7,
 }
 
 /// <summary>
@@ -87,6 +92,11 @@ public sealed class IlPatchSite
     /// <summary>The number of cursors of a <see cref="IlPatchKind.ResumeMarkerRange"/>
     /// run, from <see cref="Cursor"/> on.</summary>
     public int Count { get; init; }
+
+    /// <summary>For <see cref="IlPatchKind.BuiltinSite"/>: the predicate whose
+    /// code makes the call and the pc of it, then each predicate that code is
+    /// compiled into.</summary>
+    public IReadOnlyList<(string Name, int Arity, int Pc)>? Frames { get; init; }
 
     /// <summary>The image, for <see cref="IlPatchKind.Image"/> (ADR-063).</summary>
     public Shumway.Core.TermImage? Image { get; init; }
@@ -417,6 +427,16 @@ public static class IlPatchSiteCodec
             bw.Write(nameBytes);
             if (s.Kind == IlPatchKind.Image) Shumway.Core.TermImageCodec.Write(bw, s.Image!);
             if (s.Kind == IlPatchKind.ResumeMarkerRange) bw.Write(s.Count);
+            if (s.Kind == IlPatchKind.BuiltinSite)
+            {
+                bw.Write(s.Frames!.Count);
+                foreach (var (frameName, frameArity, framePc) in s.Frames)
+                {
+                    bw.Write(frameName);
+                    bw.Write(frameArity);
+                    bw.Write(framePc);
+                }
+            }
         }
         bw.Flush();
         return ms.ToArray();
@@ -446,6 +466,13 @@ public static class IlPatchSiteCodec
             string name = System.Text.Encoding.UTF8.GetString(nameBytes);
             Shumway.Core.TermImage? image = kind == IlPatchKind.Image ? Shumway.Core.TermImageCodec.Read(br) : null;
             int rangeCount = kind == IlPatchKind.ResumeMarkerRange ? br.ReadInt32() : 0;
+            (string, int, int)[]? frames = null;
+            if (kind == IlPatchKind.BuiltinSite)
+            {
+                frames = new (string, int, int)[br.ReadInt32()];
+                for (int k = 0; k < frames.Length; k++)
+                    frames[k] = (br.ReadString(), br.ReadInt32(), br.ReadInt32());
+            }
             result.Add(new IlPatchSite
             {
                 AbsoluteByteOffset = offset,
@@ -456,6 +483,7 @@ public static class IlPatchSiteCodec
                 Cursor = cursor,
                 Count = rangeCount,
                 Image = image,
+                Frames = frames,
             });
         }
         return result;

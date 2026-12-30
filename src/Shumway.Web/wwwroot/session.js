@@ -87,6 +87,16 @@ let sessionImportLibrary = null;
  *  (kernelId, request) => void, answering through SessionSupplyImport. */
 export const onSessionImportLibrary = (handler) => { sessionImportLibrary = handler; };
 
+/** Fetches a file of the runtime. The browser keeps a bad answer to one, a 404
+ *  of a publish half served, and `force-cache` takes it at every later visit:
+ *  such a file is asked of the server again. */
+async function runtimeFile(uri, integrity) {
+  const get = (cache) => fetch(uri, { credentials: 'same-origin', integrity: integrity || undefined, cache });
+  let kept = null;
+  try { kept = await get('force-cache'); } catch { /* cut, or not what its name says */ }
+  return kept?.ok ? kept : get('reload');
+}
+
 /**
  * Starts the runtime, with no engine in it, and resolves to its exports. A
  * notebook page stops here: its engines are its kernels' sessions (ADR-068).
@@ -121,6 +131,9 @@ export async function startRuntime({ entry = './_framework/dotnet.js', threads =
   // its module to preRun, before its threads start.
   const watch = watcher(wakeThreads);
   const runtime = await watch((threads > 0 ? dotnet.withConfig({ pthreadPoolInitialSize: threads }) : dotnet)
+    // A script is loaded by the runtime itself, which takes only its address.
+    .withResourceLoader((type, name, uri, integrity) =>
+      (type === 'dotnetjs' || type === 'manifest' ? undefined : runtimeFile(uri, integrity)))
     .withModuleConfig({
       preRun: [(module) => { wasmModule = module; }],
       // The total is of the files asked for so far, and grows while the

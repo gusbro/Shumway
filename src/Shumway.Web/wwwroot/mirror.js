@@ -30,21 +30,36 @@
 export function createMirror(memory, store, { oneAtATime = false } = {}) {
   // What each side said of a file when it was last copied, either way.
   const seen = new Map();
+  // What the store holds and a pull could not read. A push must not write
+  // over it: what is in memory under that name is not the reader's file.
+  const unread = new Set();
 
   async function copy(from, to, fromKey, toKey, given) {
     if (from.unchanged?.()) return { copied: 0, removed: 0 };
     const present = new Set();
+    // One file that fails does not keep the others from being copied.
+    const failures = [];
     let copied = 0;
     for (const { path, modified } of await from.list(given)) {
       present.add(path);
       const known = seen.get(path);
       if (known && modified !== undefined && known[fromKey] === modified) continue;
-      const content = await from.read(path);
-      if (content === null || content === undefined) continue;   // gone since the list
-      const written = await to.write(path, content);
-      seen.set(path, { [fromKey]: modified, [toKey]: written });
-      copied++;
+      try {
+        if (to === store && unread.has(path))
+          throw new Error('the stored file of that name could not be read, and is kept');
+        const content = await from.read(path);
+        if (content === null || content === undefined) continue;   // gone since the list
+        const written = await to.write(path, content);
+        seen.set(path, { [fromKey]: modified, [toKey]: written });
+        unread.delete(path);
+        copied++;
+      } catch (error) {
+        if (from === store) unread.add(path);
+        failures.push({ path, error });
+        if (error?.stalled) break;
+      }
     }
+    if (failures.length > 0 && failures.at(-1).error?.stalled) throw failed(failures);
     // Only what this mirror copied: a file the other side made since, and
     // has not sent yet, is not one that was deleted here.
     let removed = 0;
@@ -54,7 +69,15 @@ export function createMirror(memory, store, { oneAtATime = false } = {}) {
       seen.delete(path);
       removed++;
     }
+    if (failures.length > 0) throw failed(failures, copied);
     return { copied, removed };
+  }
+
+  /** The first failure, with every one in `failures` and how many files were
+   *  copied. An error marked `stalled` ends the copy it happens in. */
+  function failed(failures, copied = 0) {
+    const [{ error }] = failures;
+    return Object.assign(error instanceof Error ? error : new Error(String(error)), { failures, copied });
   }
 
   let turn = Promise.resolve();
@@ -70,7 +93,31 @@ export function createMirror(memory, store, { oneAtATime = false } = {}) {
     pull: () => run(() => copy(store, memory, 'store', 'memory')),
     /** Memory to store: what changed in memory, and what was deleted there. */
     push: (given) => run(() => copy(memory, store, 'memory', 'store', given)),
+    /** Resolves when the copies asked for so far have ended. */
+    settled: () => turn,
   };
+}
+
+/**
+ * Writes a file of origin-private storage. A new file that cannot be written
+ * is taken away: left there it is empty, and the next load would bring it
+ * back as the reader's.
+ * @param {FileSystemDirectoryHandle} directory
+ */
+export async function writeStored(directory, name, content) {
+  let handle, made = false;
+  try { handle = await directory.getFileHandle(name); }
+  catch { handle = await directory.getFileHandle(name, { create: true }); made = true; }
+  let writable = null;
+  try {
+    writable = await handle.createWritable();
+    await writable.write(content);
+    await writable.close();
+  } catch (error) {
+    try { await writable?.abort(); } catch { /* closed by the failure */ }
+    if (made) try { await directory.removeEntry(name); } catch { /* gone */ }
+    throw error;
+  }
 }
 
 // --- base64, the content a notebook's mirror carries ---------------------

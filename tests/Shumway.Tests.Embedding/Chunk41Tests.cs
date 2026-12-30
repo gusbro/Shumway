@@ -265,6 +265,7 @@ public class Chunk41Tests
             engine => _del(engine, 0);
         public Func<Activation, int, bool>? ResolveByFunctorId(int functorId) => null;
         public Func<Activation, int, bool>? ResolveCallByFunctorId(int functorId) => null;
+        public Func<Activation, int, bool>? TakeOfferedCode(int functorId) => null;
         public int AddressOfFunctor(int functorId) => -1;
         public int EntryOfFunctor(int functorId) => -1;
         public bool IsPredicateEntry(int address) => false;

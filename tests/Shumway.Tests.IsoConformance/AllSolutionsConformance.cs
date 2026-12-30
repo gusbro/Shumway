@@ -47,7 +47,7 @@ public class AllSolutionsConformance
     public void Findall_OverMember_CollectsAll()
     {
         var e = new PrologEngine();
-        var sol = e.Query("findall(X, member(X, [1,2,3]), L).");
+        var sol = e.Ask("findall(X, member(X, [1,2,3]), L).");
         Assert.True(sol.Success);
         Assert.Equal(new[] { Int(1), Int(2), Int(3) }, ListElements(sol["L"]));
     }
@@ -57,7 +57,7 @@ public class AllSolutionsConformance
     {
         // ISO §8.10.1.1: findall(_, Goal, []) when Goal has no solutions.
         var e = new PrologEngine();
-        var sol = e.Query("findall(_X, fail, L).");
+        var sol = e.Ask("findall(_X, fail, L).");
         Assert.True(sol.Success);
         Assert.Empty(ListElements(sol["L"]));
         Assert.Equal(Atom("[]"), sol["L"]);
@@ -68,7 +68,7 @@ public class AllSolutionsConformance
     {
         // The template is instantiated per solution; ISO §8.10.1.4(a).
         var e = new PrologEngine();
-        var sol = e.Query("findall(X+Y, member(X-Y, [a-1, b-2]), L).");
+        var sol = e.Ask("findall(X+Y, member(X-Y, [a-1, b-2]), L).");
         Assert.True(sol.Success);
         var elements = ListElements(sol["L"]);
         Assert.Equal(2, elements.Count);
@@ -81,7 +81,7 @@ public class AllSolutionsConformance
     {
         // Unlike setof, findall keeps duplicates.
         var e = new PrologEngine();
-        var sol = e.Query("findall(X, member(X, [1,2,1]), L).");
+        var sol = e.Ask("findall(X, member(X, [1,2,1]), L).");
         Assert.True(sol.Success);
         Assert.Equal(new[] { Int(1), Int(2), Int(1) }, ListElements(sol["L"]));
     }
@@ -91,7 +91,7 @@ public class AllSolutionsConformance
     {
         // §8.10.1.3(a): Goal is var → instantiation_error.
         var e = new PrologEngine();
-        var sol = e.Query("catch(findall(_, _G, _), error(E, _), true).");
+        var sol = e.Ask("catch(findall(_, _G, _), error(E, _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("instantiation_error"), sol["E"]);
     }
@@ -101,7 +101,7 @@ public class AllSolutionsConformance
     {
         // §8.10.1.3(b): Goal not callable → type_error(callable, Goal).
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(findall(_, 123, _), error(type_error(T, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("callable"), sol["T"]);
@@ -114,14 +114,14 @@ public class AllSolutionsConformance
     {
         // Unlike findall, bagof fails when Goal has no solutions.
         var e = new PrologEngine();
-        Assert.False(e.Query("bagof(_X, fail, _L).").Success);
+        Assert.False(e.Ask("bagof(_X, fail, _L).").Success);
     }
 
     [Fact]
     public void Bagof_Simple_CollectsInOrder()
     {
         var e = new PrologEngine();
-        var sol = e.Query("bagof(X, member(X, [1,2,3]), L).");
+        var sol = e.Ask("bagof(X, member(X, [1,2,3]), L).");
         Assert.True(sol.Success);
         Assert.Equal(new[] { Int(1), Int(2), Int(3) }, ListElements(sol["L"]));
     }
@@ -130,7 +130,7 @@ public class AllSolutionsConformance
     public void Bagof_PreservesDuplicates()
     {
         var e = new PrologEngine();
-        var sol = e.Query("bagof(X, member(X, [1,2,1]), L).");
+        var sol = e.Ask("bagof(X, member(X, [1,2,1]), L).");
         Assert.True(sol.Success);
         Assert.Equal(new[] { Int(1), Int(2), Int(1) }, ListElements(sol["L"]));
     }
@@ -141,7 +141,7 @@ public class AllSolutionsConformance
         // Y^Goal makes Y existential — bagof shouldn't split solutions
         // by each Y. ISO §8.10.2.4(d).
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "bagof(X, Y^member(X-Y, [a-1, b-2, a-3]), L).");
         Assert.True(sol.Success);
         Assert.Equal(new[] { Atom("a"), Atom("b"), Atom("a") },
@@ -154,7 +154,7 @@ public class AllSolutionsConformance
         // Without ^, free variable Y splits the solution set: bagof
         // enumerates one binding of Y per backtrack.
         var e = new PrologEngine();
-        var solutions = e.QueryAll(
+        var solutions = e.AskAll(
             "bagof(X, member(X-Y, [a-1, b-2, a-3]), L).")
             .Select(s => (Y: s["Y"]!, L: ListAsStrings(s["L"])))
             .ToList();
@@ -167,7 +167,7 @@ public class AllSolutionsConformance
     public void Bagof_NonCallableGoal_RaisesTypeError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(bagof(_, 123, _), error(type_error(T, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("callable"), sol["T"]);
@@ -179,7 +179,7 @@ public class AllSolutionsConformance
     public void Setof_NoSolutions_Fails()
     {
         var e = new PrologEngine();
-        Assert.False(e.Query("setof(_X, fail, _L).").Success);
+        Assert.False(e.Ask("setof(_X, fail, _L).").Success);
     }
 
     [Fact]
@@ -187,7 +187,7 @@ public class AllSolutionsConformance
     {
         // §8.10.3 — sorted by standard order, no duplicates.
         var e = new PrologEngine();
-        var sol = e.Query("setof(X, member(X, [3,1,2,1,3]), L).");
+        var sol = e.Ask("setof(X, member(X, [3,1,2,1,3]), L).");
         Assert.True(sol.Success);
         Assert.Equal(new[] { Int(1), Int(2), Int(3) }, ListElements(sol["L"]));
     }
@@ -196,7 +196,7 @@ public class AllSolutionsConformance
     public void Setof_AcrossDisjunction()
     {
         var e = new PrologEngine();
-        var sol = e.Query("setof(X, (X=2 ; X=1 ; X=3 ; X=1), L).");
+        var sol = e.Ask("setof(X, (X=2 ; X=1 ; X=3 ; X=1), L).");
         Assert.True(sol.Success);
         Assert.Equal(new[] { Int(1), Int(2), Int(3) }, ListElements(sol["L"]));
     }
@@ -205,7 +205,7 @@ public class AllSolutionsConformance
     public void Setof_ExistentialQuantifier_SuppressesWitness()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "setof(X, Y^member(X-Y, [a-1, b-2, a-3]), L).");
         Assert.True(sol.Success);
         Assert.Equal(new[] { Atom("a"), Atom("b") }, ListElements(sol["L"]));
@@ -216,7 +216,7 @@ public class AllSolutionsConformance
     {
         var e = new PrologEngine();
         // Each Y enumerates a separate sorted/dedup result list.
-        var solutions = e.QueryAll(
+        var solutions = e.AskAll(
             "setof(X, member(X-Y, [a-2, b-2, a-1, c-1, a-1]), L).")
             .Select(s => (Y: s["Y"]!, L: ListAsStrings(s["L"])))
             .ToList();
@@ -228,7 +228,7 @@ public class AllSolutionsConformance
     public void Setof_NonCallableGoal_RaisesTypeError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(setof(_, 123, _), error(type_error(T, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("callable"), sol["T"]);

@@ -321,6 +321,7 @@ public sealed partial class IlPredicateCompiler
         // fails with the corrected rows when a method changes.
         Row(ArithBinMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop, MachineRegs.None);
         Row(ArithCmpMethod, MachineRegs.None, MachineRegs.None);
+        Row(NativeQuotientAtMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop, MachineRegs.None);
         Row(ArithFusedBinMethod, MachineRegs.All, MachineRegs.All);
         Row(ArithFusedCmpMethod, MachineRegs.All, MachineRegs.All);
         Row(ArithFusedBinColdMethod, MachineRegs.All, MachineRegs.All);
@@ -474,6 +475,7 @@ public sealed partial class IlPredicateCompiler
         Row(IlIsNonEmptyPstrMethod, MachineRegs.None, MachineRegs.None);
         Row(IlRegisterCheckMismatchMethod, MachineRegs.None, MachineRegs.None);
         Row(IlMetaCallHelperDispatchMethod, MachineRegs.All, MachineRegs.All);
+        Row(IlMetaCallHelperDispatchInMethod, MachineRegs.All, MachineRegs.All);
         // A row's choice point, its bindings, the copy of a term: all of them.
         Row(EngineFactCallMethod, MachineRegs.All, MachineRegs.All);
         Row(IlMetaCallHelperReadIntRegisterMethod, MachineRegs.HeapArray | MachineRegs.RegisterArray, MachineRegs.None);

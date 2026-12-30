@@ -322,7 +322,9 @@ function caretLine() {
 
 // --- entering and leaving ------------------------------------------------
 
-export async function toggle() {
+/** Enters debug mode, or leaves it. Entering loads what is in the editor,
+ *  unless `consult` is false: the text a link brought is loaded by the reader. */
+export async function toggle({ consult = true } = {}) {
   if (debugMode) return exit();
   debugMode = true;
   document.body.classList.add('debug-mode');
@@ -335,7 +337,7 @@ export async function toggle() {
   $('immediate-log').replaceChildren();   // a fresh session, a fresh conversation
   // The program must be IN the debug engine before anything can stop in it.
   // consultBuffer calls back into afterConsult, which re-applies the dots.
-  if (getText().trim()) await consultBuffer('% consulted (debuggable).\n');
+  if (consult && getText().trim()) await consultBuffer('% consulted (debuggable).\n');
   else renderGutter();
 }
 

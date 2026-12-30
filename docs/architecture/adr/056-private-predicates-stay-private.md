@@ -22,6 +22,9 @@ of `user`'s (the third amendment).
 Amended 2026-12-27: the recovery goal of a `catch/3` names its helper with
 its module (point 4).
 
+Amended 2026-12-29: a text loaded over a linked file without `module/2` is
+apart from it (the last amendment).
+
 ## Context
 
 A predicate that a `:- module` file does not export is private to that
@@ -307,3 +310,37 @@ the aliases, the eight cases of IL and the four of wasm that call a predicate
 of `user`'s answer `X = new`; with the host answering a module with the bare
 name, the three cases of `InlineMetaCallFrameTests` raise `existence_error`
 for a predicate of `user`'s that a module of a baked library meta-calls.
+
+## Amendment (2026-12-29): a text loaded over a linked file
+
+A file without `module/2` is the module model of Arity/Prolog32, where a
+compiled predicate and one loaded later under the same name are two
+predicates. A call written in compiled code goes to the compiled one for good.
+A file linked here is a module named after it, so the same holds, except in
+three places: a clause of the linked file running at the load was refused with
+"cannot continue after the load", a text that declared public what the linked
+file has public was refused, and `listing/1` printed both predicates as one.
+
+### Decision
+
+1. The code of a linked file without `module/2` calls its own predicates,
+   whatever is loaded after it. It holds with `arity_compat` on and off, and
+   for a clause that is running when the load happens. A load over a linked
+   `module/2` file replaces the module, as over a consulted one.
+2. A public predicate belongs to the module that declares it. The names a load
+   changes in `user` are no names of that module's code (ADR-015).
+3. What a text without a module directive declares public, and a linked file
+   without `module/2` has public already, is the text's own, a private of
+   `user`. The prelude is such a file. A predicate the text declares
+   `multifile` adds to the linked one, as before. Two linked files, or two
+   consulted modules, that declare one name public are refused as before.
+4. `listing(P)` shows the predicate a goal of `user` calls by that name, and
+   `listing(M:P)` the one of `M`. `listing/0` shows all of them.
+
+### Consequence
+
+A program without `module/2` answers one way linked and another consulted when
+a file is loaded over it. The guide says so, and `module/2` is the way to
+replace a part of a linked program.
+
+Tests: `LoadOverLinkedProgramTests`.

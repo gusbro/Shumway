@@ -255,7 +255,7 @@ public sealed partial class PrologEngine
     /// when the load did not change the call.</summary>
     private int RetiredCallResume(Activation engine, int calleeFid)
     {
-        if (IlPromotion.ArtifactOfCode(engine.RunningArtifact) is not
+        if (IlPromotion.ArtifactOfCode(engine.RetiredArtifact) is not
                 { RetiredByLoad: true, Sources: { } sources } artifact
             || engine.HostChainTable is not DynChainTable { PatchedCalls: { } patched })
             return -1;
@@ -637,7 +637,8 @@ public sealed partial class PrologEngine
         private void Version(LinkedVersion v)
         {
             int fid = v.Pred.FunctorId;
-            string module = v.Source?.Module ?? ModuleOf(fid);
+            // A public predicate is named bare, whoever declares it.
+            string module = v.Source?.Module ?? E.PublicOwner(fid) ?? ModuleOf(fid);
             if (!_changed.TryGetValue(module, out var names) || !_done.Add(v.Start)) return;
             var old = OldCode(v.Start, v.Pred);
             if (!Stale(old, names)) return;

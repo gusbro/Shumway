@@ -18,7 +18,7 @@ public class PortrayHookConformance
     {
         var engine = new PrologEngine();
         engine.ConsultString(Hook);
-        var sol = engine.Query($"with_output_to(atom(Out), ({goal})).");
+        var sol = engine.Ask($"with_output_to(atom(Out), ({goal})).");
         Assert.True(sol.Success, $"goal failed: {goal}");
         return ((Shumway.Compiler.Ast.AtomTerm)sol["Out"]!).Name;
     }
@@ -56,10 +56,10 @@ public class PortrayHookConformance
     public void PortrayIsMultifileAndDynamicWithoutBeingDeclared()
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query("predicate_property(portray(_), (multifile)).").Success);
-        Assert.True(engine.Query("predicate_property(portray(_), (dynamic)).").Success);
+        Assert.True(engine.Ask("predicate_property(portray(_), (multifile)).").Success);
+        Assert.True(engine.Ask("predicate_property(portray(_), (dynamic)).").Success);
         // …and with no clauses, printing is just writing.
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "with_output_to(atom(A), print(a(foo))), A == 'a(foo)'.").Success);
     }
 
@@ -72,11 +72,11 @@ public class PortrayHookConformance
         // visible only under an enclosing catch/3.
         var engine = new PrologEngine();
         engine.ConsultString(Hook);
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "catch(print(42), _, true), X = after, X == after.").Success);
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "catch((print(42), Y = inner), _, true), Y == inner, Z = out, Z == out.").Success);
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "with_output_to(atom(A), format('~p', [a(foo)])), A == 'a(foofoo)'.").Success);
     }
 }

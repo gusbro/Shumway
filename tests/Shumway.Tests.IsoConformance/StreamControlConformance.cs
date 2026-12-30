@@ -43,7 +43,7 @@ public class StreamControlConformance : IDisposable
         // verify by round-tripping it through set_input/1, which
         // accepts either a handle or the conventional alias atom.
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "current_input(S), set_input(S), set_input(user_input).").Success);
     }
 
@@ -51,7 +51,7 @@ public class StreamControlConformance : IDisposable
     public void CurrentOutput_ReturnsHandleResolvingToUserOutputAlias()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "current_output(S), set_output(S), set_output(user_output).").Success);
     }
 
@@ -61,7 +61,7 @@ public class StreamControlConformance : IDisposable
         // The current-output handle is a real stream — feed it to
         // write/2 (and back to flush_output/1) to confirm.
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "current_output(S), write(S, hello), flush_output(S).").Success);
     }
 
@@ -74,7 +74,7 @@ public class StreamControlConformance : IDisposable
         var e = new PrologEngine();
         // Open a file, set it as current output, write to current
         // output, restore, close.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), set_output(S), "
             + "current_output(S2), flush_output(S2), "
             + "set_output(user_output), close(S).").Success);
@@ -85,7 +85,7 @@ public class StreamControlConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', write, S), "
             + "catch(set_input(S), error(permission_error(_, _, _), _), Caught = ok), "
             + "close(S).");
@@ -99,7 +99,7 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "x");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S), "
             + "catch(set_output(S), error(permission_error(_, _, _), _), Caught = ok), "
             + "close(S).");
@@ -117,7 +117,7 @@ public class StreamControlConformance : IDisposable
         // and close in the same query so the binding for S survives
         // through to close.
         var path = _tempPath.Replace("\\", "\\\\");
-        var sol = e.Query($"open('{path}', write, S), close(S).");
+        var sol = e.Ask($"open('{path}', write, S), close(S).");
         Assert.True(sol.Success);
         Assert.NotNull(sol["S"]);
     }
@@ -130,11 +130,11 @@ public class StreamControlConformance : IDisposable
         // anything else keeps type_error(atom).
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"atom_chars('{path}', Cs), open(Cs, write, S), close(S).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"atom_chars('{path}', Cs), open(Cs, read, S, []), close(S).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(open(7, read, _), error(type_error(atom, 7), _), true).").Success);
     }
 
@@ -144,7 +144,7 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "hello");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S), get_char(S, C), close(S).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("h"), sol["C"]);
@@ -154,7 +154,7 @@ public class StreamControlConformance : IDisposable
     public void Open_BadMode_RaisesDomainError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(open('x', no_such_mode, _S), "
             + "error(domain_error(_, _), _), true).");
         Assert.True(sol.Success);
@@ -164,7 +164,7 @@ public class StreamControlConformance : IDisposable
     public void Open_NonAtomPath_RaisesTypeError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(open(123, read, _S), error(type_error(T, _), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("atom"), sol["T"]);
@@ -180,7 +180,7 @@ public class StreamControlConformance : IDisposable
         // a domain, not a type. GNU Prolog 1.5 and SWI 10 both raise exactly
         // this (measured); the earlier type_error here was ours alone.
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(close(123), error(domain_error(T, C), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("stream_or_alias"), sol["T"]);
@@ -196,7 +196,7 @@ public class StreamControlConformance : IDisposable
         // entry is null — which matches.
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), close(S).").Success);
     }
 
@@ -206,14 +206,14 @@ public class StreamControlConformance : IDisposable
     public void FlushOutput0_Succeeds()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("flush_output.").Success);
+        Assert.True(e.Ask("flush_output.").Success);
     }
 
     [Fact]
     public void FlushOutput1_UserOutputAtom()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("flush_output(user_output).").Success);
+        Assert.True(e.Ask("flush_output(user_output).").Success);
     }
 
     [Fact]
@@ -221,7 +221,7 @@ public class StreamControlConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), "
             + "write(S, hello), flush_output(S), close(S).").Success);
         // Reading back confirms the flush actually wrote.
@@ -232,7 +232,7 @@ public class StreamControlConformance : IDisposable
     public void FlushOutput1_UnknownAtom_RaisesExistenceError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(flush_output(no_such_stream), "
             + "error(existence_error(_, _), _), true).");
         Assert.True(sol.Success);
@@ -247,8 +247,8 @@ public class StreamControlConformance : IDisposable
         // surface it. ISO §7.10.2.4 gives the standard output stream mode
         // append (not write), so filter on that.
         var e = new PrologEngine();
-        Assert.True(e.Query("current_stream(_, append, _).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask("current_stream(_, append, _).").Success);
+        Assert.True(e.Ask(
             "stream_property(S, alias(user_output)), stream_property(S, mode(append)).").Success);
     }
 
@@ -261,7 +261,7 @@ public class StreamControlConformance : IDisposable
         var path = _tempPath.Replace('\\', '/');
         var e = new PrologEngine();
         // Open a file then assert current_stream sees it by file name.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', read, S), current_stream('{path}', read, S2), "
             + "S == S2, close(S).").Success);
     }
@@ -274,7 +274,7 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "x");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', read, S), stream_property(S, mode(read)), close(S).").Success);
     }
 
@@ -283,7 +283,7 @@ public class StreamControlConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), stream_property(S, file_name(F)), close(S).").Success);
     }
 
@@ -291,9 +291,9 @@ public class StreamControlConformance : IDisposable
     public void StreamProperty_InputOutputTag()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "current_output(S), stream_property(S, output).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "current_input(S), stream_property(S, input).").Success);
     }
 
@@ -302,7 +302,7 @@ public class StreamControlConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S, [alias(my_out)]), "
             + "stream_property(S, alias(my_out)), close(S).").Success);
     }
@@ -316,7 +316,7 @@ public class StreamControlConformance : IDisposable
         var e = new PrologEngine();
         // After opening with alias(my_log), 'my_log' resolves to the
         // stream — write to it by name, then close by name.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, _S, [alias(my_log)]), "
             + "write(my_log, hello), close(my_log).").Success);
         Assert.Equal("hello", File.ReadAllText(_tempPath));
@@ -327,9 +327,9 @@ public class StreamControlConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, _S, [alias(taken)]).").Success);
-        var sol = e.Query(
+        var sol = e.Ask(
             $"catch(open('{path}', write, _S, [alias(taken)]), "
             + "error(permission_error(_, _, _), _), Caught = ok).");
         Assert.True(sol.Success);
@@ -341,7 +341,7 @@ public class StreamControlConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"catch(open('{path}', write, _S, [no_such_option(x)]), "
             + "error(domain_error(D, _), _), true).");
         Assert.True(sol.Success);
@@ -353,7 +353,7 @@ public class StreamControlConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S, [type(text)]), close(S).").Success);
     }
 
@@ -369,7 +369,7 @@ public class StreamControlConformance : IDisposable
         // (seekable) stream. We don't pin the exact value — .NET's
         // StreamReader buffers eagerly, so BaseStream.Position right
         // after open is typically the full file length, not 0.
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S), stream_property(S, position(P)), close(S).");
         Assert.True(sol.Success);
         Assert.IsType<IntTerm>(sol["P"]);
@@ -381,7 +381,7 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "abcdef");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S), get_char(S, _), get_char(S, _), "
             + "stream_property(S, position(P)), close(S).");
         Assert.True(sol.Success);
@@ -406,7 +406,7 @@ public class StreamControlConformance : IDisposable
         // alone doesn't drop the buffer. So this test uses peek
         // before seek to populate the buffer, asserts position
         // changes, then closes.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', read, S), set_stream_position(S, 3), close(S).").Success);
     }
 
@@ -414,7 +414,7 @@ public class StreamControlConformance : IDisposable
     public void SetStreamPosition_OnUserOutput_RaisesPermissionError()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(set_stream_position(user_output, 0), "
             + "error(permission_error(Op, _, _), _), true).");
         Assert.True(sol.Success);
@@ -426,7 +426,7 @@ public class StreamControlConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', write, S), "
             + "catch(set_stream_position(S, foo), "
             + "error(domain_error(D, _), _), Caught = ok), "
@@ -444,8 +444,8 @@ public class StreamControlConformance : IDisposable
         // A host's reader may be a person typing: asking would wait for a
         // line. Not at its end until the end has been read.
         var e = new PrologEngine { In = new System.IO.StringReader("") };
-        Assert.False(e.Query("at_end_of_stream.").Success);
-        Assert.True(e.Query("get_char(C), C == end_of_file, at_end_of_stream.").Success);
+        Assert.False(e.Ask("at_end_of_stream.").Success);
+        Assert.True(e.Ask("get_char(C), C == end_of_file, at_end_of_stream.").Success);
     }
 
     /// <summary>A reader whose source can be waited on, as a file or a pipe
@@ -460,7 +460,7 @@ public class StreamControlConformance : IDisposable
     public void AtEndOfStream_UserInput_OfAReaderThatWaits_TellsTheEnd()
     {
         var e = new PrologEngine { In = new WaitingReader("ab") };
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             @"\+ at_end_of_stream, get_char(a), \+ at_end_of_stream(user_input), "
             + "get_char(b), at_end_of_stream, at_end_of_stream(user_input), "
             // Asking consumed nothing.
@@ -471,7 +471,7 @@ public class StreamControlConformance : IDisposable
     public void AtEndOfStream_UserInput_OfAnEmptyReaderThatWaits_IsAtItsEnd()
     {
         var e = new PrologEngine { In = new WaitingReader("") };
-        Assert.True(e.Query("at_end_of_stream.").Success);
+        Assert.True(e.Ask("at_end_of_stream.").Success);
     }
 
     [Fact]
@@ -480,7 +480,7 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "abc");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.False(e.Query(
+        Assert.False(e.Ask(
             $"open('{path}', read, S), at_end_of_stream(S), close(S).").Success);
     }
 
@@ -491,14 +491,14 @@ public class StreamControlConformance : IDisposable
         // argument as written: the alias, or the stream term.
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S, [alias(st_o)]), "
             + "catch((at_end_of_stream(st_o), R1 = succeeded), error(E1, _), R1 = E1), "
             + "catch((at_end_of_stream(S), R2 = succeeded), error(E2, _), R2 = E2), "
             + "close(S), "
             + "R1 == permission_error(input, stream, st_o), "
             + "R2 == permission_error(input, stream, S).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, B, [type(binary)]), "
             + "catch((at_end_of_stream(B), R = succeeded), error(E, _), R = E), "
             + "close(B), "
@@ -511,7 +511,7 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "x");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', read, S), get_char(S, _), at_end_of_stream(S), close(S).").Success);
     }
 
@@ -526,11 +526,11 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', read, S), get_char(S, end_of_file), "
             + "catch(get_char(S, _), error(permission_error(input, past_end_of_stream, _), _), true), "
             + "stream_property(S, end_of_stream(past)), close(S).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', read, S, [eof_action(eof_code)]), "
             + "get_char(S, end_of_file), get_char(S, end_of_file), "
             + "stream_property(S, end_of_stream(past)), close(S).").Success);
@@ -542,7 +542,7 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', read, S), "
             + "catch(close(S, _), error(instantiation_error, _), true), "
             + "catch(close(S, [foo]), error(domain_error(close_option, foo), _), true), "
@@ -556,7 +556,7 @@ public class StreamControlConformance : IDisposable
         // §8.11.6: the standard streams cannot be closed — close succeeds
         // and the stream stays usable.
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "close(user_input), close(user_output), "
             + "current_input(S), stream_property(S, alias(user_input)).").Success);
     }
@@ -569,7 +569,7 @@ public class StreamControlConformance : IDisposable
         File.WriteAllText(_tempPath, "ab");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', read, S), "
             + "catch(get_char(S, 1), error(type_error(in_character, 1), _), true), "
             + "catch(get_code(S, a), error(type_error(integer, a), _), true), "
@@ -581,9 +581,9 @@ public class StreamControlConformance : IDisposable
     public void PermissionErrors_CarryTheStreamCulprit()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(get_char(user_output, _), error(permission_error(input, stream, user_output), _), true).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch((at_end_of_stream(user_output), R = succeeded), error(E, _), R = E), "
             + "R == permission_error(input, stream, user_output).").Success);
     }

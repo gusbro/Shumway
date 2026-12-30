@@ -30,22 +30,22 @@ public class TermUnificationConformance
 
     [Fact]
     public void Equal_AtomToSameAtom_Succeeds() =>
-        Assert.True(new PrologEngine().Query("foo = foo.").Success);
+        Assert.True(new PrologEngine().Ask("foo = foo.").Success);
 
     [Fact]
     public void Equal_AtomToDifferentAtom_Fails() =>
-        Assert.False(new PrologEngine().Query("foo = bar.").Success);
+        Assert.False(new PrologEngine().Ask("foo = bar.").Success);
 
     [Fact]
     public void Equal_AtomToInteger_Fails() =>
-        Assert.False(new PrologEngine().Query("foo = 1.").Success);
+        Assert.False(new PrologEngine().Ask("foo = 1.").Success);
 
     [Fact]
     public void Equal_BindsVarToTerm()
     {
         // §8.2.1.4 a — X = abc binds X to abc.
         var engine = new PrologEngine();
-        var sol = engine.Query("X = abc.");
+        var sol = engine.Ask("X = abc.");
         Assert.True(sol.Success);
         Assert.Equal(Atom("abc"), sol["X"]);
     }
@@ -54,7 +54,7 @@ public class TermUnificationConformance
     public void Equal_BindsTermToVar()
     {
         var engine = new PrologEngine();
-        var sol = engine.Query("abc = X.");
+        var sol = engine.Ask("abc = X.");
         Assert.True(sol.Success);
         Assert.Equal(Atom("abc"), sol["X"]);
     }
@@ -65,7 +65,7 @@ public class TermUnificationConformance
         // §8.2.1.4 — X = Y binds them together; further bindings
         // propagate to both.
         var engine = new PrologEngine();
-        var sol = engine.Query("X = Y, X = hello.");
+        var sol = engine.Ask("X = Y, X = hello.");
         Assert.True(sol.Success);
         Assert.Equal(Atom("hello"), sol["X"]);
         Assert.Equal(Atom("hello"), sol["Y"]);
@@ -76,7 +76,7 @@ public class TermUnificationConformance
     {
         // foo(X, Y) = foo(1, 2) binds X = 1, Y = 2.
         var engine = new PrologEngine();
-        var sol = engine.Query("foo(X, Y) = foo(1, 2).");
+        var sol = engine.Ask("foo(X, Y) = foo(1, 2).");
         Assert.True(sol.Success);
         Assert.Equal(Int(1), sol["X"]);
         Assert.Equal(Int(2), sol["Y"]);
@@ -84,17 +84,17 @@ public class TermUnificationConformance
 
     [Fact]
     public void Equal_CompoundDifferentFunctor_Fails() =>
-        Assert.False(new PrologEngine().Query("foo(1) = bar(1).").Success);
+        Assert.False(new PrologEngine().Ask("foo(1) = bar(1).").Success);
 
     [Fact]
     public void Equal_CompoundDifferentArity_Fails() =>
-        Assert.False(new PrologEngine().Query("foo(1) = foo(1, 2).").Success);
+        Assert.False(new PrologEngine().Ask("foo(1) = foo(1, 2).").Success);
 
     [Fact]
     public void Equal_LinearLists_Succeed()
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query("[1,2,3] = [X,Y,Z], X = 1, Y = 2, Z = 3.").Success);
+        Assert.True(engine.Ask("[1,2,3] = [X,Y,Z], X = 1, Y = 2, Z = 3.").Success);
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public class TermUnificationConformance
     {
         // §8.2.1.4 — [a,b,c] = [a|T] binds T = [b,c].
         var engine = new PrologEngine();
-        var sol = engine.Query("[a,b,c] = [a|T].");
+        var sol = engine.Ask("[a,b,c] = [a|T].");
         Assert.True(sol.Success);
         // T is the rest of the list.
         Assert.NotNull(sol["T"]);
@@ -117,7 +117,7 @@ public class TermUnificationConformance
         // stack overflow; the back-edge appears as a synthetic
         // VarTerm("_C{addr}") cycle marker.
         var engine = new PrologEngine();
-        var sol = engine.Query("X = f(X), Y = a.");
+        var sol = engine.Ask("X = f(X), Y = a.");
         Assert.True(sol.Success);
         Assert.Equal(Atom("a"), sol["Y"]);
         var x = Assert.IsType<CompoundTerm>(sol["X"]);
@@ -133,7 +133,7 @@ public class TermUnificationConformance
         // The classic 'tying the knot' test: two compounds share a
         // variable; binding it once binds it everywhere.
         var engine = new PrologEngine();
-        var sol = engine.Query("p(X, X) = p(1, Y).");
+        var sol = engine.Ask("p(X, X) = p(1, Y).");
         Assert.True(sol.Success);
         Assert.Equal(Int(1), sol["X"]);
         Assert.Equal(Int(1), sol["Y"]);
@@ -145,7 +145,7 @@ public class TermUnificationConformance
     public void UnifyWithOccursCheck_PlainBindings_StillWork()
     {
         var engine = new PrologEngine();
-        var sol = engine.Query("unify_with_occurs_check(X, hello).");
+        var sol = engine.Ask("unify_with_occurs_check(X, hello).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("hello"), sol["X"]);
     }
@@ -158,7 +158,7 @@ public class TermUnificationConformance
         // a cyclic term.)
         var engine = new PrologEngine();
         Assert.False(
-            engine.Query("unify_with_occurs_check(X, f(X)).").Success);
+            engine.Ask("unify_with_occurs_check(X, f(X)).").Success);
     }
 
     [Fact]
@@ -166,14 +166,14 @@ public class TermUnificationConformance
     {
         var engine = new PrologEngine();
         Assert.False(
-            engine.Query("unify_with_occurs_check(X, f(g(X))).").Success);
+            engine.Ask("unify_with_occurs_check(X, f(g(X))).").Success);
     }
 
     [Fact]
     public void UnifyWithOccursCheck_CompoundsWithoutCycle_Succeeds()
     {
         var engine = new PrologEngine();
-        var sol = engine.Query(
+        var sol = engine.Ask(
             "unify_with_occurs_check(foo(X, Y), foo(1, 2)).");
         Assert.True(sol.Success);
         Assert.Equal(Int(1), sol["X"]);
@@ -190,9 +190,9 @@ public class TermUnificationConformance
     public void UnifyWithOccursCheck_CyclicOperandAgainstVar_Binds()
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "X = f(X), unify_with_occurs_check(X, Y), Y == X.").Success);
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "X = [a|X], unify_with_occurs_check(X, Y), Y == X.").Success);
     }
 
@@ -200,7 +200,7 @@ public class TermUnificationConformance
     public void UnifyWithOccursCheck_TwoCyclicOperands_UnifyCoinductively()
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "X = f(X), Y = f(Y), unify_with_occurs_check(X, Y).").Success);
     }
 
@@ -210,7 +210,7 @@ public class TermUnificationConformance
         // Identity short-circuits before any walk — X and X are the
         // same cell, cyclic or not.
         var engine = new PrologEngine();
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "X = f(X), unify_with_occurs_check(X, X), Y = ok.").Success);
     }
 
@@ -224,12 +224,12 @@ public class TermUnificationConformance
     public void PlainUnify_TwoCyclicTerms_Succeeds()
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "X = f(X), Y = f(Y), X = Y, Ok = yes.").Success);
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "X = [a|X], Y = [a|Y], X = Y, Ok = yes.").Success);
         // Different cycle periods, same infinite unfolding.
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "X = [a,b|X], Y = [a|Z], Z = [b|Y], X = Y, Ok = yes.").Success);
     }
 
@@ -237,9 +237,9 @@ public class TermUnificationConformance
     public void PlainUnify_MismatchedCyclicTerms_FailsInsteadOfLooping()
     {
         var engine = new PrologEngine();
-        Assert.False(engine.Query(
+        Assert.False(engine.Ask(
             "X = f(a, X), Y = f(b, Y), X = Y.").Success);
-        Assert.False(engine.Query(
+        Assert.False(engine.Ask(
             "X = f(X), Y = g(Y), X = Y.").Success);
     }
 
@@ -249,7 +249,7 @@ public class TermUnificationConformance
         // f(A, g(A)) shares g(A) twice as a DAG — sharing must not be
         // mistaken for a cycle by the cycle guard.
         var engine = new PrologEngine();
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "T = g(A), unify_with_occurs_check(f(A, T), f(B, g(B))), B = 1.")
             .Success);
     }
@@ -259,7 +259,7 @@ public class TermUnificationConformance
     {
         // X = Y with both unbound is safe — no cycle possible.
         var engine = new PrologEngine();
-        var sol = engine.Query("unify_with_occurs_check(X, Y), X = hi.");
+        var sol = engine.Ask("unify_with_occurs_check(X, Y), X = hi.");
         Assert.True(sol.Success);
         Assert.Equal(Atom("hi"), sol["X"]);
         Assert.Equal(Atom("hi"), sol["Y"]);
@@ -271,23 +271,23 @@ public class TermUnificationConformance
         // §8.2.2.4 — variable appearing inside a list spine.
         var engine = new PrologEngine();
         Assert.False(
-            engine.Query("unify_with_occurs_check(X, [1, 2, X]).").Success);
+            engine.Ask("unify_with_occurs_check(X, [1, 2, X]).").Success);
     }
 
     // ---------- §8.2.3 (\=)/2 ----------
 
     [Fact]
     public void NotUnifiable_DifferentAtoms_Succeeds() =>
-        Assert.True(new PrologEngine().Query("foo \\= bar.").Success);
+        Assert.True(new PrologEngine().Ask("foo \\= bar.").Success);
 
     [Fact]
     public void NotUnifiable_SameAtoms_Fails() =>
-        Assert.False(new PrologEngine().Query("foo \\= foo.").Success);
+        Assert.False(new PrologEngine().Ask("foo \\= foo.").Success);
 
     [Fact]
     public void NotUnifiable_VarAgainstAtom_Fails() =>
         // X is unbound — unifying with foo succeeds, so \= fails.
-        Assert.False(new PrologEngine().Query("X \\= foo.").Success);
+        Assert.False(new PrologEngine().Ask("X \\= foo.").Success);
 
     [Fact]
     public void NotUnifiable_DoesNotBind()
@@ -299,7 +299,7 @@ public class TermUnificationConformance
         // the surrounding query then proves X is still unbound by
         // unifying it freely elsewhere.
         var engine = new PrologEngine();
-        var sol = engine.Query("a \\= b, X = post.");
+        var sol = engine.Ask("a \\= b, X = post.");
         Assert.True(sol.Success);
         Assert.Equal(Atom("post"), sol["X"]);
     }
@@ -313,39 +313,39 @@ public class TermUnificationConformance
     public void OccursCheck_CyclicVsCyclic_SucceedsCoinductively()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "V = V-X, W = W-X, unify_with_occurs_check(V, W).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "V = V-X, W = W-Y, unify_with_occurs_check(V, W), X == Y.").Success);
     }
 
     [Fact]
     public void OccursCheck_FreshVarBindsToCyclicTerm()
-        => Assert.True(new PrologEngine().Query(
+        => Assert.True(new PrologEngine().Ask(
             "V = V-_, unify_with_occurs_check(V, W), W == V.").Success);
 
     [Fact]
     public void OccursCheck_StillBarsNewCycles()
     {
         var e = new PrologEngine();
-        Assert.False(e.Query("unify_with_occurs_check(X, f(X)).").Success);
+        Assert.False(e.Ask("unify_with_occurs_check(X, f(X)).").Success);
         // ...including one reached deep in a cyclic-vs-cyclic walk: the
         // coinductive pair success must not leak past the fresh X4 = s(X4)
         // bind attempt.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "V = V-X, W = W-s(X), \\+ unify_with_occurs_check(V, W).").Success);
     }
 
 
     [Fact]
     public void NotUnifiable_CompoundsDifferentArity_Succeeds() =>
-        Assert.True(new PrologEngine().Query("foo(1) \\= foo(1, 2).").Success);
+        Assert.True(new PrologEngine().Ask("foo(1) \\= foo(1, 2).").Success);
 
     [Fact]
     public void NotUnifiable_CompoundsStructurallyEqual_Fails() =>
-        Assert.False(new PrologEngine().Query("foo(1, 2) \\= foo(1, 2).").Success);
+        Assert.False(new PrologEngine().Ask("foo(1, 2) \\= foo(1, 2).").Success);
 
     [Fact]
     public void NotUnifiable_NestedNonUnifiable_Succeeds() =>
-        Assert.True(new PrologEngine().Query("f(a, X) \\= f(b, X).").Success);
+        Assert.True(new PrologEngine().Ask("f(a, X) \\= f(b, X).").Success);
 }

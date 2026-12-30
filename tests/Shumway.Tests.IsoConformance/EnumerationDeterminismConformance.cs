@@ -22,7 +22,7 @@ public class EnumerationDeterminismConformance
     private static bool IsDeterministic(string setup, string goal)
     {
         var engine = new PrologEngine();
-        var sol = engine.Query(
+        var sol = engine.Ask(
             $"{setup} setup_call_cleanup(true, ({goal}), Done = yes), nonvar(Done).");
         return sol.Success;
     }
@@ -36,10 +36,10 @@ public class EnumerationDeterminismConformance
         Assert.True(IsDeterministic("", "atom_concat(A, A, aaaa), A == aa"));
         // …and the mode still fails where it must.
         var engine = new PrologEngine();
-        Assert.False(engine.Query("atom_concat(A, A, abc).").Success);
-        Assert.False(engine.Query("atom_concat(A, A, abcd).").Success);
+        Assert.False(engine.Ask("atom_concat(A, A, abc).").Success);
+        Assert.False(engine.Ask("atom_concat(A, A, abcd).").Success);
         // The ordinary split enumeration is untouched.
-        Assert.Equal(4, engine.QueryAll("atom_concat(X, Y, abc).").Count());
+        Assert.Equal(4, engine.AskAll("atom_concat(X, Y, abc).").Count());
     }
 
     [Fact]
@@ -65,11 +65,11 @@ public class EnumerationDeterminismConformance
         // Filtering must not lose solutions.
         var engine = new PrologEngine();
         engine.ConsultString(":- public p/2.\np(1, a). p(2, b). p(X, c) :- q(X). q(9).");
-        Assert.Equal(2, engine.QueryAll("clause(p(1, _), _).").Count());
-        Assert.Equal(3, engine.QueryAll("clause(p(_, _), _).").Count());
-        Assert.Single(engine.QueryAll("clause(p(2, b), _)."));
-        Assert.Equal(2, engine.QueryAll("clause(user:p(1, _), _).").Count());
-        Assert.Equal(3, engine.QueryAll("clause(user:p(_, _), _).").Count());
+        Assert.Equal(2, engine.AskAll("clause(p(1, _), _).").Count());
+        Assert.Equal(3, engine.AskAll("clause(p(_, _), _).").Count());
+        Assert.Single(engine.AskAll("clause(p(2, b), _)."));
+        Assert.Equal(2, engine.AskAll("clause(user:p(1, _), _).").Count());
+        Assert.Equal(3, engine.AskAll("clause(user:p(_, _), _).").Count());
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public class EnumerationDeterminismConformance
             "recordz(dk, v1, _), recordz(dk, v2, _),", "recorded(dk, v2, _)"));
         // The enumeration itself still yields every match.
         var engine = new PrologEngine();
-        Assert.True(engine.Query(
+        Assert.True(engine.Ask(
             "recordz(k2, a, _), recordz(k2, b, _), "
             + "findall(V, recorded(k2, V, _), L), L == [a, b].").Success);
     }

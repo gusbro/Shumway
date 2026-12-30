@@ -504,6 +504,10 @@ public sealed partial class IlPromotionStore
         return true;
     }
 
+    /// <summary>Installs the offer standing for the functor; false with none.</summary>
+    internal bool InstallOffered(int functorId)
+        => _offers.TryGetValue(functorId, out var offer) && InstallNow(offer);
+
     /// <summary>Loads and compiles, now, the code of every standing offer, and
     /// the continuation methods of every delegate bound at load: for a host
     /// that pays at load instead, and for tests. The caller waits.</summary>

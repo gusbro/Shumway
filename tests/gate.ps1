@@ -157,6 +157,14 @@ Step 'interpreter' { dotnet test tests/Shumway.Tests.Interpreter/ --nologo -v q 
 Step 'compiler' { dotnet test tests/Shumway.Tests.Compiler/ --nologo -v q --no-build }
 Step 'iso' { dotnet test tests/Shumway.Tests.IsoConformance/ --nologo -v q --no-build }
 if ($Level -eq 'full') {
+    # The same goals as the body of a clause, and that clause compiled.
+    foreach ($form in 'clause', 'compiled') {
+        $env:SHUMWAY_GOAL_FORM = $form
+        Step "iso, $form" { dotnet test tests/Shumway.Tests.IsoConformance/ --nologo -v q --no-build }
+        $env:SHUMWAY_GOAL_FORM = $null
+    }
+}
+if ($Level -eq 'full') {
     Step 'embedding (parallel)' { powershell -NoProfile -File tests/test-embedding-parallel.ps1 -Full }
 }
 elseif ($touched.Count -gt 0) {

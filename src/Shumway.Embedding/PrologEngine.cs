@@ -1793,7 +1793,7 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         sub._modules.Clear();
         foreach (var (name, manifest) in _modules)
         {
-            var copy = new ModuleManifest(name) { NamedOnly = manifest.NamedOnly };
+            var copy = new ModuleManifest(name) { NamedOnly = manifest.NamedOnly, Linked = manifest.Linked };
             copy.Clauses.AddRange(manifest.Clauses);
             copy.ShippedClauses.AddRange(manifest.ShippedClauses);
             copy.PublicFunctors.UnionWith(manifest.PublicFunctors);

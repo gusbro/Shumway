@@ -24,11 +24,11 @@ public class TermComparisonConformance
 
     [Fact]
     public void IdenticalAtoms_AreEqualEqual() =>
-        Assert.True(new PrologEngine().Query("foo == foo.").Success);
+        Assert.True(new PrologEngine().Ask("foo == foo.").Success);
 
     [Fact]
     public void DifferentAtoms_NotEqualEqual() =>
-        Assert.True(new PrologEngine().Query("foo \\== bar.").Success);
+        Assert.True(new PrologEngine().Ask("foo \\== bar.").Success);
 
     [Fact]
     public void TwoFreshVars_NotEqualEqual()
@@ -36,18 +36,18 @@ public class TermComparisonConformance
         // Two distinct unbound variables: ISO §7.2 — Var is the
         // smallest category, but distinct vars are not identical.
         var e = new PrologEngine();
-        Assert.True(e.Query("X \\== Y.").Success);
+        Assert.True(e.Ask("X \\== Y.").Success);
     }
 
     [Fact]
     public void SameVarTwice_IsEqualEqual() =>
-        Assert.True(new PrologEngine().Query("X == X.").Success);
+        Assert.True(new PrologEngine().Ask("X == X.").Success);
 
     [Fact]
     public void BoundVarToValue_EqualEqualToValue()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("X = 1, X == 1.").Success);
+        Assert.True(e.Ask("X = 1, X == 1.").Success);
     }
 
     [Fact]
@@ -56,28 +56,28 @@ public class TermComparisonConformance
         // == is *structural*: a 1 (Int) and a 1.0 (Float) are
         // distinct, even though =:= treats them as numerically equal.
         var e = new PrologEngine();
-        Assert.True(e.Query("1 \\== 1.0.").Success);
+        Assert.True(e.Ask("1 \\== 1.0.").Success);
     }
 
     [Fact]
     public void Floats_StructuralEqual()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("1.5 == 1.5.").Success);
+        Assert.True(e.Ask("1.5 == 1.5.").Success);
     }
 
     [Fact]
     public void CompoundsStructurallyEqual_AreEqualEqual()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("foo(1, 2) == foo(1, 2).").Success);
+        Assert.True(e.Ask("foo(1, 2) == foo(1, 2).").Success);
     }
 
     [Fact]
     public void CompoundsDifferentArgs_NotEqualEqual()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("foo(1) \\== foo(2).").Success);
+        Assert.True(e.Ask("foo(1) \\== foo(2).").Success);
     }
 
     // ---------- @</2, @>/2, @=</2, @>=/2 ----------
@@ -85,7 +85,7 @@ public class TermComparisonConformance
     [Fact]
     public void StandardOrder_NumberLessThanAtom() =>
         // ISO §7.2: Number < Atom.
-        Assert.True(new PrologEngine().Query("1 @< foo.").Success);
+        Assert.True(new PrologEngine().Ask("1 @< foo.").Success);
 
     [Fact]
     public void StandardOrder_AtomLessThanCompound()
@@ -93,7 +93,7 @@ public class TermComparisonConformance
         // Atom < Compound (a compound with the same functor name as an
         // atom is still bigger because of the arity comparison).
         var e = new PrologEngine();
-        Assert.True(e.Query("foo @< foo(1).").Success);
+        Assert.True(e.Ask("foo @< foo(1).").Success);
     }
 
     [Fact]
@@ -101,18 +101,18 @@ public class TermComparisonConformance
     {
         // Var < Number.
         var e = new PrologEngine();
-        Assert.True(e.Query("X @< 1.").Success);
+        Assert.True(e.Ask("X @< 1.").Success);
     }
 
     [Fact]
     public void StandardOrder_NumbersByValue()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("1 @< 2.").Success);
-        Assert.True(e.Query("2 @> 1.").Success);
-        Assert.False(e.Query("1 @< 1.").Success);
-        Assert.True(e.Query("1 @=< 1.").Success);
-        Assert.True(e.Query("1 @>= 1.").Success);
+        Assert.True(e.Ask("1 @< 2.").Success);
+        Assert.True(e.Ask("2 @> 1.").Success);
+        Assert.False(e.Ask("1 @< 1.").Success);
+        Assert.True(e.Ask("1 @=< 1.").Success);
+        Assert.True(e.Ask("1 @>= 1.").Success);
     }
 
     [Fact]
@@ -120,8 +120,8 @@ public class TermComparisonConformance
     {
         // Lexicographic on the name's character codes.
         var e = new PrologEngine();
-        Assert.True(e.Query("apple @< banana.").Success);
-        Assert.True(e.Query("banana @> apple.").Success);
+        Assert.True(e.Ask("apple @< banana.").Success);
+        Assert.True(e.Ask("banana @> apple.").Success);
     }
 
     [Fact]
@@ -129,8 +129,8 @@ public class TermComparisonConformance
     {
         // Lower arity sorts first regardless of functor name.
         var e = new PrologEngine();
-        Assert.True(e.Query("foo(1) @< foo(1, 2).").Success);
-        Assert.True(e.Query("zebra(1) @< apple(1, 2).").Success);
+        Assert.True(e.Ask("foo(1) @< foo(1, 2).").Success);
+        Assert.True(e.Ask("zebra(1) @< apple(1, 2).").Success);
     }
 
     [Fact]
@@ -138,8 +138,8 @@ public class TermComparisonConformance
     {
         var e = new PrologEngine();
         // Same arity: name first, then arg-by-arg.
-        Assert.True(e.Query("apple(1) @< banana(1).").Success);
-        Assert.True(e.Query("foo(1) @< foo(2).").Success);
+        Assert.True(e.Ask("apple(1) @< banana(1).").Success);
+        Assert.True(e.Ask("foo(1) @< foo(2).").Success);
     }
 
     // ---------- compare/3 ----------
@@ -148,7 +148,7 @@ public class TermComparisonConformance
     public void Compare_LessThan()
     {
         var e = new PrologEngine();
-        var sol = e.Query("compare(R, 1, 2).");
+        var sol = e.Ask("compare(R, 1, 2).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("<"), sol["R"]);
     }
@@ -157,7 +157,7 @@ public class TermComparisonConformance
     public void Compare_Equal()
     {
         var e = new PrologEngine();
-        var sol = e.Query("compare(R, foo, foo).");
+        var sol = e.Ask("compare(R, foo, foo).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("="), sol["R"]);
     }
@@ -166,7 +166,7 @@ public class TermComparisonConformance
     public void Compare_GreaterThan()
     {
         var e = new PrologEngine();
-        var sol = e.Query("compare(R, foo, 1).");
+        var sol = e.Ask("compare(R, foo, 1).");
         Assert.True(sol.Success);
         Assert.Equal(Atom(">"), sol["R"]);
     }
@@ -177,8 +177,8 @@ public class TermComparisonConformance
         // When the first arg is already ground, compare/3 just
         // succeeds iff that order is correct.
         var e = new PrologEngine();
-        Assert.True(e.Query("compare(<, 1, 2).").Success);
-        Assert.False(e.Query("compare(>, 1, 2).").Success);
-        Assert.True(e.Query("compare(=, foo, foo).").Success);
+        Assert.True(e.Ask("compare(<, 1, 2).").Success);
+        Assert.False(e.Ask("compare(>, 1, 2).").Success);
+        Assert.True(e.Ask("compare(=, foo, foo).").Success);
     }
 }

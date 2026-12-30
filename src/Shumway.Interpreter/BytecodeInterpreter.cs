@@ -525,17 +525,20 @@ public sealed partial class BytecodeInterpreter
     /// </summary>
     public InterpreterResult Backtrack(ProgramView code)
     {
-        if (!TryBacktrack()) return InterpreterResult.Failed;
-        // The re-entrant solve targets this view, as under Run: a foreign
-        // predicate, a portray hook or a consult-time goal reached from the
-        // resumed continuation ran against the view Run restored on its way
-        // out, the one of a nested query that had ended, or none at all.
+        // The re-entrant solve targets this view, as under Run, and before
+        // TryBacktrack: compiled code resumes inside it, and a foreign
+        // predicate, a portray hook or a consult reached from there solves too.
         ProgramView savedReentrantCode = _reentrantCode;
         _reentrantCode = code;
         _engine.ReentrantSolve = _reentrantSolve ??= ReentrantSolveTransparent;
         int savedHeld = _engine.CatchFramesHeld;
         _engine.CatchFramesHeld = _engine.CatchFrameCount;
-        try { return Dispatch(code); }
+        try
+        {
+            if (!TryBacktrack()) return InterpreterResult.Failed;
+            _engine.CatchFramesHeld = _engine.CatchFrameCount;
+            return Dispatch(code);
+        }
         catch (TopLevelFailure) { return InterpreterResult.Failed; }
         finally
         {
@@ -651,6 +654,20 @@ public sealed partial class BytecodeInterpreter
                 if (_engine.HasPendingWakeups
                     && (cursor == 0 || Tier1Dispatcher?.CompiledCodeWakesAt(functorId) is not true))
                 {
+                    // ADR-049 (point 14): the method that made this call ran a
+                    // load that retired it and has left the stack. Its
+                    // bytecode makes the call as the program makes it now.
+                    if (cursor == 0 && _engine.LeftRetiredCode)
+                    {
+                        int left = _engine.Tier1WakeBoundaryCall(functorId);
+                        _engine.IlTailCallPending = false;
+                        if (left == 1) continue;
+                        if (left == 2)
+                        {
+                            if (!TryBacktrack()) return InterpreterResult.Failed;
+                            continue;
+                        }
+                    }
                     int wakeAr = cursor == 0
                         ? FunctorTable.Lookup(functorId).Arity : -1;
                     int w = WakeBoundary(code, wakeAr, pc);
@@ -739,18 +756,23 @@ public sealed partial class BytecodeInterpreter
                             _engine.SetPc(lateAddr);
                             continue;
                         }
+                        // A bundle's compiled code names the bundle's own
+                        // predicates: one the program has only as code the
+                        // bundle offers is taken now.
+                        del = Tier1Dispatcher?.TakeOfferedCode(functorId);
                         // honour the `unknown` flag (throws on error).
-                        if (Shumway.Core.UnknownProcedure.Fails(_engine, functorId))
+                        if (del is null && Shumway.Core.UnknownProcedure.Fails(_engine, functorId))
                         {
                             if (!TryBacktrack()) return InterpreterResult.Failed;
                             continue;
                         }
                     }
-                    throw new InvalidOperationException(
-                        $"Resume marker at PC 0x{pc:X} decodes to functor "
-                        + $"id {functorId} / cursor {cursor} but no IL "
-                        + "delegate is bound. (A Tier-1 promotion must "
-                        + "have unwired itself mid-query, which is a bug.)");
+                    if (del is null)
+                        throw new InvalidOperationException(
+                            $"Resume marker at PC 0x{pc:X} decodes to functor "
+                            + $"id {functorId} / cursor {cursor} but no IL "
+                            + "delegate is bound. (A Tier-1 promotion must "
+                            + "have unwired itself mid-query, which is a bug.)");
                 }
                 bool resumed = del(_engine, cursor);
                 _engine._ilArtifact = 0;   // no compiled method is on the stack
@@ -2664,6 +2686,13 @@ public sealed partial class BytecodeInterpreter
                     if (entry.IsDollarCall)
                     {
                         _engine.BuiltinReturnPc = pc + 9;   // see IsCall above
+                        if (entry.CarriesWhole)
+                        {
+                            Shumway.Core.MetaBodyConvert.PrepareCallIn(_engine, entry.Arity);
+                            if (!DispatchCall(code, 1, _engine.B))
+                                return InterpreterResult.Failed;
+                            break;
+                        }
                         // Cut-barrier-carrying meta-call from a $call_*
                         // control helper: X1 carries the barrier
                         // the enclosing call established for a `!` in X0.

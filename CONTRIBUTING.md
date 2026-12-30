@@ -131,7 +131,9 @@ Guidelines for tests:
 - **Every WAM instruction and every builtin** carries tests for its semantics;
   new ones should too.
 - **Builtins with ISO semantics** get conformance tests under
-  `tests/Shumway.Tests.IsoConformance/`.
+  `tests/Shumway.Tests.IsoConformance/`. Ask their goals with `Ask` and
+  `AskAll`, so that the run with `SHUMWAY_GOAL_FORM=clause` (or `compiled`)
+  asks them from a clause too.
 - **Cut and backtracking** are easy to get subtly wrong — a change there wants
   dedicated coverage.
 

@@ -565,7 +565,8 @@ public sealed partial class IlPredicateCompiler
         ISet<int>? extraExcluded = null, int costBudget = -1, int localsBudget = -1)
     {
         bool Eligible(CompiledPredicate p)
-            => IsRegionMemberEligible(p, calleeMap) && extraExcluded?.Contains(p.FunctorId) != true;
+            => IsRegionMemberEligible(p, calleeMap) && extraExcluded?.Contains(p.FunctorId) != true
+                && !OfAnotherDialect(p, root);
         // Code there is already is called, not copied, past the size limit,
         // unless the region owns it.
         Func<CompiledPredicate, bool>? callUnlessOwned = null;
@@ -1869,7 +1870,7 @@ public sealed partial class IlPredicateCompiler
     /// label.</summary>
     internal static bool IsInlinableLeafRule(CompiledPredicate pred)
     {
-        if (pred.ClauseCount != 1) return false;
+        if (pred.ClauseCount != 1 || NeedsItsOwnMethod(pred)) return false;
         byte[] code = pred.BytecodeUnfused;
         int pc = 0;
         bool sawProceed = false;

@@ -1410,6 +1410,36 @@ foreach (var s in engine.QueryAll("main(Result).")) {
 bytecode embedded in the bundle warms the runtime so the first query
 hits indexed dispatch immediately.
 
+#### Loading a file over a linked program
+
+You can load a source file after the bundle. What happens to a predicate that
+both define depends on how the linked file was written:
+
+- **With `:- module/2`**, loading the module again replaces it. The rest of the
+  linked program calls the new version.
+- **Without `:- module/2`**, the linked file keeps its own predicates and goes
+  on calling them. The file you load gets its own version, apart from the
+  linked one, and that is the one you call from the top level and from the
+  files you load later. This is also how a compiled Arity/Prolog32 program
+  works.
+
+For example, if the linked file has these clauses:
+
+```prolog
+r :- s.
+s :- write(old).
+```
+
+and you load a file with `s :- write(new).`, then `?- s.` writes `new` and
+`?- r.` still writes `old`. If the first file is consulted instead of linked,
+`r` writes `new`.
+
+To be able to replace a part of a linked program, write that part as a
+`:- module/2` file.
+
+`listing(s)` shows the version you call. To see the linked one, name its module,
+which is the name of its file: `listing(prog:s)`.
+
 ### Step 3a: Producing a runnable executable
 
 For deployment as a standalone binary (no host application needed),

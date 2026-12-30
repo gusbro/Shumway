@@ -39,9 +39,15 @@ public sealed class BuiltinEntry
     /// <see cref="Name"/> against <c>"call"</c> per call.</summary>
     public bool IsCall { get; }
 
-    /// <summary>True for <c>'$call'/2</c>, the barrier-carrying
-    /// meta-call. Precomputed like <see cref="IsCall"/>.</summary>
+    /// <summary>True for <c>'$call'/N</c>: <c>'$call'/2</c>, the
+    /// barrier-carrying meta-call, and the wider ones, which carry the
+    /// helper of the argument they are in (<see cref="CarriesWhole"/>).
+    /// Precomputed like <see cref="IsCall"/>.</summary>
     public bool IsDollarCall { get; }
+
+    /// <summary>True for <c>'$call'(Goal, Whole, V1..Vk)</c>, which runs
+    /// Goal as <c>call/1</c> does.</summary>
+    public bool CarriesWhole => IsDollarCall && Arity > 2;
 
     /// <summary>True for <c>=/2</c>: a unification, which continues a stretch
     /// of unifications (ADR-049 point 11), so no wake runs in front of it.</summary>
@@ -57,6 +63,11 @@ public sealed class BuiltinEntry
     /// never inlined into a clause that keeps an alternative in IL locals
     /// (ADR-031).</summary>
     public bool OpensCatchScope { get; }
+
+    /// <summary>True for <c>'$choice_level'/1</c> and <c>'$soft_cut'/1</c>: they
+    /// name the choice point on top, which is another one while a clause keeps
+    /// its alternative in IL locals (ADR-031).</summary>
+    public bool NamesChoicePoint { get; }
 
     /// <summary>True for builtins that push a choice point and resume via
     /// <c>ResumeAtReturnPc</c> — their Tier-1 IL
@@ -76,6 +87,10 @@ public sealed class BuiltinEntry
     /// that keeps an alternative in IL locals (ADR-031) may not make the call.
     /// Derived as <see cref="IsBacktrackable"/> is.</summary>
     public bool MayRunGoal => BacktrackableDetector.RunsGoal(Impl);
+
+    /// <summary>Whether what it does can depend on the dialect of the module
+    /// its caller is in (ADR-040): the caller keeps a method of its own.</summary>
+    public bool AsksCallerDialect => BacktrackableDetector.AsksDialect(Impl);
 
     /// <summary>True for a builtin that can replace or drop compiled code while
     /// it runs (assert, retract, abolish, the consult family, the clause
@@ -100,6 +115,7 @@ public sealed class BuiltinEntry
         IsCall = name == "call";
         IsDollarCall = name == "$call";
         OpensCatchScope = name == "$catch_begin" && arity == 2;
+        NamesChoicePoint = arity == 1 && name is "$choice_level" or "$soft_cut";
         IsUnification = name == "=" && arity == 2;
         IsFail = arity == 0 && name is "fail" or "false";
     }

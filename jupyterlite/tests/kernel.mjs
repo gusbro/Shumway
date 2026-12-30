@@ -219,6 +219,11 @@ try {
       r = await run(kernel, 'jupyter:print_table(member(X, [a, b])).');
       check(r.outputs[0]?.['text/markdown'] === 'X | \n:- | \na | \nb | ' && r.texts[1] === 'true.',
         'a table is markdown, and text beside it', r);
+      r = await run(kernel, "jupyter:print_table(member(X, ['a<b>c', '1 & 2 &lt; 3', 'one\\ntwo'])).");
+      // A value arrives as the term is written, quotes and escapes included.
+      check(r.outputs[0]?.['text/markdown']
+          === "X | \n:- | \n'a&lt;b>c' | \n'1 &amp; 2 &amp;lt; 3' | \n'one\\ntwo' | ",
+        'a value in a table is not markup', r);
 
       r = await run(kernel, "jupyter:display('text/html', '<b>hi</b>'), "
         + "jupyter:display('application/json', '{\"a\": 1}').");

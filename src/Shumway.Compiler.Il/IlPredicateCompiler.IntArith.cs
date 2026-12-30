@@ -244,6 +244,7 @@ public sealed partial class IlPredicateCompiler
         EmitDeliverInt(emit, tKind, tVal, r, failLabel, Load);
         emit.Branch(done);
         emit.MarkLabel(slow);
+        EmitArithSite(emit, pc);
         emit.LoadArgument(0);
         emit.LoadConstant((int)bin);
         emit.LoadConstant(aKind);
@@ -288,6 +289,7 @@ public sealed partial class IlPredicateCompiler
         EmitLaneCompare(emit, rel, a, b, failLabel, Load);
         emit.Branch(done);
         emit.MarkLabel(slow);
+        EmitArithSite(emit, pc);
         emit.LoadArgument(0);
         emit.LoadConstant((int)rel);
         emit.LoadConstant(aKind);
@@ -678,6 +680,7 @@ public sealed partial class IlPredicateCompiler
                         EmitArithWakePoint(emit, failLabel, pc, ArithGoalOperands(code, pc, out int live), live);
                 }
                 else if (!wakesFlushed) EmitArithWakeFlush(emit, failLabel);
+                if (_arithDepth == 0) EmitArithSite(emit, pc);
                 _arithDepth++;
                 int kind = BytecodeIO.ReadInt32(code, pc + 1);
                 int operand = BytecodeIO.ReadInt32(code, pc + 5);
