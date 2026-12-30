@@ -638,7 +638,7 @@ Load with `:- use_module(library(arity_compat)).`
 | `nth_char(+N, +Text, ?Code)` | library | Code is the code of the character at position N of Text, counted from 0. |
 | `open(-Stream, +File, +Access)` | library | Opens File, which must exist. Access is r, w, a, rw or ra: w writes over the file from its start, rw and ra read and write it through one pointer, and a and ra write at its end. |
 | `read_line(+Stream, -Line)` | library | Reads the text up to the next line end of the input stream Stream and unifies Line with it as an atom, without the line end. An empty line gives ''. Fails at the end of the stream. A Stream of 0 is the standard input. |
-| `recorded(+Key, ?Term, -Ref)` | library | Enumerates on backtracking the terms recorded under Key, when it is ground, with their references, then the clauses of the dynamic predicate with Key's name and arity: a fact as itself, a rule as Head :- Body. A clause's reference goes to replace/2 and erase/1. The clauses are those of the predicate when the call began. |
+| `recorded(+Key, ?Term, -Ref)` | library | Enumerates on backtracking the terms recorded under the name and arity of Key, with their references, then the clauses of the dynamic predicate with Key's name and arity: a fact as itself, a rule as Head :- Body. A clause's reference goes to replace/2 and erase/1. The clauses are those of the predicate when the call began. |
 | `recorded_tro(+Key, ?Term, -Ref)` | library | As recorded/3. |
 | `recordh(+Table, +Key, +Term)` | library | Records Term in the hash table Table under Key, after the terms recorded there before. |
 | `removeallh(+Table)` | library | Removes every term of the hash table Table. |

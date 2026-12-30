@@ -148,8 +148,8 @@ public class Phase33Wave1Tests
 
     // ---- E7: a recorded-DB key with an inner unbound variable used to store under
     //      a never-matchable key (silent lookup failure); it is refused: an
-    //      instantiation_error, and under arity_compat, where a predicate of
-    //      Arity's raises none (ADR-040), a failure that records nothing. ----
+    //      instantiation_error. Under arity_compat a key is its name and arity,
+    //      so such a key is taken. ----
 
     [Fact]
     public void E7_RecordedKey_InnerVariable_IsRefused()
@@ -163,7 +163,9 @@ public class Phase33Wave1Tests
         Assert.True(e.Query("recorda(foo(bar), v1, _), recorded(foo(bar), V, _), V == v1.").Success);
 
         Assert.True(e.Query("set_prolog_flag(arity_compat, true).").Success);
-        Assert.True(e.Query(@"\+ recorda(foo(_), v, _), findall(V, recorded(foo(bar), V, _), Vs), Vs == [v1].").Success);
+        // Under the mode a key is its name and arity: foo(_) is a key, the one
+        // of foo(bar) too.
+        Assert.True(e.Query(@"recorda(foo(_), v, _), findall(V, recorded(foo(bar), V, _), Vs), Vs == [v].").Success);
     }
 
     // ---- E9: EnginePool reuse policy — FreshEngine isolates rentals; the default

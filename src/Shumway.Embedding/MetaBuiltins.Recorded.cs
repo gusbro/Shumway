@@ -296,10 +296,8 @@ public static partial class MetaBuiltins
         if (keyCell.Tag != Tag.Ref && keyCell.Tag != Tag.AttVar)
         {
             // Ground (or partially bound): treat as membership test.
-            if (keyCell.Tag == Tag.Atom)
-                return host.Records.KeyCountAtom(keyCell.AsAtomId) > 0;
-            Term k = MaterializeRegister(engine, 0);
-            return host.Records.KeyCount(k) > 0;
+            var (atomId, keyTerm) = ReadRecordedKey(engine, 0, "keys/1");
+            return atomId >= 0 ? host.Records.KeyCountAtom(atomId) > 0 : host.Records.KeyCount(keyTerm!) > 0;
         }
         // Unbound: enumerate every key on backtracking.
         var keys = host.Records.AllKeys().ToList();
@@ -311,8 +309,18 @@ public static partial class MetaBuiltins
 
     private static bool KeysUnify(Activation engine, List<Term> keys, int index)
     {
-        Cell c = Materializer.MaterializeAsCell(engine, keys[index]);
+        Cell c = Materializer.MaterializeAsCell(engine, ShownKey(keys[index]));
         return engine.UnifyRegisterWithCell(0, c);
+    }
+
+    // A key kept by name and arity (arity_compat) is shown as the most
+    // general term of them.
+    private static Term ShownKey(Term key)
+    {
+        if (key is not CompoundTerm { Functor: "$key", Args: [AtomTerm name, IntTerm arity] }) return key;
+        var args = new Term[(int)arity.Value];
+        for (int i = 0; i < args.Length; i++) args[i] = new VarTerm("_K" + (i + 1));
+        return new CompoundTerm(name.Name, args);
     }
 
     public static bool Ref1(Activation engine)
@@ -416,6 +424,16 @@ public static partial class MetaBuiltins
             throw new Shumway.Core.PrologRuntimeException("instantiation_error");
         if (cell.Tag == Tag.Atom)
             return (cell.AsAtomId, null);
+        // Under arity_compat a key is its name and arity: what the arguments
+        // are, bound or not, does not tell two keys apart.
+        if (cell.Tag == Tag.Str && LiveFlags(engine).ArityCompat)
+        {
+            var (atomId, arity) = FunctorTable.Lookup(engine.GetHeap(cell.AsHeapIndex).AsFunctorId);
+            return (-1, new CompoundTerm("$key", new Term[]
+            {
+                new AtomTerm(AtomTable.GetById(atomId)?.Name ?? ""), new IntTerm(arity),
+            }));
+        }
         Term key = MaterializeRegister(engine, register);
         if (!IsDeepGround(key))
             throw new Shumway.Core.PrologRuntimeException("instantiation_error");

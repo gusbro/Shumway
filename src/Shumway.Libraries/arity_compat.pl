@@ -60,14 +60,17 @@ read_line(Stream, Line) :- '$arity_read_line'(Stream, Line).
 %! assert(+Clause, +Position) | Arity compatibility | Adds Clause, a fact or a rule, to its dynamic predicate as clause number Position, counted from 1. A Position of 1 or less puts it first; one past the last clause or more puts it last. A goal already running the predicate does not see it.
 assert(Clause, Position) :- '$assert_at'(Clause, Position).
 
-%! recorded(+Key, ?Term, -Ref) | Arity compatibility | Enumerates on backtracking the terms recorded under Key, when it is ground, with their references, then the clauses of the dynamic predicate with Key's name and arity: a fact as itself, a rule as Head :- Body. A clause's reference goes to replace/2 and erase/1. The clauses are those of the predicate when the call began.
+%! recorded(+Key, ?Term, -Ref) | Arity compatibility | Enumerates on backtracking the terms recorded under the name and arity of Key, with their references, then the clauses of the dynamic predicate with Key's name and arity: a fact as itself, a rule as Head :- Body. A clause's reference goes to replace/2 and erase/1. The clauses are those of the predicate when the call began.
 recorded(Qualified, Term, Ref) :-
     arity_key(Qualified, _, Key),
     var(Key), !,
     '$arity_recorded'(Key, Term, Ref).
+% Under the mode a key is its name and arity, whatever its arguments are;
+% without it the key is the whole term, which has to be ground.
 recorded(Qualified, Term, Ref) :-
     arity_key(Qualified, _, Key),
-    ground(Key),
+    nonvar(Key),
+    ( ground(Key) -> true ; current_prolog_flag(arity_compat, true) ),
     '$arity_recorded'(Key, Term, Ref).
 recorded(Qualified, Term, Ref) :-
     arity_key(Qualified, Module, Key),
