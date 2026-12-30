@@ -415,6 +415,20 @@ public sealed partial class IlPredicateCompiler
     private static bool CallsGuardUnsafe(CompiledPredicate callee)
         => CallsBuiltin(callee, static e => MayLoadCode(e) || e.MayRunGoal || e.NamesChoicePoint);
 
+    // ADR-040: a predicate of a dialect's module whose builtins ask for their
+    // caller, which is found by the method that runs.
+    private static bool NeedsItsOwnMethod(CompiledPredicate callee)
+        => Shumway.Builtins.DialectedModules.Owns(callee.FunctorId, out _)
+            && CallsBuiltin(callee, static e => e.IsCall || e.IsDollarCall || e.AsksCallerDialect);
+
+    // Whether p may not be a member of root's region: the calls it makes are a
+    // dialect's, and root's module is not of it.
+    private static bool OfAnotherDialect(CompiledPredicate p, CompiledPredicate root)
+        => p.FunctorId != root.FunctorId
+            && Shumway.Builtins.DialectedModules.Owns(p.FunctorId, out int module)
+            && !(ModuleQualify.TryDemangle(root.FunctorId, out int rootModule, out _) && rootModule == module)
+            && !IsLeafPredicate(p);
+
     private static bool CallsBuiltin(CompiledPredicate callee, Func<Shumway.Builtins.BuiltinEntry, bool> which)
     {
         byte[] code = callee.BytecodeUnfused;
@@ -1045,6 +1059,12 @@ public sealed partial class IlPredicateCompiler
         // also makes the describe entry-point-independent for cyclic SCCs
         // (a mixed cycle rejects from every entry; the emit re-describes from
         // a different node than the recognizer validated).
+        if (NeedsItsOwnMethod(callee))
+        {
+            clauses = null;
+            reject = FailDirectReject.Shape;
+            return false;
+        }
         var visiting = new Dictionary<int, int> { [callee.FunctorId] = 0 };
         int budget = FailDirectMaxTotalBytes - callee.BytecodeUnfused.Length;
         return DescribeFailDirectCore(

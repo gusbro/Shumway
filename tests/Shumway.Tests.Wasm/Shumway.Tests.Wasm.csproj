@@ -37,6 +37,7 @@
     <Compile Include="..\Shumway.Tests.Embedding\LoadInAGoalAdoptionCases.cs" Link="LoadInAGoalAdoptionCases.cs" />
     <Compile Include="..\Shumway.Tests.Embedding\GoalModel.cs" Link="GoalModel.cs" />
     <Compile Include="..\Shumway.Tests.Embedding\GoalShapeCases.cs" Link="GoalShapeCases.cs" />
+    <Compile Include="..\Shumway.Tests.Embedding\CompiledClauseCases.cs" Link="CompiledClauseCases.cs" />
   </ItemGroup>
 
   <ItemGroup>

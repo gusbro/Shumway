@@ -180,9 +180,11 @@ internal static partial class IlInlineTable
         ["Shumway.Core.Cell::get_AsInt()"] = 1,   // inlined
         ["Shumway.Core.Cell::get_Tag()"] = 1,   // inlined
         ["Shumway.Core.Cell::get_TagId()"] = 1,   // inlined
+        ["Shumway.Core.NativeBlockArith::QuotientAt(System.Int64,System.Int64,System.Int32)"] = 0,   // unprofitable inline
         ["Shumway.Embedding.MetaBuiltins::Assertz(Shumway.Core.Activation)"] = 1,   // inlined
         ["Shumway.Embedding.MetaBuiltins::CatchBegin(Shumway.Core.Activation)"] = 0,   // unprofitable inline
         ["Shumway.Embedding.MetaBuiltins::CatchEnd(Shumway.Core.Activation)"] = 1,   // inlined
+        ["Shumway.Embedding.MetaBuiltins::CheckPartialList(Shumway.Core.Activation)"] = 0,   // too many il bytes
         ["Shumway.Embedding.MetaBuiltins::FindallCollect(Shumway.Core.Activation)"] = 0,   // unprofitable inline
         ["Shumway.Embedding.MetaBuiltins::FindallPush(Shumway.Core.Activation)"] = 4,   // inlined
         ["Shumway.Embedding.MetaBuiltins::FindallRecordSnapshot(Shumway.Core.Activation)"] = 0,   // unprofitable inline

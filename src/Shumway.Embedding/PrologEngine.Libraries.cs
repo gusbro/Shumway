@@ -246,7 +246,11 @@ public sealed partial class PrologEngine
     // fast exit for an all-Shumway engine: the dialect-sensitive builtin path is a
     // no-op, so a strict program keeps ISO behaviour at zero cost.
     private bool _anyDialectedModule;
-    internal void NoteDialectedModule() => _anyDialectedModule = true;
+    internal void NoteDialectedModule(string module)
+    {
+        _anyDialectedModule = true;
+        Shumway.Builtins.DialectedModules.Note(module);
+    }
 
     // Sorted snapshot of the current query's predicate addresses, rebuilt when
     // the address map changes (once per query setup). Binary-searched to map a
@@ -262,7 +266,7 @@ public sealed partial class PrologEngine
     internal string? CallerDialect(Activation engine)
     {
         if (!_anyDialectedModule || PredicatesByAddressOf(engine) is not { } map) return null;
-        string? d = DialectAtAddress(map, engine.P);
+        string? d = DialectAtAddress(map, RunningAddress(engine, map));
         if (d is not null) return d;
         foreach (int addr in engine.EnumerateCallReturnAddresses())
         {
@@ -278,6 +282,8 @@ public sealed partial class PrologEngine
     private string? DialectAtAddress(
         IReadOnlyDictionary<int, Shumway.Compiler.Wam.CompiledPredicate> map, int addr)
     {
+        if (Activation.IsResumeMarker(addr))
+            return DialectOfPredicate(Activation.DecodeResumeMarker(addr).FunctorId);
         // A running query's map grows when code is linked into it (a consult in the query).
         if (!ReferenceEquals(_sortedPredAddrsFor, map) || _sortedPredAddrsCount != map.Count)
         {
@@ -292,7 +298,11 @@ public sealed partial class PrologEngine
         if (idx < 0) return null;
         var pred = map[keys[idx]];
         if (PastPredicate(pred, keys[idx], addr)) return null;
-        int fid = pred.FunctorId;
+        return DialectOfPredicate(pred.FunctorId);
+    }
+
+    private string? DialectOfPredicate(int fid)
+    {
         var (atomId, _) = Shumway.Core.FunctorTable.Lookup(fid);
         string name = Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "";
         int dollar = name.IndexOf('$');

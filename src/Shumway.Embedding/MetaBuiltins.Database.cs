@@ -312,7 +312,7 @@ public static partial class MetaBuiltins
     internal static void StampContext(PrologRuntimeException ex, Activation engine)
     {
         if (ex.BuiltinName is not null) return;
-        int id = ex.Origin switch
+        int id = Activation.TryDecodeBuiltinSite(ex.BuiltinSite, out int atSite, null) ? atSite : ex.Origin switch
         {
             ErrorOrigin.Builtin => engine.CurrentBuiltinId,
             ErrorOrigin.Engine => BuiltinOnStack(ex),

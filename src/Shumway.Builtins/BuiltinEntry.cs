@@ -82,6 +82,10 @@ public sealed class BuiltinEntry
     /// Derived as <see cref="IsBacktrackable"/> is.</summary>
     public bool MayRunGoal => BacktrackableDetector.RunsGoal(Impl);
 
+    /// <summary>Whether what it does can depend on the dialect of the module
+    /// its caller is in (ADR-040): the caller keeps a method of its own.</summary>
+    public bool AsksCallerDialect => BacktrackableDetector.AsksDialect(Impl);
+
     /// <summary>True for a builtin that can replace or drop compiled code while
     /// it runs (assert, retract, abolish, the consult family, the clause
     /// collectors, the tier switch), or run another activation (a sub-engine, a

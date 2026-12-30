@@ -476,6 +476,29 @@ canaries (`PreludeIlBakeTests`).
   `MetaCallInEngine`'s wake role) shrinks to what still needs it
   (`ReentrantSolve` keeps its documented once-semantics).
 
+## Amendment (2026-12-30): the call that follows a load
+
+Point 14 hands a retired method to Tier-0 at the wake test in front of the
+goal after the builtin. Two cases had no such test.
+
+- A clause that ends in a call, after a builtin that may load code, leaves
+  the method by that call with no test of its own. The dispatch loop takes
+  the mark at the call, where the method names itself no more, and made the
+  call as the old code named it: `p :- consult(F), q.` raised an existence
+  error for a `q` that F defines. The activation keeps the code a mark is
+  for until the mark is taken (`RetiredArtifact`), and the loop's wake
+  boundary at a call, the mark pending and no method on the stack, is the
+  region's call boundary: the bytecode makes the call as the program makes
+  it now. Nothing is added to a method, and the loop reads the mark only
+  with wakes pending (point 15).
+- `restore/0,1`, `restore_state/1` and `expand_term/2` change the program as
+  a load does (the last one through the hooks it runs) and were not among the
+  builtins that may change code: a compiled clause that restored a state went
+  on in the code of the program it had replaced.
+
+Tests: `CompiledClauseTests.AClauseGoesOnInTheProgramItChanges`, and
+`CompiledClauseOnTheTierTests` on the wasm tier.
+
 ## Consequences
 
 - `freeze/2`, `when/2`, and every `verify_attributes` hook gain full

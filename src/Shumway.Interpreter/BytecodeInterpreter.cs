@@ -644,6 +644,20 @@ public sealed partial class BytecodeInterpreter
                 if (_engine.HasPendingWakeups
                     && (cursor == 0 || Tier1Dispatcher?.CompiledCodeWakesAt(functorId) is not true))
                 {
+                    // ADR-049 (point 14): the method that made this call ran a
+                    // load that retired it and has left the stack. Its
+                    // bytecode makes the call as the program makes it now.
+                    if (cursor == 0 && _engine.LeftRetiredCode)
+                    {
+                        int left = _engine.Tier1WakeBoundaryCall(functorId);
+                        _engine.IlTailCallPending = false;
+                        if (left == 1) continue;
+                        if (left == 2)
+                        {
+                            if (!TryBacktrack()) return InterpreterResult.Failed;
+                            continue;
+                        }
+                    }
                     int wakeAr = cursor == 0
                         ? FunctorTable.Lookup(functorId).Arity : -1;
                     int w = WakeBoundary(code, wakeAr, pc);
@@ -732,18 +746,23 @@ public sealed partial class BytecodeInterpreter
                             _engine.SetPc(lateAddr);
                             continue;
                         }
+                        // A bundle's compiled code names the bundle's own
+                        // predicates: one the program has only as code the
+                        // bundle offers is taken now.
+                        del = Tier1Dispatcher?.TakeOfferedCode(functorId);
                         // honour the `unknown` flag (throws on error).
-                        if (Shumway.Core.UnknownProcedure.Fails(_engine, functorId))
+                        if (del is null && Shumway.Core.UnknownProcedure.Fails(_engine, functorId))
                         {
                             if (!TryBacktrack()) return InterpreterResult.Failed;
                             continue;
                         }
                     }
-                    throw new InvalidOperationException(
-                        $"Resume marker at PC 0x{pc:X} decodes to functor "
-                        + $"id {functorId} / cursor {cursor} but no IL "
-                        + "delegate is bound. (A Tier-1 promotion must "
-                        + "have unwired itself mid-query, which is a bug.)");
+                    if (del is null)
+                        throw new InvalidOperationException(
+                            $"Resume marker at PC 0x{pc:X} decodes to functor "
+                            + $"id {functorId} / cursor {cursor} but no IL "
+                            + "delegate is bound. (A Tier-1 promotion must "
+                            + "have unwired itself mid-query, which is a bug.)");
                 }
                 bool resumed = del(_engine, cursor);
                 _engine._ilArtifact = 0;   // no compiled method is on the stack

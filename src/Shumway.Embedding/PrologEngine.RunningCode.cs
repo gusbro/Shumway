@@ -250,7 +250,7 @@ public sealed partial class PrologEngine
     /// when the load did not change the call.</summary>
     private int RetiredCallResume(Activation engine, int calleeFid)
     {
-        if (IlPromotion.ArtifactOfCode(engine.RunningArtifact) is not
+        if (IlPromotion.ArtifactOfCode(engine.RetiredArtifact) is not
                 { RetiredByLoad: true, Sources: { } sources } artifact
             || engine.HostChainTable is not DynChainTable { PatchedCalls: { } patched })
             return -1;

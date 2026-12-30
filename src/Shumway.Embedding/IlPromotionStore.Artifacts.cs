@@ -166,6 +166,29 @@ public sealed partial class IlPromotionStore
     internal Tier1Artifact? LoadRetiredOf(int functorId)
         => !_artifacts.ContainsKey(functorId) && RetiredOf(functorId) is { RetiredByLoad: true } a ? a : null;
 
+    /// <summary>Whether compiled code is installed for the functor.</summary>
+    internal bool HasCodeOf(int functorId) => _artifacts.ContainsKey(functorId);
+
+    /// <summary>Where in the program's bytecode the compiled code of the
+    /// functor goes on at <paramref name="cursor"/>: a region's marker names
+    /// the region, and the point the member. False for a bundle's code, which
+    /// keeps no points.</summary>
+    internal bool TryPlaceOf(int functorId, int cursor, out int codeFid, out int pc)
+    {
+        (codeFid, pc) = (functorId, -1);
+        if (cursor == 0 || (_artifacts.GetValueOrDefault(functorId) ?? RetiredOf(functorId)) is not { } artifact)
+            return false;
+        // A wasm build names its bytecode by address.
+        if (artifact.BuildBase >= 0)
+        {
+            pc = cursor - artifact.BuildBase;
+            return pc >= 0;
+        }
+        if (!artifact.TryGetPoint(cursor, out var point)) return false;
+        (codeFid, pc) = (point.CodeFid, point.Pc);
+        return true;
+    }
+
     /// <summary>ADR-049 (point 16): the wasm build installed for the functor
     /// was compiled against <paramref name="address"/>.</summary>
     internal void NoteBuildBase(int functorId, int address)

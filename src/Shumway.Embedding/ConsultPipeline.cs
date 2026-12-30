@@ -3259,7 +3259,7 @@ internal sealed class ConsultPipeline
             // library pulled in under the swi/scryer dialect), for the runtime
             // dialect-sensitive builtin path.
             manifest.Dialect = E.ActiveLibraryDialect;
-            if (manifest.Dialect is not null) E.NoteDialectedModule();
+            if (manifest.Dialect is not null) E.NoteDialectedModule(manifest.Name);
             // ADR-038 — export-qualified module: record the importable surface and
             // this consult's imports.
             manifest.IsExportQualified = isExportQualified;

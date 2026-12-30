@@ -321,6 +321,7 @@ public sealed partial class IlPredicateCompiler
         // fails with the corrected rows when a method changes.
         Row(ArithBinMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop, MachineRegs.None);
         Row(ArithCmpMethod, MachineRegs.None, MachineRegs.None);
+        Row(NativeQuotientAtMethod, MachineRegs.HeapTop | MachineRegs.Hb | MachineRegs.TrailTop, MachineRegs.None);
         Row(ArithFusedBinMethod, MachineRegs.All, MachineRegs.All);
         Row(ArithFusedCmpMethod, MachineRegs.All, MachineRegs.All);
         Row(ArithFusedBinColdMethod, MachineRegs.All, MachineRegs.All);

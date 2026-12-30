@@ -168,7 +168,7 @@ public sealed partial class Activation
         int resume = EncodeResumeMarker(calleeFunctorId, 0);
         // ADR-049 (point 14): in code a load retired, the bytecode makes the
         // call as the program makes it now.
-        if (_codeRetired && _ilArtifact != 0
+        if (_codeRetired && RetiredArtifact != 0
             && RetiredCallResolver?.Invoke(this, calleeFunctorId) is int at and >= 0)
             resume = at;
         return WakeInterruptOrDrain(arity, resume);
@@ -212,6 +212,7 @@ public sealed partial class Activation
         if (_codeRetired)
         {
             _codeRetired = false;
+            _retiredArtifact = 0;
             RetiredCodeLeft?.Invoke(this);
         }
         if (TryWakeInterrupt(arity, resumePc))

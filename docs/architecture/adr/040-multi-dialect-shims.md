@@ -242,6 +242,31 @@ working explicit mechanism, not as the sole one).
    docs.
 6. **Content sniff (D5.3).** Deferred.
 
+## Amendment (2026-12-30): compiled code and the caller's dialect
+
+A builtin that takes a dialect's reading of its arguments asks for the module
+of its caller, found from the code that runs and the continuations behind it.
+Compiled code leaves the program counter where the interpreter entered it,
+and names its continuations by markers, so a compiled predicate of a module
+loaded as a dialect lost the dialect.
+
+- The predicate that runs is the one the instruction at the program counter
+  calls, or the one its marker names, and a marker on the continuation chain
+  names its predicate.
+- A method is one predicate's as far as these builtins see, so a predicate of
+  a dialect's module that calls a builtin that asks for its caller, or makes
+  a meta-call, is not compiled into another predicate's method: it is no leaf
+  inlined in a caller, and no member of a region whose root is of another
+  module. `BuiltinEntry.AsksCallerDialect` is found as `MayRunGoal` is, and
+  the modules loaded as a dialect are noted by name (`DialectedModules`). An
+  engine with no such module compiles as before.
+- A wasm module that asks the host for a builtin says which predicate asks:
+  the return address of the call, or, for a builtin in tail position, the
+  address of the instruction.
+
+Tests: `CompiledClauseTests.ABuiltinFindsItsCaller`, and
+`CompiledClauseOnTheTierTests` on the wasm tier.
+
 ## Alternatives rejected
 
 - **Sticky engine-wide dialect mode with a conflict guard.** Rejected: it forbids

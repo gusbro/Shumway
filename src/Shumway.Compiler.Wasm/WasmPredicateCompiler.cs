@@ -3243,7 +3243,7 @@ public static class WasmPredicateCompiler
                         return false;               // true/0: on to the next goal
                     }
                     if (TryEmitWakeSupport(ins.I0, ins.Pc,
-                            () => EmitBuiltinRequest(ins.I0, ins.I1, ins.Pc + 9)))
+                            () => EmitBuiltinRequest(ins.I0, ins.I1, ins.Pc + 9, ins.Pc)))
                         return false;
                     if (_env.IsInlineArg(ins.I0))
                     {
@@ -3476,7 +3476,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId, () => Op(new Int64Constant(
                                 _env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3502,7 +3502,7 @@ public static class WasmPredicateCompiler
                         return true;
                     }
                     if (TryEmitWakeSupport(ins.I0, ins.Pc,
-                            () => EmitBuiltinRequest(ins.I0, 0, -1)))
+                            () => EmitBuiltinRequest(ins.I0, 0, -1, ins.Pc)))
                     {
                         EmitProceedReturn();
                         return true;
@@ -3513,7 +3513,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3525,7 +3525,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         }, missIsFailure: false, onValue: () => EmitInlineAttrListWrite(ins.Pc, awDel2));
                         EmitProceedReturn();
@@ -3537,7 +3537,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3549,7 +3549,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3561,7 +3561,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3573,7 +3573,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3585,7 +3585,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3597,7 +3597,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         }, onValue: () => EmitAttrListWalk(ins.Pc));
                         EmitProceedReturn();
@@ -3609,7 +3609,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3621,7 +3621,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3633,7 +3633,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3645,7 +3645,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3657,7 +3657,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3669,7 +3669,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3681,7 +3681,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3693,7 +3693,7 @@ public static class WasmPredicateCompiler
                         {
                             StoreSlot64(WasmAbi.BuiltinId,
                                 () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                            StoreTailRequest(ins.Pc);
                             EmitReturn(WasmVerdict.BuiltinRequest);
                         });
                         EmitProceedReturn();
@@ -3718,7 +3718,7 @@ public static class WasmPredicateCompiler
                     EmitFlagsCheck(ins.Pc);
                     if (!_env.IsDirectBuiltin(ins.I0)) { MetaGuard(18); EmitDeopt(ins.Pc, DeoptStamped); return true; }
                     StoreSlot64(WasmAbi.BuiltinId, () => Op(new Int64Constant(_env.EncodeBuiltinId(ins.I0, 0))));
-                    StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                    StoreTailRequest(ins.Pc);
                     EmitReturn(WasmVerdict.BuiltinRequest);
                     return true;
                 case Opcode.GetFloat: EmitGetFloat(ins); return false;
@@ -5593,7 +5593,7 @@ public static class WasmPredicateCompiler
                     return false;               // true/0: on to the next goal
                 }
                 if (TryEmitWakeSupport(builtinId, ins.Pc,
-                        () => EmitBuiltinRequest(builtinId, 0, ins.Pc + 9)))
+                        () => EmitBuiltinRequest(builtinId, 0, ins.Pc + 9, ins.Pc)))
                     return false;
                 if (_env.IsInlineArg(builtinId))
                 {
@@ -11400,13 +11400,22 @@ public static class WasmPredicateCompiler
         /// <summary>Asks the host to run the builtin: the env trim rides the
         /// id (-1 none), and the chain resumes at <paramref name="resumePc"/>,
         /// or at CP for -1 (a tail call).</summary>
-        private void EmitBuiltinRequest(int builtinId, int envTrim, int resumePc)
+        private void EmitBuiltinRequest(int builtinId, int envTrim, int resumePc, int pc)
         {
             StoreSlot64(WasmAbi.BuiltinId,
                 () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, envTrim))));
-            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(
-                resumePc < 0 ? -1 : _env.EncodeAddress(resumePc))));
+            if (resumePc < 0) StoreTailRequest(pc);
+            else StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(_env.EncodeAddress(resumePc))));
             EmitReturn(WasmVerdict.BuiltinRequest);
+        }
+
+        /// <summary>A builtin in tail position returns to CP: the cursor is -1,
+        /// and Pc names the instruction, by which the host knows whose call it
+        /// is.</summary>
+        private void StoreTailRequest(int pc)
+        {
+            StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+            StoreSlot64(WasmAbi.Pc, () => Op(new Int64Constant(_env.EncodeAddress(pc))));
         }
 
         /// <summary>The builtins the four call forms reach through one entry:
@@ -12729,7 +12738,7 @@ public static class WasmPredicateCompiler
                     EmitProceedReturn();
                     return;
                 }
-                if (TryEmitWakeSupport(builtinId, pc, () => EmitBuiltinRequest(builtinId, 0, -1)))
+                if (TryEmitWakeSupport(builtinId, pc, () => EmitBuiltinRequest(builtinId, 0, -1, pc)))
                 {
                     EmitProceedReturn();
                     return;
@@ -12740,7 +12749,7 @@ public static class WasmPredicateCompiler
                     {
                         StoreSlot64(WasmAbi.BuiltinId,
                             () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, 0))));
-                        StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                        StoreTailRequest(pc);
                         EmitReturn(WasmVerdict.BuiltinRequest);
                     });
                     EmitProceedReturn();
@@ -12752,7 +12761,7 @@ public static class WasmPredicateCompiler
                     {
                         StoreSlot64(WasmAbi.BuiltinId,
                             () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, 0))));
-                        StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                        StoreTailRequest(pc);
                         EmitReturn(WasmVerdict.BuiltinRequest);
                     }, missIsFailure: false, onValue: () => EmitInlineAttrListWrite(pc, awDel0));
                     EmitProceedReturn();
@@ -12764,7 +12773,7 @@ public static class WasmPredicateCompiler
                     {
                         StoreSlot64(WasmAbi.BuiltinId,
                             () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, 0))));
-                        StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                        StoreTailRequest(pc);
                         EmitReturn(WasmVerdict.BuiltinRequest);
                     });
                     EmitProceedReturn();
@@ -12776,7 +12785,7 @@ public static class WasmPredicateCompiler
                     {
                         StoreSlot64(WasmAbi.BuiltinId,
                             () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, 0))));
-                        StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                        StoreTailRequest(pc);
                         EmitReturn(WasmVerdict.BuiltinRequest);
                     });
                     EmitProceedReturn();
@@ -12788,7 +12797,7 @@ public static class WasmPredicateCompiler
                     {
                         StoreSlot64(WasmAbi.BuiltinId,
                             () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, 0))));
-                        StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                        StoreTailRequest(pc);
                         EmitReturn(WasmVerdict.BuiltinRequest);
                     }, onValue: () => EmitAttrListWalk(pc));
                     EmitProceedReturn();
@@ -12800,7 +12809,7 @@ public static class WasmPredicateCompiler
                     {
                         StoreSlot64(WasmAbi.BuiltinId,
                             () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, 0))));
-                        StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                        StoreTailRequest(pc);
                         EmitReturn(WasmVerdict.BuiltinRequest);
                     });
                     EmitProceedReturn();
@@ -12812,7 +12821,7 @@ public static class WasmPredicateCompiler
                     {
                         StoreSlot64(WasmAbi.BuiltinId,
                             () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, 0))));
-                        StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                        StoreTailRequest(pc);
                         EmitReturn(WasmVerdict.BuiltinRequest);
                     });
                     EmitProceedReturn();
@@ -12821,7 +12830,7 @@ public static class WasmPredicateCompiler
                 // A builtin in tail position: run it, then proceed. Cursor -1
                 // is that convention on the wire.
                 StoreSlot64(WasmAbi.BuiltinId, () => Op(new Int64Constant(_env.EncodeBuiltinId(builtinId, 0))));
-                StoreSlot64(WasmAbi.Cursor, () => Op(new Int64Constant(-1)));
+                StoreTailRequest(pc);
                 EmitReturn(WasmVerdict.BuiltinRequest);
                 return;
             }

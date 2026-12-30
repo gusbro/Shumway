@@ -440,6 +440,39 @@ small(L, N) :- len(L, A), len(L, B), N is A + B.
         });
     }
 
+    // A bundle written from sources names the helpers of its clauses as its
+    // build numbered them, and the load derives the module again under other
+    // numbers: after a consult the program has the bundle's helpers only as
+    // the code the bundle offers, which its compiled callers still name.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InABundle_CodeTakenWhenHot_CallsItsHelpersAfterAConsult(bool parts)
+    {
+        WithParts(parts, () =>
+        {
+            var (_, _, src, goals) = Case(Shape.Calling);
+            byte[] bytes = BundleWriter.ToBytes(new Bundle(new[] { new BundleEntry("bigparts", src) }),
+                includeCompiledBytecode: true, includeCompiledIl: true);
+            var e = new PrologEngine();
+            e.IlPromotion.PersistedThreshold = 1;
+            e.IlPromotion.PersistedCallsPerByte = 0;
+            e.LoadBundle(BundleReader.FromBytes(bytes));
+            var oracle = Interpreting(src);
+            int n = 0;
+            foreach (var (goal, template) in goals)
+            {
+                n++;
+                e.ConsultString($"asks{n}(T) :- findall({template}, {goal}, L), term_to_atom(L, T).\n");
+                var r = e.Query($"asks{n}(T).");
+                Assert.True(r.Success, goal);
+                Assert.Equal(All(oracle, goal, template), r["T"]!.ToString());
+            }
+            Assert.True(n >= 3);
+            return 0;
+        });
+    }
+
     // Guards the test above: with the parts off the bundle holds the
     // predicate in one method, or as bytecode.
     [Fact]
