@@ -45,13 +45,16 @@ public sealed class LinkNotesTests
         Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
         var notes = result.Diagnostics.Where(d => d.Code == "arity_implicit_dynamic").ToList();
         Assert.Equal(2, notes.Count);
-        Assert.All(notes, n => Assert.Equal(LinkSeverity.Info, n.Severity));
 
-        string kept = notes.Single(n => n.Message.Contains("kept_i/1")).Message;
-        Assert.DoesNotContain("undeclared", kept);
-        Assert.Contains("asserted in 'fills'", kept);
-        // Nothing in the program gives this one a clause.
-        Assert.Contains("undeclared", notes.Single(n => n.Message.Contains("lone_i/1")).Message);
+        var kept = notes.Single(n => n.Message.Contains("kept_i/1"));
+        Assert.Equal(LinkSeverity.Info, kept.Severity);
+        Assert.Contains("asserted in 'fills'", kept.Message);
+        // Nothing in the program gives this one a clause: it may be a name
+        // written wrong, and the tool prints it.
+        var lone = notes.Single(n => n.Message.Contains("lone_i/1"));
+        Assert.Equal(LinkSeverity.Warning, lone.Severity);
+        Assert.Contains("not defined, declared or asserted", lone.Message);
+        Assert.Contains(":- extrn lone_i/1:interp.", lone.Message);
 
         // Both are in the map, under what they are.
         string map = ShmoBundleMap.GenerateText(result.LinkedObjects, new[] { new PredicateRef("reads", 1) }, result);
@@ -139,7 +142,7 @@ public sealed class LinkNotesTests
         Assert.Contains("fills", result.UnreachableModules);
         var kept = Assert.Single(result.Diagnostics,
             d => d.Code == "arity_implicit_dynamic" && d.Message.Contains("kept_i/1"));
-        Assert.Contains("undeclared", kept.Message);
+        Assert.Contains("not defined, declared or asserted", kept.Message);
 
         // A warning is no note: the tool prints it, and the map has it
         // where it had it.

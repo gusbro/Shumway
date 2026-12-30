@@ -399,6 +399,17 @@ Under the flag:
   in `[]`, and `fail` from an element that is no `->`. The reader writes the
   chain (`ArityCase`), as it writes `once/1` for a snip. A list built as the
   program runs goes to `case/1` of the library.
+- At the link of a program compiled under the mode, a goal written inside
+  `ifthenelse/3`, `ifthen/2`, `not/1`, `\+`, a snip or `case/1` is a call of
+  its clause, as one written beside it: its predicate has to be defined,
+  declared (`:- extrn p/N:interp.`) or asserted somewhere in the program, or
+  the link fails with `missing_predicate`, naming the program's predicate
+  and never a helper of its clause. The compiler reports nothing: it marks
+  each reference as a call or as a goal given to a predicate
+  (`ShmoCallEdge.IsMeta`), and the linker decides. A predicate given only as
+  a goal (to `findall/3`, `bagof/3`, `setof/3`, `call/N`) and defined
+  nowhere links as one with no clauses, with a warning; one the program
+  asserts gets a note.
 - A condition of `:- if` on what a `define` stands for is answered from the
   text: two ground terms, two numbers, `defined/1`. This holds without the
   flag too.

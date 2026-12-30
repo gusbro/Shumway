@@ -1799,12 +1799,11 @@ public static class ShmoCompiler
     /// positions: <c>call/1</c>'s goal (recursively), a <c>call/N</c>
     /// closure's effective target (<c>call(g, X)</c> → <c>g/1</c>), and the
     /// goal arguments of <c>catch/3</c> (goal + recovery),
-    /// <c>findall/3,4</c>, <c>bagof/3</c>, <c>setof/3</c>, <c>forall/2</c>,
-    /// <c>once/1</c>, <c>ignore/1</c>, <c>\+/1</c> and <c>not/1</c> — every
-    /// construct whose goal is meta-dispatched at runtime, matching the set
-    /// <see cref="CollectCalls"/> descends into. Control constructs
-    /// (<c>,</c> <c>;</c> <c>-&gt;</c> <c>*-&gt;</c>) propagate the current
-    /// context; a <c>^/2</c> existential wrapper inside a meta goal is
+    /// <c>findall/3,4</c>, <c>bagof/3</c>, <c>setof/3</c>, <c>forall/2</c>
+    /// and <c>ignore/1</c>: the constructs that take a goal as a term. Control
+    /// constructs (<c>,</c> <c>;</c> <c>-&gt;</c> <c>*-&gt;</c>, <c>\+/1</c>,
+    /// <c>not/1</c>, <c>once/1</c>, <c>ifthen/2</c>, <c>ifthenelse/3</c>)
+    /// propagate the current context; a <c>^/2</c> existential wrapper inside a meta goal is
     /// transparent. Module-qualified goals are skipped (the qualified-ref
     /// channel resolves those). The walk mirrors <see cref="CollectCalls"/>'
     /// target shapes so the recorded indicators line up with the edges the
@@ -1853,12 +1852,15 @@ public static class ShmoCompiler
                     MarkCalls(c.Args[1], inMeta, metaRefs, directRefs);
                     return;
                 }
-                // Negation-as-failure runs its argument as a goal — under
-                // Arity, `\+ und_fact(X)` over a never-asserted fact
-                // predicate is valid (it succeeds). Meta.
-                if ((c.Functor == "\\+" || c.Functor == "not") && c.Args.Length == 1)
+                // The control forms of a compiled program: a goal written in
+                // one is a call of the clause, as one written beside it. The
+                // linker wants its predicate defined somewhere, as the
+                // dialect's own does. A snip is read as once/1.
+                if ((c.Functor is "\\+" or "not" or "once" && c.Args.Length == 1)
+                    || (c.Functor == "ifthen" && c.Args.Length == 2)
+                    || (c.Functor == "ifthenelse" && c.Args.Length == 3))
                 {
-                    MarkCalls(c.Args[0], inMeta: true, metaRefs, directRefs);
+                    foreach (Term arg in c.Args) MarkCalls(arg, inMeta, metaRefs, directRefs);
                     return;
                 }
                 if (c.Functor == ":" && c.Args.Length == 2
@@ -1911,8 +1913,7 @@ public static class ShmoCompiler
                     MarkCalls(c.Args[1], inMeta: true, metaRefs, directRefs);
                     return;
                 }
-                if ((c.Functor == "once" || c.Functor == "ignore")
-                    && c.Args.Length == 1)
+                if (c.Functor == "ignore" && c.Args.Length == 1)
                 {
                     MarkCalls(c.Args[0], inMeta: true, metaRefs, directRefs);
                     return;

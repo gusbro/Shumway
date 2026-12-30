@@ -68,28 +68,43 @@ public sealed class LinkMetaGoalReachTests
         Assert.True(engine.Query("guarded(R), R == done.").Success);
     }
 
-    // A goal there is a meta-call: under arity_compat a predicate with no
-    // clauses in the sources that is called only so links as an empty
-    // dynamic one, as under call/1.
-    [Fact]
-    public void AGoalThereIsAMetaCall_UnderArity()
+    // A goal there is a call of the clause, under arity_compat too: a
+    // predicate with no clauses in the sources has to be declared.
+    [Theory]
+    [InlineData("ifthenelse(X > 0, later_fact(X), true)")]
+    [InlineData("ifthenelse(later_fact(X), true, fail)")]
+    [InlineData("ifthen(later_fact(X), true)")]
+    [InlineData("not(not(later_fact(X)))")]
+    [InlineData("[! later_fact(X) !]")]
+    [InlineData("case([X > 0 -> later_fact(X)])")]
+    public void AGoalThereIsACall_UnderArity(string body)
     {
-        var obj = Compile(@"
+        string source = $@"
             :- public picks/1.
-            picks(X) :- ifthenelse(X > 0, later_fact(X), true).
-            ", "picks", arity: true);
+            picks(X) :- {body}.
+            ";
+        var undeclared = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { Compile(source, "picks", arity: true) },
+            EntryPoints = new[] { new PredicateRef("picks", 1) },
+        });
+        Assert.False(undeclared.Success);
+        var error = Assert.Single(undeclared.Diagnostics, d => d.Code == "missing_predicate");
+        Assert.Contains("later_fact/1", error.Message);
+        Assert.Contains("'picks':picks/1", error.Message);
+
+        var obj = Compile(":- extrn later_fact/1:interp.\n" + source, "picks", arity: true);
         var result = ShmoLinker.Link(new LinkConfig
         {
             Objects = new[] { obj },
             EntryPoints = new[] { new PredicateRef("picks", 1) },
         });
         Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
-        var note = Assert.Single(result.Diagnostics, d => d.Code == "arity_implicit_dynamic");
-        Assert.Contains("later_fact/1", note.Message);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "arity_implicit_dynamic");
 
+        // Declared, it has no clauses until the program adds them.
         var engine = Load(result);
-        Assert.False(engine.Query("picks(1).").Success);
-        Assert.True(engine.Query("assertz(later_fact(1)), picks(1).").Success);
+        Assert.True(engine.Query("\\+ later_fact(_), assertz(later_fact(1)), picks(1).").Success);
     }
 
     private const string Blocks = @"

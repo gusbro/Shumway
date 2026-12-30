@@ -237,15 +237,36 @@ public class Chunk441Tests
     }
 
     // ------------------------------------------------------------------
-    // The meta-builtin goal-argument family also qualifies: findall / \+
-    // over an undeclared fact store is the classic Arity idiom.
+    // A goal given to findall/3 also qualifies, with a warning. A goal
+    // inside a negation is a call of the clause: its predicate has to be
+    // defined, declared or asserted somewhere in the program.
     // ------------------------------------------------------------------
+    [Fact]
+    public void ArityModule_NegationOverUndeclared_IsALinkError()
+    {
+        var obj = CompileArity(
+            ":- public clear/0.\n"
+            + "clear :- \\+ und_store(_).\n", "negfam");
+        var result = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { obj },
+            EntryPoints = new[] { new PredicateRef("clear", 0) },
+        });
+        Assert.False(result.Success);
+        var error = Assert.Single(result.Diagnostics, d => d.Code == "missing_predicate");
+        Assert.Contains("und_store/1", error.Message);
+        // The caller as the program names it, not the helper of its clause.
+        Assert.Contains("'negfam':clear/0", error.Message);
+        Assert.DoesNotContain("$shum", error.Message);
+    }
+
     [Fact]
     public void ArityModule_FindallAndNegation_OverUndeclared_Link()
     {
         var obj = CompileArity(
             ":- public scan/1.\n"
             + ":- public clear/0.\n"
+            + ":- extrn und_store/1:interp.\n"
             + "scan(L) :- findall(X, und_store(X), L).\n"
             + "clear :- \\+ und_store(_).\n", "metafam");
         var result = ShmoLinker.Link(new LinkConfig
@@ -259,7 +280,8 @@ public class Chunk441Tests
         });
         Assert.True(result.Success, string.Join("; ",
             result.Diagnostics.Select(d => d.Message)));
-        Assert.Single(result.Diagnostics, d => d.Code == "arity_implicit_dynamic");
+        // Declared: nothing to say.
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == "arity_implicit_dynamic");
 
         var engine = new PrologEngine();
         engine.LoadBundle(BundleReader.FromBytes(result.Bytes!));

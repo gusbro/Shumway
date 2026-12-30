@@ -200,6 +200,16 @@ needs its parentheses, `p, q -> r` is `p, (q -> r)`, and `- A mod 2` is
 condition that holds, and `Default` when none does; without a default it
 succeeds. It commits to the condition it took, as `ifthenelse/3` does.
 
+When a compiled program is linked, a predicate called inside
+`ifthenelse/3`, `ifthen/2`, `not/1`, `\+`, a snip or `case/1` has to exist,
+as one called in the body itself: defined in some module, declared with
+`:- extrn name/N:interp.`, or asserted somewhere in the program. Otherwise
+`shumway-link` stops with an error that names it and the predicate that
+calls it. A predicate that is only given as a goal to `findall/3`,
+`bagof/3`, `setof/3` or `call/N`, and that nothing defines, declares or
+asserts, is linked with no clauses, and the linker warns: it may be a name
+written wrong.
+
 A key of the recorded database is its name and arity. `recordz(cust(1), a, _)`
 and `recordz(cust(2), b, _)` go to the same chain, `recorded(cust(_), X, _)`
 gives both, and `eraseall(cust(_))` empties it. A loop that reads a record

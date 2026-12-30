@@ -771,12 +771,27 @@ public static class ShmoLinker
                     if (OwnsDynamics(modObj))
                         foreach (var (other, defs) in moduleDefined)
                             if (defs.ContainsKey(edge) && !OwnsDynamics(byModule[other])) { elsewhere = other; break; }
+                    // The caller as the program names it: a helper of a
+                    // clause is the predicate the clause is of.
+                    PredicateRef writtenIn = curPred;
+                    for (int hop = 0; hop < 64 && Shumway.Core.GeneratedNames.HelperKind(writtenIn.Name) is not null; hop++)
+                    {
+                        PredicateRef? from = null;
+                        foreach (var (caller, callees) in modObj.CallGraph)
+                        {
+                            foreach (var callee in callees)
+                                if (callee.Target.Equals(writtenIn)) { from = caller; break; }
+                            if (from is not null) break;
+                        }
+                        if (from is null) break;
+                        writtenIn = from.Value;
+                    }
                     Emit(Undefined(),
                         "missing_predicate",
                         elsewhere is null
-                            ? $"Predicate {edge} (called by '{curMod}':{curPred}{unreached}) is not "
+                            ? $"Predicate {edge} (called by '{curMod}':{writtenIn}{unreached}) is not "
                               + "defined in any linked .shmo, builtin, or prelude."
-                            : $"Predicate {edge} (called by '{curMod}':{curPred}{unreached}) is not defined in "
+                            : $"Predicate {edge} (called by '{curMod}':{writtenIn}{unreached}) is not defined in "
                               + $"module '{curMod}' and it does not import it. '{elsewhere}' defines one: "
                               + $"the module calls it as user:{edge.Name}(...).",
                         curMod);
@@ -848,12 +863,18 @@ public static class ShmoLinker
             }
             perMod.Add(target);
             reached.Add((ownerMod, target));
-            Emit(LinkSeverity.Info, "arity_implicit_dynamic",
-                assertedIn.TryGetValue(target, out var asserter)
-                    ? $"arity: {target} gets its clauses as the program runs (asserted in '{asserter}', "
-                      + $"meta-called from '{ownerMod}'); linked as dynamic."
-                    : $"arity: undeclared predicate {target} (meta-called from "
-                      + $"'{ownerMod}') linked as empty dynamic.", ownerMod);
+            // One the program asserts is said as a note. One nothing defines,
+            // declares or asserts may be a name written wrong: a warning.
+            if (assertedIn.TryGetValue(target, out var asserter))
+                Emit(LinkSeverity.Info, "arity_implicit_dynamic",
+                    $"arity: {target} gets its clauses as the program runs (asserted in '{asserter}', "
+                    + $"meta-called from '{ownerMod}'); linked as dynamic.", ownerMod);
+            else
+                Emit(LinkSeverity.Warning, "arity_implicit_dynamic",
+                    $"arity: {target} is not defined, declared or asserted in the program. '{ownerMod}' "
+                    + "passes it as a goal (to findall/3, call/1 or the like), so it is linked as a "
+                    + "predicate with no clauses. Define it, or declare it with ':- extrn "
+                    + $"{target}:interp.' if its clauses come as the program runs.", ownerMod);
         }
 
         // ----- 6b. Stage 9 (dead-region elimination) seed set -----

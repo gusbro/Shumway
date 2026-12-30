@@ -143,7 +143,10 @@ public static class ShmoBundleMap
         var notes = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var d in result.Diagnostics)
         {
-            if (d.Severity != LinkSeverity.Info) continue;
+            // A predicate linked with no clauses is listed whether the link
+            // noted it or warned of it.
+            if (d.Severity != LinkSeverity.Info
+                && !(d.Severity == LinkSeverity.Warning && d.Code == "arity_implicit_dynamic")) continue;
             if (!notes.TryGetValue(d.Code, out var messages))
                 notes[d.Code] = messages = new List<string>();
             messages.Add(d.Message);
