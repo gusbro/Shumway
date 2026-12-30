@@ -54,8 +54,10 @@ public sealed class RegionMarkerRunTests : IDisposable
 
     private static string NameOf(int fid)
     {
+        // A functor stays when its name dies.
         var (atom, _) = FunctorTable.Lookup(fid);
-        return AtomTable.GetById(atom)?.Name ?? "";
+        try { return AtomTable.GetById(atom)?.Name ?? ""; }
+        catch (InvalidOperationException) when (AtomTable.PoisonDeadIds) { return ""; }
     }
 
     private static bool Named(int fid, string name, int arity)

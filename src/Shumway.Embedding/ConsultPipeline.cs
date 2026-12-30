@@ -2384,7 +2384,8 @@ internal sealed class ConsultPipeline
                 return pendingMultifile?.Contains(fid) == true || E.IsMultifileFunctor(fid);
             },
             LibraryKnown: name => E.TryResolveLibrary(name, out _),
-            FileExists: name => System.IO.File.Exists(E._directory.Resolve(name)),
+            FileExists: name => E._directory.MayRead(name)
+                && System.IO.File.Exists(E._directory.Resolve(name)),
             Unsupported: cond => E.Warn($"warning: unsupported :- if/elif condition ({cond}) — treated as false"),
             // Arity's text runs no goal while it loads.
             RunsUnknown: !E._flags.ArityCompat));
@@ -2656,6 +2657,7 @@ internal sealed class ConsultPipeline
                 // interop method. The block call site materializes its reftype args.
                 foreach (var (n, a) in nativeSpecs)
                 {
+                    E.CheckNativeCode(n);
                     E.MarkNativeFunction(n, a);
                 }
             }
@@ -3038,6 +3040,7 @@ internal sealed class ConsultPipeline
         // An unsupported block raises a consult error (never silently inert).
         if (NativeTransform.HasNativeBlock(clauses))
         {
+            E.CheckNativeCode(E._currentLoadModule ?? PrologEngine.DefaultModuleName);
             var cDecls = nativeDecls is null
                 ? new List<Shumway.Compiler.NativeC.CDecl>()
                 : Shumway.Compiler.NativeC.CParser.ParseDeclarations(nativeDecls.ToString());
@@ -4052,9 +4055,13 @@ internal sealed class ConsultPipeline
             // ADR-071: text with no file of its own includes relative to the
             // engine's directory when it has one.
             : E._consultBaseDir ?? (E._directory.IsPerEngine ? E._directory.Current : null);
+        // One the program may not read is refused, there or not.
         string? file = Shumway.Compiler.Parsing.SourceInclusion.Resolve(spec, dir, LibraryText, out Term? formal,
-            E.SourceFileExists);
-        if (file is not null)
+            name => !E._directory.MayRead(name) || E.SourceFileExists(name));
+        if (file is not null && !E._directory.MayRead(file))
+            formal = new CompoundTerm("permission_error", new Term[]
+                { new AtomTerm("open"), new AtomTerm("source_sink"), spec });
+        else if (file is not null)
         {
             var open = new List<string?>(reader.IncludedFiles) { E._currentLoadFile };
             formal = Shumway.Compiler.Parsing.SourceInclusion.Cycle(spec, file, open);
@@ -4084,7 +4091,7 @@ internal sealed class ConsultPipeline
         string? LibraryText(string name)
         {
             foreach (string libDir in E.EnumerateLibraryDirs())
-                if (Shumway.Compiler.Parsing.SourceInclusion.Existing(name, libDir, E.SourceFileExists) is { } found)
+                if (Shumway.Compiler.Parsing.SourceInclusion.Existing(name, libDir, E.ProgramFileExists) is { } found)
                     return found;
             return null;
         }

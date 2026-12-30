@@ -226,15 +226,16 @@ public static partial class MetaBuiltins
     public static bool ArityChmod(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "chmod/2");
-        string osPath = engine.OsPath(path);
+        Cell wanted = MaterializeRegisterAsCell(engine, 1);
+        bool asks = wanted.Tag is Tag.Ref or Tag.AttVar;
+        string osPath = engine.OsPath(path, asks ? FileUse.Look : FileUse.Change);
         if (!System.IO.File.Exists(osPath) && !System.IO.Directory.Exists(osPath)) return false;
 
         // .NET's FileAttributes has the same numeric values.
         const int Readable = 1 | 2 | 4 | 16 | 32;
         const int Settable = 1 | 2 | 4 | 32;
         int current = (int)System.IO.File.GetAttributes(osPath);
-        Cell wanted = MaterializeRegisterAsCell(engine, 1);
-        if (wanted.Tag is Tag.Ref or Tag.AttVar)
+        if (asks)
             return engine.UnifyRegisterWithCell(1, Cell.Int(current & Readable));
 
         long asked = RequireArityInteger(engine, 1);

@@ -70,8 +70,12 @@ in flight can finish in it.
    snapshot, links it alone,
    `Linker.Link([clone], loadOffset: end of the code space, externalSymbols:
    the running address map)`, and appends the bytes with
-   `Activation.AppendCode`, the path a mid-query `assertz` uses; its switch
-   tables join the program's. The clone carries a functor of its own
+   `Activation.AppendCode`, the path a mid-query `assertz` uses. Its switch
+   tables take the same slots in the list of every open query and of every
+   later one. A module steps aside to an address, whoever called it, so the
+   region is linked only while every open query runs on the same program: with
+   one open since before a load, the predicate stays on Tier-0 for the query
+   that asks, and a later one asks again. The clone carries a functor of its own
    (`$snapshot$name/arity`), so a call inside it to the predicate itself
    links to the live `enter_dynamic` chain and not to the shadow: after a
    deopt, a recursive call from the shadow's bytecode reaches the predicate

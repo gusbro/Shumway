@@ -12,10 +12,23 @@ public static partial class MetaBuiltins
     // existence / permission failures so catch/3 can match them.
     // ============================================================================
 
+    // What the platform raises when a file cannot be used, as an ISO error of
+    // the path the program gave.
+    private static bool IsFileFailure(Exception ex) => ex is IOException or UnauthorizedAccessException;
+
+    private static ShumwayPrologException FileError(Exception ex, string action, string type, string path)
+        => new(ex switch
+        {
+            FileNotFoundException or DirectoryNotFoundException =>
+                IsoError.ExistenceError(type, new AtomTerm(path)),
+            UnauthorizedAccessException => IsoError.PermissionError(action, type, new AtomTerm(path)),
+            _ => IsoError.SystemError(ex.Message),
+        });
+
     public static bool Mkdir1(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "mkdir/1");
-        try { System.IO.Directory.CreateDirectory(engine.OsPath(path)); }
+        try { System.IO.Directory.CreateDirectory(engine.OsPath(path, FileUse.Change)); }
         catch (UnauthorizedAccessException)
         {
             if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "mkdir/1", path) == true) return false;
@@ -35,13 +48,13 @@ public static partial class MetaBuiltins
     public static bool Rmdir1(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "rmdir/1");
-        if (!System.IO.Directory.Exists(engine.OsPath(path)))
+        if (!System.IO.Directory.Exists(engine.OsPath(path, FileUse.Change)))
         {
             if (engine.Streams?.FileErrorFails(StreamRegistry.PathNotFoundCode, "rmdir/1", path) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("directory", new AtomTerm(path)));
         }
-        try { System.IO.Directory.Delete(engine.OsPath(path), recursive: false); }
+        try { System.IO.Directory.Delete(engine.OsPath(path, FileUse.Change), recursive: false); }
         catch (IOException)
         {
             // Non-empty directory or in use.
@@ -59,14 +72,14 @@ public static partial class MetaBuiltins
     public static bool Delete1(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "delete/1");
-        if (!System.IO.File.Exists(engine.OsPath(path)))
+        if (!System.IO.File.Exists(engine.OsPath(path, FileUse.Change)))
         {
-            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(engine.OsPath(path)), "delete/1", path) == true)
+            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(engine.OsPath(path, FileUse.Change)), "delete/1", path) == true)
                 return false;
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("source_sink", new AtomTerm(path)));
         }
-        try { System.IO.File.Delete(engine.OsPath(path)); }
+        try { System.IO.File.Delete(engine.OsPath(path, FileUse.Change)); }
         catch (UnauthorizedAccessException)
         {
             if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "delete/1", path) == true) return false;
@@ -85,20 +98,20 @@ public static partial class MetaBuiltins
     {
         string from = RequireAtomPath(engine, register: 0, builtin: "rename/2");
         string to = RequireAtomPath(engine, register: 1, builtin: "rename/2");
-        if (!System.IO.File.Exists(engine.OsPath(from)))
+        if (!System.IO.File.Exists(engine.OsPath(from, FileUse.Change)))
         {
-            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(engine.OsPath(from)), "rename/2", from) == true)
+            if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(engine.OsPath(from, FileUse.Change)), "rename/2", from) == true)
                 return false;
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("source_sink", new AtomTerm(from)));
         }
-        if (System.IO.File.Exists(engine.OsPath(to)))
+        if (System.IO.File.Exists(engine.OsPath(to, FileUse.Change)))
         {
             if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "rename/2", to) == true) return false;
             throw new ShumwayPrologException(
                 IsoError.PermissionError("create", "source_sink", new AtomTerm(to)));
         }
-        try { System.IO.File.Move(engine.OsPath(from), engine.OsPath(to)); }
+        try { System.IO.File.Move(engine.OsPath(from, FileUse.Change), engine.OsPath(to, FileUse.Change)); }
         catch (UnauthorizedAccessException)
         {
             if (engine.Streams?.FileErrorFails(StreamRegistry.AccessDeniedCode, "rename/2", from) == true) return false;
@@ -116,7 +129,7 @@ public static partial class MetaBuiltins
     public static bool ExistsFile1(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "exists_file/1");
-        return System.IO.File.Exists(engine.OsPath(path));
+        return PrologPath.IsUsable(path) && System.IO.File.Exists(engine.OsPath(path, FileUse.Look));
     }
 
     /// <summary>GProlog-compatible <c>file_permission(+File, +Permission)</c>:
@@ -130,8 +143,9 @@ public static partial class MetaBuiltins
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "file_permission/2");
         string perm = RequireAtomPath(engine, register: 1, builtin: "file_permission/2");
-        bool isFile = System.IO.File.Exists(engine.OsPath(path));
-        bool isDir = System.IO.Directory.Exists(engine.OsPath(path));
+        bool usable = PrologPath.IsUsable(path);
+        bool isFile = usable && System.IO.File.Exists(engine.OsPath(path, FileUse.Look));
+        bool isDir = usable && System.IO.Directory.Exists(engine.OsPath(path, FileUse.Look));
         switch (perm)
         {
             case "read":
@@ -139,7 +153,7 @@ public static partial class MetaBuiltins
             case "write":
                 if (isDir) return true;
                 if (!isFile) return false;
-                return (System.IO.File.GetAttributes(engine.OsPath(path))
+                return (System.IO.File.GetAttributes(engine.OsPath(path, FileUse.Look))
                         & System.IO.FileAttributes.ReadOnly) == 0;
             case "execute":
                 if (!isFile) return false;
@@ -154,7 +168,7 @@ public static partial class MetaBuiltins
                 // compiler sees every path produce a value.
                 return false;
 #else
-                return (System.IO.File.GetUnixFileMode(engine.OsPath(path))
+                return (System.IO.File.GetUnixFileMode(engine.OsPath(path, FileUse.Look))
                         & (System.IO.UnixFileMode.UserExecute
                            | System.IO.UnixFileMode.GroupExecute
                            | System.IO.UnixFileMode.OtherExecute)) != 0;
@@ -173,12 +187,12 @@ public static partial class MetaBuiltins
     {
         string from = RequireAtomPath(engine, register: 0, builtin: "copy_file/2");
         string to = RequireAtomPath(engine, register: 1, builtin: "copy_file/2");
-        if (!System.IO.File.Exists(engine.OsPath(from)))
+        if (!System.IO.File.Exists(engine.OsPath(from, FileUse.Read)))
             throw new ShumwayPrologException(IsoError.ExistenceError(
                 "source_sink", new AtomTerm(from), engine));
         try
         {
-            System.IO.File.Copy(engine.OsPath(from), engine.OsPath(to), overwrite: true);
+            System.IO.File.Copy(engine.OsPath(from, FileUse.Read), engine.OsPath(to, FileUse.Write), overwrite: true);
         }
         catch (UnauthorizedAccessException)
         {
@@ -199,6 +213,7 @@ public static partial class MetaBuiltins
     public static bool GetEnv2(Activation engine)
     {
         string name = RequireAtomPath(engine, register: 0, builtin: "getenv/2");
+        engine.CheckAccess(static access => access.Environment, "environment");
         string? value = Environment.GetEnvironmentVariable(name);
         if (value is null) return false;
         Cell c = Materializer.MaterializeAsCell(engine, new AtomTerm(value));
@@ -208,7 +223,7 @@ public static partial class MetaBuiltins
     public static bool ExistsDirectory1(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "exists_directory/1");
-        return System.IO.Directory.Exists(engine.OsPath(path));
+        return PrologPath.IsUsable(path) && System.IO.Directory.Exists(engine.OsPath(path, FileUse.Look));
     }
 
     // ============================================================================
@@ -240,7 +255,8 @@ public static partial class MetaBuiltins
         // there, which no catch/3 takes.
         if (!Shumway.Core.RuntimeCaps.SupportsNetworkAndProcesses)
             throw new Shumway.Core.PrologRuntimeException(
-                "system_error", "a browser has no sockets and cannot start programs");
+                "system_error", NoNetworkOrProcesses);
+        engine.CheckAccess(static access => access.Processes, "process");
         // Diagnostic dry-run: record every command instead of executing it.
         // A destructive command with a mis-resolved path (an `rmdir /S /Q`
         // aimed at the wrong directory) can only be examined safely this way.
@@ -322,12 +338,20 @@ public static partial class MetaBuiltins
             Tag.Int => c.AsInt,
             Tag.Float => Cell.DecodeFloat(c, engine.GetHeap(c.FloatPairedIndex)),
             Tag.Ref or Tag.AttVar => throw new ShumwayPrologException(IsoError.InstantiationError()),
-            _ => throw new ShumwayPrologException(IsoError.TypeError("number", new AtomTerm("sleep"))),
+            Tag.BigInt or Tag.Rational => Shumway.Builtins.ArithmeticEvaluator.Evaluate(engine, c).AsDouble(),
+            _ => throw new Shumway.Core.PrologRuntimeException("type_error", "number", engine, c),
         };
         if (seconds <= 0) return true;
         // Sleeping is not work: a host's clock of the engine's CPU time stops.
         bool working = engine.Host is PrologEngine { WorkClock: { } clock } && clock.Stop();
-        try { System.Threading.Thread.Sleep(TimeSpan.FromSeconds(seconds)); }
+        try
+        {
+            // The platform's sleep takes 24 days at most.
+            const double longest = 86_400;
+            for (; seconds > longest; seconds -= longest)
+                System.Threading.Thread.Sleep(TimeSpan.FromSeconds(longest));
+            System.Threading.Thread.Sleep(TimeSpan.FromSeconds(seconds));
+        }
         finally { if (working) ((PrologEngine)engine.Host!).WorkClock!.Start(); }
         return true;
     }
@@ -339,7 +363,7 @@ public static partial class MetaBuiltins
         // doesn't exist) but portable code sizes it — always 0.
         if (Shumway.Core.PrologPath.IsNullDevice(path))
             return engine.UnifyRegisterWithCell(1, Cell.Int(0));
-        var info = new System.IO.FileInfo(engine.OsPath(path));
+        var info = new System.IO.FileInfo(engine.OsPath(path, FileUse.Look));
         if (!info.Exists)
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("source_sink", new AtomTerm(path)));
@@ -349,7 +373,7 @@ public static partial class MetaBuiltins
     public static bool FileModificationTime2(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "file_modification_time/2");
-        var info = new System.IO.FileInfo(engine.OsPath(path));
+        var info = new System.IO.FileInfo(engine.OsPath(path, FileUse.Look));
         if (!info.Exists)
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("source_sink", new AtomTerm(path)));
@@ -360,11 +384,13 @@ public static partial class MetaBuiltins
     public static bool DirectoryFiles2(Activation engine)
     {
         string path = RequireAtomPath(engine, register: 0, builtin: "directory_files/2");
-        if (!System.IO.Directory.Exists(engine.OsPath(path)))
+        if (!System.IO.Directory.Exists(engine.OsPath(path, FileUse.Look)))
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("directory", new AtomTerm(path)));
         Term list = new AtomTerm("[]");
-        var entries = System.IO.Directory.GetFileSystemEntries(engine.OsPath(path));
+        string[] entries;
+        try { entries = System.IO.Directory.GetFileSystemEntries(engine.OsPath(path, FileUse.Look)); }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "access", "directory", path); }
         // Reverse source order so the cons chain lists them in order;
         // prepend '..' and '.' last so they head the list (SWI shape).
         for (int i = entries.Length - 1; i >= 0; i--)

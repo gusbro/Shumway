@@ -380,7 +380,8 @@ public static partial class MetaBuiltins
                 return true;
             case Shumway.Compiler.Ast.AtomTerm a:
             {
-                string path = host.ResolveSourcePath(engine.OsPath(a.Name), host._flags.ArityCompat);   // consult(algo) → algo.pl
+                string path = host.ResolveSourcePath(engine.OsPathUnchecked(a.Name), host._flags.ArityCompat);   // consult(algo) → algo.pl
+                engine.CheckFileUse(path, FileUse.Read, a.Name);
                 if (!host.SourceFileExists(path))
                 {
                     if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(path)) == true)
@@ -506,7 +507,7 @@ public static partial class MetaBuiltins
         // A relative name resolves against the directory of the file being
         // loaded, as `:- include/1` does — `:- ensure_loaded(file_1)` inside
         // dir/main.pl means dir/file_1.pl, not one relative to the CWD.
-        string resolved = host.ResolveSourcePath(engine.OsPath(path));
+        string resolved = host.ResolveSourcePath(engine.OsPathUnchecked(path));
         if (!host.SourceFileExists(resolved)
             && host._consultBaseDir is { } baseDir
             && !Shumway.Core.PrologPath.IsRooted(path))
@@ -515,6 +516,7 @@ public static partial class MetaBuiltins
                 System.IO.Path.Combine(baseDir, path));
             if (host.SourceFileExists(rebased)) resolved = rebased;
         }
+        engine.CheckFileUse(resolved, FileUse.Read, path);
         path = resolved;
         if (!host.SourceFileExists(path))
             throw new Shumway.Core.PrologRuntimeException(
@@ -650,7 +652,7 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "save_state/1 requires the engine to be hosted by a PrologEngine.");
         string path = RequireAtomPath(engine, register: 0, builtin: "save_state/1");
-        host.SaveState(path, dynamicOnly: false);
+        SaveTo(engine, path, target => host.SaveState(target, dynamicOnly: false));
         return true;
     }
 
@@ -664,7 +666,7 @@ public static partial class MetaBuiltins
         string path = RequireAtomPath(engine, register: 0, builtin: "save_state/2");
         Term opts = MaterializeRegister(engine, 1);
         bool dynamicOnly = ExtractDynamicOnly(opts);
-        host.SaveState(path, dynamicOnly);
+        SaveTo(engine, path, target => host.SaveState(target, dynamicOnly));
         return true;
     }
 
@@ -689,8 +691,15 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "save/1 requires the engine to be hosted by a PrologEngine.");
         string path = RequireAtomPath(engine, register: 0, builtin: "save/1");
-        host.SaveDbToFile(path);
+        SaveTo(engine, path, host.SaveDbToFile);
         return true;
+    }
+
+    private static void SaveTo(Activation engine, string path, Action<string> write)
+    {
+        string target = engine.OsPath(path, FileUse.Write);
+        try { write(target); }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", path); }
     }
 
     /// <summary><c>restore/0</c> — Arity-compatible destructive replace:
@@ -716,17 +725,18 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "restore/1 requires the engine to be hosted by a PrologEngine.");
         string path = RequireAtomPath(engine, register: 0, builtin: "restore/1");
-        if (!System.IO.File.Exists(engine.OsPath(path)))
+        if (!System.IO.File.Exists(engine.OsPath(path, FileUse.Read)))
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         try { host.RestoreDbFromFile(engine, path); }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
         {
             throw new Shumway.Core.PrologRuntimeException(
                 "type_error", "save_file",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", path); }
         return true;
     }
 
@@ -739,19 +749,20 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "restore_state/1 requires the engine to be hosted by a PrologEngine.");
         string path = RequireAtomPath(engine, register: 0, builtin: "restore_state/1");
-        if (!System.IO.File.Exists(engine.OsPath(path)))
+        if (!System.IO.File.Exists(engine.OsPath(path, FileUse.Read)))
             throw new Shumway.Core.PrologRuntimeException(
                 "existence_error", "source_sink",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         var prevLive = host._liveConsultEngine;
         host._liveConsultEngine = engine;
         try { host.RestoreState(path); }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
         {
             throw new Shumway.Core.PrologRuntimeException(
                 "type_error", "save_state_file",
                 (object)new Shumway.Compiler.Ast.AtomTerm(path));
         }
+        catch (Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", path); }
         finally { host._liveConsultEngine = prevLive; }
         return true;
     }
@@ -801,7 +812,8 @@ public static partial class MetaBuiltins
                 "reconsult/1 requires the engine to be hosted by a PrologEngine.");
 
         string given = FileSpecAtom(engine, MaterializeRegister(engine, 0), out string? intoModule);
-        string path = host.ResolveSourcePath(engine.OsPath(given), host._flags.ArityCompat);   // reconsult(algo) → algo.pl
+        string path = host.ResolveSourcePath(engine.OsPathUnchecked(given), host._flags.ArityCompat);   // reconsult(algo) → algo.pl
+        engine.CheckFileUse(path, FileUse.Read, given);
         if (!host.SourceFileExists(path))
         {
             if (engine.Streams?.FileErrorFails(StreamRegistry.MissingFileCode(path)) == true)

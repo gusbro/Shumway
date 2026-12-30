@@ -217,7 +217,7 @@ public sealed class ArityConsultedDatabaseTests : IDisposable
     {
         string broken = FileOf("broken.shum", "not a bundle");
         var engine = Engine();
-        Assert.ThrowsAny<InvalidDataException>(() => engine.Query($"consult('{broken}')."));
+        Holds(engine, $"catch(consult('{broken}'), error(system_error(_), _), true).");
         engine.ConsultString("h(1).\n");
         Holds(engine, @"\+ predicate_property(h(_), dynamic).");
     }

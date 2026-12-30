@@ -33,13 +33,9 @@ public sealed partial class IlPredicateCompiler
         if (predicate.ClauseCount > 1
             && TryDescribeIndexedAtomPredicate(predicate, out var info))
         {
-            lock (IndexedDelegateHolder.RegistrationLock)
-            {
-                int profileKey = IlProfileCounters.Allocate(info!.Clauses.Count);
-                var del = CompileIndexedAtomPredicateUnlocked(
-                    predicate, info, profileKey, groundOrder: null);
-                return new PgoCompileResult(del, profileKey);
-            }
+            int profileKey = IlProfileCounters.Allocate(info!.Clauses.Count);
+            return new PgoCompileResult(
+                CompileIndexedAtomPredicate(predicate, info, profileKey, groundOrder: null), profileKey);
         }
         return new PgoCompileResult(Compile(predicate, calleeMap), -1);
     }
@@ -77,13 +73,9 @@ public sealed partial class IlPredicateCompiler
             // among equally-cold atoms don't matter.
             Array.Sort(order, (a, b) => counts[b].CompareTo(counts[a]));
         }
-        lock (IndexedDelegateHolder.RegistrationLock)
-        {
-            var del = CompileIndexedAtomPredicateUnlocked(
-                predicate, info, profileKey: -1, groundOrder: order);
-            IlProfileCounters.Release(profileKey);
-            return del;
-        }
+        var del = CompileIndexedAtomPredicate(predicate, info, profileKey: -1, groundOrder: order);
+        IlProfileCounters.Release(profileKey);
+        return del;
     }
 
     // ============================================================================

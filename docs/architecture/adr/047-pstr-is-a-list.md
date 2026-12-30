@@ -16,11 +16,12 @@ The two follow-ups this ADR originally deferred both shipped in v1:
   promise is bounded memory *for grammars that commit*: a grammar that can
   still backtrack must keep the input it consumed, by definition — no
   representation changes that. The committing case did NOT need the precise
-  control-stack scan this ADR predicted: the retention was two concrete
+  control-stack scan this ADR predicted: the retention was three concrete
   bugs (orphaned attr-trail-log records, dead choice points under
-  LCO-reused frames), and with those fixed the conservative scan matches
+  LCO-reused frames, and the frame of a clause that ends in `call(G)`, kept
+  with `G` while the goal ran), and with those fixed the conservative scan matches
   the precise walk in practice. Measured: a lazy DCG over 4.1 MB holds
-  ~1k live cells mid-parse and 18 at the end.
+  under 3k live cells mid-parse and 18 at the end.
 
 ## Context
 

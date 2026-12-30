@@ -1386,7 +1386,8 @@ public sealed partial class IlPromotionStore
         var deadline = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
-            DrainCompletedCompiles();
+            if (AsHostChange is { } asChange) asChange(DrainCompletedCompiles);
+            else DrainCompletedCompiles();
             if (_pendingCompiles.Count == 0 && _pendingCps.Count == 0) return true;
             if (deadline.ElapsedMilliseconds > timeoutMs) return false;
             System.Threading.Thread.Sleep(1);

@@ -63,6 +63,10 @@ public sealed partial class IlPredicateCompiler
     public static int HeadFormOf(Delegate head, Delegate del, int cursor)
         => PartOf(head, del) is int part and >= 0 ? HeadCursor(part, cursor) : cursor;
 
+    /// <summary>Whether <paramref name="del"/> is one of the parts
+    /// <paramref name="head"/> runs.</summary>
+    public static bool IsPartOf(Delegate head, Delegate del) => PartOf(head, del) >= 0;
+
     // While a part is emitted: its HeadCursor base. 0 otherwise. A thread's
     // own, as the owner it is read with: compiles run on several threads.
     [ThreadStatic] private static int _emitPartCursorBase;
@@ -134,11 +138,11 @@ public sealed partial class IlPredicateCompiler
     }
 
     private IlEmit EmitWholeIndexed(CompiledPredicate predicate, IlIndexedDispatchInfo info,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, int holderKey)
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, DelegateHolder self)
     {
         var emit = NewPredicateEmit($"ShumwayIl_idx_{predicate.FunctorId}");
         AttachRegisterFile(emit);   // ADR-060
-        EmitIndexedDispatchBody(emit, predicate, info, calleeMap, SelfFromHolder(holderKey),
+        EmitIndexedDispatchBody(emit, predicate, info, calleeMap, SelfFromHolder(self),
             typeof(Func<Activation, int, bool>));   // runtime path: SelfFromHolder → Func
         EmitRegionTail(emit);
         return emit;
@@ -150,67 +154,64 @@ public sealed partial class IlPredicateCompiler
         CompiledPredicate predicate, IlIndexedDispatchInfo info,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap)
     {
-        lock (IndexedDelegateHolder.RegistrationLock)
-        {
-            int headKey = _nextHolderKey;
-            var whole = EmitWholeIndexed(predicate, info, calleeMap, headKey);
-            return CompileIndexedInParts(predicate, info, calleeMap, headKey, MethodLoad(whole, info))
-                ?? throw new IlJitLimitsException("no cut of its clauses fits a method");
-        }
+        var whole = EmitWholeIndexed(predicate, info, calleeMap, new DelegateHolder());
+        return CompileIndexedInParts(predicate, info, calleeMap, MethodLoad(whole, info))
+            ?? throw new IlJitLimitsException("no cut of its clauses fits a method");
     }
 
-    /// <summary>Emits the predicate as a head and parts and registers them.
-    /// Null when no cut tried leaves every part within the limits. The caller
-    /// holds the registration lock and owns <paramref name="headKey"/>.</summary>
+    /// <summary>Emits the predicate as a head and parts. Null
+    /// when no cut tried leaves every part within the limits.</summary>
     private PredicateDelegate? CompileIndexedInParts(
         CompiledPredicate predicate, IlIndexedDispatchInfo info,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, int headKey, double load)
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, double load)
     {
         IndexGraph? graph = IlIndexGraph.Build(info);
         if (graph is null) return null;
         int clauses = info.Clauses.Count;
         int parts = Math.Max(2, (int)Math.Ceiling(load / PartFill));
-        int nextKey = Math.Max(_nextHolderKey, headKey + 1);
-        try
+        for (int attempt = 0; attempt < PartAttempts; attempt++)
         {
-            for (int attempt = 0; attempt < PartAttempts; attempt++)
+            parts = Math.Min(parts, clauses);
+            if (parts > MaxParts) return null;
+            var plan = CutIndexedParts(info, parts);
+            var self = new DelegateHolder();
+            var holders = NewHolders(plan.Parts.Length);
+            var delegates = EmitIndexedParts(predicate, plan, calleeMap, self, holders);
+            if (delegates is null)
             {
-                parts = Math.Min(parts, clauses);
-                if (parts > MaxParts) return null;
-                var plan = CutIndexedParts(info, parts);
-                int baseKey = nextKey;
-                nextKey += plan.Parts.Length;
-                var delegates = EmitIndexedParts(predicate, plan, calleeMap, headKey, baseKey);
-                if (delegates is null)
-                {
-                    if (parts == clauses) return null;   // a clause alone is past a limit
-                    parts = parts * 3 / 2 + 1;
-                    continue;
-                }
-                for (int j = 0; j < delegates.Length; j++)
-                {
-                    // Compiled here, with the head, and not at a part's first call.
-                    RuntimeHelpers.PrepareDelegate(delegates[j]);
-                    IndexedDelegateHolder.Register(baseKey + j, delegates[j]);
-                }
-                PredicateDelegate head =
-                    new PartsHead(delegates, graph, plan.PartOfNode, plan.CursorOfNode).Run;
-                NoteArtifactDelegate(head, Array.Empty<object>());
-                IndexedDelegateHolder.Register(headKey, head);
-                LastPartCount = delegates.Length;
-                LastPartsWereAChain = false;
-                return head;
+                if (parts == clauses) return null;   // a clause alone is past a limit
+                parts = parts * 3 / 2 + 1;
+                continue;
             }
-            return null;
+            for (int j = 0; j < delegates.Length; j++)
+            {
+                // Compiled here, with the head, and not at a part's first call.
+                RuntimeHelpers.PrepareDelegate(delegates[j]);
+                holders[j].Set(delegates[j]);
+            }
+            PredicateDelegate head =
+                new PartsHead(delegates, graph, plan.PartOfNode, plan.CursorOfNode).Run;
+            NoteArtifactDelegate(head, Array.Empty<object>());
+            self.Set(head);
+            LastPartCount = delegates.Length;
+            LastPartsWereAChain = false;
+            return head;
         }
-        finally { _nextHolderKey = nextKey; }
+        return null;
+    }
+
+    private static DelegateHolder[] NewHolders(int count)
+    {
+        var holders = new DelegateHolder[count];
+        for (int j = 0; j < count; j++) holders[j] = new DelegateHolder();
+        return holders;
     }
 
     private PredicateDelegate[]? EmitIndexedParts(
         CompiledPredicate predicate, IndexedPartPlan plan,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, int headKey, int baseKey)
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, DelegateHolder head, DelegateHolder[] holders)
     {
-        var part = new IndexedPart { Head = SelfFromHolder(headKey) };
+        var part = new IndexedPart { Head = SelfFromHolder(head) };
         var delegates = new PredicateDelegate[plan.Parts.Length];
         for (int j = 0; j < delegates.Length; j++)
         {
@@ -220,7 +221,7 @@ public sealed partial class IlPredicateCompiler
             try
             {
                 EmitIndexedDispatchBody(emit, predicate, plan.Parts[j], calleeMap,
-                    SelfFromHolder(baseKey + j), typeof(Func<Activation, int, bool>), part);
+                    SelfFromHolder(holders[j]), typeof(Func<Activation, int, bool>), part);
                 EmitRegionTail(emit);
             }
             finally { _emitPartCursorBase = 0; }
@@ -337,11 +338,11 @@ public sealed partial class IlPredicateCompiler
     }
 
     private IlEmit EmitWholeChain(CompiledPredicate predicate, TryMeElseChainInfo info,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, int holderKey)
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, DelegateHolder self)
     {
         var emit = NewPredicateEmit($"ShumwayIl_tryelse_{predicate.FunctorId}");
         AttachRegisterFile(emit);   // ADR-060
-        EmitTryMeElseChainBody(emit, predicate, info, calleeMap, SelfFromHolder(holderKey),
+        EmitTryMeElseChainBody(emit, predicate, info, calleeMap, SelfFromHolder(self),
             typeof(Func<Activation, int, bool>));   // runtime path: SelfFromHolder → Func
         EmitRegionTail(emit);
         return emit;
@@ -350,72 +351,63 @@ public sealed partial class IlPredicateCompiler
     /// <summary>A chain of clauses with no index, as parts: each a run of
     /// consecutive clauses, the last of them followed by a bridge to the
     /// first clause of the next part. The head runs a call in the first part
-    /// and a part's own points in that part. Null when no cut tried leaves every part within the limits. The
-    /// caller holds the registration lock and owns <paramref name="headKey"/>.</summary>
+    /// and a part's own points in that part. Null when no cut tried leaves
+    /// every part within the limits.</summary>
     private PredicateDelegate? CompileChainInParts(
         CompiledPredicate predicate, TryMeElseChainInfo info,
-        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, int headKey, double load)
+        IReadOnlyDictionary<int, CompiledPredicate>? calleeMap, double load)
     {
         int clauses = info.Clauses.Count;
         int parts = Math.Max(2, (int)Math.Ceiling(load / PartFill));
-        int nextKey = Math.Max(_nextHolderKey, headKey + 1);
-        try
+        for (int attempt = 0; attempt < PartAttempts; attempt++)
         {
-            for (int attempt = 0; attempt < PartAttempts; attempt++)
+            parts = Math.Min(parts, clauses);
+            if (parts > MaxParts) return null;
+            int[] partOfClause = CutClauses(info.Clauses, parts);
+            int count = partOfClause[clauses - 1] + 1;
+            var holders = NewHolders(count);
+            var delegates = new PredicateDelegate[count];
+            bool fits = true;
+            for (int j = 0, from = 0; j < count; j++)
             {
-                parts = Math.Min(parts, clauses);
-                if (parts > MaxParts) return null;
-                int[] partOfClause = CutClauses(info.Clauses, parts);
-                int count = partOfClause[clauses - 1] + 1;
-                int baseKey = nextKey;
-                nextKey += count;
-                int Key(int j) => baseKey + j;
-
-                var delegates = new PredicateDelegate[count];
-                bool fits = true;
-                for (int j = 0, from = 0; j < count; j++)
+                var run = new List<(int Start, int End)>();
+                for (; from < clauses && partOfClause[from] == j; from++) run.Add(info.Clauses[from]);
+                var emit = NewPredicateEmit($"ShumwayIl_tryelse_{predicate.FunctorId}_part{j}");
+                AttachRegisterFile(emit);   // ADR-060
+                _emitPartCursorBase = HeadCursor(j, 0);
+                try
                 {
-                    var run = new List<(int Start, int End)>();
-                    for (; from < clauses && partOfClause[from] == j; from++) run.Add(info.Clauses[from]);
-                    var emit = NewPredicateEmit($"ShumwayIl_tryelse_{predicate.FunctorId}_part{j}");
-                    AttachRegisterFile(emit);   // ADR-060
-                    _emitPartCursorBase = HeadCursor(j, 0);
-                    try
-                    {
-                        EmitTryMeElseChainBody(emit, predicate, new TryMeElseChainInfo { Clauses = run },
-                            calleeMap, SelfFromHolder(Key(j)), typeof(Func<Activation, int, bool>),
-                            new ChainPart { Next = j + 1 < count ? SelfFromHolder(Key(j + 1)) : null });
-                        EmitRegionTail(emit);
-                    }
-                    finally { _emitPartCursorBase = 0; }
-                    if (IlJitLimits.Exceeded(emit, out _)) { fits = false; break; }
-                    delegates[j] = FinishEmit(emit,
-                        $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity}"
-                        + $" part {j + 1}/{count} clauses={run.Count}",
-                        regionTailDone: true);
+                    EmitTryMeElseChainBody(emit, predicate, new TryMeElseChainInfo { Clauses = run },
+                        calleeMap, SelfFromHolder(holders[j]), typeof(Func<Activation, int, bool>),
+                        new ChainPart { Next = j + 1 < count ? SelfFromHolder(holders[j + 1]) : null });
+                    EmitRegionTail(emit);
                 }
-                if (!fits)
-                {
-                    if (parts == clauses) return null;   // a clause alone is past a limit
-                    parts = parts * 3 / 2 + 1;
-                    continue;
-                }
-                for (int j = 0; j < count; j++)
-                {
-                    // Compiled here, and not at a part's first call.
-                    RuntimeHelpers.PrepareDelegate(delegates[j]);
-                    IndexedDelegateHolder.Register(Key(j), delegates[j]);
-                }
-                PredicateDelegate head = new PartsHead(delegates, null, null, null).Run;
-                NoteArtifactDelegate(head, Array.Empty<object>());
-                IndexedDelegateHolder.Register(headKey, head);
-                LastPartCount = count;
-                LastPartsWereAChain = true;
-                return head;
+                finally { _emitPartCursorBase = 0; }
+                if (IlJitLimits.Exceeded(emit, out _)) { fits = false; break; }
+                delegates[j] = FinishEmit(emit,
+                    $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity}"
+                    + $" part {j + 1}/{count} clauses={run.Count}",
+                    regionTailDone: true);
             }
-            return null;
+            if (!fits)
+            {
+                if (parts == clauses) return null;   // a clause alone is past a limit
+                parts = parts * 3 / 2 + 1;
+                continue;
+            }
+            for (int j = 0; j < count; j++)
+            {
+                // Compiled here, and not at a part's first call.
+                RuntimeHelpers.PrepareDelegate(delegates[j]);
+                holders[j].Set(delegates[j]);
+            }
+            PredicateDelegate head = new PartsHead(delegates, null, null, null).Run;
+            NoteArtifactDelegate(head, Array.Empty<object>());
+            LastPartCount = count;
+            LastPartsWereAChain = true;
+            return head;
         }
-        finally { _nextHolderKey = nextKey; }
+        return null;
     }
 
     // ---- In a bundle: the parts are methods of the bundle's type ----

@@ -35,7 +35,7 @@ public static partial class MetaBuiltins
         if (!RuntimeCaps.SupportsNetworkAndProcesses)
         {
             foreach ((string name, int arity) in new[] { ("$socket_client_open", 3), ("$socket_server_open", 3), ("$socket_server_accept", 4), ("$socket_server_close", 1), ("$socket_select", 7), ("$socket_shutdown", 2), ("$current_host", 1), ("$udp_socket", 2), ("$udp_bind", 2), ("$udp_send", 4), ("$udp_receive", 4), ("$udp_close", 1), ("$process_start", 7), ("$process_wait", 3), ("$process_kill", 2), ("$process_group_kill", 1), ("$process_release", 1), ("$process_id", 2), ("$process_id", 1), ("$process_which", 2), ("$tls_client_context", 2), ("$tls_client_negotiate", 3), ("$tls_server_context", 2), ("$tls_server_negotiate", 3) })
-                BuiltinsRegistry.Register(name, arity, RefusedInABrowser);
+                BuiltinsRegistry.Register(name, arity, RefusedByThisHost);
             BuiltinsRegistry.Register("$is_process", 1, static _ => false);
             return;
         }
@@ -66,8 +66,13 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$tls_server_negotiate", 3, TlsServerNegotiate);
     }
 
-    private static bool RefusedInABrowser(Activation engine)
-        => throw new PrologRuntimeException("system_error", "a browser has no sockets and cannot start programs");
+    // What a browser says, and a host that turned the switch off.
+    private static readonly string NoNetworkOrProcesses = OperatingSystem.IsBrowser()
+        ? "a browser has no sockets and cannot start programs"
+        : "sockets and starting programs are turned off in this application";
+
+    private static bool RefusedByThisHost(Activation engine)
+        => throw new PrologRuntimeException("system_error", NoNetworkOrProcesses);
 
     /// <summary>Runs a builtin of these libraries: what the network or the platform
     /// refuses arrives as <c>system_error</c>.</summary>
@@ -242,7 +247,15 @@ public static partial class MetaBuiltins
     }
 
     /// <summary><c>'$socket_client_open'(+Address, -Stream, +Options)</c></summary>
-    public static bool SocketClientOpen(Activation engine) => NetCall(engine, ClientOpen);
+    public static bool SocketClientOpen(Activation engine) => SocketCall(engine, ClientOpen);
+
+    // A builtin that makes a socket or asks the network. The others need a
+    // socket one of these made.
+    private static bool SocketCall(Activation engine, Func<Activation, bool> builtin)
+    {
+        engine.CheckAccess(static access => access.Network, "network");
+        return NetCall(engine, builtin);
+    }
 
     private static bool ClientOpen(Activation engine)
     {
@@ -253,7 +266,7 @@ public static partial class MetaBuiltins
         if (address is VarTerm) throw new ShumwayPrologException(IsoError.InstantiationError());
         var (host, portTerm, unixPath) = ParseSocketAddress(address);
         Socket socket = unixPath is not null
-            ? ConnectUnix(registry, engine.OsPath(unixPath), o)
+            ? ConnectUnix(registry, engine.OsPath(unixPath, FileUse.Write), o)
             : ConnectInet(registry, host, ResolvePort(portTerm, o.NumericServname), o, address);
         return UnifyNewSocketStream(engine, 1, socket, o, host);
     }
@@ -336,7 +349,7 @@ public static partial class MetaBuiltins
     }
 
     /// <summary><c>'$socket_server_open'(?Address, -ServerSocket, +Options)</c></summary>
-    public static bool SocketServerOpen(Activation engine) => NetCall(engine, ServerOpen);
+    public static bool SocketServerOpen(Activation engine) => SocketCall(engine, ServerOpen);
 
     private static bool ServerOpen(Activation engine)
     {
@@ -347,7 +360,7 @@ public static partial class MetaBuiltins
         Socket socket;
         if (unixPath is not null)
         {
-            socket = ListenUnix(engine.OsPath(unixPath), o);
+            socket = ListenUnix(engine.OsPath(unixPath, FileUse.Write), o);
         }
         else
         {
@@ -493,7 +506,7 @@ public static partial class MetaBuiltins
 
     /// <summary><c>'$current_host'(?Host)</c></summary>
     public static bool CurrentHost(Activation engine)
-        => NetCall(engine, static e => e.UnifyRegisterWithCell(0, Cell.Atom(AtomTable.Intern(Dns.GetHostName()).Id)));
+        => SocketCall(engine, static e => e.UnifyRegisterWithCell(0, Cell.Atom(AtomTable.Intern(Dns.GetHostName()).Id)));
 
     /// <summary>An entry of a <c>socket_select/7</c> list, as the caller wrote it: the
     /// stream or server socket, or <c>Term-Entry</c>.</summary>

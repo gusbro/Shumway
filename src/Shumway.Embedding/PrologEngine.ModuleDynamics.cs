@@ -31,6 +31,31 @@ public sealed partial class PrologEngine
         return true;
     }
 
+    /// <inheritdoc/>
+    string? IModuleNames.ModuleOfPredicate(int functorId, out int bareFunctorId, out bool loaded)
+    {
+        loaded = true;
+        bareFunctorId = functorId;
+        if (!ModuleQualify.TryDemangle(functorId, out int moduleAtom, out int bare))
+            return IsSystemsOwn(functorId) ? null : DefaultModuleName;
+        bareFunctorId = bare;
+        string module = AtomTable.GetById(moduleAtom)?.Name ?? "";
+        loaded = _modules.TryGetValue(module, out var m);
+        return loaded && !m!.IsExportQualified ? DefaultModuleName : module;
+    }
+
+    // A builtin or a predicate of the prelude, and no public the program put
+    // in its place.
+    private bool IsSystemsOwn(int fid)
+    {
+        if (Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(fid, out _)) return true;
+        if (!_modules.TryGetValue(Prelude.ModuleName, out var prelude) || !prelude.PublicFunctors.Contains(fid))
+            return false;
+        foreach (var (name, m) in _modules)
+            if (name != Prelude.ModuleName && m.PublicFunctors.Contains(fid)) return false;
+        return true;
+    }
+
     internal static int MangleFunctor(string module, int bareFid)
     {
         var (atomId, arity) = FunctorTable.Lookup(bareFid);
@@ -329,6 +354,35 @@ public sealed partial class PrologEngine
     /// imports and then the global view are tried. The linked address, or
     /// -1.</summary>
     internal int ResolveModuleFallback(Activation engine, int fid)
+    {
+        int address = ResolveModuleName(engine, fid);
+        return address >= 0 ? address : ResolveBuiltinName(engine, fid);
+    }
+
+    // A predicate the host registered, called from code compiled where it was
+    // not (a bundle's). The link of bytecode turns such a call into the
+    // builtin's; compiled code asks here for an address to go to.
+    private int ResolveBuiltinName(Activation engine, int fid)
+    {
+        if (engine.CurrentFunctorAddresses is not { } map) return -1;
+        if (map.TryGetValue(fid, out int linked) && !CallTarget.IsUnresolved(linked)
+            && linked < engine.ProgramLength && engine.CurrentProgram![linked] == (byte)Opcode.ExecuteBuiltin)
+            return linked;
+        int bare = TryDemangleModule(fid, out string module, out int inModule) && _modules[module].OwnsDynamics
+            ? inModule : fid;
+        if (!Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(bare, out int builtin)) return -1;
+        var code = new byte[5];
+        code[0] = (byte)Opcode.ExecuteBuiltin;
+        BytecodeIO.WriteInt32(code, 1, builtin);
+        LinkLoadedPredicatesLive(engine, new[]
+        {
+            new Shumway.Compiler.Wam.CompiledPredicate(code, fid, FunctorTable.Lookup(fid).Arity, clauseCount: 1,
+                Array.Empty<Shumway.Compiler.Wam.CallSite>(), Array.Empty<int>()),
+        });
+        return map.TryGetValue(fid, out int addr) && !CallTarget.IsUnresolved(addr) ? addr : -1;
+    }
+
+    private int ResolveModuleName(Activation engine, int fid)
     {
         if (engine.CurrentFunctorAddresses is not { } map) return -1;
         if (!TryDemangleModule(fid, out string module, out int bare))

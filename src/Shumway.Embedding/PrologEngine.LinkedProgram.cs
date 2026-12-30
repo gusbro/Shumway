@@ -198,7 +198,7 @@ public sealed partial class PrologEngine
         finally { claim?.ExitHostChange(completed); }
     }
 
-    private void HostChange(Action change) => HostChange(() => { change(); return 0; });
+    internal void HostChange(Action change) => HostChange(() => { change(); return 0; });
 
     // The engine's code claims its atoms as it lands and gives them up as it
     // dies, as its literals do (ADR-003): a count per atom in the claimant.

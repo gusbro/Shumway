@@ -582,7 +582,7 @@ public sealed partial class Activation
         m[WasmAbi.HeapBacktrack] = _hb;
         m[WasmAbi.TrailTop] = _bindingTrailTop;
         m[WasmAbi.Flags] = (HasPendingWakeups ? WasmAbi.FlagWakeupPending : 0)
-                         | (IsCancellationRequested ? WasmAbi.FlagInterrupt : 0);
+                         | (IsCancellationRequested || _trailsGrew ? WasmAbi.FlagInterrupt : 0);
         m[WasmAbi.Pc] = 0;
         m[WasmAbi.BuiltinId] = 0;
         m[WasmAbi.Cursor] = 0;

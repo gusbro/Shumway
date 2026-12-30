@@ -15,6 +15,9 @@ namespace:
 :- use_module(library(sockets)).
 ```
 
+A program can use them unless the host says otherwise: see
+[What a program may reach](user-guide.md#what-a-program-may-reach).
+
 A browser has no sockets and cannot start programs, so in WebShumway the libraries
 load and each predicate raises `system_error`, as `shell/1,2` do. The exception is
 `is_process/1`, a test that fails.

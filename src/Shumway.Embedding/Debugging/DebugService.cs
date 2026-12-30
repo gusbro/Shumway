@@ -81,7 +81,7 @@ public sealed record DebugStopEvent(
 /// <c>:- disable_debug.</c> predicate running goals that report nothing at all.
 /// Reading the chain cannot drift, because the chain is the depth.</para>
 /// </summary>
-public sealed partial class DebugService : IDebugSession
+public sealed partial class DebugService : IDebugSession, ITrailMarks
 {
     private readonly PrologEngine _engine;
     private readonly Action<DebugService, DebugStopEvent> _onStop;

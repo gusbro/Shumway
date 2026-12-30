@@ -934,7 +934,7 @@ public sealed partial class IlPredicateCompiler
         if (TryDescribeIndexedForParts(predicate, calleeMap, out var wide))
             return CompileIndexedPastCursorBudget(predicate, wide!, calleeMap);
         if (TryDescribeIndexedAtomPredicate(predicate, calleeMap, out var info))
-            return CompileIndexedAtomPredicate(predicate, info!, calleeMap);
+            return CompileIndexedAtomPredicate(predicate, info!, calleeMap: calleeMap);
         if (TryDescribeTryMeElseChain(predicate, calleeMap, out var chain))
             return CompileTryMeElseChain(predicate, chain!, calleeMap);
         throw new NotSupportedException(
@@ -1101,9 +1101,7 @@ public sealed partial class IlPredicateCompiler
                 $"single-leaf fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity}",
                 declinePastJitLimits: DeclinesPastJitLimits(predicate));
         }
-        lock (IndexedDelegateHolder.RegistrationLock)
-            return CompileSingleClauseWithMetaCpUnlocked(
-                predicate, callSiteCount, calleeMap, ruleInlineSites);
+        return CompileSingleClauseWithMetaCp(predicate, callSiteCount, calleeMap, ruleInlineSites);
     }
 
     /// <summary>The shared single-clause-leaf body emit used by both the
@@ -1112,7 +1110,7 @@ public sealed partial class IlPredicateCompiler
     /// (<see cref="EmitToMethodBuilder"/>, which builds a static method
     /// on a <see cref="System.Reflection.Emit.TypeBuilder"/>). Pure head
     /// match + optional tail call, no IL choice points, no
-    /// self-reference into <see cref="IndexedDelegateHolder"/>.</summary>
+    /// reference to its own delegate.</summary>
     private static void EmitSingleClauseLeafBody(
         IlEmit emit,
         CompiledPredicate predicate,
@@ -1328,13 +1326,13 @@ public sealed partial class IlPredicateCompiler
             declinePastJitLimits: DeclinesPastJitLimits(predicate));
     }
 
-    private PredicateDelegate CompileSingleClauseWithMetaCpUnlocked(
+    private PredicateDelegate CompileSingleClauseWithMetaCp(
         CompiledPredicate predicate, int callSiteCount,
         IReadOnlyDictionary<int, CompiledPredicate>? calleeMap = null,
         Dictionary<int, CompiledPredicate>? ruleInlineSites = null)
     {
-        int holderKey = _nextHolderKey;
-        var emitSelf = SelfFromHolder(holderKey);
+        var self = new DelegateHolder();
+        var emitSelf = SelfFromHolder(self);
         var emit = NewPredicateEmit($"ShumwayIl_metacp_{predicate.FunctorId}_{predicate.Arity}");
         AttachRegisterFile(emit);   // ADR-060
         EmitSingleClauseMetaCpBody(emit, predicate, callSiteCount, calleeMap, emitSelf,
@@ -1343,8 +1341,7 @@ public sealed partial class IlPredicateCompiler
         var del = FinishEmit(emit,
             $"compile fid={predicate.FunctorId} {FidName(predicate.FunctorId)}/{predicate.Arity} clauses={predicate.ClauseCount}",
             declinePastJitLimits: DeclinesPastJitLimits(predicate));
-        IndexedDelegateHolder.Register(holderKey, del);
-        _nextHolderKey = holderKey + 1;
+        self.Set(del);
         return del;
     }
 

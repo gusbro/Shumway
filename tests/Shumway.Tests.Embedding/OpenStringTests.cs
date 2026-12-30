@@ -211,19 +211,18 @@ public class OpenStringTests
         throw new InvalidOperationException("no stream has the alias " + alias);
     }
 
-    // A position is a count of characters. One past the text is its end and
-    // one before it its start, as for a file.
+    // A position is a count of characters. One past the text is its end, as for
+    // a file, and a negative one is an error for every stream.
     [Fact]
-    public void APositionOutsideTheTextIsItsNearestEnd()
+    public void APositionPastTheTextIsItsEnd()
     {
         Holds(@"
             open_string(""ab"", S),
             set_stream_position(S, 1000),
             at_end_of_stream(S), stream_property(S, position(End)),
-            set_stream_position(S, -5),
-            stream_property(S, position(Start)), get_char(S, C),
+            catch(set_stream_position(S, -5), error(E, _), true),
             close(S),
-            r(End, Start, C) == r(2, 0, a).");
+            r(End, E) == r(2, domain_error(stream_position, -5)).");
     }
 
     // A peek at a character past the basic plane reads it ahead: going

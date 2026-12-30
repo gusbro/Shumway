@@ -5,12 +5,6 @@ namespace Shumway.Embedding;
 
 public static partial class MetaBuiltins
 {
-    // One client for the process: HttpClient is designed to be shared, and a
-    // per-call instance leaks sockets under churn.
-    private static System.Net.Http.HttpClient? _httpClient;
-    private static System.Net.Http.HttpClient HttpClientInstance
-        => _httpClient ??= new System.Net.Http.HttpClient();
-
     /// <summary><c>http_download(+URL, +File)</c> — downloads URL's raw bytes
     /// to File. Byte-fidelity is the contract: no text decoding happens, so a
     /// page in any charset round-trips exactly. Synchronous (the engine's
@@ -22,23 +16,28 @@ public static partial class MetaBuiltins
             throw new ShumwayPrologException(IsoError.InstantiationError());
         if (!TryGetStringArg(engine, 1, out string file))
             throw new ShumwayPrologException(IsoError.InstantiationError());
-        try
-        {
-            byte[] data = HttpClientInstance.GetByteArrayAsync(url)
-                .GetAwaiter().GetResult();
-            System.IO.File.WriteAllBytes(engine.OsPath(file), data);
-        }
+        engine.CheckAccess(static access => access.Network, "network");
+        string target = engine.OsPath(file, FileUse.Write);
+        // One client per engine, for all its downloads: a client per download
+        // leaves its sockets behind, and one for the process would send the
+        // cookies one engine was given with another engine's requests.
+        var client = RequireHost(engine, "http_download/2").HttpClient;
+        byte[] data;
+        try { data = client.GetByteArrayAsync(url).GetAwaiter().GetResult(); }
         catch (System.Exception ex) when (ex is System.Net.Http.HttpRequestException
             or System.Threading.Tasks.TaskCanceledException
             or System.UriFormatException
+            or System.NotSupportedException
+            or System.ArgumentException
             or System.InvalidOperationException
             or System.IO.IOException
-            or System.UnauthorizedAccessException
             or System.AggregateException)
         {
             throw new ShumwayPrologException(
                 IsoError.ExistenceError("url", new AtomTerm(url)));
         }
+        try { System.IO.File.WriteAllBytes(target, data); }
+        catch (System.Exception ex) when (IsFileFailure(ex)) { throw FileError(ex, "open", "source_sink", file); }
         return true;
     }
 }

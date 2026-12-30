@@ -40,7 +40,19 @@ public sealed class RewindAbandonsWhatRanTests
         "inner :- note(in),\n" +                                   // 23
         "    note(in2).\n" +
         "seen(G, S) :- retractall(seen(_)), G, findall(X, seen(X), S).\n" +
-        "left(L) :- findall(X, f(X), L).\n";
+        "left(L) :- findall(X, f(X), L).\n" +
+        "k :- b_setval(rewound, a),\n" +                           // 27
+        "    note(k),\n" +
+        "    b_getval(rewound, X),\n" +
+        "    note(X),\n" +                                         // 30
+        "    numlist(1, 9000, L), maplist(b_setval(rewound), L),\n" +
+        "    note(end).\n";
+
+    // The trail is compacted between the target and the stop: the value the
+    // target had is still there to go back to.
+    [Fact]
+    public void AGlobalVariableWrittenManyTimes_HasTheValueItHadAtTheTarget()
+        => Assert.Equal("[k,a,a,end]", Run("seen(k, R)", 32, 1, 29));
 
     // Runs goal with a breakpoint at line; the moves are made at the hit given,
     // each on the first frame, from the top, that takes it.

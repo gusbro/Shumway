@@ -124,14 +124,41 @@ public class Chunk441Tests
     }
 
     // ------------------------------------------------------------------
-    // (c) A NON-arity module with the same meta-call shape keeps today's
-    //     missing_predicate error.
+    // (c) A NON-arity module with the same meta-call shape is a
+    //     missing_predicate error, unless the program asserts the name:
+    //     then the predicate exists once it has.
     // ------------------------------------------------------------------
+    [Fact]
+    public void NonArityModule_MetaCallToUndeclared_LinksWhenTheProgramAssertsIt()
+    {
+        var res = ShmoCompiler.TryCompileSource(
+            MetaSource, "assertingmod", ShmoBuildMode.Release);   // no --arity
+        var link = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { res.Object! },
+            EntryPoints = new[] { new PredicateRef("go", 1), new PredicateRef("go2", 0) },
+        });
+        Assert.True(link.Success, string.Join("; ", link.Diagnostics.Select(d => d.Message)));
+        Assert.DoesNotContain(link.Diagnostics, d => d.Code == "arity_implicit_dynamic");
+        string path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".shum");
+        File.WriteAllBytes(path, link.Bytes!);
+        try
+        {
+            var e = new PrologEngine();
+            e.LoadBundle(path);
+            var ex = Assert.ThrowsAny<ShumwayPrologException>(() => e.Query("go(X)."));
+            Assert.Contains("existence_error", ex.Message);
+            Assert.True(e.Query("go2, go(X), X == 7.").Success);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void NonArityModule_MetaCallToUndeclared_StillLinkerError()
     {
         var res = ShmoCompiler.TryCompileSource(
-            MetaSource, "plainmod", ShmoBuildMode.Release);   // no --arity
+            MetaSource.Replace("assertz(und_fact(7))", "true"),
+            "plainmod", ShmoBuildMode.Release);   // no --arity
         Assert.True(res.Success);
         Assert.False(res.Object!.ArityCompat);
         var result = ShmoLinker.Link(new LinkConfig

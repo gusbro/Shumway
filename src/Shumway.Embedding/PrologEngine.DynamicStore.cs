@@ -246,10 +246,12 @@ public sealed partial class PrologEngine
             return new DynamicShadow(null, 0, "dynamic with a precompiled float pool");
         if (engine.CurrentProgram is null
             || engine.CurrentFunctorAddresses is not Shumway.Core.LayeredIntMap<int> addrMap
-            || engine.SwitchTables is not { } switchTables)
+            || engine.SwitchTables is null
+            || !ChainPatcher.OpenQueriesHaveRoom(engine, 0))
             return new DynamicShadow(null, 0);
         var snap = taken ?? BuildDynamicSnapshot(fid);
-        if (snap is null) return new DynamicShadow(null, 0);
+        if (snap is null || !ChainPatcher.OpenQueriesHaveRoom(engine, snap.Bytecode.Length))
+            return new DynamicShadow(null, 0);
 
         var (atomId, arity) = FunctorTable.Lookup(fid);
         string name = AtomTable.GetById(atomId)?.Name ?? "";
@@ -263,17 +265,18 @@ public sealed partial class PrologEngine
 
         bool ownsHost = EngineOwnsHostBuffer(engine);
         int loadOffset = engine.ProgramLength;
+        int tableBase = ChainPatcher.SharedTableBase(engine);
         var link = new Shumway.Compiler.Wam.Linker().Link(
             new[] { clone }, loadOffset,
             externalSymbols: new OutlivingSymbols(engine, addrMap),
-            switchTableIdBase: switchTables.Count);
+            switchTableIdBase: tableBase);
         int at = engine.AppendCode(link.Bytecode);
         var table = GetOrCreateChainTable(engine);
         ChainPatcher.NoteCodeUnit(table, link.Bytecode, LinkAtomIds(link));
         // ADR-049 (point 17): a load patches it for the calls running in it.
         (table.SnapshotCopies ??= new()).Add(new SnapshotCopy(at, at + snap.Bytecode.Length, fid,
             new WeakReference<Shumway.Compiler.Wam.CompiledPredicate>(snap)));
-        switchTables.AddRange(link.SwitchTables);
+        ChainPatcher.ShareTables(engine, link.SwitchTables, tableBase, adopt: ownsHost);
         SyncOrInvalidateAfterMutation(engine, ownsHost);
         RefreshLiteralPoolsIfChanged(engine);
         engine.BumpProgramGeneration();
@@ -1710,16 +1713,18 @@ public sealed partial class PrologEngine
     /// <summary>The §7.12.2.h ball for modifying a static procedure or
     /// builtin, with the Name/Arity indicator riding in the Value slot so
     /// the translated permission_error carries the culprit.</summary>
-    internal static Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
+    private Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
     {
-        var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(fid);
+        string? module = ((Shumway.Core.IModuleNames)this).ModuleOfPredicate(fid, out int bare, out _);
+        var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(bare);
         return new Shumway.Core.PrologRuntimeException(
             "permission_error", "modify,static_procedure",
             (object)new CompoundTerm("/", new Term[]
             {
                 new AtomTerm(Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "?"),
                 new IntTerm(arity),
-            }));
+            }))
+        { Module = module };
     }
 
     internal bool IsRetractAllModifiable(int fid)
@@ -1737,16 +1742,7 @@ public sealed partial class PrologEngine
     {
         if (_dynStore.IsDynamic(fid)) return true;
         if (HasStaticDefinition(fid) || IsClosedSystemPredicate(fid))
-        {
-            var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(fid);
-            throw new ShumwayPrologException(IsoError.PermissionError(
-                "modify", "static_procedure",
-                new CompoundTerm("/", new Term[]
-                {
-                    new AtomTerm(Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "?"),
-                    new IntTerm(arity),
-                })));
-        }
+            throw StaticProcedureError(fid);
         return false;
     }
 
@@ -2003,6 +1999,8 @@ public sealed partial class PrologEngine
             || (Opcode)prog[entry] == Opcode.EnterDynamic
             || engine.HostProgram is not LinkedProgram { Map: { } linked }
             || !linked.TryGetValue(entry, out var old)
+            // A dynamic predicate's, which a repair of its chain left as a jump.
+            || (Opcode)old.Bytecode[0] == Opcode.EnterDynamic
             || (old.FunctorId != fid && old.FunctorId != MangleFunctor(DefaultModuleName, fid)))
             return;
         prog[entry] = (byte)Opcode.Execute;
@@ -2856,7 +2854,7 @@ public sealed partial class PrologEngine
     /// it scans is whatever the program wrote, and a frame per conjunct
     /// overflowed the C# stack around a few thousand goals -- which kills the
     /// process, mid-consult, with nothing to report.</summary>
-    private static void ScanForAssertHeads(Term goal, HashSet<(string? Module, int Fid)> sink)
+    internal static void ScanForAssertHeads(Term goal, HashSet<(string? Module, int Fid)> sink)
     {
         var pending = new List<Term>(32) { goal };
         while (pending.Count > 0)
@@ -3809,7 +3807,11 @@ public sealed partial class PrologEngine
             // Drop the stale chain record so MaterializeDynamicTrampoline
             // builds fresh state, then re-link the current store.
             var table = GetOrCreateChainTable(target);
-            table.Chains.TryGetValue(functorId, out var old);
+            // The entry of the chain it drops. Another than oldAddr when a query
+            // on this buffer repaired the chain after target was set up: it has
+            // to lead to the new chain too, no mutation reaches the old one.
+            int droppedAddr = table.Chains.TryGetValue(functorId, out var dropped)
+                ? dropped.TrampolineExecuteOperandAddr - 2 : -1;
             table.Drop(functorId);
             MaterializeDynamicTrampoline(target, functorId);
             if (_dynStore.TryGetClauses(functorId, out var cs))
@@ -3824,6 +3826,13 @@ public sealed partial class PrologEngine
             var program = target.CurrentProgram!;
             program[oldAddr] = (byte)Shumway.Core.Opcode.Execute;
             Shumway.Core.BytecodeIO.WriteInt32(program, oldAddr + 1, newAddr);
+            if (droppedAddr >= 0 && droppedAddr != oldAddr && droppedAddr != newAddr
+                && droppedAddr + 5 <= target.ProgramLength
+                && (Opcode)program[droppedAddr] == Opcode.EnterDynamic)
+            {
+                program[droppedAddr] = (byte)Opcode.Execute;
+                Shumway.Core.BytecodeIO.WriteInt32(program, droppedAddr + 1, newAddr);
+            }
         }
         finally { _inFidViewRebuild = false; }
     }

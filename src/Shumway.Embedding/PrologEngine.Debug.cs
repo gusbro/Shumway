@@ -1891,6 +1891,8 @@ public sealed partial class PrologEngine
     internal bool IsDebuggableAddress(int address)
         => FunctorAtAddress(address) is int fid && !_nonDebuggableFunctors.Contains(fid);
 
+    bool Shumway.Core.IDebuggableCode.IsDebuggable(int address) => IsDebuggableAddress(address);
+
     /// <summary>ADR-035 — the functor whose compiled code contains <paramref name="address"/>,
     /// or null if the address names none. Shared by the container check
     /// (<see cref="IsDebuggableAddress"/> — "is the code I am standing in the user's?") and the

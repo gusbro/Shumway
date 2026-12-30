@@ -165,7 +165,11 @@ public static partial class MetaBuiltins
             case AtomTerm { Name: "std" }: return new StdioSpec();
             case AtomTerm { Name: "null" }: return new StdioSpec { Kind = "null" };
             case CompoundTerm { Functor: "file", Args: [var file] }:
-                return new StdioSpec { Kind = "file", File = engine.OsPath(ProcessText(file, option)) };
+                return new StdioSpec
+                {
+                    Kind = "file",
+                    File = engine.OsPath(ProcessText(file, option), childReads ? FileUse.Read : FileUse.Write),
+                };
             case CompoundTerm { Functor: "pipe", Args: [VarTerm] }:
                 return new StdioSpec { Kind = "pipe" };
             case CompoundTerm { Functor: "pipe", Args: [VarTerm, var streamOptions] }:
@@ -267,7 +271,14 @@ public static partial class MetaBuiltins
 
     /// <summary><c>'$process_start'(+Exe, +Args, +Options, -In, -Out, -Err, -Process)</c>. The
     /// library binds the variables the options hold, which a copy of them could not.</summary>
-    public static bool ProcessStart(Activation engine) => NetCall(engine, StartProcess);
+    public static bool ProcessStart(Activation engine) => ProcessCall(engine, StartProcess);
+
+    // A builtin that starts, finds or signals a program.
+    private static bool ProcessCall(Activation engine, Func<Activation, bool> builtin)
+    {
+        engine.CheckAccess(static access => access.Processes, "process");
+        return NetCall(engine, builtin);
+    }
 
     private static bool StartProcess(Activation engine)
     {
@@ -627,7 +638,7 @@ public static partial class MetaBuiltins
 
     /// <summary><c>'$process_kill'(+Process, +Signal)</c>. .NET can only kill, so Unix gets
     /// its own call for the other signals. Windows has no signals: any of them terminates.</summary>
-    public static bool ProcessKill(Activation engine) => NetCall(engine, KillProcess);
+    public static bool ProcessKill(Activation engine) => ProcessCall(engine, KillProcess);
 
     private static bool KillProcess(Activation engine)
     {
@@ -661,7 +672,7 @@ public static partial class MetaBuiltins
     }
 
     /// <summary><c>'$process_group_kill'(+Process)</c>: the process and what it started.</summary>
-    public static bool ProcessGroupKill(Activation engine) => NetCall(engine, KillProcessTree);
+    public static bool ProcessGroupKill(Activation engine) => ProcessCall(engine, KillProcessTree);
 
     private static bool KillProcessTree(Activation engine)
     {

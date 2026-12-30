@@ -234,7 +234,7 @@ public sealed partial class PrologEngine
                     Console.Error.WriteLine(
                         $"[CATCH-RESUME] ball={ex.Term} addr=0x{recovery:X}");
             }
-            catch (Exception ex) when (ex is PrologRuntimeException or OutOfMemoryException)
+            catch (Exception ex) when (IsError(ex))
             {
                 Term ball = BallOf(ex, engine, out bool lowMemory);
                 if (FailsUnderArity(ball)) { recovery = GoBack; continue; }
@@ -285,16 +285,27 @@ public sealed partial class PrologEngine
         new VarTerm("_"),
     });
 
-    /// <summary>The ISO error term of an exception of the engine's own, or of
-    /// the platform's when it finds no memory. Then nothing can be built until
-    /// something is given back: <paramref name="lowMemory"/> says so to <see
-    /// cref="TryCatchFrom"/>.</summary>
+    // Whether an exception is an error of the program, which catch/3 takes:
+    // one raised as such, and any that got out of the engine's code. Not the
+    // ways out of a run, nor what the host's own C# threw, nor what carries
+    // its ball already.
+    private static bool IsError(Exception ex)
+        => ex is PrologRuntimeException or OutOfMemoryException or ITermConversionError
+            || (ex is not (ShumwayPrologException or IRunExit or OperationCanceledException)
+                && !ExceptionOrigin.IsHost(ex));
+
+    /// <summary>The ISO error term of an exception <see cref="IsError"/>
+    /// takes; <c>system_error(Message)</c> for one of the platform's. When
+    /// there is no memory nothing can be built until something is given back:
+    /// <paramref name="lowMemory"/> says so to <see cref="TryCatchFrom"/>.</summary>
     private static Term BallOf(Exception ex, Activation engine, out bool lowMemory)
     {
         lowMemory = true;
-        if (ex is not PrologRuntimeException re) return OutOfMemoryBall;
+        if (ex is OutOfMemoryException) return OutOfMemoryBall;
         try
         {
+            var re = ex as PrologRuntimeException ?? (ex as ITermConversionError)?.AsPrologError()
+                ?? new PrologRuntimeException("system_error", ex.Message);
             MetaBuiltins.StampContext(re, engine);
             Term ball = MetaBuiltins.TranslateRuntimeError(re);
             lowMemory = re.Kind == "resource_error";
@@ -2315,7 +2326,7 @@ public sealed partial class PrologEngine
                 return TryCatchFrom(engine, Ball.Of(thrown), minFrameIndex, out _,
                     IsResourceBall(thrown.Term));
             }
-            if (ex is not (PrologRuntimeException or OutOfMemoryException)) return -1;
+            if (!IsError(ex)) return -1;
             Term nestedBall = BallOf(ex, engine, out bool nestedLowMem);
             if (FailsUnderArity(nestedBall)) return Activation.NestedCallFails;
             return TryCatchFrom(engine, new Ball(nestedBall), minFrameIndex, out _, nestedLowMem);
@@ -3299,7 +3310,7 @@ public sealed partial class PrologEngine
             completed = true;
             return r;
         }
-        catch (Exception ex) when (ex is PrologRuntimeException or OutOfMemoryException)
+        catch (Exception ex) when (IsError(ex))
         {
             throw new ShumwayPrologException(BallOf(ex, engine, out _), ex);
         }

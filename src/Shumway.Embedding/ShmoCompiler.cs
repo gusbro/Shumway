@@ -225,6 +225,7 @@ public static class ShmoCompiler
         string? sourceEncoding = null)
     {
         ArgumentNullException.ThrowIfNull(source);
+        using var held = Shumway.Core.AtomTable.HoldCollections();
         Shumway.Builtins.StandardBuiltins.EnsureRegistered();
         // The engine-resident meta-builtins (catch/3, assertz/1,
         // call/N, findall/3, etc.) are normally registered by the

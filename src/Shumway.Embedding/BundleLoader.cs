@@ -212,9 +212,10 @@ internal sealed class BundleLoader
     /// debugged and only runs slower, so when the entry carries the text that debug build
     /// compiled, the text is consulted, as code that can be promoted (ADR-035); without
     /// it the debug code runs. An entry with no code of its own (no defined list: a bundle
-    /// written from sources) is consulted from its text.</summary>
+    /// written from sources) is consulted from its text. A module that only re-exports
+    /// defines nothing either, and has its exports.</summary>
     private bool LoadsFromBytecode(BundleEntry entry)
-        => entry.CompiledBytecode is not null && entry.Defined.Count > 0
+        => entry.CompiledBytecode is not null && (entry.Defined.Count > 0 || entry.Exports.Count > 0)
            && (E._flags.DebugCodegen || string.IsNullOrEmpty(entry.Source)
                || !EntryCarriesDebugWam(entry));
 
@@ -241,6 +242,7 @@ internal sealed class BundleLoader
         var exports = new Dictionary<string, IReadOnlyList<PredicateRef>>(StringComparer.Ordinal);
         var reExports = new Dictionary<string, IReadOnlyList<ShmoImportEntry>>(StringComparer.Ordinal);
         var metas = new LinkMetaTemplates();
+        metas.AddVisible(p => E.IsVisibleGlobalFunctor(LinkMetaTemplates.Fid(p)));
         foreach (var member in members)
             foreach (var dep in member.LibraryDeps)
             {
@@ -355,6 +357,7 @@ internal sealed class BundleLoader
         // would surface at first call.
         foreach (var asmName in bundle.ForeignAssemblies)
         {
+            E.CheckNativeCode(asmName);
             string? resolved = PrologEngine.ResolveForeignAssemblyPath(asmName, bundleDir);
             if (resolved is null)
                 throw new FileNotFoundException(
@@ -369,6 +372,7 @@ internal sealed class BundleLoader
         // the bundle / executable), then the OS loader's default search.
         foreach (var libName in bundle.NativeLibraries)
         {
+            E.CheckNativeCode(libName);
             string probe = PrologEngine.ResolveForeignAssemblyPath(libName, bundleDir) ?? libName;
             E.UseNativeLibrary(probe);
         }
@@ -2312,6 +2316,7 @@ internal sealed class BundleLoader
         // blocks: a block's pointer locals are resolved against its globals.
         foreach (var pr in entry.NativeFunctions)
         {
+            E.CheckNativeCode(pr.Name);
             E.MarkNativeFunction(pr.Name, pr.Arity);
         }
         if (!string.IsNullOrEmpty(entry.NativeDecls))
@@ -2319,6 +2324,7 @@ internal sealed class BundleLoader
                 Shumway.Compiler.NativeC.CParser.ParseDeclarations(entry.NativeDecls!));
         foreach (var nb in entry.NativeBlocks)
         {
+            E.CheckNativeCode(entry.ModuleName);
             var stmts = Shumway.Compiler.NativeC.CParser.ParseStatements(nb.RawText);
             E.AddNativeBlock(nb.Name, nb.Vars.ToArray(), stmts.ToArray(), nb.ScalarGlobals.ToArray());
         }

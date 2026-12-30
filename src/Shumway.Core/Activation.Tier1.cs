@@ -505,13 +505,63 @@ public sealed partial class Activation
 
     /// <summary>ADR-071: the path to hand to the operating system for a path
     /// a program supplied. Every builtin that touches the file system goes
-    /// through this.</summary>
-    public string OsPath(string path) => EngineDirectory?.Resolve(path) ?? path;
+    /// through this. Text that names no file is
+    /// <c>domain_error(source_sink, Path)</c>; a file the engine's programs may
+    /// not use so is a <c>permission_error</c> (<see cref="EngineAccess"/>).</summary>
+    public string OsPath(string path, FileUse use)
+    {
+        string resolved = OsPathUnchecked(path);
+        CheckFileUse(resolved, use, path);
+        return resolved;
+    }
+
+    /// <summary>As <see cref="OsPath"/>, for a builtin that has yet to choose the
+    /// file: it checks the one it chooses with <see cref="CheckFileUse"/>.</summary>
+    public string OsPathUnchecked(string path)
+    {
+        CheckPath(path);
+        return EngineDirectory?.Resolve(path) ?? path;
+    }
+
+    /// <summary>Raises <c>permission_error</c> of <paramref name="given"/>, what the
+    /// program wrote, when it may not use the file <paramref name="path"/> so.</summary>
+    public void CheckFileUse(string path, FileUse use, string given)
+    {
+        if (EngineDirectory is not { Access: not null } directory) return;
+        if (use is FileUse.Read or FileUse.Look ? directory.MayRead(path) : directory.MayWrite(path)) return;
+        string action = use switch
+        {
+            FileUse.Look => "access",
+            FileUse.Change => "modify",
+            _ => "open",
+        };
+        throw new PrologRuntimeException("permission_error", action + ",source_sink", this,
+            Cell.Atom(AtomTable.Intern(given).Id));
+    }
+
+    /// <summary>Raises <c>permission_error(access, <paramref name="what"/>, X1)</c>
+    /// unless <paramref name="allowed"/>, asked only of an engine whose programs are
+    /// limited (<see cref="EngineAccess"/>).</summary>
+    public void CheckAccess(Func<EngineAccess, bool> allowed, string what)
+    {
+        if (EngineDirectory?.Access is not { } access || allowed(access)) return;
+        throw new PrologRuntimeException("permission_error", "access," + what, this, GetRegister(0));
+    }
+
+    private void CheckPath(string path)
+    {
+        if (!PrologPath.IsUsable(path))
+            throw new PrologRuntimeException("domain_error", "source_sink", this,
+                Cell.Atom(AtomTable.Intern(path).Id));
+    }
 
     /// <summary>ADR-071: the absolute, normalised form of a path a program
     /// supplied.</summary>
     public string FullOsPath(string path)
-        => EngineDirectory?.FullPath(path) ?? System.IO.Path.GetFullPath(path);
+    {
+        CheckPath(path);
+        return EngineDirectory?.FullPath(path) ?? System.IO.Path.GetFullPath(path);
+    }
 
     /// <summary>Free-list of dead-clause bytecode regions
     /// available for reuse by within-query incremental

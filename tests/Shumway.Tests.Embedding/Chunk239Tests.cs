@@ -68,7 +68,7 @@ public class Chunk239Tests
             new IntTerm(1),
             new IntTerm(99),
         });
-        Assert.Throws<InvalidCastException>(
+        Assert.ThrowsAny<InvalidCastException>(
             () => engine.FromTerm<List<int>>(improper));
     }
 
@@ -167,7 +167,7 @@ public class Chunk239Tests
     public void Nullable_FromMalformed_Throws()
     {
         var engine = new PrologEngine();
-        Assert.Throws<InvalidCastException>(
+        Assert.ThrowsAny<InvalidCastException>(
             () => engine.FromTerm<int?>(new AtomTerm("maybe")));
     }
 

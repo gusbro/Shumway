@@ -45,7 +45,7 @@ public static partial class MetaBuiltins
         PrologEngine host = RequireHost(engine, "file_list/1");
         string path = RequireAtomPath(engine, register: 0, builtin: "file_list/1");
         var fids = host.ListablePredicates().Select(p => p.FunctorId).ToList();
-        WritePredicatesToFile(host, path, fids);
+        SaveTo(engine, path, target => WritePredicatesToFile(host, target, fids));
         return true;
     }
 
@@ -55,7 +55,7 @@ public static partial class MetaBuiltins
         string path = RequireAtomPath(engine, register: 0, builtin: "file_list/2");
         Term spec = MaterializeRegister(engine, 1);
         var fids = ResolveFileListSpec(host, spec);
-        WritePredicatesToFile(host, path, fids);
+        SaveTo(engine, path, target => WritePredicatesToFile(host, target, fids));
         return true;
     }
 
@@ -162,16 +162,15 @@ public static partial class MetaBuiltins
         int cut = Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\'));
         string folder = cut >= 0 ? path.Substring(0, cut + 1) : ".";
         string pattern = path.Substring(cut + 1);
+        string directory = engine.OsPath(folder, FileUse.Look);
         var entries = new List<System.IO.FileSystemInfo>();
         try
         {
             // A folder that is not there is an IOException of the enumeration.
-            foreach (var info in new System.IO.DirectoryInfo(engine.OsPath(folder)).EnumerateFileSystemInfos())
+            foreach (var info in new System.IO.DirectoryInfo(directory).EnumerateFileSystemInfos())
                 if (MatchesFileSpec(info.Name, pattern)) entries.Add(info);
         }
-        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
-                                    or ArgumentException or NotSupportedException
-                                    or System.Security.SecurityException)
+        catch (Exception ex) when (IsFileFailure(ex))
         {
             return false;
         }

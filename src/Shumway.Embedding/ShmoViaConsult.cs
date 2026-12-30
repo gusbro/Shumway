@@ -199,6 +199,18 @@ public static class ShmoViaConsult
         foreach (string lib in e.LoadedEngineLibraries)
             engineDeps.Add(new ShmoLibraryDep(lib, null, Baked: true));
 
+        // The names the modules compiled here assert. One nothing declares is
+        // no dynamic of the object: the link finds the assert, and a call that
+        // comes before it is of an unknown procedure, as in the consult.
+        var assertedHere = new HashSet<(string? Module, int Fid)>();
+        foreach (var (name, manifest) in e.Modules)
+            if (!pre.Contains(name) && !e._modulesFromBundles.Contains(name))
+                foreach (var c in manifest.Clauses)
+                    if (c.Kind == ClauseKind.Rule)
+                        PrologEngine.ScanForAssertHeads(((CompoundTerm)c.Term).Args[1], assertedHere);
+        var assertedNames = new HashSet<int>();
+        foreach (var (_, fid) in assertedHere) assertedNames.Add(fid);
+
         var results = new List<(string, ShmoObject, System.DateTime, bool)>();
         foreach (var (name, manifest) in e.Modules)
         {
@@ -250,6 +262,9 @@ public static class ShmoViaConsult
             foreach (int fid in e._dynStore.Functors)
                 if (dynOwner.TryGetValue(fid, out var owner) && owner == name)
                 {
+                    if (e._dynStore.IsImplicitOnly(fid)
+                        && assertedNames.Contains(e.TryDemangleModule(fid, out _, out int asserted) ? asserted : fid))
+                        continue;
                     var seeded = new List<Clause>();
                     if (e._dynStore.TryGetClauses(fid, out var dcls))
                         foreach (var c in dcls)

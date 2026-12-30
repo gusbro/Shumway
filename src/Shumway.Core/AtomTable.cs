@@ -48,7 +48,7 @@ public static class AtomTable
 
     // Under PoisonDeadIds, the dead ids with their names, kept out of the free list.
     private static readonly Dictionary<int, string> _poisoned = new();
-    private static bool _poisonDeadIds;
+    private static bool _poisonDeadIds = System.Environment.GetEnvironmentVariable("SHUMWAY_ATOM_GC_POISON") == "1";
 
     // Every strongly held atom by id, permanent and transient, grown copy-on-write:
     // GetById and the claims read it without the lock. A TransientWeak or dead atom
@@ -168,7 +168,7 @@ public static class AtomTable
                     Stamp(existing, Volatile.Read(ref _epoch));
                     if (_transientWeak.Remove(existing.Id))
                     {
-                        _transientById[existing.Id] = existing;
+                        AddTransientLocked(existing);
                         StoreInArrayLocked(existing.Id, existing);
                     }
                 }
@@ -182,7 +182,15 @@ public static class AtomTable
             if (permanent)
                 _permanentById[id] = atom;
             else
-                _transientById[id] = atom;
+            {
+                AddTransientLocked(atom);
+                if ((_untilCollection -= CostOf(atom)) <= 0 && CollectionEnabled
+                    && !_collectionDue && !CollectionPending)
+                {
+                    _collectionDue = true;
+                    AskRunningLocked();
+                }
+            }
             // By id before by name: a lock-free intern that finds the name may
             // look the id up next.
             StoreInArrayLocked(id, atom);
@@ -307,9 +315,45 @@ public static class AtomTable
     /// <summary>The current global epoch.</summary>
     public static long CurrentEpoch => Volatile.Read(ref _epoch);
 
-    /// <summary>Whether claimants mark and collections run. Off until every holder of
-    /// atom ids is a claimant: a collection frees what no claimant names.</summary>
+    /// <summary>Whether claimants mark and collections run. A collection frees what no
+    /// claimant names, so every holder of atom ids is one, or is marked by one.</summary>
     public static bool CollectionEnabled { get; set; }
+        = System.Environment.GetEnvironmentVariable("SHUMWAY_ATOM_GC") != "0";
+
+    /// <summary>The fewest bytes of transient atoms made between two collections.
+    /// With more than that alive, as many as are alive. Bytes and not atoms: a name
+    /// can be a whole text.</summary>
+    public static long CollectionThreshold { get; set; }
+        = long.TryParse(System.Environment.GetEnvironmentVariable("SHUMWAY_ATOM_GC_THRESHOLD"), out long every)
+            ? every : 32L << 20;
+
+    // Bytes of new transient atoms until a collection is due, and those of the
+    // atoms in _transientById. Written under _lock.
+    private static long _untilCollection = CollectionThreshold;
+    private static long _transientBytes;
+
+    // Cells walked by marks that shared no heap collection's trace since the last
+    // sweep: the next collection waits for half their bytes in new atoms, so a
+    // large heap that makes few names is not walked again and again.
+    private static long _cellsWalked;
+
+    internal static void NoteWalked(long cells) => Interlocked.Add(ref _cellsWalked, cells);
+
+    // What the table holds for an atom beside the characters of its name.
+    private const int AtomOverhead = 335;
+
+    private static long CostOf(Atom atom) => AtomOverhead + 2L * atom.Name.Length;
+
+    private static void AddTransientLocked(Atom atom)
+    {
+        _transientById[atom.Id] = atom;
+        _transientBytes += CostOf(atom);
+    }
+
+    private static void RemoveTransientLocked(Atom atom)
+    {
+        if (_transientById.Remove(atom.Id)) _transientBytes -= CostOf(atom);
+    }
 
     /// <summary>One past the highest id handed out: every id a cell can hold is below.</summary>
     public static int IdBound => Volatile.Read(ref _nextId);
@@ -384,6 +428,33 @@ public static class AtomTable
 
     internal static int ClaimantCount { get { lock (_lock) return _claimants.Count; } }
 
+    // Set when enough was made since the last collection. Read at the safe points
+    // asked for below and where a run begins and ends.
+    private static volatile bool _collectionDue;
+
+    /// <summary>Enough transient atoms were made to collect, and no collection has
+    /// started for them.</summary>
+    internal static bool CollectionDue => _collectionDue;
+
+    // An intern starts no collection itself: compiled code interns while it keeps
+    // the machine's registers in locals. The activations running are asked to come
+    // to a safe point, and the first to come starts it.
+    private static void AskRunningLocked()
+    {
+        foreach (var claimant in _claimants)
+            if (claimant.IsRunning && claimant.Owner.TryGetTarget(out var owner) && owner is AtomDomain domain)
+                domain.AskAtSafePoint();
+    }
+
+    /// <summary>Starts the collection that is due, if one is. Where the thread holds
+    /// no atom id a mark would miss.</summary>
+    internal static void StartDueCollection()
+    {
+        if (!_collectionDue) return;
+        _collectionDue = false;
+        RequestCollection();
+    }
+
     /// <summary>Starts a collection: every claimant marks, an idle one here on the
     /// calling thread and a running one at its next safe point or as it stops, and
     /// the last mark collects. A claimant that registers meanwhile is not waited for.</summary>
@@ -415,9 +486,31 @@ public static class AtomTable
         lock (_lock)
         {
             long target = _pendingTarget;
-            if (target == 0 || MinLastMarkLocked() < target) return;
+            if (target == 0 || _holds != 0 || MinLastMarkLocked() < target) return;
             Volatile.Write(ref _pendingTarget, 0);
             CollectLocked(long.MaxValue);
+        }
+    }
+
+    // Tools at work on atom ids no claimant marks. Under _lock.
+    private static int _holds;
+
+    /// <summary>No atom dies until the result is disposed: for a tool (a compiler, a
+    /// linker) that keeps atom ids of its own while it works. A collection asked for
+    /// meanwhile ends then.</summary>
+    public static CollectionHold HoldCollections()
+    {
+        lock (_lock) _holds++;
+        return default;
+    }
+
+    /// <summary>What <see cref="HoldCollections"/> began.</summary>
+    public readonly ref struct CollectionHold
+    {
+        public void Dispose()
+        {
+            lock (_lock) _holds--;
+            CompletePendingCollection();
         }
     }
 
@@ -549,7 +642,7 @@ public static class AtomTable
         if (demote is not null)
             foreach (var atom in demote)
             {
-                _transientById.Remove(atom.Id);
+                RemoveTransientLocked(atom);
                 StoreInArrayLocked(atom.Id, null);
                 _transientWeak[atom.Id] = new TransientWeakEntry(
                     new WeakReference<Atom>(atom), atom.Name, atom.NameRef!);
@@ -567,13 +660,16 @@ public static class AtomTable
                     Volatile.Write(ref atom.State, 0);
                     continue;
                 }
-                _transientById.Remove(atom.Id);
+                RemoveTransientLocked(atom);
                 StoreInArrayLocked(atom.Id, null);
                 RemoveNameLocked(atom.Name, atom.NameRef!);
                 FreeIdLocked(atom.Id, atom.Name);
                 died++;
             }
         SweptAtoms += died;
+        _untilCollection = System.Math.Max(System.Math.Max(CollectionThreshold, _transientBytes),
+            4 * Interlocked.Exchange(ref _cellsWalked, 0));
+        _collectionDue = false;
 
         List<int>? weakDropped = null;
         List<Atom>? weakBack = null;
@@ -597,7 +693,7 @@ public static class AtomTable
             foreach (var atom in weakBack)
             {
                 _transientWeak.Remove(atom.Id);
-                _transientById[atom.Id] = atom;
+                AddTransientLocked(atom);
                 StoreInArrayLocked(atom.Id, atom);
             }
         return died;
@@ -615,7 +711,7 @@ public static class AtomTable
             return;
         atom.IsPermanent = true;
         _permanentById[atom.Id] = atom;
-        _transientById.Remove(atom.Id);
+        RemoveTransientLocked(atom);
         _transientWeak.Remove(atom.Id);
         StoreInArrayLocked(atom.Id, atom);
         _permanentByName[atom.Name] = atom;
@@ -649,6 +745,7 @@ public static class AtomTable
             _byName.Clear();
             _permanentById.Clear();
             _transientById.Clear();
+            _transientBytes = 0;
             _transientWeak.Clear();
             _foreignWeakRefs.Clear();
             foreach (var claimant in _claimants) claimant.Registered = false;

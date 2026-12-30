@@ -378,7 +378,7 @@ public static partial class TermRenderer
                 {
                     Cell nCell = engine.GetHeap(fIdx + 1);
                     Resolve(engine, ref nCell);
-                    if (nCell.Tag == Tag.Int && nCell.AsInt >= 0) return false;
+                    if (IsNumbervar(engine, nCell)) return false;
                 }
                 if (ar == 2 && options.Operators.TryGetInfix(fname, out _, out _))
                     return RendersLeadingDigit(engine, engine.GetHeap(fIdx + 1), options);
@@ -497,6 +497,17 @@ public static partial class TermRenderer
     /// <summary>Converts <c>'$VAR'(N)</c>'s integer payload into the
     /// ISO-standard alphabetic variable name: 0 → A, 1 → B, …, 25 → Z,
     /// 26 → A1, 27 → B1, etc.</summary>
+    private static string NumbervarsName(Activation engine, Cell n)
+    {
+        if (n.Tag == Tag.Int) return NumbervarsName(n.AsInt);
+        var suffix = System.Numerics.BigInteger.DivRem(engine.AsBigInt(n), 26, out var letter);
+        return ((char)('A' + (int)letter)).ToString() + suffix.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Whether <c>'$VAR'(N)</c> with this N names a variable.</summary>
+    private static bool IsNumbervar(Activation engine, Cell n)
+        => n.Tag == Tag.Int ? n.AsInt >= 0 : n.Tag == Tag.BigInt && engine.AsBigInt(n).Sign > 0;
+
     private static string NumbervarsName(long n)
     {
         char letter = (char)('A' + n % 26);

@@ -172,10 +172,23 @@ internal static class ServerPredicates
             && syntax.Args[0] is AtomTerm message)
             return $"syntax error: {message.Name}";
         string formal = AstTermRenderer.RenderQuoted(error.Args[0]);
-        return error.Args[1] is CompoundTerm { Functor: "/", Args.Length: 2 } indicator
+        Term context = error.Args[1];
+        string module = "";
+        if (context is CompoundTerm { Functor: ":", Args: [AtomTerm of, var rest] })
+        {
+            // user goes without saying.
+            bool named = of.Name != PrologEngine.DefaultModuleName;
+            // An undefined predicate is its own context: only the module is new.
+            if (error.Args[0] is CompoundTerm { Functor: "existence_error", Args: [_, var missing] })
+                return named && missing is CompoundTerm { Functor: "/" }
+                    ? $"error: {formal} in module {of.Name}" : $"error: {formal}";
+            context = rest;
+            if (named) module = of.Name + ":";
+        }
+        return context is CompoundTerm { Functor: "/", Args.Length: 2 } indicator
                && indicator.Args[0] is AtomTerm { Name: { Length: > 0 } name } && name[0] != '$'
                && indicator.Args[1] is IntTerm arity
-            ? $"error: {formal} in {name}/{arity.Value}"
+            ? $"error: {formal} in {module}{name}/{arity.Value}"
             : $"error: {formal}";
     }
 

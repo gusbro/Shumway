@@ -404,7 +404,8 @@ public static partial class MetaBuiltins
             "Current wall-clock time in seconds since the Unix epoch (a float).");
         BuiltinsRegistry.Register("stamp_date_time", 3, StampDateTime,
             Time, "stamp_date_time(+Stamp, -DateTime, +TimeZone)",
-            "Converts a Unix-epoch stamp to a date(Y,M,D,H,Mi,S,Off,Tz,DST) term.");
+            "Converts a Unix-epoch stamp to a date(Y,M,D,H,Mi,S,Off,Tz,DST) term. "
+            + "Off is in seconds, positive west of Greenwich.");
 
         BuiltinsRegistry.Register("current_op", 3, CurrentOp,
             Reflect, "current_op(?Priority, ?Type, ?Name)",

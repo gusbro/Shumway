@@ -124,6 +124,56 @@ internal sealed partial class DynamicCodePatcher
         return snapshot;
     }
 
+    /// <summary>Whether code of <paramref name="size"/> bytes that
+    /// <paramref name="engine"/> adds to its program is at the same address in
+    /// that of every other open query. Not when one began before a load, or
+    /// before the program moved to a larger array, nor when it would move now.
+    /// A module steps aside to an address, whoever called it.</summary>
+    internal bool OpenQueriesHaveRoom(Activation engine, int size)
+    {
+        byte[] program = engine.CurrentProgram!;
+        bool moves = size > program.Length - engine.ProgramLength;
+        for (int i = _liveEngines.Count - 1; i >= 0; i--)
+            if (_liveEngines[i].TryGetTarget(out var other) && !ReferenceEquals(other, engine)
+                && (moves || !ReferenceEquals(other.CurrentProgram, program)))
+                return false;
+        return true;
+    }
+
+    /// <summary>The first switch-table slot free in every query open on
+    /// <paramref name="engine"/>'s buffer and in the program's: tables put
+    /// there have the same numbers in all of them.</summary>
+    internal int SharedTableBase(Activation engine)
+    {
+        int at = E.SnapshotTableBase(engine.SwitchTables!.Count);
+        foreach (var other in LiveActivations())
+            if (ReferenceEquals(other.HostChainTable, engine.HostChainTable) && other.SwitchTables is { } theirs)
+                at = Math.Max(at, theirs.Count);
+        return at;
+    }
+
+    /// <summary>Puts <paramref name="tables"/> at <paramref name="tableBase"/>
+    /// (<see cref="SharedTableBase"/>) in the list of every query open on
+    /// <paramref name="engine"/>'s buffer and, with <paramref name="adopt"/>,
+    /// of every query after.</summary>
+    internal void ShareTables(Activation engine, IReadOnlyList<SwitchTable> tables, int tableBase, bool adopt)
+    {
+        if (tables.Count == 0) return;
+        Put(engine);
+        foreach (var other in LiveActivations())
+            if (!ReferenceEquals(other, engine) && ReferenceEquals(other.HostChainTable, engine.HostChainTable))
+                Put(other);
+        if (adopt)
+            for (int i = 0; i < tables.Count; i++) E._adoptedTables.Add((tableBase + i, tables[i]));
+
+        void Put(Activation a)
+        {
+            if (a.SwitchTables is not { } list) return;
+            while (list.Count < tableBase) list.Add(null!);
+            list.AddRange(tables);
+        }
+    }
+
     /// <summary>Whether the call <paramref name="engine"/> is entering may
     /// match a clause added to the chain since its snapshot was built: one
     /// keyed as its first argument, or one that matches any.</summary>

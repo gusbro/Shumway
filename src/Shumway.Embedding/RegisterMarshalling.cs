@@ -85,6 +85,13 @@ public static class RegisterMarshalling
         return host.FromTerm<int>(ReadRegisterAsTerm(engine, regIdx));
     }
 
+    /// <summary>For generated code: the exception of a term that is not the
+    /// <paramref name="functor"/> a <c>[PrologTerm]</c> type is written as. An
+    /// <see cref="InvalidCastException"/> for the host and
+    /// <c>type_error(functor, Term)</c> for <c>catch/3</c>.</summary>
+    public static Exception WrongShape(string functor, Term term, string message)
+        => new TermTypeException(functor, term, message);
+
     /// <summary>Materialises <paramref name="term"/> onto the
     /// engine's heap and unifies the resulting cell against
     /// register <paramref name="regIdx"/>. Returns the unification

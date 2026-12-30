@@ -68,9 +68,4 @@ public static class ModuleQualify
             AtomTable.Intern(name.Substring(dollar + 1), permanent: true).Id, arity);
         return true;
     }
-
-    /// <summary>The functor a diagnostic names: a module's own predicate
-    /// by its bare name, as the program wrote it.</summary>
-    public static int DisplayFunctor(int functorId)
-        => TryDemangle(functorId, out _, out int bare) ? bare : functorId;
 }

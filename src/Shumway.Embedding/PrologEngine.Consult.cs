@@ -68,7 +68,7 @@ public sealed partial class PrologEngine
 
     // The engine never sees what the load threw: it would name the builtin in
     // the error's context, and the host gets the exception as the load made it.
-    private sealed class HostLoadFailed : Exception { }
+    private sealed class HostLoadFailed : Exception, Shumway.Core.IRunExit { }
 
     private void LoadFromHost(Action load)
     {

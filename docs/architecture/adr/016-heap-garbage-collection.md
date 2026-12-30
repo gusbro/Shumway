@@ -493,3 +493,35 @@ capped). Tests: `SafePointLimitTests` in Core (a cancellation, an expired
 deadline and a request each reach the next safe point, the threshold alone
 otherwise) and in Embedding (a compiled loop that allocates nothing is
 cancelled and runs out of time).
+
+## Amendment (2026-12-29): a collection compacts the trails
+
+A cut drops the trail entries it leaves with no use (ADR-004). Deterministic
+code that writes over one place has no such cut: each `b_setval/2`
+or `put_attr/3` of a loop added an entry, and each entry held the
+value it replaced, so neither the trail nor the heap could be collected.
+
+An entry is used only by going back to a place execution can go back to. Those
+places are the choice points, the catch frames and, in a debug session, the
+marks a rewind goes to. Each holds the tops of both trails and of the heap as
+they were. A collection walks the two trails from the oldest entry, one segment
+between two places at a time, and keeps in each segment:
+
+- of the entries that restore the same heap cell, attribute or global variable,
+  the oldest, which has the value to go back to;
+- no entry for a cell or an attributed variable younger than the place before
+  it, which going back removes;
+- one entry for the rationals of the segment, since going back empties their
+  table down to the oldest one's size;
+- every catch record whose frame is still there.
+
+The two side logs keep one record per entry kept. The tops held by the places
+are rewritten, and a debugger gives and takes its marks through `ITrailMarks`.
+The walk runs before the mark phase, so a value only a dropped entry held is
+garbage in the same collection.
+
+A loop that fills a trail and allocates no heap reaches no collection, so a
+trail that has to grow past 4,096 entries asks for the next safe point
+(`_safePointLimit`), which compacts. A write that finds room costs what it did.
+A position in the trails is therefore good only up to the next safe point: a
+builtin or compiled code that keeps one in a local may not cross one.

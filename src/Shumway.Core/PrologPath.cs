@@ -32,6 +32,21 @@ public static class PrologPath
     public static bool IsRooted(string path) =>
         Path.IsPathRooted(path) || (OperatingSystem.IsBrowser() && HasDrive(path));
 
+    /// <summary>False for text no file can be named with here, which the
+    /// platform refuses with an argument error before it looks at the disk.</summary>
+    public static bool IsUsable(string path)
+    {
+        if (path.Length == 0 || path.IndexOf('\0') >= 0) return false;
+        if (OperatingSystem.IsWindows() && path.Trim(' ').Length == 0) return false;
+#if NETFRAMEWORK
+        // .NET Framework also refuses the characters and the colons Windows would.
+        try { Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return false; }
+        catch (PathTooLongException) { }
+#endif
+        return true;
+    }
+
     /// <summary>Converts a host path to the canonical Prolog form. On Unix
     /// this is the identity.</summary>
     public static string ToCanonical(string path)
