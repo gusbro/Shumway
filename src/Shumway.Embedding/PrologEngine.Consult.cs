@@ -127,8 +127,8 @@ public sealed partial class PrologEngine
         => Consults.MarkModuleNonDebuggable(moduleName);
 
     internal static List<Clause> TransformTabledPredicates(
-        List<Clause> clauses, HashSet<int> tabled, HashSet<int> publics)
-        => ConsultPipeline.TransformTabledPredicates(clauses, tabled, publics);
+        List<Clause> clauses, HashSet<int> tabled, string module)
+        => ConsultPipeline.TransformTabledPredicates(clauses, tabled, module);
 
     internal static int HeadFunctorIdOf(Clause clause)
         => ConsultPipeline.HeadFunctorIdOf(clause);

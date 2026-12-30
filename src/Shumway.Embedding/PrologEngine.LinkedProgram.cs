@@ -250,6 +250,7 @@ public sealed partial class PrologEngine
             _engine.GlobalVars.MarkAtoms(set);
             _engine.FlagStore.MarkAtoms(set);
             _engine._records?.MarkAtoms(set);
+            _engine.Tables.MarkAtoms(set);
         }
     }
 

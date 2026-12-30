@@ -43,7 +43,7 @@ public static class BuiltinsRegistry
     {
         "assert", "asserta", "assertz", "retract", "$retractall_modifiable", "abolish",
         "consult", "reconsult", "ensure_loaded", "use_module", "$load_text",
-        "garbage_collect_clauses", "compact_dynamic_buffer", "jit_compile", "$tbl_solve_complete",
+        "garbage_collect_clauses", "compact_dynamic_buffer", "jit_compile",
     };
 
     /// <summary>Marks the builtin as one that may change compiled code or run

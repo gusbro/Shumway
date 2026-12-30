@@ -130,32 +130,62 @@ before it gives the first. A cut that removes a read of a table that is not
 complete, by `!`, `once/1` or `->`, raises
 `permission_error(cut, incomplete_table, Name/Arity)`: the answers the cut
 drops are answers the round still has to read. The reference systems raise
-the same error for `!`.
+the same error for `!`. Inside an evaluation the same holds for a read of a
+table that depends on the pass and of one with undefined answers
+(section 5): what the cut would decide is not decided yet.
 
 ### 5. Negation
 
-`\+ G` is not rewritten. Every tabled call inside `G` that is outside the
-component being evaluated is complete before it answers, so `\+` over any
-goal, of any shape, is the negation of Prolog over finished tables. This is
-stratified negation, and it needs nothing.
+`\+ G` over tables that are complete is the negation of Prolog. A tabled
+call inside `G` that does not depend on the table being evaluated is complete
+before it answers, wherever the call is written. This is stratified
+negation, and it needs nothing.
 
-A consumer of a table of the component being evaluated, with a negation
-among the goals that wait for it up to the generator of its leader, is a
-loop through negation. It is found when it happens, by the consumer, which
-is the only one that pays for looking: it walks its continuations, as an
-error trace does. The negation can be written anywhere, in a helper or
-built as the program runs. The query then continues as today's does, by the
-alternating fixpoint over that component, and its atoms can come out
-undefined. `well_founded/2` stays.
+A negation whose goal depends on a table being evaluated has to be one the
+evaluation knows it is under. That is a marked negation:
 
-A program with no loop through negation never runs the alternating
-fixpoint and never empties a table.
+- `tnot(G)`, a predicate, for any goal `G`;
+- `\+ G`, `not(G)` and `forall(C, A)` written in a clause, when the goal
+  names a tabled predicate the compiler knows at that point: one the text
+  declares, or one a text loaded before it declared. They are compiled as
+  `tnot/1`, and `forall(C, A)` as `tnot((C, tnot(A)))`. Only goal positions
+  are read: a term that is data stays as written.
 
-`findall/3`, `bagof/3`, `setof/3` and `aggregate_all/3` are in the same
-place as a negation: over finished tables they need nothing, and one of them
-between a consumer and the generator of its leader is a loop through an
-aggregate, which has no well-founded answer. It raises an error that names
-the two predicates. `forall/2` is two negations and is treated as one.
+The evaluation runs in passes. A generator runs in a pass, and a tabled call
+under `d` marked negations of a generator of pass `j` is of pass `j - d`. So
+a marked negation reads the table of the pass before, which is complete, and
+never a table that is still growing.
+
+- The first evaluation is pass 0. A subgoal of the recursion that is called
+  in a pass before it has no answer in an odd pass, and stands for every
+  answer in an even one: the negation that holds that call fails.
+- A component that read no table of another pass is the same in every pass.
+  Its tables are final when its leader ends. A program with no recursion
+  through negation never runs a second pass.
+- The generator at the bottom of an evaluation that ends depending on the
+  pass runs the passes 1, 2, and so on. It stops when the tables of a pass
+  hold the answers of the pass two before, for as many passes in a row as
+  the deepest negation read. The odd pass of the last two is what is true.
+  What the even one adds is undefined.
+- A call gives the true answers. `well_founded/2` says which of the three a
+  goal is.
+
+A negation that is not marked is the negation of Prolog. When its goal reads
+a table that is being evaluated, or one that depends on the pass, and has an
+answer, its cut removes that read: that is the error of section 4. It gives
+no wrong answer. When its goal has no answer yet, it succeeds, and a later
+round or pass that finds an answer raises the error then. The error says
+what to write: `tnot/1`. A negation in a predicate compiled before the table
+was declared, and one built as the program runs with `\+`, are the cases.
+
+`findall/3`, `bagof/3`, `setof/3` and `aggregate_all/3` over tables that are
+complete need nothing. One of them between a table being evaluated and a
+call of its subgoal is a loop through an aggregate, which has no
+well-founded answer: it raises
+`permission_error(aggregate, incomplete_table, Evaluated-Read)`, with the
+two predicates as `Name/Arity`. An aggregate over answers that turn out
+undefined raises `permission_error(aggregate, undefined_table,
+Evaluated-Read)`.
 
 ### 6. Constraints
 
@@ -221,6 +251,13 @@ tabled. The tables themselves are never saved.
   grows, which already makes a left recursion over a chain one round and a
   check; a clause with two tabled goals is run whole each round.
 - Tables shared by engines.
+- Knowing every negation at run time, with no mark. In compiled code the
+  callers of a goal do not say which of them are negations: a region's
+  continuation names the region, and code compiled in line repeats one
+  continuation in several frames. Counting the choice points of the
+  negations is the way that fits, and it needs the emitters of the two
+  compiled tiers and the bundles to mark them. Until then an unmarked
+  negation in a recursion is the error of section 5.
 
 ## Consequences
 
@@ -278,7 +315,9 @@ and which depend on which, which is this ADR without the rest of it.
 
 ## Decided on the proposal
 
-1. A loop through negation keeps the well-founded answers.
+1. A loop through negation keeps the well-founded answers, for a negation
+   the compiler can mark or one written `tnot/1` (section 5). Any other
+   negation in a loop is an error.
 2. An answer with constraints is stored with them.
 3. `:- table` on a dynamic predicate is accepted, and tables follow the
    changes of the dynamic predicates they can reach (section 8).

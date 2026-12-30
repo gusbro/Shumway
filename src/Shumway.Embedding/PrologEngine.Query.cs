@@ -133,7 +133,7 @@ public sealed partial class PrologEngine
             // The activation is dead — the query failed, ran out of solutions, or the
             // caller stopped asking. Same as a yield, and more final.
             engine.DropChoicePointsAtTeardown();
-            host.Tabling.ActivationEnded(engine);
+            host.Tables.ActivationEnded(engine);
             // setup_call_cleanup/3: fire any cleanup whose scope is abandoned by
             // the teardown (a caller that stopped with choice points still live —
             // the SWI toplevel-cancel case). Runs before the heap buffer is

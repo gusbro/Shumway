@@ -791,7 +791,7 @@ public sealed partial class PrologEngine
     private Dictionary<int, List<Clause>>? _dbSnapshot;
 
     /// <summary>Arity save/restore operate on user dynamics only: engine /
-    /// library internals (tabling's <c>$tbl_*</c>, <c>$wfs_mode</c>, the
+    /// library internals (the
     /// prelude's <c>$prelude$…</c> locals) are excluded from both the
     /// snapshot and the restore wipe — wiping them mid-session would corrupt
     /// engine-internal state. User module-local dynamics (mangled

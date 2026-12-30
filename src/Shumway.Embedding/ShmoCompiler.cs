@@ -736,70 +736,17 @@ public static class ShmoCompiler
             }
         }
 
-        // Tabling (the consult-time transform, moved to compile time). A
-        // `:- table p/N` predicate's static clauses are re-headed to the
-        // semi-naive '$shum_tbase$p'/'$shum_trec$p' split and a driver clause
-        // 'p(..) :- $tbl_dispatch(p(..), $shum_tbase$p(..), $shum_trec$p(..))' is added,
-        // exactly as PrologEngine.ConsultString does at consult time — but
-        // here, so the .shmo bytecode (and the persisted ClauseTerms, which the
-        // linker's LTO unfold re-runs) already carry the transformed clauses.
-        // p/N, '$shum_tbase$p'/N and '$shum_trec$p'/N become public to keep module
-        // mangling from desyncing the driver's data-position references from
-        // their definitions (the engine transform makes the same predicates
-        // public for the same reason). All three compile to IL normally — the
-        // fixpoint's in-progress detection reads the table via clause/2 (a
-        // backtrackable builtin), which is sound under Tier-1 since the
-        // chunk-e76a535 IsBacktrackable fix; cyclic / mutual-recursive / WFS
-        // tabling is covered as IL by TablingBundleTests.
+        // ADR-077: a tabled predicate keeps its clauses under
+        // '$shum_tbase$p'/N and becomes one clause that calls the evaluation,
+        // as a consult does. The object's bytecode, and the clause terms the
+        // linker reads, carry that form. Nothing is made public for it.
         if (tabledSet is { Count: > 0 })
         {
             var tabledFids = new HashSet<int>();
             foreach (var t in tabledSet)
-            {
-                int fid = Shumway.Core.FunctorTable.Intern(
-                    Shumway.Core.AtomTable.Intern(t.Name, permanent: true).Id, t.Arity);
-                tabledFids.Add(fid);
-                publicSet.Add(t);
-                publicSet.Add(new PredicateRef(Shumway.Core.GeneratedNames.TableBase + t.Name, t.Arity));
-                publicSet.Add(new PredicateRef(Shumway.Core.GeneratedNames.TableRec + t.Name, t.Arity));
-            }
-            // The engine transform mutates a functor-id `publics` set purely as
-            // an output (the public indicators are derived above directly), so a
-            // throwaway set suffices here.
-            staticInput = PrologEngine.TransformTabledPredicates(
-                staticInput, tabledFids, new HashSet<int>());
-
-            // Tabled negation (well-founded semantics): when a clause negates a
-            // tabled goal the transform adds a '$wfs_mode' marker fact so
-            // '$tbl_dispatch' runs the alternating fixpoint. '$wfs_mode'/0 is a
-            // dynamic functor (prelude :- dynamic) read at runtime via
-            // clause/2 — which in a source-stripped bundle sees only the
-            // dynamic store (LoadEntryFromBytecode has no static AST). The
-            // engine consult path leaves it a static clause, visible there via
-            // StaticClausesFor; here we instead route it to the dynamic seeds
-            // (rehydrated into _dynamicClauses at load) so a release / IL bundle
-            // exposes it too. Dynamic functors are unmangled and may be declared
-            // by multiple modules, so coexisting with the prelude's declaration
-            // is fine. The static clause is dropped so the functor isn't
-            // compiled both static and dynamic.
-            var wfsRef = new PredicateRef("$wfs_mode", 0);
-            Clause? wfsClause = null;
-            var keptStatic = new List<Clause>(staticInput.Count);
-            foreach (var c in staticInput)
-            {
-                if (TryExtractHead(c) is { Name: "$wfs_mode", Arity: 0 })
-                    wfsClause = c;
-                else
-                    keptStatic.Add(c);
-            }
-            if (wfsClause is not null)
-            {
-                staticInput = keptStatic;
-                dynamicSet.Add(wfsRef);
-                if (!dynamicSeedAccum.TryGetValue(wfsRef, out var seedList))
-                    dynamicSeedAccum[wfsRef] = seedList = new List<byte[]>();
-                seedList.Add(TermCodec.EncodeClause(wfsClause));
-            }
+                tabledFids.Add(Shumway.Core.FunctorTable.Intern(
+                    Shumway.Core.AtomTable.Intern(t.Name, permanent: true).Id, t.Arity));
+            staticInput = PrologEngine.TransformTabledPredicates(staticInput, tabledFids, moduleName);
         }
 
         // Now apply the static-pipeline transforms. These may add
