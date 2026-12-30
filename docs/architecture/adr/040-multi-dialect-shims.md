@@ -411,8 +411,11 @@ Under the flag:
   nowhere links as one with no clauses, with a warning; one the program
   asserts gets a note.
 - A condition of `:- if` on what a `define` stands for is answered from the
-  text: two ground terms, two numbers, `defined/1`. This holds without the
-  flag too.
+  text: two ground terms, two expressions of numbers, `defined/1`. This
+  holds without the flag too. Under the flag a condition that is none of the
+  known forms is false and says nothing, consulted or compiled, as in the
+  dialect's compiler, and its negation holds; without the flag a load runs
+  it as a goal and the compiler warns.
 
 ### Arity has no exceptions
 

@@ -210,6 +210,11 @@ calls it. A predicate that is only given as a goal to `findall/3`,
 asserts, is linked with no clauses, and the linker warns: it may be a name
 written wrong.
 
+A condition of `:- if` or `:- elif` that is none of the forms the reader
+knows is false, with no message, as in Arity's compiler: `:- if(debug > 0).`
+with no `define` of `debug` leaves its text out, and `:- if(not(...))` of
+such a condition keeps it.
+
 A key of the recorded database is its name and arity. `recordz(cust(1), a, _)`
 and `recordz(cust(2), b, _)` go to the same chain, `recorded(cust(_), X, _)`
 gives both, and `eraseall(cust(_))` empties it. A loop that reads a record

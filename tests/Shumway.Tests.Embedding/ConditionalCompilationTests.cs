@@ -175,4 +175,48 @@ public sealed class ConditionalCompilationTests
         var linked = PrologEngine.FromBundle(BundleReader.FromBytes(link.Bytes!));
         Assert.Equal(expected, linked.Query("which(W).")["W"]!.ToString());
     }
+
+    // Under arity_compat a condition that is none of the forms the reader
+    // knows is false and says nothing, consulted and compiled: a test of a
+    // name no define gave leaves the text out. Its negation holds.
+    [Theory]
+    [InlineData("absent > 5", "old")]
+    [InlineData("absent = 5", "old")]
+    [InlineData("absent", "old")]
+    [InlineData("some_goal(1)", "old")]
+    [InlineData("X > 5", "old")]
+    [InlineData("version", "old")]
+    [InlineData("(defined(version), some_goal(1))", "old")]
+    [InlineData("not(some_goal(1))", "new")]
+    [InlineData("(some_goal(1) ; version > 5)", "new")]
+    [InlineData("version + 1 > 7", "new")]
+    [InlineData("version > 5.5", "new")]
+    [InlineData("version * 2 =:= 14", "new")]
+    public void UnderArity_AnUnknownConditionIsFalse(string condition, string expected)
+    {
+        string source = ":- define(version = 7).\n"
+            + $":- if({condition}).\nwhich(new).\n:- else.\nwhich(old).\n:- endif.\n";
+        var warnings = new System.IO.StringWriter();
+        var e = new PrologEngine { Error = warnings };
+        e.ConsultString(":- set_prolog_flag(arity_compat, true).\n" + source);
+        Assert.Equal(expected, e.Query("which(W).")["W"]!.ToString());
+        Assert.DoesNotContain("unsupported", warnings.ToString());
+
+        var compiled = ShmoCompiler.TryCompileSource(":- public which/1.\n" + source, arityCompat: true);
+        Assert.True(compiled.Success);
+        Assert.Empty(compiled.Warnings);
+        var link = ShmoLinker.Link(new LinkConfig { Objects = new[] { compiled.Object! }, Library = true });
+        Assert.True(link.Success);
+        Assert.Equal(expected, PrologEngine.FromBundle(BundleReader.FromBytes(link.Bytes!)).Query("which(W).")["W"]!.ToString());
+    }
+
+    // Without the mode the compiler still says which condition it could not decide.
+    [Fact]
+    public void WithoutTheMode_TheCompilerSaysSo()
+    {
+        var compiled = ShmoCompiler.TryCompileSource(
+            ":- public which/1.\n:- if(some_goal(1)).\nwhich(new).\n:- else.\nwhich(old).\n:- endif.\n");
+        Assert.True(compiled.Success);
+        Assert.Contains(compiled.Warnings, w => w.Message.Contains("some_goal"));
+    }
 }

@@ -160,14 +160,24 @@ internal sealed class ConditionalCompilation
         return true;
     }
 
-    // A number of the text: an integer a double holds exactly, or a float.
-    private static double? NumberOf(Term t) => t switch
+    // The value of an expression of numbers: an integer a double holds
+    // exactly, a float, and the four operations over them.
+    private static double? NumberOf(Term t)
     {
-        IntTerm { Value: > -(1L << 53) and < 1L << 53 } i => i.Value,
-        FloatTerm f => f.Value,
-        CompoundTerm { Functor: "-", Args: [var inner] } when NumberOf(inner) is double n => -n,
-        _ => null,
-    };
+        switch (t)
+        {
+            case IntTerm { Value: > -(1L << 53) and < 1L << 53 } i: return i.Value;
+            case FloatTerm f: return f.Value;
+            case CompoundTerm { Functor: "-" or "+", Args: [var inner] } sign:
+                return NumberOf(inner) is double n ? (sign.Functor == "-" ? -n : n) : null;
+            case CompoundTerm { Functor: "+" or "-" or "*" or "/", Args: [var a, var b] } op
+                    when NumberOf(a) is double x && NumberOf(b) is double y:
+                if (op.Functor == "/" && y == 0) return null;
+                double r = op.Functor switch { "+" => x + y, "-" => x - y, "*" => x * y, _ => x / y };
+                return double.IsFinite(r) ? r : null;
+            default: return null;
+        }
+    }
 
     private bool PredicateExists(Term indicator)
     {
@@ -240,6 +250,10 @@ internal sealed class ConditionalCompilation
 
     private bool Unsupported(Term condition)
     {
+        // Under arity_compat a condition that is none of the known forms is
+        // false, with no message, as in that dialect's compiler: a test of a
+        // name no define gave is how a program leaves a part out.
+        if (_context.Flags.ArityCompat) return false;
         if (_context.RunsUnknown) { _unknown = true; return false; }
         _context.Unsupported(condition);
         return false;
