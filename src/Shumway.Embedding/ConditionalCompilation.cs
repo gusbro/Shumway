@@ -135,7 +135,38 @@ internal sealed class ConditionalCompilation
             PredicateHas(condition, head, property),
         CompoundTerm { Functor: "exists_source", Args: [var spec] } => SourceExists(spec),
         CompoundTerm { Functor: "current_prolog_flag", Args: [AtomTerm flag, var value] } => FlagIs(flag.Name, value),
+        // What a define leaves in a condition: two terms, or two numbers.
+        CompoundTerm { Functor: "=" or "==", Args: [var a, var b] } when IsGround(a) && IsGround(b) => a.Equals(b),
+        CompoundTerm { Functor: "\\=" or "\\==", Args: [var a, var b] } when IsGround(a) && IsGround(b) => !a.Equals(b),
+        CompoundTerm { Functor: "<" or ">" or "=<" or ">=" or "=:=" or "=\\=", Args: [var a, var b] } c
+            when NumberOf(a) is double x && NumberOf(b) is double y => c.Functor switch
+            {
+                "<" => x < y,
+                ">" => x > y,
+                "=<" => x <= y,
+                ">=" => x >= y,
+                "=:=" => x == y,
+                _ => x != y,
+            },
         _ => Unsupported(condition),
+    };
+
+    private static bool IsGround(Term t)
+    {
+        if (t is VarTerm) return false;
+        if (t is CompoundTerm c)
+            foreach (Term arg in c.Args)
+                if (!IsGround(arg)) return false;
+        return true;
+    }
+
+    // A number of the text: an integer a double holds exactly, or a float.
+    private static double? NumberOf(Term t) => t switch
+    {
+        IntTerm { Value: > -(1L << 53) and < 1L << 53 } i => i.Value,
+        FloatTerm f => f.Value,
+        CompoundTerm { Functor: "-", Args: [var inner] } when NumberOf(inner) is double n => -n,
+        _ => null,
     };
 
     private bool PredicateExists(Term indicator)

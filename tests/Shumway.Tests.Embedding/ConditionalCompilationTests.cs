@@ -146,4 +146,33 @@ public sealed class ConditionalCompilationTests
         var err = Assert.Single(res.Errors);
         Assert.Contains("===>", err.Message);
     }
+
+    // A condition on a define: what the name stands for is compared, and
+    // defined/1 asks for the name itself. Consulted and compiled the same.
+    [Theory]
+    [InlineData("version > 5", "new")]
+    [InlineData("version =< 5", "old")]
+    [InlineData("version =:= 7", "new")]
+    [InlineData("level = high", "new")]
+    [InlineData("level \\= high", "old")]
+    [InlineData("defined(version)", "new")]
+    [InlineData("defined(absent)", "old")]
+    [InlineData("not(defined(absent))", "new")]
+    [InlineData("(defined(version), version >= 7.0)", "new")]
+    public void AConditionOnADefine_ChoosesTheBranch(string condition, string expected)
+    {
+        string source = ":- define(version = 7).\n:- define(level = high).\n"
+            + $":- if({condition}).\nwhich(new).\n:- else.\nwhich(old).\n:- endif.\n";
+        var e = new PrologEngine();
+        e.ConsultString(source);
+        Assert.Equal(expected, e.Query("which(W).")["W"]!.ToString());
+
+        var compiled = ShmoCompiler.TryCompileSource(":- public which/1.\n" + source);
+        Assert.True(compiled.Success);
+        Assert.Empty(compiled.Warnings);
+        var link = ShmoLinker.Link(new LinkConfig { Objects = new[] { compiled.Object! }, Library = true });
+        Assert.True(link.Success);
+        var linked = PrologEngine.FromBundle(BundleReader.FromBytes(link.Bytes!));
+        Assert.Equal(expected, linked.Query("which(W).")["W"]!.ToString());
+    }
 }

@@ -215,6 +215,18 @@ public sealed class ClauseReader
     /// </list></summary>
     private Clause ApplyDefines(Clause clause)
     {
+        // A condition asks whether a name is defined before the name is
+        // replaced by what it stands for.
+        Term term = clause.Term;
+        if (term is CompoundTerm { Functor: ":-", Args: [CompoundTerm { Functor: "if" or "elif", Args: [var condition] } test] } directive
+            && AnswerDefined(condition) is var answered && !ReferenceEquals(answered, condition))
+        {
+            term = new CompoundTerm(":-", new Term[]
+            {
+                new CompoundTerm(test.Functor, new[] { answered }) { Position = test.Position },
+            }) { Position = directive.Position };
+            clause = Clause.From(term);
+        }
         if (_atomDefines is null && _otherDefines is null) return clause;
         Term substituted = SubstituteDefines(clause.Term);
         // Re-classify: substitution at the clause's top level could in
@@ -223,6 +235,28 @@ public sealed class ClauseReader
         return ReferenceEquals(substituted, clause.Term)
             ? clause
             : Clause.From(substituted);
+    }
+
+    // defined(Name) of a condition, answered from the defines read so far.
+    private Term AnswerDefined(Term t)
+    {
+        if (t is not CompoundTerm c) return t;
+        if (c is { Functor: "defined", Args: [var name] })
+        {
+            bool defined = name is AtomTerm a
+                ? _atomDefines?.ContainsKey(a.Name) == true
+                : _otherDefines?.Exists(d => d.Lhs.Equals(name)) == true;
+            return new AtomTerm(defined ? "true" : "fail") { Position = c.Position };
+        }
+        if (c.Functor is not ("," or ";" or "\\+" or "not")) return t;
+        Term[]? args = null;
+        for (int i = 0; i < c.Args.Length; i++)
+        {
+            Term s = AnswerDefined(c.Args[i]);
+            if (args is null && !ReferenceEquals(s, c.Args[i])) args = (Term[])c.Args.Clone();
+            if (args is not null) args[i] = s;
+        }
+        return args is null ? t : new CompoundTerm(c.Functor, args) { Position = c.Position };
     }
 
     private Term SubstituteDefines(Term t)
