@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed (2026-12-30). Design only; nothing is implemented. It replaces the
+Accepted (2026-12-30), with the five questions the proposal left open
+decided the same day; not implemented yet. It replaces the
 consult-time transform and the prelude driver of phase 7, which had no ADR.
 It adds no cell tag, no opcode and no change to the choice point model.
 
@@ -68,10 +69,8 @@ tabled as any other clause, and `:- table Name//Arity` is read.
 Nothing is made public. The table of a private predicate is keyed by the
 predicate, which is the module's own.
 
-`:- table` on a dynamic predicate is an error at the directive: a table over
-clauses that change needs incremental tabling, which this ADR leaves out. A
-multifile predicate is tabled; a load that adds clauses to a tabled
-predicate empties its tables.
+A multifile predicate is tabled, and so is a dynamic one: section 8 says
+what happens to their tables when their clauses change.
 
 ### 2. The table space is the engine's
 
@@ -126,10 +125,12 @@ The clauses of a tabled predicate run as the clauses of any predicate, so a
 cut in one of them stops the clauses below it for that call.
 
 A cut after a tabled call is the cut of Prolog when the call was to a
-complete table, or was a generator, which has all its answers before it
-gives the first. A cut after a consumer of a table of the component being
-evaluated commits to the first answer of that table. The list only grows, so
-it is the same answer in every round.
+complete table, or was the generator of a leader, which has all its answers
+before it gives the first. A cut that removes a read of a table that is not
+complete, by `!`, `once/1` or `->`, raises
+`permission_error(cut, incomplete_table, Name/Arity)`: the answers the cut
+drops are answers the round still has to read. The reference systems raise
+the same error for `!`.
 
 ### 5. Negation
 
@@ -150,11 +151,11 @@ undefined. `well_founded/2` stays.
 A program with no loop through negation never runs the alternating
 fixpoint and never empties a table.
 
-`findall/3`, `bagof/3`, `setof/3`, `forall/2` and `aggregate_all/3` are in
-the same place as a negation: over finished tables they need nothing, and
-one of them between a consumer and the generator of its leader is a loop
-through an aggregate, which has no well-founded answer. It raises an error
-that names the two predicates.
+`findall/3`, `bagof/3`, `setof/3` and `aggregate_all/3` are in the same
+place as a negation: over finished tables they need nothing, and one of them
+between a consumer and the generator of its leader is a loop through an
+aggregate, which has no well-founded answer. It raises an error that names
+the two predicates. `forall/2` is two negations and is treated as one.
 
 ### 6. Constraints
 
@@ -164,7 +165,10 @@ is read, which is where its constraints act. A table is the same whoever
 filled it.
 
 An answer whose variables are constrained is stored with its constraints as
-goals (`copy_term/3`), which are called when the answer is read.
+goals (`copy_term/3`), which are called when the answer is read, as the
+reference systems keep the attributes of an answer. Two answers that mean
+the same and are written differently are two answers: nothing false is
+answered, and a program whose constraints grow without end may not end.
 
 ### 7. When an evaluation is left
 
@@ -177,7 +181,30 @@ left up.
 `abolish_all_tables/0` and `abolish_table/1` called while a table they would
 remove is being evaluated raise a permission error.
 
-### 8. Tiers and bundles
+### 8. Clauses that change
+
+A table is emptied when clauses it was computed from change. No declaration
+is asked for.
+
+- When a file is loaded, each tabled predicate gets the list of the dynamic
+  predicates its clauses can reach through the text of the program: its own
+  clauses when it is dynamic itself, and those called from its clauses
+  directly or through predicates that are not tabled. A tabled predicate
+  that reaches another tabled one depends on it.
+- `assertz/1`, `asserta/1`, `retract/1`, `retractall/1` and `abolish/1` on a
+  dynamic predicate that some table depends on mark the tabled predicates
+  that depend on it, and those that depend on them. A marked predicate's
+  tables are emptied at its next call. For a dynamic predicate no table
+  depends on, which is every one in a program with no tabling, the change
+  reads one field it already has in hand.
+- A load that adds or replaces clauses of a tabled predicate, or of a
+  predicate one depends on, marks it the same way.
+- A change made while a table that depends on it is being evaluated takes
+  effect when that evaluation ends.
+- A dynamic predicate reached only by a goal built as the program runs is
+  not seen. `abolish_all_tables/0` and `abolish_table/1` are for that.
+
+### 9. Tiers and bundles
 
 The clauses of a tabled predicate are ordinary clauses, compiled by every
 tier. The evaluation is builtins with choice points and a short driver in
@@ -188,8 +215,8 @@ tabled. The tables themselves are never saved.
 
 - Tables with modes (`min`, `max`, lattices), which are refused today with a
   message.
-- Incremental tabling: a table that follows the changes of the dynamic
-  predicates it read.
+- Updating a table for a change: a change empties the tables that depend on
+  it (section 8), and the next call computes them again.
 - Reading only the new answers of a round. A consumer reads the list as it
   grows, which already makes a left recursion over a chain one round and a
   check; a clause with two tabled goals is run whole each round.
@@ -249,20 +276,17 @@ of them (completeness through a helper, and the cost of a finished table)
 cannot be patched without the engine knowing which subgoals are complete
 and which depend on which, which is this ADR without the rest of it.
 
-## Open questions
+## Decided on the proposal
 
-1. A loop through negation: keep the well-founded answers (undefined) as
-   decided above, or raise an error that says the program is not
-   stratified, which is simpler and is what a linear evaluation usually
-   does.
-2. An answer with constraints: store the constraints as goals as decided
-   above, or raise an error.
-3. `:- table` on a dynamic predicate: an error as decided above, or accept
-   it and empty its tables at every change of its clauses.
-4. A cut over a consumer inside its own component: commit to the first
-   answer as decided above, or raise an error.
-5. A loop through an aggregate: an error as decided above. Today it gives
-   answers computed from part of a table, with no message.
+1. A loop through negation keeps the well-founded answers.
+2. An answer with constraints is stored with them.
+3. `:- table` on a dynamic predicate is accepted, and tables follow the
+   changes of the dynamic predicates they can reach (section 8).
+4. A cut over a read of an incomplete table is an error, for `!`, `once/1`
+   and `->` alike.
+5. A loop through an aggregate is an error. An aggregate over tables that
+   are complete, which is the stratified case, needs nothing and raises
+   nothing.
 
 ## Related
 
