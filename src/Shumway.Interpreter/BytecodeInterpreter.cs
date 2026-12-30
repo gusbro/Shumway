@@ -515,17 +515,20 @@ public sealed partial class BytecodeInterpreter
     /// </summary>
     public InterpreterResult Backtrack(ProgramView code)
     {
-        if (!TryBacktrack()) return InterpreterResult.Failed;
-        // The re-entrant solve targets this view, as under Run: a foreign
-        // predicate, a portray hook or a consult-time goal reached from the
-        // resumed continuation ran against the view Run restored on its way
-        // out, the one of a nested query that had ended, or none at all.
+        // The re-entrant solve targets this view, as under Run, and before
+        // TryBacktrack: compiled code resumes inside it, and a foreign
+        // predicate, a portray hook or a consult reached from there solves too.
         ProgramView savedReentrantCode = _reentrantCode;
         _reentrantCode = code;
         _engine.ReentrantSolve = _reentrantSolve ??= ReentrantSolveTransparent;
         int savedHeld = _engine.CatchFramesHeld;
         _engine.CatchFramesHeld = _engine.CatchFrameCount;
-        try { return Dispatch(code); }
+        try
+        {
+            if (!TryBacktrack()) return InterpreterResult.Failed;
+            _engine.CatchFramesHeld = _engine.CatchFrameCount;
+            return Dispatch(code);
+        }
         catch (TopLevelFailure) { return InterpreterResult.Failed; }
         finally
         {

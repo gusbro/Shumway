@@ -205,6 +205,10 @@ public sealed partial class IlPredicateCompiler
                         FunctorTable.Lookup(engine.GetHeap(functorIdx).AsFunctorId);
                     argBase = functorIdx + 1;
                     break;
+                case Tag.Lis or Tag.Pstr when MetaBodyConvert.ListGoalArguments(engine, goal, out argBase):
+                    atomId = MetaBodyConvert.ListGoalAtomId;
+                    goalArity = 2;
+                    break;
                 // Named call/1, as the interpreter's DispatchCall names them.
                 case Tag.Ref:
                 case Tag.AttVar:

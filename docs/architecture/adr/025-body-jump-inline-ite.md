@@ -145,6 +145,45 @@ remove the flag.
   §2 keeps it identical by construction. The Phase-25 chunk-model failure arc
   does NOT apply (no X-register lifetime extension is attempted).
 
+## Amendment (2026-12-30): a goal argument compiled in place runs as called
+
+`\+/1`, `call/1`, `findall/3`, `forall/2`, `catch/3` and the control
+constructs compile their goal arguments in place. ISO 7.6.2 converts such a
+goal to a body when the construct is called, with the bindings its variables
+have then: a variable in a goal position stands for the goal it is bound to,
+so with `X = !` the cut of `\+ (X, fail ; q)` commits the disjunction, and a
+goal with a number in a goal position raises `type_error(callable, _)` for
+the whole goal before any part of it runs. In place, the variable is
+`call(X)`: the cut is local and the goals before the number run.
+
+- The two differ for few values of the variable, so a goal argument with a
+  variable beside other goals is compiled twice behind a guard:
+  `( '$runs_as_called'(X, Place) -> <in place> ; <the construct on call(Goal)> )`.
+  The guard holds when the value of X runs as `call(X)` what it would run as
+  a part of the construct: no number in a goal position, no `!` where a cut
+  would reach the construct, and no if-then-else condition left of a `;`.
+  A goal argument with no such variable is compiled as before, with no
+  guard.
+- `forall/2` and `catch/3` guard their first argument. The recovery of a
+  `catch/3` becomes a body once the ball has bound its variables: one with a
+  variable goal runs as `call(Recovery)`, and a cut in a branch of a recovery
+  written in the clause cuts the recovery.
+- A goal that is a list calls `'.'/2`, which consults the files it names, on
+  both tiers; `call([a])` is no `type_error`.
+- The result of `findall/3`, `bagof/3` and `setof/3` is checked before the
+  goal runs, in place as in the prelude's clause: a result that is no partial
+  list raises `type_error(list, _)`.
+- A construct gives a cell to every variable that first occurs in one of its
+  branches, whichever branch runs: `( a *-> X = X ; b ), Y = X` left X with no
+  cell.
+
+Tests: `GoalConversionConformance`, and `GoalShapeTests`
+(`GoalShapeOnTheTierTests` on the wasm tier), which compare random clause
+bodies with a model of the constructs written apart from the engine,
+interpreted and compiled. The conformance suite runs each goal three ways
+(`SHUMWAY_GOAL_FORM`): as a query, as the body of a clause, and as that
+clause compiled.
+
 ## Alternatives considered
 
 - **Mandatory link-time unfold of the helpers** (extend `MetaWrapperUnfold`):

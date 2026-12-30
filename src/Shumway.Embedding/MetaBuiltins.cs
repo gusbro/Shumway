@@ -59,6 +59,7 @@ public static partial class MetaBuiltins
         BuiltinsRegistry.Register("$findall_collect", 2, FindallCollectWithTail);
         BuiltinsRegistry.Register("$findall_collect", 2, FindallCollectWithTail);
         BuiltinsRegistry.Register("$check_partial_list", 3, CheckPartialList);
+        BuiltinsRegistry.Register("$runs_as_called", 2, RunsAsCalled2);
         // In-engine bagof/setof plumbing — reuse findall's solution
         // buffer ('$findall_push'); the record step adds the witness key and
         // the collect step groups the solutions by it.

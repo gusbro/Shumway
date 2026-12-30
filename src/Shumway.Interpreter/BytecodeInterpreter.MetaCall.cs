@@ -455,6 +455,11 @@ public sealed partial class BytecodeInterpreter
                 (_, arity) = FunctorTable.Lookup(functorId);
                 argBase = fIdx + 1;
                 break;
+            case Tag.Lis or Tag.Pstr when Shumway.Core.MetaBodyConvert.ListGoalArguments(
+                _engine, goal, out argBase):
+                functorId = FunctorTable.Intern(Shumway.Core.MetaBodyConvert.ListGoalAtomId, 2);
+                arity = 2;
+                break;
             case Tag.Ref:
             case Tag.AttVar:
                 // Named, like every other meta-call error: the ball carried
@@ -612,6 +617,11 @@ public sealed partial class BytecodeInterpreter
                 (atomId, goalArity) =
                     FunctorTable.Lookup(_engine.GetHeap(functorIdx).AsFunctorId);
                 argBase = functorIdx + 1;
+                break;
+            case Tag.Lis or Tag.Pstr when Shumway.Core.MetaBodyConvert.ListGoalArguments(
+                _engine, goal, out argBase):
+                atomId = Shumway.Core.MetaBodyConvert.ListGoalAtomId;
+                goalArity = 2;
                 break;
             case Tag.Ref:
             case Tag.AttVar:

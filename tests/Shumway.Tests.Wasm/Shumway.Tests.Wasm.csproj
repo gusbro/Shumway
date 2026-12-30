@@ -35,6 +35,8 @@
          battery of Tier-1 and the wasm tier's (ADR-049, point 16). -->
     <Compile Include="..\Shumway.Tests.Embedding\LoadInAGoalRunningCases.cs" Link="LoadInAGoalRunningCases.cs" />
     <Compile Include="..\Shumway.Tests.Embedding\LoadInAGoalAdoptionCases.cs" Link="LoadInAGoalAdoptionCases.cs" />
+    <Compile Include="..\Shumway.Tests.Embedding\GoalModel.cs" Link="GoalModel.cs" />
+    <Compile Include="..\Shumway.Tests.Embedding\GoalShapeCases.cs" Link="GoalShapeCases.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -58,6 +58,11 @@ public sealed class BuiltinEntry
     /// (ADR-031).</summary>
     public bool OpensCatchScope { get; }
 
+    /// <summary>True for <c>'$choice_level'/1</c> and <c>'$soft_cut'/1</c>: they
+    /// name the choice point on top, which is another one while a clause keeps
+    /// its alternative in IL locals (ADR-031).</summary>
+    public bool NamesChoicePoint { get; }
+
     /// <summary>True for builtins that push a choice point and resume via
     /// <c>ResumeAtReturnPc</c> — their Tier-1 IL
     /// <c>call_builtin</c> site needs a forward-resume cursor.
@@ -100,6 +105,7 @@ public sealed class BuiltinEntry
         IsCall = name == "call";
         IsDollarCall = name == "$call";
         OpensCatchScope = name == "$catch_begin" && arity == 2;
+        NamesChoicePoint = arity == 1 && name is "$choice_level" or "$soft_cut";
         IsUnification = name == "=" && arity == 2;
         IsFail = arity == 0 && name is "fail" or "false";
     }

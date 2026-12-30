@@ -407,13 +407,13 @@ public sealed partial class IlPredicateCompiler
     // A builtin a clause may not call while its alternative is in IL locals.
     private static bool NeedsChoicePoint(Shumway.Builtins.BuiltinEntry e)
         => e.IsCall || e.IsDollarCall || e.IsBacktrackable || e.OpensCatchScope
-            || MayLoadCode(e) || e.MayRunGoal;
+            || MayLoadCode(e) || e.MayRunGoal || e.NamesChoicePoint;
 
     private static bool CallsCodeLoader(CompiledPredicate callee) => CallsBuiltin(callee, MayLoadCode);
 
     // Whether a callee inlined in a guard has a builtin the guard refuses.
     private static bool CallsGuardUnsafe(CompiledPredicate callee)
-        => CallsBuiltin(callee, static e => MayLoadCode(e) || e.MayRunGoal);
+        => CallsBuiltin(callee, static e => MayLoadCode(e) || e.MayRunGoal || e.NamesChoicePoint);
 
     private static bool CallsBuiltin(CompiledPredicate callee, Func<Shumway.Builtins.BuiltinEntry, bool> which)
     {

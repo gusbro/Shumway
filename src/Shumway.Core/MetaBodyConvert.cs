@@ -24,6 +24,7 @@ public static class MetaBodyConvert
         FunctorTable.Intern(AtomTable.Intern("*->", permanent: true).Id, 2);
     private static readonly int Call1Fid =
         FunctorTable.Intern(AtomTable.Intern("call", permanent: true).Id, 1);
+    private static readonly int CutAtom = AtomTable.Intern("!", permanent: true).Id;
     private static readonly int MqualFid =
         FunctorTable.Intern(AtomTable.Intern("$mqual", permanent: true).Id, 2);
     private static readonly int ColonFid =
@@ -107,6 +108,8 @@ public static class MetaBodyConvert
                 case Tag.Ref:
                 case Tag.AttVar:
                 case Tag.Atom:
+                case Tag.Lis:
+                case Tag.Pstr:
                     return true;
                 case Tag.Str:
                 {
@@ -133,6 +136,61 @@ public static class MetaBodyConvert
         }
     }
 
+    private static bool IsPlainGoal(Tag tag) => tag is Tag.Ref or Tag.AttVar or Tag.Lis or Tag.Pstr;
+
+    /// <summary>The atom of <c>'.'/2</c>, the predicate a list calls.</summary>
+    public static readonly int ListGoalAtomId = AtomTable.Intern(".", permanent: true).Id;
+
+    /// <summary>The address of the two arguments of a goal that is a list. False for
+    /// the packed string of no element.</summary>
+    public static bool ListGoalArguments(Activation engine, Cell goal, out int argBase)
+    {
+        argBase = goal.Tag == Tag.Lis ? goal.AsHeapIndex : -1;
+        if (argBase >= 0) return true;
+        if (!engine.TryUnconsListLike(goal, out Cell head, out Cell tail)) return false;
+        argBase = engine.AllocateHeap(2);
+        engine.SetHeap(argBase, head);
+        engine.SetHeap(argBase + 1, tail);
+        return true;
+    }
+
+    /// <summary>The goal in <paramref name="goal"/> runs as <c>call(V)</c> what it
+    /// would run as a part of the construct that names V there: it has no number
+    /// in goal position, no <c>!</c> where <paramref name="cut"/> says one would
+    /// reach the construct, and it is no condition where
+    /// <paramref name="leftOfOr"/> says it would be the one of an
+    /// if-then-else.</summary>
+    public static bool RunsAsCalled(Activation engine, Cell goal, bool cut, bool leftOfOr)
+    {
+        Cell c = Deref(engine, goal);
+        if (c.Tag == Tag.Str)
+        {
+            int fid = engine.GetHeap(c.AsHeapIndex).AsFunctorId;
+            if (!IsControl(fid)) return true;
+            if (leftOfOr && (fid == ArrowFid || fid == SoftArrowFid)) return false;
+        }
+        else return IsPlainGoal(c.Tag) || c.Tag == Tag.Atom && !(cut && c.AsAtomId == CutAtom);
+        var pending = new Stack<(Cell Goal, bool Cut)>();
+        pending.Push((c, cut));
+        while (pending.Count > 0)
+        {
+            var (part, reaches) = pending.Pop();
+            c = Deref(engine, part);
+            if (IsPlainGoal(c.Tag)) continue;
+            if (c.Tag == Tag.Atom)
+            {
+                if (reaches && c.AsAtomId == CutAtom) return false;
+                continue;
+            }
+            if (c.Tag != Tag.Str) return false;
+            int at = c.AsHeapIndex, fid = engine.GetHeap(at).AsFunctorId;
+            if (!IsControl(fid)) continue;
+            pending.Push((engine.GetHeap(at + 2), reaches));
+            pending.Push((engine.GetHeap(at + 1), reaches && (fid == ConjFid || fid == DisjFid)));
+        }
+        return true;
+    }
+
     /// <summary>Convertible past the recursion budget. The check reads and
     /// never writes, so the visiting order is free.</summary>
     private static bool ConvertibleDeep(Activation engine, Cell root)
@@ -147,6 +205,8 @@ public static class MetaBodyConvert
                 case Tag.Ref:
                 case Tag.AttVar:
                 case Tag.Atom:
+                case Tag.Lis:
+                case Tag.Pstr:
                     continue;
                 case Tag.Str:
                 {
