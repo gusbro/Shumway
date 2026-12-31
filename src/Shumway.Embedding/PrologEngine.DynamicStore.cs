@@ -2642,7 +2642,8 @@ public sealed partial class PrologEngine
     /// and the compile of each trampoline this made.
     /// </summary>
     internal void EnsureLiveDynamicTrampolines(Activation engine,
-        Dictionary<int, (int Addr, Shumway.Compiler.Wam.CompiledPredicate Pred)>? materializedOut = null)
+        Dictionary<int, (int Addr, Shumway.Compiler.Wam.CompiledPredicate Pred)>? materializedOut = null,
+        HashSet<Clause>? later = null)
     {
         if (engine.CurrentFunctorAddresses is not Shumway.Core.LayeredIntMap<int> addrMap)
             return;
@@ -2680,7 +2681,11 @@ public sealed partial class PrologEngine
             foreach (int fid in materialized)
                 if (_dynStore.TryGetClauses(fid, out var cs))
                     foreach (var c in cs)
+                    {
+                        // The caller appends it once its callees are linked.
+                        if (later?.Contains(c) == true) continue;
                         AppendDynamicClauseIncrementalCore(engine, fid, c);
+                    }
     }
 
     /// <summary>A <c>set_prolog_flag/2</c> a bundle carries, set again as the

@@ -388,6 +388,13 @@ public sealed partial class PrologEngine
         if (!TryDemangleModule(fid, out string module, out int bare))
             return ResolveThroughUserImports(engine, map, fid);
         var m = _modules[module];
+        // The module's own predicate, linked after the call was compiled.
+        // The name carries the module: only the module's code asks for it.
+        if (map.TryGetValue(fid, out int own) && !CallTarget.IsUnresolved(own) && !IsUnlinkedEntry(engine, own))
+        {
+            Activation.CountModuleFallbackResolution();
+            return own;
+        }
         if (!m.OwnsDynamics) return -1;
         if (ViewImportSource(module, bare) is { } src)
         {

@@ -2877,6 +2877,10 @@ internal sealed class ConsultPipeline
             foreach (var (_, dfid, qualifier) in declaredDynamic)
                 if (qualifier is null) segmentMentions.Add(dfid);
 
+        // A named module's clauses routed while a query runs, for the running
+        // engines' chains: they compile in the module's context, which knows
+        // this text's predicates once the text is committed.
+        List<(int Key, Clause Clause)>? chainedAfterCommit = null;
         // Source-declared clauses for dynamic predicates: route
         // them to the runtime _dynamicClauses store so retract / assertz
         // see them just like runtime-asserted clauses do. Without this
@@ -3055,7 +3059,11 @@ internal sealed class ConsultPipeline
                         // is prevented at the write sites, not by dropping the
                         // extend.
                         if (E._liveConsultEngine is { } le)
-                            E.AppendDynamicClauseIncremental(le, key, E._dynStore[key][at]);
+                        {
+                            if (owner == PrologEngine.DefaultModuleName)
+                                E.AppendDynamicClauseIncremental(le, key, E._dynStore[key][at]);
+                            else (chainedAfterCommit ??= new()).Add((key, E._dynStore[key][at]));
+                        }
                         continue;
                     }
                 }
@@ -3530,7 +3538,13 @@ internal sealed class ConsultPipeline
             // message_hook/4, declared then called before any clause is
             // added) needs a live trampoline so the call fails rather than
             // existence_errors.
-            E.EnsureLiveDynamicTrampolines(liveEng);
+            HashSet<Clause>? chainedLater = null;
+            if (chainedAfterCommit is not null)
+            {
+                chainedLater = new HashSet<Clause>(ReferenceEqualityComparer.Instance);
+                foreach (var (_, clause) in chainedAfterCommit) chainedLater.Add(clause);
+            }
+            E.EnsureLiveDynamicTrampolines(liveEng, later: chainedLater);
             // Statics next — `clauses` here is the static-only set (the
             // dynamic-head clauses were routed into _dynamicClauses above).
             if (clauses.Count > 0)
@@ -3545,10 +3559,15 @@ internal sealed class ConsultPipeline
                 if (E.OtherLiveEnginesByTable(liveEng) is { } others)
                     foreach (var other in others)
                     {
-                        E.EnsureLiveDynamicTrampolines(other);
+                        E.EnsureLiveDynamicTrampolines(other, later: chainedLater);
                         E.LinkConsultedStaticPredicatesLive(other, clauses, moduleName);
                     }
             }
+            // A named module's clauses, now that their calls to the text's
+            // own predicates have something to go to.
+            if (chainedAfterCommit is not null)
+                foreach (var (key, clause) in chainedAfterCommit)
+                    E.AppendDynamicClauseIncremental(liveEng, key, clause);
             // The auto-import into user ran before these predicates linked:
             // the names user imports from this module take their addresses.
             E.LinkUserImportsFromLive(liveEng, moduleName);
