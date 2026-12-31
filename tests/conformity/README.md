@@ -42,6 +42,23 @@ gplc --no-top-level --global-size 256000 --local-size 64000 --trail-size 64000 \
 `gplc` alone is enough, or `gprolog --consult-file run_gprolog.pl` from a
 real terminal.)
 
+## The check
+
+`bash tests/conformance.sh`, from the root of the repository, runs the
+suites on Shumway and compares the result with `expected.txt`, which has for
+each suite the least number of rows it must have and the rows that may fail.
+A new failing row is an error, and so is a suite with fewer rows than
+expected, which means the rows were not extracted. A suite that gains rows
+that pass is no error.
+
+It runs once a week in CI (`.github/workflows/conformance.yml`), which reads
+the pages from the site on each run, so a new row there is noticed within a
+week. The `full` gate runs it on the pages in `artifacts/`, when they are
+there; `--fetch` downloads the ones that are missing.
+
+After a suite gains rows, record the new counts with
+`bash tests/conformance.sh --write-expected` and commit `expected.txt`.
+
 ## Layout
 
 | File | Contents |
