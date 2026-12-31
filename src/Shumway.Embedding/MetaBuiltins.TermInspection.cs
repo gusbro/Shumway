@@ -985,6 +985,7 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "'$clause_enum'/2 requires a PrologEngine host.");
 
+        UseKeptHead(engine, host, module: null, headRegister: 0, pairRegister: 1);
         Term headPattern = MaterializeRegister(engine, 0);
         int fid = ExtractCallableFunctorId(headPattern, "clause/2");
 
@@ -1248,6 +1249,8 @@ public static partial class MetaBuiltins
             string name = AtomTable.GetById(atomId)?.Name ?? "?";
             if (wantName is { } wn && !string.Equals(name, wn, StringComparison.Ordinal))
                 return;
+            // A name the engine made for a program's clause is not the program's.
+            if (name.StartsWith(Shumway.Core.GeneratedNames.Prefix, StringComparison.Ordinal)) return;
             indicators.Add(new CompoundTerm("/",
                 new Term[] { new AtomTerm(name), new IntTerm(arity) }));
         }
@@ -1283,6 +1286,7 @@ public static partial class MetaBuiltins
                 "'$module_clause_enum'/3 requires a PrologEngine host.");
         if (MaterializeRegister(engine, 0) is not AtomTerm mod)
             throw new ShumwayPrologException(IsoError.InstantiationError());
+        UseKeptHead(engine, host, mod.Name, headRegister: 1, pairRegister: 2);
         Term headPattern = MaterializeRegister(engine, 1);
         int fid = ExtractCallableFunctorId(headPattern, "clause/2");
 
@@ -1422,12 +1426,16 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "'$listable_predicates'/1 requires a PrologEngine host.");
 
+        // ADR-077: the predicate that keeps the clauses of a tabled one is
+        // listed under the tabled one's name.
+        string keptPrefix = Shumway.Core.GeneratedNames.TableBase;
         var entries = new List<Term>();
         var seen = new HashSet<(string, int)>();
         foreach (var (fid, _) in host.ListablePredicates())
         {
             var (atomId, arity) = FunctorTable.Lookup(fid);
             string mangled = AtomTable.GetById(atomId)?.Name ?? "?";
+            if (PrologEngine.DemangleLocalName(mangled).StartsWith(keptPrefix, StringComparison.Ordinal)) continue;
             // present the user-facing name. Local
             // predicates carry a "user$" (or other module) prefix
             // from ModuleRewrite; surface the unprefixed name so
@@ -1491,7 +1499,12 @@ public static partial class MetaBuiltins
         // demangled name matches (the predicate may be stored
         // under user$helper, foo$helper, or just helper if it's
         // public).
+        // ADR-077: the clauses of a tabled predicate are under its kept
+        // name; they are listed as written, under the name asked for, and
+        // the clause that calls the evaluation is not.
+        string keptName = Shumway.Core.GeneratedNames.TableBase + displayName;
         var matchingFids = new List<int>();
+        var keptFids = new List<int>();
         foreach (var (fid, _) in host.ListablePredicates())
         {
             var (atomId, fidArity) = FunctorTable.Lookup(fid);
@@ -1500,18 +1513,26 @@ public static partial class MetaBuiltins
             if (mangled == displayName
                 || PrologEngine.DemangleLocalName(mangled) == displayName)
                 matchingFids.Add(fid);
+            else if (mangled == keptName || PrologEngine.DemangleLocalName(mangled) == keptName)
+                keptFids.Add(fid);
         }
 
         var output = Shumway.Builtins.IOBuiltins.CurrentWriter(engine);
         int printed = 0;
+        if (keptFids.Count > 0) matchingFids = keptFids;
         foreach (int fid in matchingFids)
         {
             host.InstallPendingClauses(engine, fid);
-            if (host.IsDynamic(fid) && (module is null || host.IsOfModule(fid, module)))
+            bool ofModule = module is null || host.IsOfModule(fid, module);
+            if (host.IsDynamic(fid) && ofModule)
                 output.Write(":- dynamic " + displayName + "/" + arity + ".\n");
+            if (keptFids.Count > 0 && ofModule)
+                output.Write(":- table " + displayName + "/" + arity + ".\n");
             foreach (var clause in host.ClausesForListing(fid, module))
             {
-                PrintAstClause(output, clause);
+                PrintAstClause(output, keptFids.Count == 0 ? clause
+                    : new Shumway.Compiler.Ast.Clause(clause.Kind,
+                        ConsultPipeline.WithHead(clause.Term, displayName), clause.Position));
                 printed++;
             }
             // no AST clauses but the predicate may still
@@ -1619,6 +1640,16 @@ public static partial class MetaBuiltins
                 AtomTable.Intern(name.Name, permanent: true).Id, (int)arity.Value);
             // The store key the module names (ADR-038, amendment); a module
             // nothing defined has nothing to abolish.
+            // ADR-077: a predicate that is dynamic and tabled loses its
+            // clauses and stays, with the clause that calls the evaluation.
+            int kept = host.DatabaseNameFor(module, fid);
+            if (kept != fid)
+            {
+                int keptKey = host.DatabaseFunctorFor(module, kept, create: false);
+                host.AbolishDynamic(engine, keptKey);
+                host.DeclareDynamicAgain(keptKey);
+                return true;
+            }
             fid = host.DatabaseFunctorFor(module, fid, create: false);
             if (fid < 0) return true;
             // Dynamic → abolish; builtin/static → permission_error (thrown

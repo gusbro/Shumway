@@ -141,6 +141,9 @@ internal static class Prelude
         :- meta_predicate(call_cleanup(0, 0)).
         :- meta_predicate(ifthen(0, 0)).
         :- meta_predicate(ifthenelse(0, 0, 0)).
+        :- meta_predicate('$tbl_call'(*, *, 0)).
+        :- meta_predicate(tnot(0)).
+        :- meta_predicate(well_founded(0, *)).
         :- meta_predicate(apply(1, *)).
         % The higher-order library predicates: a closure takes the extra
         % arguments the predicate adds, a grammar body (//) two lists.
@@ -237,20 +240,7 @@ internal static class Prelude
         :- dynamic attribute_goals/4.
         :- dynamic file_search_path/2.
         :- dynamic library_directory/1.
-        :- dynamic '$tbl_subgoal'/4.
-        :- dynamic '$tbl_ans'/2.
-        :- dynamic '$tbl_delta'/2.
-        :- dynamic '$tbl_newd'/2.
-        :- dynamic '$tbl_fresh'/1.
-        :- dynamic '$tbl_mode'/1.
-        :- dynamic '$tbl_neg_cache'/2.
-        :- dynamic '$wfs_mode'/0.
-        :- dynamic '$wfs_active'/0.
-        :- dynamic '$wfs_k'/1.
-        :- public '$table_call'/3.
-        :- public '$tbl_dispatch'/3.
-        :- public '$tbl_consume'/3.
-        :- public '$tbl_negate'/1.
+        :- public '$tbl_call'/3.
         :- public '$get_attr_list'/2.
         :- public '$term_attributed_variables'/2.
         :- public put_atts/3.
@@ -262,6 +252,7 @@ internal static class Prelude
         :- public '$det_length_rundown'/2.
         :- public abolish_all_tables/0.
         :- public abolish_table/1.
+        :- public tnot/1.
         :- public well_founded/2.
 
         %! member(?Elem, ?List) | Lists | library | Succeeds when Elem is a member of List; enumerates members on backtracking.
@@ -2305,292 +2296,93 @@ internal static class Prelude
             R == t.
         '$wot_recover'(Sink, E) :- '$wot_end'(Sink), throw(E).
 
-        % ===== tabling =====
-        % A `:- table p/N` predicate is transformed at consult time. Its
-        % clauses are split: base clauses (no tabled body call) become
-        % '$shum_tbase$p'/N, recursive clauses become '$shum_trec$p'/N with the
-        % single tabled body literal turned into a '$tbl_consume' call. A
-        % driver clause routes p through '$table_call'.
-        %
-        % '$table_call' drives a *semi-naive* fixpoint: a subgoal's base
-        % answers are its first delta, and each round re-derives only what
-        % a producer's delta makes newly possible ('$tbl_consume' yields a
-        % producer's delta, not its whole answer set). A clause with two
-        % or more tabled literals, or a tabled call nested in a control
-        % construct, is left undifferentiated and re-run every round (it
-        % stays correct, just not accelerated).
-        %
-        % The table is the runtime dynamic store: answers, deltas and
-        % subgoals are individual asserted facts, so every update is O(1)
-        % (a list-per-subgoal would copy O(n) on every assert). It is read
-        % with clause/2 — a direct call to a dynamic predicate sees only
-        % the query-setup snapshot, whereas clause/2 consults the live
-        % store, so writes made earlier in the same query are visible.
-        % Duplicate answers are filtered by the engine-backed '$tbl_seen'
-        % set, an O(1) test — the semi-naive fixpoint would be quadratic
-        % if it instead scanned the asserted answers.
-        %
-        % '$tbl_start' comes before registering, because
-        % registration computes base answers and a base clause of a
-        % *complex* predicate can call a tabled predicate — that nested
-        % call must take the consumer path, not start a second fixpoint.
-        %
-        % A fixpoint left by an exception, by a time limit or with its query
-        % leaves tables with a part of their answers and its flag up. Nothing
-        % is undone on the way out: a time limit that has passed interrupts a
-        % catch/3 recovery too. '$tbl_enter' is undone by backtracking, so the
-        % next tabled call sees that the fixpoint is gone, and discards the
-        % tables ('$tbl_recover').
-        '$table_call'(Goal, BaseRun, RecRun) :-
-            '$table_key'(Goal, Key),
-            ( '$tbl_is_running' ->
-                '$table_register'(Key, Goal, BaseRun, RecRun),
-                '$table_emit'(Key, Goal)
-            ; '$tbl_enter',
-              '$tbl_start',
-              '$table_register'(Key, Goal, BaseRun, RecRun),
-              '$table_seminaive',
-              '$tbl_stop',
-              '$tbl_leave',
-              '$table_emit'(Key, Goal)
-            ).
+        % ===== tabling (ADR-077) =====
+        % A tabled predicate p/N keeps its clauses, as written, under
+        % '$shum_tbase$p'/N, and p/N is one clause:
+        %   p(V..) :- '$tbl_call'(Module, p(V..), '$shum_tbase$p'(V..)).
+        % The tables and the evaluation in progress are the engine's
+        % ('$tbl_open'/4 and the builtins below). A call reads a table that
+        % is complete, is the generator of a new one, which runs the clauses
+        % on a copy of the call in rounds, or is a consumer of one that is
+        % being evaluated. A call with no role has no answer.
+        '$tbl_call'(Module, Goal, Clauses) :-
+            '$tbl_open'(Module, Goal, Id, Role),
+            '$tbl_role'(Role, Id, Goal, Clauses).
 
-        % Depth: how many '$tbl_enter' the lost fixpoint was inside of.
-        '$tbl_recover'(Depth) :-
-            abolish_all_tables,
-            ( Depth =:= 0 ->
-                retractall('$wfs_active'), retractall('$wfs_k'(_))
-            ; true
+        '$tbl_role'(complete, Id, Goal, _) :- '$tbl_answer'(Id, Goal).
+        '$tbl_role'(consume, Id, Goal, _) :- '$tbl_answer'(Id, Goal).
+        '$tbl_role'(constrained, Id, Goal, _) :- '$tbl_read'(constrained, Id, Goal).
+        % The clauses run on a copy of the call, whose variables are plain:
+        % the caller's constraints act when it reads each answer.
+        '$tbl_role'(generate, Id, Goal, Clauses) :-
+            copy_term(Goal-Clauses, Copy),
+            '$tbl_rounds'(Id, Copy),
+            '$tbl_kind'(Id, Kind),
+            '$tbl_read'(Kind, Id, Goal).
+
+        % An answer with constrained variables is stored with its
+        % constraints as goals, which are called when it is read.
+        '$tbl_read'(plain, Id, Goal) :- '$tbl_answer'(Id, Goal).
+        '$tbl_read'(constrained, Id, Goal) :- '$tbl_answer'(Id, Goal).
+        '$tbl_read'(constrained, Id, Goal) :-
+            '$tbl_constrained'(Id, Goal, Goals),
+            '$tbl_post'(Goals).
+
+        '$tbl_post'([]).
+        '$tbl_post'([Goal|Goals]) :- call(Goal), '$tbl_post'(Goals).
+
+        % A round runs the clauses to exhaustion. '$tbl_round_end' says
+        % whether the generator leads a component that gained an answer, and
+        % whether it is the bottom of an evaluation that depends on the pass,
+        % which then runs the other passes.
+        '$tbl_rounds'(Id, Copy) :-
+            Copy = Call-Run,
+            '$tbl_round_begin'(Id),
+            (   call(Run),
+                '$tbl_add'(Id, Call),
+                copy_term(Call, Answer, Goals),
+                '$tbl_add_goals'(Id, Answer-Goals),
+                fail
+            ;   true
             ),
-            '$tbl_reset'.
+            '$tbl_round_end'(Id, Copy, Next),
+            '$tbl_next'(Next, Id, Copy).
 
-        % canonical (ground) key — variant subgoals share one entry.
-        '$table_key'(Goal, Key) :- copy_term(Goal, Key), numbervars(Key, 0, _).
+        '$tbl_next'(true, Id, Copy) :- '$tbl_rounds'(Id, Copy).
+        '$tbl_next'(false, _, _).
+        '$tbl_next'(passes, _, _) :- '$tbl_passes'.
 
-        % register a subgoal. A new one has its base clauses evaluated at
-        % once — base clauses make no tabled call, so this is self-
-        % contained — and the result becomes both its answers and its
-        % first pending delta.
-        '$table_register'(Key, Goal, BaseRun, RecRun) :-
-            ( clause('$tbl_subgoal'(Key, _, _, _), true) ->
-                ( '$tbl_base_lost'(Key) ->
-                    '$tbl_base_enter'(Key),
-                    findall(Goal, call(BaseRun), Raw),
-                    '$table_absorb_again'(Key, Raw),
-                    '$tbl_base_leave'
-                ; true
-                )
-            ; assertz('$tbl_subgoal'(Key, Goal, BaseRun, RecRun)),
-              assertz('$tbl_fresh'(Key)),
-              '$tbl_base_enter'(Key),
-              findall(Goal, call(BaseRun), Raw),
-              '$table_absorb'(Key, Raw),
-              '$tbl_base_leave'
-            ).
+        '$tbl_passes' :-
+            '$tbl_pass_step'(Id, Copy),
+            !,
+            '$tbl_rounds'(Id, Copy),
+            '$tbl_passes'.
+        '$tbl_passes'.
 
-        % '$tbl_base_lost'(Key): an exception the program caught left the base
-        % clauses of the subgoal, whose next call runs them again, to give its
-        % answers or the exception. '$tbl_base_enter' is undone by backtracking,
-        % as '$tbl_enter' is.
-        %
-        % Of an earlier run that was left some answers may be filed, in part.
-        '$table_absorb_again'(_, []).
-        '$table_absorb_again'(Key, [A|As]) :-
-            ( clause('$tbl_ans'(Key, B), true), B =@= A -> true
-            ; ( '$tbl_seen'(Key - A) -> true ; true ),
-              assertz('$tbl_ans'(Key, A))
-            ),
-            assertz('$tbl_newd'(Key, A)),
-            '$table_absorb_again'(Key, As).
-
-        % file each derived answer that is new for this subgoal — '$tbl_seen'
-        % both tests and records — as both an answer and a pending delta.
-        '$table_absorb'(_, []).
-        '$table_absorb'(Key, [A|As]) :-
-            ( '$tbl_seen'(Key - A)
-              -> assertz('$tbl_ans'(Key, A)), assertz('$tbl_newd'(Key, A))
-              ;  true
-            ),
-            '$table_absorb'(Key, As).
-
-        '$table_emit'(Key, Goal) :- clause('$tbl_ans'(Key, Goal), true).
-
-        % the differentiated tabled call. It normally yields the producer
-        % subgoal's delta (the answers gained in the previous round); but
-        % when the *consuming* subgoal is running its first round (mode
-        % full) it yields the producer's whole answer set — a freshly
-        % discovered consumer must catch up on deltas emitted before it
-        % existed.
-        '$tbl_consume'(Goal, BaseRun, RecRun) :-
-            '$table_key'(Goal, Key),
-            '$table_register'(Key, Goal, BaseRun, RecRun),
-            ( clause('$tbl_mode'(full), true)
-              -> clause('$tbl_ans'(Key, Goal), true)
-              ;  clause('$tbl_delta'(Key, Goal), true)
-            ).
-
-        % semi-naive fixpoint: each iteration commits the pending deltas
-        % and re-runs every subgoal's recursive clauses against them.
-        % Running '$trec' is also what discovers new subgoals (its
-        % '$tbl_consume' calls register them), so a round runs even when
-        % every delta is empty; the loop ends when a round adds no answer
-        % and discovers no new subgoal. The loop recurses once per round,
-        % so a fixpoint deeper than the control stack (very long recursive
-        % chains) overflows — see the notes.
-        '$table_seminaive' :-
-            '$table_count'(Before),
-            '$table_commit',
-            '$table_round',
-            '$table_count'(After),
-            ( ( '$table_progress' ; After > Before ) -> '$table_seminaive'
-            ; true
-            ).
-        '$table_count'(N) :-
-            findall(x, clause('$tbl_subgoal'(_, _, _, _), true), L), length(L, N).
-        '$table_progress' :- clause('$tbl_newd'(_, _), true), !.
-
-        % the pending deltas ('$tbl_newd') become the deltas the next round
-        % consumes; old deltas are discarded.
-        '$table_commit' :-
-            retractall('$tbl_delta'(_, _)),
-            findall(K - A, clause('$tbl_newd'(K, A), true), Pairs),
-            retractall('$tbl_newd'(_, _)),
-            '$table_install'(Pairs).
-        '$table_install'([]).
-        '$table_install'([K - A|Rest]) :-
-            assertz('$tbl_delta'(K, A)),
-            '$table_install'(Rest).
-
-        '$table_round' :-
-            findall(K, clause('$tbl_subgoal'(K, _, _, _), true), Keys),
-            '$table_round_each'(Keys).
-        '$table_round_each'([]).
-        '$table_round_each'([K|Ks]) :-
-            clause('$tbl_subgoal'(K, G, _, Rec), true),
-            ( retract('$tbl_fresh'(K)) -> '$tbl_set_mode'(full)
-            ; '$tbl_set_mode'(delta)
-            ),
-            findall(G, call(Rec), Raw),
-            '$table_absorb'(K, Raw),
-            '$table_round_each'(Ks).
-
-        '$tbl_set_mode'(M) :-
-            ( retract('$tbl_mode'(_)) -> true ; true ),
-            assertz('$tbl_mode'(M)).
-
-        % ----- tabled negation: well-founded semantics -----
-        % `\+ G` over a tabled goal is rewritten at consult time to
-        % '$tbl_negate'(G). A monotone fixpoint cannot read a negated
-        % subgoal incrementally, so a program with tabled negation is
-        % evaluated by the *alternating fixpoint*. W(K) is one tabled
-        % least-fixpoint in which `\+ a` succeeds iff a is not in the
-        % assumption set K; iterating W from the empty set yields an
-        % increasing chain (limit U — the well-founded *true* atoms) and a
-        % decreasing chain (limit O), with U subset-of O. O minus U is the
-        % *undefined* atoms. This terminates on negative cycles — e.g.
-        % `p :- \+ p` makes p undefined — where plain SLD would loop.
-        %
-        % A tabled call routes through '$tbl_dispatch': inside a W-run
-        % ('$wfs_active') it is a plain '$table_call'; at the top level of
-        % a program that uses tabled negation ('$wfs_mode', a fact the
-        % consult-time transform adds) it runs the alternating fixpoint.
-        '$tbl_dispatch'(Goal, Base, Rec) :-
-            ( '$tbl_abandoned'(Depth) -> '$tbl_recover'(Depth) ; true ),
-            ( clause('$wfs_active', true) -> '$table_call'(Goal, Base, Rec)
-            ; clause('$wfs_mode', true)   -> '$wfs_query'(Goal)
-            ; '$table_call'(Goal, Base, Rec)
-            ).
-
-        % during a W-run `\+ G` is decided against the assumption K — but
-        % G is still run first (for its side effect of registering its
-        % subgoal) so its atoms are part of the model the fixpoint builds.
-        '$tbl_negate'(Goal) :-
-            ( call(Goal), fail ; true ),
-            \+ clause('$wfs_k'(Goal), true).
-
-        '$wfs_query'(Goal) :-
-            '$wfs_run'(Goal, U, _),
-            member(Goal, U).
-
-        '$wfs_run'(Goal, U, O) :-
-            '$tbl_enter',
-            assertz('$wfs_active'),
-            '$wfs_solve'(Goal, U, O),
-            retractall('$wfs_active'),
-            '$tbl_leave'.
+        %! tnot(+Goal) | Database | Negation for tabled goals: true when Goal has no answer. A tabled goal inside it that depends on the table being evaluated gets its well-founded value.
+        tnot(Goal) :- '$tbl_neg', call(Goal), '$tbl_neg_held', !, fail.
+        tnot(_) :- '$tbl_neg_forced', !, fail.
+        tnot(_).
 
         %! well_founded(+Goal, -Status) | Database | The well-founded truth value of a tabled Goal: true, false or undefined.
         well_founded(Goal, Status) :-
-            ( '$tbl_abandoned'(Depth) -> '$tbl_recover'(Depth) ; true ),
-            '$wfs_run'(Goal, U, O),
-            ( '$wfs_memq'(Goal, U) -> Status = true
-            ; '$wfs_memq'(Goal, O) -> Status = undefined
-            ; Status = false
+            (   \+ \+ call(Goal) -> Status = true
+            ;   '$tbl_possible'(Goal) -> Status = undefined
+            ;   Status = false
             ).
 
-        % the alternating fixpoint: U = well-founded true atoms, O the
-        % over-estimate; O minus U are undefined.
-        '$wfs_solve'(Goal, U, O) :-
-            '$wfs_eval'(Goal, [], K1),
-            '$wfs_iterate'(Goal, [], K1, U, O).
+        % Whether Goal has an answer among the true and the undefined ones.
+        '$tbl_possible'(Goal) :-
+            '$tbl_over'(true),
+            catch(( \+ \+ call(Goal) -> Found = true ; Found = false ), Ball, true),
+            '$tbl_over'(false),
+            ( nonvar(Ball) -> throw(Ball) ; Found == true ).
 
-        % A = K(n-2), B = K(n-1); compute K(n) = W(B). Once K(n) = K(n-2)
-        % the sequence has entered its period-2 cycle and {B, K(n)} are
-        % the two limits — the smaller is U, the larger O.
-        '$wfs_iterate'(Goal, A, B, U, O) :-
-            '$wfs_eval'(Goal, B, Kn),
-            ( Kn == A
-              -> ( '$wfs_subset'(Kn, B) -> U = Kn, O = B ; U = B, O = Kn )
-              ;  '$wfs_iterate'(Goal, B, Kn, U, O)
-            ).
-
-        % W(K): one tabled least-fixpoint with `\+` resolved against K;
-        % yields the sorted set of every atom derived.
-        '$wfs_eval'(Goal, K, Atoms) :-
-            abolish_all_tables,
-            retractall('$wfs_k'(_)),
-            '$wfs_install'(K),
-            ( call(Goal), fail ; true ),   % run for side effect; do not bind Goal
-            findall(A, clause('$tbl_ans'(_, A), true), Raw),
-            sort(Raw, Atoms).
-        '$wfs_install'([]).
-        '$wfs_install'([A|As]) :- assertz('$wfs_k'(A)), '$wfs_install'(As).
-
-        '$wfs_subset'([], _).
-        '$wfs_subset'([X|Xs], Ys) :- '$wfs_memq'(X, Ys), '$wfs_subset'(Xs, Ys).
-        '$wfs_memq'(X, [Y|Ys]) :- ( X == Y -> true ; '$wfs_memq'(X, Ys) ).
-
-        % ----- table invalidation -----
         %! abolish_all_tables | Database | Discards every tabled answer; later queries recompute against the current program.
-        abolish_all_tables :-
-            retractall('$tbl_subgoal'(_, _, _, _)),
-            retractall('$tbl_ans'(_, _)),
-            retractall('$tbl_delta'(_, _)),
-            retractall('$tbl_newd'(_, _)),
-            retractall('$tbl_fresh'(_)),
-            '$tbl_base_clear',
-            retractall('$tbl_mode'(_)),
-            '$tbl_stop',
-            retractall('$tbl_neg_cache'(_, _)),
-            '$tbl_seen_clear'.
+        abolish_all_tables :- '$tbl_abolish_all'.
 
         %! abolish_table(+PredicateIndicator) | Database | Discards the tabled answers of one predicate, given as Name/Arity.
-        abolish_table(Name/Arity) :-
-            functor(Template, Name, Arity),
-            findall(K,
-                ( clause('$tbl_subgoal'(K, G, _, _), true), \+ \+ G = Template ),
-                Keys),
-            '$tbl_drop_each'(Keys),
-            retractall('$tbl_neg_cache'(_, _)),
-            '$tbl_seen_clear'.
-        '$tbl_drop_each'([]).
-        '$tbl_drop_each'([K|Ks]) :-
-            retractall('$tbl_subgoal'(K, _, _, _)),
-            retractall('$tbl_ans'(K, _)),
-            retractall('$tbl_delta'(K, _)),
-            retractall('$tbl_newd'(K, _)),
-            retractall('$tbl_fresh'(K)),
-            '$tbl_drop_each'(Ks).
+        abolish_table(Name/Arity) :- '$tbl_abolish'(Name, Arity).
 
         % SICStus/Scryer library(atts) storage primitives — the Prolog half of the
         % put_atts/get_atts shim (the C# half is '$attr_modules'/2). Each module M

@@ -859,22 +859,8 @@ public sealed partial class PrologEngine
     public long PersistentMutationsSinceCompact =>
         _persistentMutationsSinceCompact;
 
-    /// <summary>Canonical encodings of every (subgoal, answer) pair the
-    /// tabling driver has recorded. Backs the <c>'$tbl_seen'/1</c>
-    /// builtin — an O(1) duplicate-answer test for the semi-naive fixpoint.
-    /// Persists for the engine's life, alongside the tabling dynamic
-    /// predicates it mirrors.</summary>
-    private readonly HashSet<string> _tablingSeen = new();
-
-    /// <summary>Records <paramref name="key"/>; returns <c>true</c> when it
-    /// was not present (the answer is new), <c>false</c> when it was.</summary>
-    internal bool RegisterTablingKey(string key) => _tablingSeen.Add(key);
-
-    /// <summary>Empties the tabling key set — part of table invalidation
-    /// (<c>abolish_all_tables/0</c>).</summary>
-    internal void ClearTablingKeys() => _tablingSeen.Clear();
-
-    internal TablingRun Tabling { get; } = new();
+    /// <summary>ADR-077: the engine's tables.</summary>
+    internal TableSpace Tables { get; } = new();
 
     /// <summary>Drops the cached compiled predicate for
     /// <paramref name="functorId"/>. Called by every mutation path
@@ -889,6 +875,7 @@ public sealed partial class PrologEngine
         // ADR-015 generation clock has to advance and the
         // auto-compaction mutation counter ticks.
         _dbGeneration.Value++;
+        if (Tables.Watching) Tables.DynamicChanged(functorId);
         _persistentMutationsSinceCompact++;
         _snapshotStaleFids.Add(functorId);
         _snapshotWaitsForBuild.Remove(functorId);

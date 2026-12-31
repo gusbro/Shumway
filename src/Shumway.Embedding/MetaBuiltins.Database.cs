@@ -103,11 +103,18 @@ public static partial class MetaBuiltins
             if (count == 0) return false;
             for (int i = 0; i < count; i++) props.Add(PropertyAnswer.Of(atomProps[i]));
         }
+        // ADR-077: a predicate that is dynamic and tabled is dynamic, though
+        // its name is the clause that calls the evaluation.
+        int stored = host.DatabaseNameFor(importedFrom ?? module, fid);
+        if (stored != fid)
+            for (int i = 0; i < props.Count; i++)
+                if (props[i].Atom == PrologEngine.PropertyAtoms.Static && props[i].Functor < 0)
+                    props[i] = PropertyAnswer.Of(PrologEngine.PropertyAtoms.Dynamic);
         // `:- multifile PI` is a property of the predicate, whichever module
         // declared it — the clauses accumulate across files. The predicate is
         // the module's own in the modern world, the bare one otherwise.
-        int declared = module is null ? fid
-            : host.DatabaseFunctorFor(importedFrom ?? module, fid, create: false);
+        int declared = module is null ? stored
+            : host.DatabaseFunctorFor(importedFrom ?? module, stored, create: false);
         if (host.IsMultifileFunctor(declared))
             props.Add(PropertyAnswer.Of(PrologEngine.PropertyAtoms.Multifile));
         // Defined by a grammar rule: the property that says so.

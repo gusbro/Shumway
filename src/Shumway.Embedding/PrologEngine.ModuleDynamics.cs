@@ -123,6 +123,9 @@ public sealed partial class PrologEngine
     /// <paramref name="create"/>; else it holds nothing, and the key is
     /// -1, which no store entry has.</summary>
     internal int DatabaseFunctorFor(string? module, int bareFid, bool create = true)
+        => DatabaseKeyOf(module, bareFid, create);
+
+    private int DatabaseKeyOf(string? module, int bareFid, bool create)
     {
         module ??= DefaultModuleName;
         if (!_modules.TryGetValue(module, out var m))
@@ -253,6 +256,7 @@ public sealed partial class PrologEngine
     /// than by an append: a clause removed, replaced or inserted.</summary>
     internal void StaticClausesEdited(ModuleManifest m)
     {
+        TablesSeeProgramChange();
         StaticClauseEdits++;
         if (_manifestHeads.TryGetValue(m, out var heads)) heads.Drop();
     }
@@ -439,6 +443,13 @@ public sealed partial class PrologEngine
         if (!TryDemangleModule(fid, out string module, out int bare))
             return ResolveThroughUserImports(engine, map, fid);
         var m = _modules[module];
+        // The module's own predicate, linked after the call was compiled.
+        // The name carries the module: only the module's code asks for it.
+        if (map.TryGetValue(fid, out int own) && !CallTarget.IsUnresolved(own) && !IsUnlinkedEntry(engine, own))
+        {
+            Activation.CountModuleFallbackResolution();
+            return own;
+        }
         if (!m.OwnsDynamics) return -1;
         if (ViewImportSource(module, bare) is { } src)
         {
