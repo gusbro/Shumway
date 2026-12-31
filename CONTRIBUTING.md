@@ -73,6 +73,15 @@ the CI of a pull request. A test that measures wall-clock time also carries
 `[Trait("Category", "WallClock")]`: a shared runner cannot hold it, so only
 the local full gate runs it.
 
+### Suites written outside the project
+
+Two conformance suites that this project did not write run on the built top
+level: the ISO test patterns (`tests/schimpf`) and the ISO conformity suites
+(`tests/conformity`). Their data is not in the repository. `tests/conformance.sh`
+runs both and compares the result with the `expected.txt` of each. CI runs it
+once a week and when the runners change; the `full` gate runs it for the
+suites whose data is on the machine and says which it skipped.
+
 ### The NuGet package
 
 The engine is published as one package, `Shumway` (`build/Shumway.Package`):

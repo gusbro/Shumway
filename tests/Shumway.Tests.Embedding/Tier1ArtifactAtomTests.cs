@@ -22,6 +22,7 @@ public sealed class Tier1ArtifactAtomTests
 {
     static Tier1ArtifactAtomTests()
     {
+        MadeEngineBuiltin.Register();
         BuiltinsRegistry.Register("$art_collect", 0, _ =>
         {
             AtomTable.RequestCollection();
@@ -201,7 +202,7 @@ public sealed class Tier1ArtifactAtomTests
             // collection the nested query completes must leave the atom the
             // method still puts.
             e.ConsultString($":- dynamic(r/1).\nr(X) :- retract((r(_) :- _)), garbage_collect_clauses, "
-                + "'$art_retired', '$tbl_solve_complete'(('$art_collect', countdown(10), '$art_collected')), "
+                + "'$art_retired', '$in_made_engine'('''$art_collect'', countdown(10), ''$art_collected'''), "
                 + $"X = k_{s}.");
             int fid = Fid("r", 1);
             int k = IdOf("k_" + s);

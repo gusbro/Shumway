@@ -946,6 +946,11 @@ public static class ArithmeticEvaluator
         return new Number(a.IntValue ^ b.IntValue);
     }
 
+    // The count of a shift. One that is a big integer has no IntValue: it is
+    // past every count the shifts tell apart, on the side of its sign.
+    private static long ShiftCount(Number b)
+        => !b.IsBig ? b.IntValue : b.AsBigInteger().Sign < 0 ? long.MinValue : long.MaxValue;
+
     private static Number ShiftLeft(Number a, Number b)
     {
         EnsureBothInt(a, b);
@@ -954,12 +959,13 @@ public static class ArithmeticEvaluator
         // int.MaxValue pushes any nonzero value over the representation cap
         // (the cap is 2^31 bits); a count below int.MinValue is a right shift
         // past every bit.
-        if (b.IntValue > int.MaxValue)
+        long count = ShiftCount(b);
+        if (count > int.MaxValue)
             return a.AsBigInteger().IsZero ? new Number(0L)
                 : throw new PrologRuntimeException("resource_error", "memory");
-        if (b.IntValue < int.MinValue)
+        if (count < int.MinValue)
             return new Number(a.AsBigInteger().Sign < 0 ? -1L : 0L);
-        int shift = (int)b.IntValue;
+        int shift = (int)count;
         if (a.IsLimbs && shift != int.MinValue)
             return shift >= 0 ? LimbArith.ShiftLeft(in a, shift)
                 : a.LimbsNegative ? new Number(a.BigValue >> -shift) : LimbArith.ShiftRight(in a, -shift);
@@ -983,12 +989,13 @@ public static class ArithmeticEvaluator
         // Mirror of ShiftLeft's count handling — the bare (int) cast truncated
         // here too. Right past every bit floors to 0 / -1; left (negative
         // count) past int.MinValue overflows any nonzero value.
-        if (b.IntValue > int.MaxValue)
+        long count = ShiftCount(b);
+        if (count > int.MaxValue)
             return new Number(a.AsBigInteger().Sign < 0 ? -1L : 0L);
-        if (b.IntValue < int.MinValue)
+        if (count < int.MinValue)
             return a.AsBigInteger().IsZero ? new Number(0L)
                 : throw new PrologRuntimeException("resource_error", "memory");
-        int shift = (int)b.IntValue;
+        int shift = (int)count;
         if (a.IsLimbs && shift != int.MinValue)
             return shift < 0 ? LimbArith.ShiftLeft(in a, -shift)
                 : a.LimbsNegative ? new Number(a.BigValue >> shift) : LimbArith.ShiftRight(in a, shift);

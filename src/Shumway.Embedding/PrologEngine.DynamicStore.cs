@@ -802,7 +802,7 @@ public sealed partial class PrologEngine
     private Dictionary<int, List<Clause>>? _dbSnapshot;
 
     /// <summary>Arity save/restore operate on user dynamics only: engine /
-    /// library internals (tabling's <c>$tbl_*</c>, <c>$wfs_mode</c>, the
+    /// library internals (the
     /// prelude's <c>$prelude$…</c> locals) are excluded from both the
     /// snapshot and the restore wipe — wiping them mid-session would corrupt
     /// engine-internal state. User module-local dynamics (mangled
@@ -1172,6 +1172,7 @@ public sealed partial class PrologEngine
     /// <see cref="StaticClausesAppended"/>).</summary>
     internal void DropStaticClauseCaches()
     {
+        TablesSeeProgramChange();
         _staticHeadFunctorsCache = null;
         _staticClausesByHead = null;
         _headParts = null;
@@ -1299,6 +1300,7 @@ public sealed partial class PrologEngine
     /// program's size per load.</summary>
     internal void StaticClausesAppended(ModuleManifest manifest, int from)
     {
+        TablesSeeProgramChange();
         if (_staticClausesByHead is { } index && !index.Extend(manifest, from))
             _staticClausesByHead = null;
         if (_staticHeadFunctorsCache is null) return;
@@ -2753,7 +2755,8 @@ public sealed partial class PrologEngine
     /// and the compile of each trampoline this made.
     /// </summary>
     internal void EnsureLiveDynamicTrampolines(Activation engine,
-        Dictionary<int, (int Addr, Shumway.Compiler.Wam.CompiledPredicate Pred)>? materializedOut = null)
+        Dictionary<int, (int Addr, Shumway.Compiler.Wam.CompiledPredicate Pred)>? materializedOut = null,
+        HashSet<Clause>? later = null)
     {
         if (engine.CurrentFunctorAddresses is not Shumway.Core.LayeredIntMap<int> addrMap)
             return;
@@ -2791,7 +2794,11 @@ public sealed partial class PrologEngine
             foreach (int fid in materialized)
                 if (_dynStore.TryGetClauses(fid, out var cs))
                     foreach (var c in cs)
+                    {
+                        // The caller appends it once its callees are linked.
+                        if (later?.Contains(c) == true) continue;
                         AppendDynamicClauseIncrementalCore(engine, fid, c);
+                    }
     }
 
     /// <summary>A <c>set_prolog_flag/2</c> a bundle carries, set again as the

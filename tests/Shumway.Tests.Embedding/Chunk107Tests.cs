@@ -56,7 +56,7 @@ public class Chunk107Tests
     }
 
     [Fact]
-    public void AbolishAllTables_PicksUpProgramChanges()
+    public void ATable_FollowsTheDynamicPredicateItsClausesReach()
     {
         var engine = WithProgram("""
             :- dynamic edge/2.
@@ -68,11 +68,27 @@ public class Chunk107Tests
         Assert.Single(engine.QueryAll("reach(a, X)."));   // b
 
         engine.Query("assertz(edge(b, c)).");
-        // The table still holds the pre-change answer set.
+        Assert.Equal(2, engine.QueryAll("reach(a, X).").Count());   // b, c
+    }
+
+    [Fact]
+    public void AbolishAllTables_PicksUpAChangeTheTextDoesNotShow()
+    {
+        // The goal is built as the program runs: nothing in the clauses of
+        // reach/2 names the predicate it calls.
+        var engine = WithProgram("""
+            :- dynamic edge/2.
+            :- table reach/2.
+            edge(a, b).
+            reach(X, Y) :- atom_concat(ed, ge, Name), Goal =.. [Name, X, Y], call(Goal).
+            """);
+        Assert.Single(engine.QueryAll("reach(a, X)."));   // b
+
+        engine.Query("assertz(edge(a, c)).");
+        // The table still holds the answers of before the change.
         Assert.Single(engine.QueryAll("reach(a, X)."));
 
         engine.Query("abolish_all_tables.");
-        // Recomputed against the updated program.
         Assert.Equal(2, engine.QueryAll("reach(a, X).").Count());   // b, c
     }
 

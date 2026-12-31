@@ -30,7 +30,19 @@ public sealed class TablingBundleTests
         "edge(c, d).\n" +
         "reach(X, Y) :- edge(X, Y).\n" +
         "reach(X, Y) :- edge(X, Z), reach(Z, Y).\n" +
-        "ans(L) :- findall(Y, reach(a, Y), L0), sort(L0, L).\n";
+        "ans(L) :- findall(Y, reach(a, Y), L0), sort(L0, L).\n" +
+        // A predicate that is dynamic and tabled: its clauses are a dynamic
+        // predicate of the bundle, and each change empties its table.
+        ":- public dyn/1.\n" +
+        ":- dynamic f/1.\n" +
+        ":- table f/1.\n" +
+        "f(1).\n" +
+        "f(X) :- f(Y), X is Y * 2, X < 20.\n" +
+        "dyn(R) :- findall(X, f(X), L1), msort(L1, [1,2,4,8,16]),\n" +
+        "    assertz(f(3)), findall(X, f(X), L2), msort(L2, [1,2,3,4,6,8,12,16]),\n" +
+        "    retract(f(1)), findall(X, f(X), L3), msort(L3, [3,6,12]),\n" +
+        "    findall(X, clause(f(X), true), [3]),\n" +
+        "    predicate_property(f(_), dynamic), R = kept.\n";
 
     // Tabled negation (well-founded semantics). `\+ win(Y)` over the tabled
     // win/1 is rewritten to '$tbl_negate'; the transform adds a '$wfs_mode'
@@ -106,6 +118,7 @@ public sealed class TablingBundleTests
             // Child prints [bundle-diag-child] blob hashes to stderr - lined
             // up against the "suspect hashes" in a failure's bundle-diag.
             psi.Environment["SHUMWAY_BUNDLE_DIAG"] = "1";
+            psi.Environment["SHUMWAY_HISTORY"] = Path.Combine(tmp, "history");
             psi.ArgumentList.Add(replDll);
             psi.ArgumentList.Add(bundlePath);
 
@@ -146,7 +159,7 @@ public sealed class TablingBundleTests
         ShmoLinker.Link(new LinkConfig
         {
             Objects = new[] { ShmoCompiler.CompileSource(Program, "tab", mode) },
-            EntryPoints = new[] { new PredicateRef("ans", 1) },
+            EntryPoints = new[] { new PredicateRef("ans", 1), new PredicateRef("dyn", 1) },
             BakePrelude = true,
             IncludeCompiledIl = il,
             StripWam = stripWam,
@@ -184,6 +197,9 @@ public sealed class TablingBundleTests
         Assert.Single(sols);
         // [b, c, d] — left-recursive reach/2 terminates only via tabling.
         Assert.Equal(".(a, .(b, .(c, .(d, []))))", sols[0].Bindings["L"].ToString());
+        var kept = engine.QueryAll("dyn(R).").ToList();
+        Assert.Single(kept);
+        Assert.Equal("kept", kept[0].Bindings["R"].ToString());
     }
 
     // IL bundles need the persisted-IL load path, which is only faithful in a
@@ -220,11 +236,13 @@ public sealed class TablingBundleTests
             // Child prints [bundle-diag-child] blob hashes to stderr - lined
             // up against the "suspect hashes" in a failure's bundle-diag.
             psi.Environment["SHUMWAY_BUNDLE_DIAG"] = "1";
+            psi.Environment["SHUMWAY_HISTORY"] = Path.Combine(tmp, "history");
             psi.ArgumentList.Add(replDll);
             psi.ArgumentList.Add(bundlePath);
 
             using var proc = Process.Start(psi)!;
             proc.StandardInput.WriteLine("ans(L).");
+            proc.StandardInput.WriteLine("dyn(R).");
             proc.StandardInput.WriteLine("halt.");
             proc.StandardInput.Close();
             string stdout = proc.StandardOutput.ReadToEnd();
@@ -232,6 +250,8 @@ public sealed class TablingBundleTests
             proc.WaitForExit(30000);
 
             Assert.True(proc.ExitCode == 0, $"exit {proc.ExitCode}\n{stdout}\n{stderr}");
+            Assert.True(stdout.Contains("R = kept"),
+                $"child transcript lacks \"R = kept\"\nstdout:\n{stdout}\nstderr:\n{stderr}");
             // The top level portrays a char list as a string (issue #65).
             Assert.True(stdout.Contains("\"abcd\""),
                 $"child transcript lacks \"abcd\"\nstdout:\n{stdout}\nstderr:\n{stderr}\n"

@@ -125,8 +125,7 @@ public static class IOBuiltins
     private static string GroupedDecimal(System.Numerics.BigInteger v, int frac)
     {
         bool neg = v.Sign < 0;
-        string digits = System.Numerics.BigInteger.Abs(v).ToString(
-            System.Globalization.CultureInfo.InvariantCulture);
+        string digits = BigIntegerText.ToDecimal(System.Numerics.BigInteger.Abs(v));
         string tail = "";
         if (frac > 0)
         {

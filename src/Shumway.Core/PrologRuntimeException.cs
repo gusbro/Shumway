@@ -115,8 +115,12 @@ public sealed class PrologRuntimeException : Exception
         bool loaded = true;
         string? module = (engine.Host as IModuleNames)?.ModuleOfPredicate(functorId, out bare, out loaded);
         var (atomId, arity) = FunctorTable.Lookup(bare);
-        return new PrologRuntimeException("existence_error",
-            (AtomTable.GetById(atomId)?.Name ?? "?") + "/" + arity)
+        string name = AtomTable.GetById(atomId)?.Name ?? "?";
+        // ADR-077: a tabled predicate with no clause is the one unknown, not
+        // the name that would keep its clauses.
+        if (name.StartsWith(GeneratedNames.TableBase, StringComparison.Ordinal))
+            name = name.Substring(GeneratedNames.TableBase.Length);
+        return new PrologRuntimeException("existence_error", name + "/" + arity)
         { Origin = ErrorOrigin.Outside, Module = module, ModuleIsMissing = !loaded };
     }
 

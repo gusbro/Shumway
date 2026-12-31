@@ -2217,6 +2217,8 @@ internal sealed class BundleLoader
             // seed, each clause's body qualified with its source.
             if (manifest.OwnsDynamics)
                 fid = PrologEngine.MangleFunctor(entry.ModuleName, fid);
+            // ADR-077: the clauses of a predicate that is dynamic and tabled.
+            if (TableSpace.IsKeptFunctor(bareFid)) E.Tables.KeptDynamics.Add(fid);
             // Mirror the live consult exactly: it records the heads of
             // clauses in the source, so a `:- dynamic` prelude predicate
             // joins only when it ships initial clauses. '$wfs_active' (no
@@ -2313,6 +2315,8 @@ internal sealed class BundleLoader
     internal void LoadEntryCode(BundleEntry entry, bool shippedClausesRead, bool broughtIn = false)
     {
         E.DropStaticClauseCaches();
+        if (entry.ModuleName != Prelude.ModuleName && entry.ClauseTerms.Count == 0 && entry.Defined.Count > 0)
+            E.CodeWithoutTextLoaded(entry.Defined);
         if (!shippedClausesRead && entry.ModuleName != Prelude.ModuleName
             && E._modules.TryGetValue(entry.ModuleName, out var manifest))
             foreach (var encoded in entry.ClauseTerms)

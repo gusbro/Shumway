@@ -1004,6 +1004,9 @@ internal sealed class ConsultPipeline
     {
         var (atomId, arity) = FunctorTable.Lookup(fid);
         string name = AtomTable.GetById(atomId)?.Name ?? "?";
+        // ADR-077: the clauses of a tabled predicate are named by the predicate.
+        if (name.StartsWith(GeneratedNames.TableBase, StringComparison.Ordinal))
+            name = name.Substring(GeneratedNames.TableBase.Length);
         E.Warn($"warning: {module}:{name}/{arity} redefined by {DescribeSource(bySource)}; "
             + $"the clauses from {DescribeSource(previousSource)} are replaced");
     }
@@ -2237,6 +2240,19 @@ internal sealed class ConsultPipeline
         List<(string Owner, int Key)>? pendingMultifileKeys = null;
         HashSet<int>? metaTemplatesChanged = null;
         HashSet<int>? tabledFunctors = null;
+        HashSet<int>? tabledDynamic = null;
+        // ADR-077: a tabled predicate is dynamic, or multifile, under its
+        // kept name: the functor a declaration of fid stands for.
+        int KeptIfTabled(int fid, string? qualifier)
+        {
+            if (!(qualifier is null && tabledFunctors?.Contains(fid) == true)
+                && !E.Tables.DeclaredIn.Contains((qualifier ?? moduleName, fid)))
+                return fid;
+            int kept = TableSpace.KeptFunctor(fid);
+            E.Tables.KeptDynamics.Add(qualifier is not null ? E.DatabaseFunctorFor(qualifier, kept)
+                : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, kept) : kept);
+            return kept;
+        }
         Dictionary<int, List<Shumway.Compiler.Modes.ModeDeclaration>>? pendingModes = null;
         List<Term>? initializationGoals = null;
         // ADR-015, amendment on the order of a file's directives: a goal
@@ -2522,9 +2538,12 @@ internal sealed class ConsultPipeline
                     // in this file's module.
                     if (target != moduleName)
                     {
-                        foreach (var fc in PrepareForeignClauses(local, moduleName))
+                        foreach (var given in PrepareForeignClauses(local, moduleName))
                         {
-                            CheckProcedureArity(fc);
+                            CheckProcedureArity(given);
+                            // ADR-077: a clause for the target's tabled
+                            // predicate is one of its kept name.
+                            Clause fc = KeptIfTabledIn(target, given);
                             // A clause of a dynamic predicate takes the ordinary
                             // road to the store, under the target's key: the
                             // global one in the legacy world, the target's own
@@ -2633,6 +2652,7 @@ internal sealed class ConsultPipeline
                         DeclareHook(fid);
                         continue;
                     }
+                    fid = KeptIfTabled(fid, qm);
                     int key = qm is not null ? E.DatabaseFunctorFor(qm, fid)
                         : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
                     E._dynStore.MarkDynamic(key);
@@ -2694,6 +2714,8 @@ internal sealed class ConsultPipeline
                         continue;
                     }
                     pendingMultifile.Add(fid);
+                    fid = KeptIfTabled(fid, qm);
+                    pendingMultifile.Add(fid);
                     // A multifile predicate accumulates clauses from several
                     // sources (assert, other files) — so it is callable and
                     // must FAIL (not existence_error) when it currently has no
@@ -2751,8 +2773,27 @@ internal sealed class ConsultPipeline
             {
                 tabledFunctors ??= new HashSet<int>();
                 foreach (var (n, a) in tableSpecs)
-                    tabledFunctors.Add(FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a));
+                {
+                    int fid = FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a);
+                    tabledFunctors.Add(fid);
+                    // ADR-077: one that is dynamic keeps its clauses in the
+                    // store, under its kept name, which is the dynamic one.
+                    int key = ownsDynamics && !PrologEngine.IsGlobalHookFunctor(fid)
+                        ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
+                    if (!E._dynStore.IsDynamic(key)) continue;
+                    int kept = TableSpace.KeptFunctor(fid);
+                    int keptKey = key != fid ? PrologEngine.MangleFunctor(moduleName, kept) : kept;
+                    E.KeepDynamicTabled(key, keptKey, kept);
+                    if (declaredDynamic is not null)
+                        for (int i = 0; i < declaredDynamic.Count; i++)
+                            if (declaredDynamic[i].Key == key)
+                                declaredDynamic[i] = (keptKey, kept, declaredDynamic[i].Qualifier);
+                    if (pendingMultifile?.Contains(fid) == true) pendingMultifile.Add(kept);
+                    if (pendingMultifileKeys is not null)
+                        for (int i = 0; i < pendingMultifileKeys.Count; i++)
+                            if (pendingMultifileKeys[i].Key == key)
+                                pendingMultifileKeys[i] = (pendingMultifileKeys[i].Owner, keptKey);
+                }
             }
             else if (body is CompoundTerm { Functor: "$native_decls", Args: [StringTerm cText] })
             {
@@ -3071,6 +3112,10 @@ internal sealed class ConsultPipeline
             foreach (var (_, dfid, qualifier) in declaredDynamic)
                 if (qualifier is null) segmentMentions.Add(dfid);
 
+        // A named module's clauses routed while a query runs, for the running
+        // engines' chains: they compile in the module's context, which knows
+        // this text's predicates once the text is committed.
+        List<(int Key, Clause Clause)>? chainedAfterCommit = null;
         // Source-declared clauses for dynamic predicates: route
         // them to the runtime _dynamicClauses store so retract / assertz
         // see them just like runtime-asserted clauses do. Without this
@@ -3119,6 +3164,16 @@ internal sealed class ConsultPipeline
                 var redefined = new HashSet<int>(segmentMentions);
                 if (pendingMultifile is not null) redefined.ExceptWith(pendingMultifile);
                 redefined.ExceptWith(headsAbove);
+                // ADR-077: a tabled predicate's clauses are under its kept
+                // name, and go with it; the load gives again the clause that
+                // calls the evaluation.
+                if (E.Tables.Declared.Count > 0)
+                    foreach (int fid in segmentMentions)
+                        if (redefined.Contains(fid) && E.Tables.Declared.Contains(fid))
+                        {
+                            redefined.Add(TableSpace.KeptFunctor(fid));
+                            E.Tables.Driven.Remove((moduleName, fid));
+                        }
                 // A `:- dynamic` in this source has already run; abolishing
                 // would undo the declaration the file just made and route
                 // its own clauses as static. Only the clauses go — including
@@ -3148,6 +3203,24 @@ internal sealed class ConsultPipeline
                 MoveStaticClausesToDynamic(declaredDynamic, moduleName, MultifileCtx,
                     ref staticTurnedDynamic);
 
+            // ADR-077: a tabled predicate that is dynamic keeps its clauses
+            // in the store under its kept name, which is the dynamic one; its
+            // own name is the clause that calls the evaluation.
+            if (tabledFunctors is { Count: > 0 })
+            {
+                E.Tables.Declared.UnionWith(tabledFunctors);
+                foreach (int fid in tabledFunctors) E.Tables.DeclaredIn.Add((moduleName, fid));
+            }
+            if (E.Tables.DeclaredIn.Count > 0)
+                foreach (int fid in TabledIn(moduleName))
+                {
+                    bool own = ownsDynamics && !PrologEngine.IsGlobalHookFunctor(fid);
+                    int key = own ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
+                    int kept = TableSpace.KeptFunctor(fid);
+                    int keptKey = own ? PrologEngine.MangleFunctor(moduleName, kept) : kept;
+                    if (E.Tables.KeptDynamics.Contains(keptKey)) (tabledDynamic ??= new HashSet<int>()).Add(fid);
+                }
+
             var keptClauses = new List<Clause>(clauses.Count);
             _dynRoutedThisConsult = null;
             foreach (var c0 in clauses)
@@ -3169,6 +3242,14 @@ internal sealed class ConsultPipeline
                 {
                     int fid = FunctorTable.Intern(
                         AtomTable.Intern(n, permanent: true).Id, a);
+                    // ADR-077: a clause of a tabled predicate that is dynamic
+                    // is a clause of its kept name.
+                    if (tabledDynamic is not null && tabledDynamic.Contains(fid) && c.Kind != ClauseKind.DcgRule)
+                    {
+                        n = GeneratedNames.TableBase + n;
+                        c = new Clause(c.Kind, WithHead(c.Term, n), c.Position);
+                        fid = TableSpace.KeptFunctor(fid);
+                    }
                     if (E.IsDeclaredOnlyHook(fid))
                     {
                         // A hook clause from a source takes the static pipeline,
@@ -3239,7 +3320,11 @@ internal sealed class ConsultPipeline
                         // is prevented at the write sites, not by dropping the
                         // extend.
                         if (E._liveConsultEngine is { } le)
-                            E.AppendDynamicClauseIncremental(le, key, E._dynStore[key][at]);
+                        {
+                            if (owner == PrologEngine.DefaultModuleName)
+                                E.AppendDynamicClauseIncremental(le, key, E._dynStore[key][at]);
+                            else (chainedAfterCommit ??= new()).Add((key, E._dynStore[key][at]));
+                        }
                         continue;
                     }
                 }
@@ -3337,12 +3422,20 @@ internal sealed class ConsultPipeline
             }
         }
 
-        // Tabling: a `:- table p/N` predicate's clauses are
-        // re-headed to '$tabled$p'/N and a driver clause that routes
-        // through '$table_call' is synthesised. Done after the dynamic
-        // routing so it only sees the static clauses.
-        if (tabledFunctors is not null && tabledFunctors.Count > 0)
-            clauses = TransformTabledPredicates(clauses, tabledFunctors, publics, headsAbove);
+        // ADR-077: the clauses of a tabled predicate go under its kept name
+        // and a clause that calls the evaluation takes their place; negations
+        // over a tabled goal are marked. After the dynamic routing: only the
+        // static clauses are read.
+        if (tabledFunctors is { Count: > 0 })
+        {
+            E.Tables.Declared.UnionWith(tabledFunctors);
+            foreach (int fid in tabledFunctors) E.Tables.DeclaredIn.Add((moduleName, fid));
+            // A text may declare again what the module has tabled.
+            foreach (int fid in TabledIn(moduleName)) tabledFunctors.Add(fid);
+        }
+        if (E.Tables.Declared.Count > 0)
+            clauses = TransformTabledPredicates(clauses, tabledFunctors ?? TabledIn(moduleName), moduleName,
+                headsAbove, E.Tables.Declared, E.Tables.Driven, tabledFunctors);
 
         // implicit_dynamic pre-scan. When the flag is on
         // (the default), walk every clause body for a literal
@@ -3706,7 +3799,13 @@ internal sealed class ConsultPipeline
             // message_hook/4, declared then called before any clause is
             // added) needs a live trampoline so the call fails rather than
             // existence_errors.
-            E.EnsureLiveDynamicTrampolines(liveEng);
+            HashSet<Clause>? chainedLater = null;
+            if (chainedAfterCommit is not null)
+            {
+                chainedLater = new HashSet<Clause>(ReferenceEqualityComparer.Instance);
+                foreach (var (_, clause) in chainedAfterCommit) chainedLater.Add(clause);
+            }
+            E.EnsureLiveDynamicTrampolines(liveEng, later: chainedLater);
             // Statics next — `clauses` here is the static-only set (the
             // dynamic-head clauses were routed into _dynamicClauses above).
             if (clauses.Count > 0)
@@ -3721,10 +3820,15 @@ internal sealed class ConsultPipeline
                 if (E.OtherLiveEnginesByTable(liveEng) is { } others)
                     foreach (var other in others)
                     {
-                        E.EnsureLiveDynamicTrampolines(other);
+                        E.EnsureLiveDynamicTrampolines(other, later: chainedLater);
                         E.LinkConsultedStaticPredicatesLive(other, clauses, moduleName);
                     }
             }
+            // A named module's clauses, now that their calls to the text's
+            // own predicates have something to go to.
+            if (chainedAfterCommit is not null)
+                foreach (var (key, clause) in chainedAfterCommit)
+                    E.AppendDynamicClauseIncremental(liveEng, key, clause);
             // The auto-import into user ran before these predicates linked:
             // the names user imports from this module take their addresses.
             E.LinkUserImportsFromLive(liveEng, moduleName);
@@ -4409,254 +4513,280 @@ internal sealed class ConsultPipeline
             + "or a comma-separated sequence).");
     }
 
-    /// <summary>Rewrites the clauses of every <c>:- table</c>d predicate
-    /// for semi-naive evaluation. Each clause is classified:
-    /// <list type="bullet">
-    /// <item>a <em>base</em> clause (no tabled body call) → <c>'$shum_tbase$p'</c>;</item>
-    /// <item>a <em>simple recursive</em> clause (exactly one tabled body
-    /// literal, as a direct conjunct) → <c>'$shum_trec$p'</c> with that literal
-    /// rewritten to a <c>'$tbl_consume'</c> call that reads the producer's
-    /// delta;</item>
-    /// <item>a <em>complex</em> clause (two-plus tabled literals, or a
-    /// tabled call nested in a control construct) → kept verbatim in both
-    /// <c>'$shum_tbase$p'</c> and <c>'$shum_trec$p'</c>, so it is re-run every round
-    /// (correct, just not differentiated).</item>
-    /// </list>
-    /// A driver clause <c>p(..) :- '$table_call'(p(..), '$shum_tbase$p'(..),
-    /// '$shum_trec$p'(..))</c> is added. <c>p/N</c>, <c>'$shum_tbase$p'/N</c> and
-    /// <c>'$shum_trec$p'/N</c> are made public so module mangling — which does
-    /// not reach the driver's data-position references — cannot desync
-    /// them.</summary>
+    /// <summary>ADR-077: gives each <c>:- table</c>d predicate its tabled
+    /// form. Its clauses stay as written, all together, under
+    /// <c>'$shum_tbase$p'/N</c>, and <c>p/N</c> becomes one clause that hands
+    /// the call to the evaluation:
+    /// <c>p(V..) :- '$tbl_call'(Module, p(V..), '$shum_tbase$p'(V..))</c>.
+    /// Nothing is made public: the goal of the clauses is a meta-argument of
+    /// <c>'$tbl_call'/3</c>, which the module's own rewriting qualifies.
+    ///
+    /// <para>In every clause of the text, a negation whose goal names a
+    /// tabled predicate becomes <c>tnot/1</c>, the negation the evaluation
+    /// knows it is under.</para></summary>
+    /// <param name="known">The tabled predicates a negation is marked for:
+    /// those of the text and those loaded before it. Null: those of the text.</param>
     /// <param name="driven">The tabled predicates an earlier segment of the
-    /// source gave clauses, and so its driver and stubs.</param>
+    /// source gave clauses, and so the clause that calls the evaluation.</param>
+    /// <param name="given">The tabled predicates, by module, that have the
+    /// clause that calls the evaluation; those given one here are added.</param>
+    /// <param name="always">The tabled predicates that get the calling clause
+    /// though the text has no clause for them: those it declares, whose
+    /// clauses another text may give, and those whose clauses are in the
+    /// dynamic store.</param>
     internal static List<Clause> TransformTabledPredicates(
-        List<Clause> clauses, HashSet<int> tabled, HashSet<int> publics,
-        HashSet<int>? driven = null)
+        List<Clause> clauses, HashSet<int> tabled, string module,
+        HashSet<int>? driven = null, HashSet<int>? known = null,
+        HashSet<(string Module, int Functor)>? given = null, HashSet<int>? always = null)
     {
-        var result = new List<Clause>();
-        var baseClauses = new Dictionary<int, List<Clause>>();
-        var recClauses = new Dictionary<int, List<Clause>>();
-        var present = new List<int>();
-
-        foreach (var c in clauses)
-        {
-            if (PrologEngine.TryExtractHead(c, out string n, out int a))
-            {
-                int fid = FunctorTable.Intern(
-                    AtomTable.Intern(n, permanent: true).Id, a);
-                if (tabled.Contains(fid))
-                {
-                    if (!baseClauses.ContainsKey(fid))
-                    {
-                        baseClauses[fid] = new List<Clause>();
-                        recClauses[fid] = new List<Clause>();
-                        present.Add(fid);
-                    }
-                    TransformTabledClause(c, n, tabled,
-                        baseClauses[fid], recClauses[fid]);
-                    continue;
-                }
-            }
-            result.Add(c);
-        }
-
-        foreach (int fid in present)
+        var names = new HashSet<(string Name, int Arity)>();
+        foreach (int fid in known ?? tabled)
         {
             var (atomId, arity) = FunctorTable.Lookup(fid);
-            string name = AtomTable.GetById(atomId)!.Name;
-            var bs = baseClauses[fid];
-            var rs = recClauses[fid];
-            result.AddRange(bs);
-            result.AddRange(rs);
-            if (driven?.Contains(fid) == true) continue;
-            if (bs.Count == 0) result.Add(MakeFailStub(GeneratedNames.TableBase + name, arity));
-            if (rs.Count == 0) result.Add(MakeFailStub(GeneratedNames.TableRec + name, arity));
-            result.Add(MakeTableDriverClause(name, arity));
-            publics.Add(fid);
-            publics.Add(FunctorTable.Intern(
-                AtomTable.Intern(GeneratedNames.TableBase + name, permanent: true).Id, arity));
-            publics.Add(FunctorTable.Intern(
-                AtomTable.Intern(GeneratedNames.TableRec + name, permanent: true).Id, arity));
+            names.Add((AtomTable.GetById(atomId)!.Name, arity));
         }
-
-        // If any clause body negates a tabled goal, mark the program for
-        // well-founded evaluation — '$tbl_dispatch' then routes a
-        // top-level tabled call through the alternating fixpoint.
-        foreach (var cl in result)
-            if (TermMentions(cl.Term, "$tbl_negate"))
+        var result = new List<Clause>(clauses.Count + tabled.Count);
+        var present = new List<int>();
+        var seen = new HashSet<int>();
+        foreach (var c in clauses)
+        {
+            Term term = MarkTabledNegations(c, names);
+            if (TabledHeadOf(c.Kind, term, out Term? head, out int extra)
+                && head is AtomTerm or CompoundTerm)
             {
-                result.Add(Clause.From(new AtomTerm("$wfs_mode")));
-                break;
+                string n = head is CompoundTerm hc ? hc.Functor : ((AtomTerm)head).Name;
+                int a = (head is CompoundTerm ha ? ha.Args.Length : 0) + extra;
+                int fid = FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a);
+                if (tabled.Contains(fid))
+                {
+                    if (seen.Add(fid)) present.Add(fid);
+                    term = ReplaceHead(term, head, Rehead(head, GeneratedNames.TableBase + n));
+                }
             }
+            result.Add(ReferenceEquals(term, c.Term) ? c : new Clause(c.Kind, term, c.Position));
+        }
+        if (always is not null)
+            foreach (int fid in always)
+                if (seen.Add(fid)) present.Add(fid);
+        foreach (int fid in present)
+        {
+            // One clause that calls the evaluation, whatever the texts that
+            // give the predicate clauses.
+            if (driven?.Contains(fid) == true) continue;
+            if (given is not null && !given.Add((module, fid))) continue;
+            var (atomId, arity) = FunctorTable.Lookup(fid);
+            result.Add(MakeTableDriverClause(AtomTable.GetById(atomId)!.Name, arity, module));
+        }
         return result;
     }
 
-    /// <summary>True when any subterm of <paramref name="t"/> is a
-    /// compound with the given functor.</summary>
-    private static bool TermMentions(Term t, string functor)
+    // The head of the predicate a clause defines, where it sits in a rule,
+    // a grammar rule (which defines two arguments more) and a single-sided
+    // rule, each with or without a second part beside the head.
+    private static bool TabledHeadOf(ClauseKind kind, Term term, out Term? head, out int extra)
     {
-        if (t is CompoundTerm c)
+        extra = 0;
+        head = null;
+        switch (kind)
         {
-            if (c.Functor == functor) return true;
-            foreach (var arg in c.Args)
-                if (TermMentions(arg, functor)) return true;
+            case ClauseKind.Directive:
+                return false;
+            case ClauseKind.DcgRule when term is CompoundTerm { Args.Length: 2 } dcg:
+                head = dcg.Args[0] is CompoundTerm { Functor: ",", Args.Length: 2 } pushback
+                    ? pushback.Args[0] : dcg.Args[0];
+                extra = 2;
+                return true;
+            case ClauseKind.Rule when term is CompoundTerm { Args.Length: 2 } rule:
+                head = rule.Args[0];
+                return true;
+            default:
+                if (term is CompoundTerm { Functor: "=>", Args.Length: 2 } ssu)
+                {
+                    head = ssu.Args[0] is CompoundTerm { Functor: ",", Args.Length: 2 } guarded
+                        ? guarded.Args[0] : ssu.Args[0];
+                    return true;
+                }
+                head = term;
+                return kind == ClauseKind.Fact;
+        }
+    }
+
+    // The clause's term with one head in the place of the other.
+    private static Term ReplaceHead(Term term, Term head, Term renamed)
+    {
+        if (ReferenceEquals(term, head)) return renamed;
+        var clause = (CompoundTerm)term;
+        Term left = ReferenceEquals(clause.Args[0], head)
+            ? renamed
+            : new CompoundTerm(",", new[] { renamed, ((CompoundTerm)clause.Args[0]).Args[1] })
+                { Position = clause.Args[0].Position };
+        return new CompoundTerm(clause.Functor, new[] { left, clause.Args[1] }) { Position = clause.Position };
+    }
+
+    // The clause's term with the negations over a tabled goal marked, in its
+    // body; a grammar rule's, in its {}/1 goals.
+    private static Term MarkTabledNegations(Clause c, HashSet<(string Name, int Arity)> tabled)
+    {
+        if (c.Kind == ClauseKind.Directive || c.Term is not CompoundTerm { Args.Length: 2 } rule) return c.Term;
+        bool grammar = c.Kind == ClauseKind.DcgRule;
+        if (!grammar && c.Kind != ClauseKind.Rule && rule.Functor != "=>") return c.Term;
+        Term body = MarkGoal(rule.Args[1], tabled, grammar);
+        return ReferenceEquals(body, rule.Args[1])
+            ? c.Term
+            : new CompoundTerm(rule.Functor, new[] { rule.Args[0], body }) { Position = rule.Position };
+    }
+
+    // A goal with every negation over a tabled goal written tnot/1. Only
+    // goal positions are read: a term that is data stays as written. In a
+    // grammar body only a {}/1 holds goals.
+    private static Term MarkGoal(Term goal, HashSet<(string Name, int Arity)> tabled, bool grammar)
+    {
+        // The right spine of a conjunction is the body's length: no frame per goal.
+        if (goal is CompoundTerm { Functor: ",", Args.Length: 2 })
+        {
+            var spine = new List<CompoundTerm>();
+            Term cur = goal;
+            while (cur is CompoundTerm { Functor: ",", Args.Length: 2 } conj)
+            {
+                spine.Add(conj);
+                cur = conj.Args[1];
+            }
+            Term tail = MarkGoal(cur, tabled, grammar);
+            bool changed = !ReferenceEquals(tail, cur);
+            for (int i = spine.Count - 1; i >= 0; i--)
+            {
+                Term left = MarkGoal(spine[i].Args[0], tabled, grammar);
+                changed |= !ReferenceEquals(left, spine[i].Args[0]);
+                tail = changed
+                    ? new CompoundTerm(",", new[] { left, tail }) { Position = spine[i].Position }
+                    : spine[i];
+            }
+            return tail;
+        }
+        if (goal is not CompoundTerm c) return goal;
+        Term Sub(int at) => MarkGoal(c.Args[at], tabled, grammar);
+        Term With(params (int At, Term Arg)[] parts)
+        {
+            Term[]? args = null;
+            foreach (var (at, arg) in parts)
+            {
+                if (ReferenceEquals(arg, c.Args[at])) continue;
+                args ??= (Term[])c.Args.Clone();
+                args[at] = arg;
+            }
+            return args is null ? c : new CompoundTerm(c.Functor, args) { Position = c.Position };
+        }
+        switch (c.Functor, c.Args.Length)
+        {
+            case (";", 2) or ("->", 2) or ("*->", 2):
+                return With((0, Sub(0)), (1, Sub(1)));
+            case ("{}", 1) when grammar:
+                return With((0, MarkGoal(c.Args[0], tabled, grammar: false)));
+            case (":", 2) when !grammar:
+                return With((1, Sub(1)));
+            case ("\\+", 1) or ("not", 1):
+                if (grammar) return With((0, Sub(0)));
+                return NamesTabled(c.Args[0], tabled)
+                    ? new CompoundTerm("tnot", new[] { Sub(0) }) { Position = c.Position }
+                    : With((0, Sub(0)));
+            case ("forall", 2) when !grammar:
+                if (!NamesTabled(c, tabled)) return With((0, Sub(0)), (1, Sub(1)));
+                // forall(C, A) is \+ (C, \+ A).
+                return new CompoundTerm("tnot", new Term[]
+                {
+                    new CompoundTerm(",", new[]
+                    {
+                        Sub(0), new CompoundTerm("tnot", new[] { Sub(1) }) { Position = c.Position },
+                    }) { Position = c.Position },
+                }) { Position = c.Position };
+            case ("call", 1) or ("once", 1) or ("ignore", 1) when !grammar:
+                return With((0, Sub(0)));
+            case ("findall", 3) or ("findall", 4) or ("aggregate_all", 3) when !grammar:
+                return With((1, Sub(1)));
+            case ("bagof", 3) or ("setof", 3) when !grammar:
+            {
+                // Under its ^ prefixes.
+                var prefixes = new List<CompoundTerm>();
+                Term inner = c.Args[1];
+                while (inner is CompoundTerm { Functor: "^", Args.Length: 2 } caret)
+                {
+                    prefixes.Add(caret);
+                    inner = caret.Args[1];
+                }
+                Term marked = MarkGoal(inner, tabled, grammar);
+                if (ReferenceEquals(marked, inner)) return c;
+                for (int i = prefixes.Count - 1; i >= 0; i--)
+                    marked = new CompoundTerm("^", new[] { prefixes[i].Args[0], marked }) { Position = prefixes[i].Position };
+                return With((1, marked));
+            }
+            case ("catch", 3) when !grammar:
+                return With((0, Sub(0)), (2, Sub(2)));
+            default:
+                return c;
+        }
+    }
+
+    // Whether a term names a tabled predicate anywhere in it.
+    private static bool NamesTabled(Term root, HashSet<(string Name, int Arity)> tabled)
+    {
+        var work = new List<Term>(16) { root };
+        while (work.Count > 0)
+        {
+            Term t = work[^1];
+            work.RemoveAt(work.Count - 1);
+            switch (t)
+            {
+                case AtomTerm a when tabled.Contains((a.Name, 0)):
+                    return true;
+                case CompoundTerm c:
+                    if (tabled.Contains((c.Functor, c.Args.Length))) return true;
+                    for (int i = 0; i < c.Args.Length; i++) work.Add(c.Args[i]);
+                    break;
+            }
         }
         return false;
     }
 
-    /// <summary>Classifies one tabled clause and appends its rewritten
-    /// form(s) to the predicate's base / recursive clause lists.</summary>
-    private static void TransformTabledClause(
-        Clause c, string name, HashSet<int> tabled,
-        List<Clause> baseOut, List<Clause> recOut)
+    // The predicates a text loaded before this one declared tabled in the
+    // module: a text that adds clauses to one adds them to its kept name.
+    private HashSet<int> TabledIn(string module)
     {
-        Term head;
-        Term? body;
-        if (c.Term is CompoundTerm rule && rule.Functor == ":-" && rule.Args.Length == 2)
-        {
-            head = rule.Args[0];
-            body = rule.Args[1];
-        }
-        else
-        {
-            head = c.Term;
-            body = null;
-        }
-
-        var conjuncts = body is null ? new List<Term>() : FlattenConjunction(body);
-        // `\+ G` / `not(G)` over a tabled goal cannot be read off a
-        // monotone fixpoint — rewrite it to '$tbl_negate'(G), which
-        // evaluates G to completion before testing it.
-        for (int i = 0; i < conjuncts.Count; i++)
-            conjuncts[i] = RewriteNegation(conjuncts[i], tabled);
-
-        int cleanCount = 0, cleanIndex = -1;
-        bool hasComplex = false;
-        for (int i = 0; i < conjuncts.Count; i++)
-        {
-            if (IsCleanTabledCall(conjuncts[i], tabled))
-            {
-                cleanCount++;
-                cleanIndex = i;
-            }
-            else if (ContainsTabledFunctor(conjuncts[i], tabled))
-            {
-                hasComplex = true;
-            }
-        }
-
-        Term baseHead = Rehead(head, GeneratedNames.TableBase + name);
-        Term recHead = Rehead(head, GeneratedNames.TableRec + name);
-
-        if (conjuncts.Count == 0)
-        {
-            baseOut.Add(Clause.From(baseHead));   // a fact
-        }
-        else if (hasComplex || cleanCount >= 2)
-        {
-            Term b = RebuildConjunction(conjuncts);
-            baseOut.Add(MakeRule(baseHead, b));
-            recOut.Add(MakeRule(recHead, b));
-        }
-        else if (cleanCount == 1)
-        {
-            conjuncts[cleanIndex] = MakeConsume(conjuncts[cleanIndex]);
-            recOut.Add(MakeRule(recHead, RebuildConjunction(conjuncts)));
-        }
-        else
-        {
-            baseOut.Add(MakeRule(baseHead, RebuildConjunction(conjuncts)));
-        }
+        var own = new HashSet<int>();
+        foreach (var (declaredIn, fid) in E.Tables.DeclaredIn)
+            if (declaredIn == module) own.Add(fid);
+        return own;
     }
 
-    /// <summary>Rewrites a body conjunct <c>\+ G</c> or <c>not(G)</c> whose
-    /// negated goal mentions a tabled predicate into <c>'$tbl_negate'(G)</c>;
-    /// every other conjunct is returned unchanged.</summary>
-    private static Term RewriteNegation(Term conjunct, HashSet<int> tabled)
+    // The clause, under the kept name when it defines a tabled predicate of
+    // the module: a clause another source writes for it (ADR-055).
+    private Clause KeptIfTabledIn(string module, Clause c)
     {
-        if (conjunct is CompoundTerm c && c.Args.Length == 1
-            && (c.Functor == "\\+" || c.Functor == "not")
-            && ContainsTabledFunctor(c.Args[0], tabled))
-            return new CompoundTerm("$tbl_negate", new[] { c.Args[0] });
-        return conjunct;
+        if (E.Tables.DeclaredIn.Count == 0
+            || !TabledHeadOf(c.Kind, c.Term, out Term? head, out int extra)
+            || head is not (AtomTerm or CompoundTerm))
+            return c;
+        string n = head is CompoundTerm hc ? hc.Functor : ((AtomTerm)head).Name;
+        int a = (head is CompoundTerm ha ? ha.Args.Length : 0) + extra;
+        if (!E.Tables.DeclaredIn.Contains((module, FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a))))
+            return c;
+        return new Clause(c.Kind, ReplaceHead(c.Term, head, Rehead(head, GeneratedNames.TableBase + n)), c.Position);
+    }
+
+    /// <summary>A clause's term with the name of its head changed: a fact,
+    /// a rule, or a single-sided rule with or without a guard.</summary>
+    internal static Term WithHead(Term term, string name)
+    {
+        if (term is CompoundTerm { Functor: ":-" or "=>", Args.Length: 2 } rule)
+        {
+            Term head = rule.Functor == "=>" && rule.Args[0] is CompoundTerm { Functor: ",", Args.Length: 2 } guarded
+                ? guarded.Args[0] : rule.Args[0];
+            return ReplaceHead(term, head, Rehead(head, name));
+        }
+        return Rehead(term, name);
     }
 
     private static Clause MakeRule(Term head, Term body)
         => Clause.From(new CompoundTerm(":-", new[] { head, body }));
-
-    private static List<Term> FlattenConjunction(Term body)
-    {
-        var goals = new List<Term>();
-        FlattenInto(body, goals);
-        return goals;
-    }
-    private static void FlattenInto(Term t, List<Term> goals)
-    {
-        if (t is CompoundTerm c && c.Functor == "," && c.Args.Length == 2)
-        {
-            FlattenInto(c.Args[0], goals);
-            FlattenInto(c.Args[1], goals);
-        }
-        else goals.Add(t);
-    }
-    private static Term RebuildConjunction(List<Term> goals)
-    {
-        Term acc = goals[^1];
-        for (int i = goals.Count - 2; i >= 0; i--)
-            acc = new CompoundTerm(",", new[] { goals[i], acc });
-        return acc;
-    }
-
-    /// <summary>True when <paramref name="t"/>'s principal functor is a
-    /// tabled predicate.</summary>
-    private static bool IsTabledFunctor(Term t, HashSet<int> tabled)
-    {
-        string name;
-        int arity;
-        if (t is CompoundTerm c) { name = c.Functor; arity = c.Args.Length; }
-        else if (t is AtomTerm at) { name = at.Name; arity = 0; }
-        else return false;
-        return tabled.Contains(FunctorTable.Intern(
-            AtomTable.Intern(name, permanent: true).Id, arity));
-    }
-
-    /// <summary>True when <paramref name="g"/> is a plain call to a tabled
-    /// predicate with no tabled functor buried in its arguments.</summary>
-    private static bool IsCleanTabledCall(Term g, HashSet<int> tabled)
-    {
-        if (!IsTabledFunctor(g, tabled)) return false;
-        if (g is CompoundTerm c)
-            foreach (var arg in c.Args)
-                if (ContainsTabledFunctor(arg, tabled)) return false;
-        return true;
-    }
-
-    private static bool ContainsTabledFunctor(Term t, HashSet<int> tabled)
-    {
-        if (IsTabledFunctor(t, tabled)) return true;
-        if (t is CompoundTerm c)
-            foreach (var arg in c.Args)
-                if (ContainsTabledFunctor(arg, tabled)) return true;
-        return false;
-    }
-
-    /// <summary>Rewrites a tabled body literal <c>q(A..)</c> into
-    /// <c>'$tbl_consume'(q(A..), '$shum_tbase$q'(A..), '$shum_trec$q'(A..))</c>.</summary>
-    private static Term MakeConsume(Term lit)
-    {
-        if (lit is CompoundTerm c)
-            return new CompoundTerm("$tbl_consume", new[]
-            {
-                lit,
-                new CompoundTerm(GeneratedNames.TableBase + c.Functor, c.Args),
-                new CompoundTerm(GeneratedNames.TableRec + c.Functor, c.Args),
-            });
-        var at = (AtomTerm)lit;
-        return new CompoundTerm("$tbl_consume", new Term[]
-        {
-            lit, new AtomTerm(GeneratedNames.TableBase + at.Name), new AtomTerm(GeneratedNames.TableRec + at.Name),
-        });
-    }
 
     private static Term Rehead(Term head, string newName) => head switch
     {
@@ -4664,42 +4794,22 @@ internal sealed class ConsultPipeline
         _ => new AtomTerm(newName),
     };
 
-    /// <summary>A failing stub <c>name(_..) :- fail</c> — gives an empty
-    /// <c>'$shum_tbase$p'</c> / <c>'$shum_trec$p'</c> a defined bytecode home.</summary>
-    private static Clause MakeFailStub(string name, int arity)
+    private static Clause MakeTableDriverClause(string name, int arity, string module)
     {
-        Term head;
-        if (arity == 0) head = new AtomTerm(name);
-        else
-        {
-            var vars = new Term[arity];
-            for (int i = 0; i < arity; i++) vars[i] = new VarTerm("_TblS" + i);
-            head = new CompoundTerm(name, vars);
-        }
-        return MakeRule(head, new AtomTerm("fail"));
-    }
-
-    /// <summary>Builds <c>p(V..) :- '$table_call'(p(V..), '$shum_tbase$p'(V..),
-    /// '$shum_trec$p'(V..))</c> for a tabled predicate.</summary>
-    private static Clause MakeTableDriverClause(string name, int arity)
-    {
-        Term head, baseRun, recRun;
+        Term head, kept;
         if (arity == 0)
         {
             head = new AtomTerm(name);
-            baseRun = new AtomTerm(GeneratedNames.TableBase + name);
-            recRun = new AtomTerm(GeneratedNames.TableRec + name);
+            kept = new AtomTerm(GeneratedNames.TableBase + name);
         }
         else
         {
             var vars = new Term[arity];
             for (int i = 0; i < arity; i++) vars[i] = new VarTerm("_Tbl" + i);
             head = new CompoundTerm(name, vars);
-            baseRun = new CompoundTerm(GeneratedNames.TableBase + name, vars);
-            recRun = new CompoundTerm(GeneratedNames.TableRec + name, vars);
+            kept = new CompoundTerm(GeneratedNames.TableBase + name, vars);
         }
-        Term body = new CompoundTerm("$tbl_dispatch", new[] { head, baseRun, recRun });
-        return MakeRule(head, body);
+        return MakeRule(head, new CompoundTerm("$tbl_call", new[] { new AtomTerm(module), head, kept }));
     }
 
     private static bool TryReadModuleDirective(Term body, out string name) =>

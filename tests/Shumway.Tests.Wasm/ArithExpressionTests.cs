@@ -88,6 +88,10 @@ public sealed class ArithExpressionTests(ITestOutputHelper o)
     [InlineData("bitv(R), R == 8.")]
     [InlineData("big(R), R =:= 576460752303423487 * 576460752303423487.")]
     [InlineData("B is 2 ^ 200, bigleaf(B, R), R =:= B + 1.")]
+    // A shift whose count is a big integer.
+    [InlineData("N is 2 ^ 59, ev(16 >> N, R), R == 0.")]
+    [InlineData("N is 2 ^ 59, ev(-16 >> N, R), R == -1.")]
+    [InlineData("N is 2 ^ 59, catch(ev(1 << N, _), error(E, _), true), E == resource_error(memory).")]
     public void TheTierAnswersWhatTheInterpreterAnswers(string goal)
     {
         var plain = new PrologEngine();

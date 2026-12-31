@@ -106,8 +106,8 @@ public static class BundleWriter
                 byte[]? compiledIlEntries = effective[i].CompiledIlEntries;
                 // The baked prelude is IL-compiled like any other entry. Its
                 // static predicates (member, maplist, sort, catch/forall, the
-                // tabling/WFS drivers, the $call_* meta helpers) region-compile;
-                // its dynamic predicates ($tbl_*, attribute_goals/4, $wfs_mode)
+                // tabling driver, the $call_* meta helpers) region-compile;
+                // its dynamic predicates (attribute_goals/4 and the like)
                 // are excluded by the IL compiler (enter_dynamic layout) and stay
                 // Tier-0 trampolines, so --strip-wam keeps exactly their WAM. The
                 // prelude's IL codegen is validated WAM-vs-IL by

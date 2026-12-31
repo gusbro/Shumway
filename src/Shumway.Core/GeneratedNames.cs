@@ -14,10 +14,9 @@ public static class GeneratedNames
     /// uses again.</summary>
     public const string QueryPrefix = Prefix + "q_";
 
-    /// <summary>The prefixes of the predicates that hold the base and the
-    /// recursive clauses of a tabled predicate, before its name.</summary>
+    /// <summary>The prefix of the predicate that holds the clauses of a
+    /// tabled predicate, before its name (ADR-077).</summary>
     public const string TableBase = Prefix + "tbase$";
-    public const string TableRec = Prefix + "trec$";
 
     /// <summary>The prefix of the copy of a dynamic predicate's snapshot that
     /// a module runs, before the predicate's name.</summary>
