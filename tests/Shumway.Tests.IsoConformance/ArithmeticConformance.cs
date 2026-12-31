@@ -282,6 +282,29 @@ public class ArithmeticConformance
         AssertBinding("X is 5 >> -2.", "X", Int(20));
     }
 
+    // A count that is itself a big integer (2^59 and above) is past every
+    // count there is: it was read as zero, so `1 << 2^59` answered 1.
+    [Theory]
+    [InlineData("2^59")]
+    [InlineData("2^64")]
+    [InlineData("2^200")]
+    public void Is_ShiftCounts_ThatAreBigIntegers(string count)
+    {
+        AssertSucceeds($"catch(_ is 1 << {count}, error(resource_error(memory), _), true).");
+        AssertSucceeds($"catch(_ is -1 << {count}, error(resource_error(memory), _), true).");
+        AssertBinding($"X is 0 << {count}.", "X", Int(0));
+        AssertBinding($"X is 16 >> {count}.", "X", Int(0));
+        AssertBinding($"X is -16 >> {count}.", "X", Int(-1));
+        AssertBinding($"X is 2^100 >> {count}.", "X", Int(0));
+        // And a negative one shifts the other way.
+        AssertBinding($"X is 16 << -({count}).", "X", Int(0));
+        AssertBinding($"X is -16 << -({count}).", "X", Int(-1));
+        AssertSucceeds($"catch(_ is 1 >> -({count}), error(resource_error(memory), _), true).");
+        AssertBinding($"X is 0 >> -({count}).", "X", Int(0));
+        // The count from a variable, in a clause that is compiled.
+        AssertSucceeds($"N is {count}, X is 16 >> N, X =:= 0, catch(_ is 1 << N, error(resource_error(memory), _), true).");
+    }
+
     // ---------- Helpers ----------
 
     private static void AssertBinding(string query, string varName, Term expected)
