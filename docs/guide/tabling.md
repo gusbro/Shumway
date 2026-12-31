@@ -182,5 +182,6 @@ dynamic predicate only through such a goal, empty it yourself:
 - Tables with modes (`min`, `max`, lattices) are not supported.
 - A recursion of N levels with no loop uses N frames of the stack, as the
   same predicate without a table does.
-- Two queries running at the same time on one engine must not both use
-  tabling.
+- A query that a foreign predicate starts while a table is being evaluated
+  cannot read that table. It gets
+  `permission_error(access, incomplete_table, Name/Arity)`.
