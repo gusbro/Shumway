@@ -823,6 +823,23 @@ internal sealed class TableSpace : IExternalTrailTarget
         _maxDepth = 0;
     }
 
+    /// <summary>The program was dropped: no table is left, and no
+    /// declaration of one.</summary>
+    public void Reset()
+    {
+        Clear();
+        Declared.Clear();
+        DeclaredIn.Clear();
+        Driven.Clear();
+        KeptDynamics.Clear();
+        _reachKnown.Clear();
+        _watch.Clear();
+        _opaque.Clear();
+        _dependents.Clear();
+        _knownDynamics.Clear();
+        Watching = false;
+    }
+
     /// <summary>Removes the tables of one predicate.</summary>
     public void Clear(string predicate)
     {

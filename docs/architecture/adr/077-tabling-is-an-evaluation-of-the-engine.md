@@ -69,6 +69,12 @@ tabled as any other clause, and `:- table Name//Arity` is read.
 Nothing is made public. The table of a private predicate is keyed by the
 predicate, which is the module's own.
 
+The clause that hands the call to the evaluation is there from the
+declaration, whichever text gives the predicate its clauses: a later text of
+the module, or another source that writes them with the module in the head
+(ADR-055). Those clauses take the generated name too. A tabled predicate
+with no clause is unknown, and the error names the predicate.
+
 A multifile predicate is tabled, and so is a dynamic one. Its clauses are a
 dynamic predicate under the generated name, and its own name is still the
 one clause that hands the call to the evaluation. A database builtin given

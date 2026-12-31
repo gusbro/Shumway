@@ -24,6 +24,7 @@ public sealed class AtomDomainTests
 
     static AtomDomainTests()
     {
+        MadeEngineBuiltin.Register();
         BuiltinsRegistry.Register("$atom_domain_probe", 0, a =>
         {
             Seen.Add(a.AtomDomain);
@@ -69,7 +70,7 @@ public sealed class AtomDomainTests
     public void AQueryOnAnEngineABuiltinMadeSharesTheDomain()
     {
         var seen = Run(e => Assert.True(
-            e.Query("'$atom_domain_probe', '$tbl_solve_complete'('$atom_domain_probe').").Success));
+            e.Query("'$atom_domain_probe', '$in_made_engine'('''$atom_domain_probe''').").Success));
 
         Assert.Equal(2, seen.Count);
         Assert.NotNull(seen[0]);

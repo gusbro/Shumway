@@ -966,6 +966,9 @@ internal sealed class ConsultPipeline
     {
         var (atomId, arity) = FunctorTable.Lookup(fid);
         string name = AtomTable.GetById(atomId)?.Name ?? "?";
+        // ADR-077: the clauses of a tabled predicate are named by the predicate.
+        if (name.StartsWith(GeneratedNames.TableBase, StringComparison.Ordinal))
+            name = name.Substring(GeneratedNames.TableBase.Length);
         E.Warn($"warning: {module}:{name}/{arity} redefined by {DescribeSource(bySource)}; "
             + $"the clauses from {DescribeSource(previousSource)} are replaced");
     }
@@ -2415,9 +2418,12 @@ internal sealed class ConsultPipeline
                     // in this file's module.
                     if (target != moduleName)
                     {
-                        foreach (var fc in PrepareForeignClauses(local, moduleName))
+                        foreach (var given in PrepareForeignClauses(local, moduleName))
                         {
-                            CheckProcedureArity(fc);
+                            CheckProcedureArity(given);
+                            // ADR-077: a clause for the target's tabled
+                            // predicate is one of its kept name.
+                            Clause fc = KeptIfTabledIn(target, given);
                             // A clause of a dynamic predicate takes the ordinary
                             // road to the store, under the target's key: the
                             // global one in the legacy world, the target's own
@@ -3237,7 +3243,7 @@ internal sealed class ConsultPipeline
         }
         if (E.Tables.Declared.Count > 0)
             clauses = TransformTabledPredicates(clauses, tabledFunctors ?? TabledIn(moduleName), moduleName,
-                headsAbove, E.Tables.Declared, E.Tables.Driven, tabledDynamic);
+                headsAbove, E.Tables.Declared, E.Tables.Driven, tabledFunctors);
 
         // implicit_dynamic pre-scan. When the flag is on
         // (the default), walk every clause body for a literal
@@ -4325,12 +4331,14 @@ internal sealed class ConsultPipeline
     /// source gave clauses, and so the clause that calls the evaluation.</param>
     /// <param name="given">The tabled predicates, by module, that have the
     /// clause that calls the evaluation; those given one here are added.</param>
-    /// <param name="dynamic">The tabled predicates of the text that are
-    /// dynamic: their clauses are in the store, under their kept name.</param>
+    /// <param name="always">The tabled predicates that get the calling clause
+    /// though the text has no clause for them: those it declares, whose
+    /// clauses another text may give, and those whose clauses are in the
+    /// dynamic store.</param>
     internal static List<Clause> TransformTabledPredicates(
         List<Clause> clauses, HashSet<int> tabled, string module,
         HashSet<int>? driven = null, HashSet<int>? known = null,
-        HashSet<(string Module, int Functor)>? given = null, HashSet<int>? dynamic = null)
+        HashSet<(string Module, int Functor)>? given = null, HashSet<int>? always = null)
     {
         var names = new HashSet<(string Name, int Arity)>();
         foreach (int fid in known ?? tabled)
@@ -4358,9 +4366,8 @@ internal sealed class ConsultPipeline
             }
             result.Add(ReferenceEquals(term, c.Term) ? c : new Clause(c.Kind, term, c.Position));
         }
-        // Those that are dynamic have their clauses in the store.
-        if (dynamic is not null)
-            foreach (int fid in dynamic)
+        if (always is not null)
+            foreach (int fid in always)
                 if (seen.Add(fid)) present.Add(fid);
         foreach (int fid in present)
         {
@@ -4549,6 +4556,21 @@ internal sealed class ConsultPipeline
         foreach (var (declaredIn, fid) in E.Tables.DeclaredIn)
             if (declaredIn == module) own.Add(fid);
         return own;
+    }
+
+    // The clause, under the kept name when it defines a tabled predicate of
+    // the module: a clause another source writes for it (ADR-055).
+    private Clause KeptIfTabledIn(string module, Clause c)
+    {
+        if (E.Tables.DeclaredIn.Count == 0
+            || !TabledHeadOf(c.Kind, c.Term, out Term? head, out int extra)
+            || head is not (AtomTerm or CompoundTerm))
+            return c;
+        string n = head is CompoundTerm hc ? hc.Functor : ((AtomTerm)head).Name;
+        int a = (head is CompoundTerm ha ? ha.Args.Length : 0) + extra;
+        if (!E.Tables.DeclaredIn.Contains((module, FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a))))
+            return c;
+        return new Clause(c.Kind, ReplaceHead(c.Term, head, Rehead(head, GeneratedNames.TableBase + n)), c.Position);
     }
 
     /// <summary>A clause's term with the name of its head changed: a fact,

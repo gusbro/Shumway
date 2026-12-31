@@ -181,6 +181,14 @@ public sealed partial class PrologEngine
         _dynStore.MarkDynamic(key);
     }
 
+    // The program was dropped, for one to be loaded in its place.
+    private void ResetTables()
+    {
+        Tables.Reset();
+        _tableNameIndex = null;
+        _codeWithoutText.Clear();
+    }
+
     // The static clauses of the program changed (ADR-077, section 8).
     private void TablesSeeProgramChange()
     {

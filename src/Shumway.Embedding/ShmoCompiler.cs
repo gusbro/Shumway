@@ -777,7 +777,7 @@ public static class ShmoCompiler
                 tabledFids.Add(Shumway.Core.FunctorTable.Intern(
                     Shumway.Core.AtomTable.Intern(t.Name, permanent: true).Id, t.Arity));
             staticInput = ConsultPipeline.TransformTabledPredicates(staticInput, tabledFids, moduleName,
-                dynamic: tabledDynamic);
+                always: tabledDynamic);
         }
 
         // Now apply the static-pipeline transforms. These may add

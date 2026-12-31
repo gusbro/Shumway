@@ -200,4 +200,69 @@ public sealed class TablingDynamicTests
             ("assertz(lost(b)), srt(X, kept(X))", "[]"),
             ("retractall(lost(_)), srt(X, kept(X))", "[a,b]"));
     }
+
+    [Fact]
+    public void ARestoredState_HasThePredicateAsItWasSaved()
+    {
+        const string program = @":- dynamic p/1. :- table p/1." + Clauses;
+        var saved = new PrologEngine { Error = TextWriter.Null };
+        saved.ConsultString(program);
+        Assert.True(saved.Query("assertz(p(3)), p(12).").Success);
+        byte[] state = saved.SaveStateToBytes();
+        Session(engine =>
+            {
+                engine.ConsultString(@":- dynamic p/1. :- table p/1. p(100). q(1).");
+                Assert.True(engine.Query("p(100).").Success);
+                engine.RestoreStateFromBytes(state);
+                engine.ConsultString(Report);
+            },
+            ("srt(X, p(X))", "[1,2,3,4,6,8,12,16]"),
+            ("retract(p(1)), srt(X, p(X))", "[3,6,12]"),
+            ("all(X, clause(p(X), true))", "[3]"),
+            ("q(_)", "existence_error(procedure,q/1)"));
+    }
+
+    private const string Given = @"
+        :- module(fm, [fq/1]).
+        :- table p/1.
+        p(1).
+        p(X) :- p(Y), X is Y * 2, X < 20.
+        fq(L) :- findall(X, p(X), L0), msort(L0, L).
+        ";
+
+    // A static predicate another text defines is replaced by it (ADR-055);
+    // a dynamic one takes the clauses. Either way it stays tabled.
+    [Theory]
+    [InlineData("", "[3,103]")]
+    [InlineData(":- dynamic p/1.", "[1,2,3,4,6,8,12,16,101,102,103,104,106,108]")]
+    public void AClauseAnotherTextWritesForIt_IsOneOfItsClauses(string dynamic, string answers)
+    {
+        Session(engine =>
+            {
+                engine.ConsultString(Given.Replace(":- table p/1.", ":- table p/1. " + dynamic));
+                engine.ConsultString(@"fm:p(3). fm:p(X) :- fm:p(Y), X is Y + 100, X < 110.");
+            },
+            ("fq(L), write(L)", answers),
+            ("fq(L), write(L)", answers));
+    }
+
+    [Fact]
+    public void ATableDeclaredWithNoClause_IsUnknownUntilATextGivesItClauses()
+    {
+        Session(engine => engine.ConsultString(@":- module(em, [eq/1]). :- table p/1. eq(L) :- findall(X, p(X), L)."),
+            ("eq(_)", "existence_error(procedure,p/1)"),
+            ("assertz(em:w(1)), eq(_)", "existence_error(procedure,p/1)"));
+        Session(engine =>
+            {
+                engine.ConsultString(@":- table p/1.");
+                engine.ConsultString(@"p(1). p(X) :- p(Y), X is Y * 2, X < 20.");
+            },
+            ("srt(X, p(X))", "[1,2,4,8,16]"));
+        Session(engine =>
+            {
+                engine.ConsultString(@":- module(em, [eq/1]). :- table p/1. eq(L) :- findall(X, p(X), L).");
+                engine.ConsultString(@"em:p(1). em:p(X) :- em:p(Y), X is Y * 2, X < 20.");
+            },
+            ("eq(L), write(L)", "[1,2,4,8,16]"));
+    }
 }
