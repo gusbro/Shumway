@@ -333,6 +333,31 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         catch { /* unresolvable path — idempotency simply won't apply */ }
     }
 
+    /// <summary>Whether <paramref name="path"/> counts as loaded.</summary>
+    internal bool IsFileLoaded(string path)
+    {
+        try { return _consultedPaths.Contains(_directory.FullPath(path)); }
+        catch { return false; }
+    }
+
+    /// <summary>The load of <paramref name="path"/> did not end: a file that
+    /// was not loaded before does not count as loaded, and one that was is
+    /// read again by the next load that asks for it.</summary>
+    internal void NoteLoadFailed(string path, bool wasLoaded)
+    {
+        try
+        {
+            string full = _directory.FullPath(path);
+            if (wasLoaded) _loadStamps[full] = (default, -2);
+            else
+            {
+                _consultedPaths.Remove(full);
+                _loadStamps.Remove(full);
+            }
+        }
+        catch { /* a path that does not resolve was never marked */ }
+    }
+
     /// <summary>The text loaded for <paramref name="fullPath"/> was not read
     /// from the disk: a file there now with another one differs from it.</summary>
     internal void NoteFileMayDiffer(string fullPath)

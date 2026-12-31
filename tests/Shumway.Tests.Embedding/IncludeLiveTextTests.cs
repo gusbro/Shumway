@@ -276,9 +276,11 @@ q(1).
             "conditional compilation across the files",
             new[]
             {
-                "opens.pl", ":- if(true).\n",
+                // An if is its file's: an included file chooses among its own
+                // text, and an include in a skipped branch is not read.
+                "chooses.pl", ":- if(true).\nyes(1).\n:- else.\nno(1).\n:- endif.\n",
                 "skipped.pl", "never(1).\n",
-                "root.pl", ":- include('opens.pl').\nyes(1).\n:- else.\nno(1).\n:- endif.\n"
+                "root.pl", ":- include('chooses.pl').\n"
                     + ":- if(fail).\n:- include('skipped.pl').\n:- endif.\nyes(2).\n",
             },
             "yes/1"

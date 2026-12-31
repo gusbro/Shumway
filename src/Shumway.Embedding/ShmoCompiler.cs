@@ -375,21 +375,36 @@ public static class ShmoCompiler
         // The reader applies some directives as it reads them: not one in a
         // branch this pass skips.
         reader.Including = () => conditional.Including;
+        void IfLeftOpen(string? file, int open)
+            => warnings.Add(new ShmoCompileError(
+                "ends with " + (open == 1 ? "an ':- if'" : $"{open} ':- if'")
+                + " that no ':- endif' closes; closed at its end", 0, 0, file));
         foreach (var clause in ReadClauses())
         {
+            conditional.LeaveEndedIncludes(reader.IncludedFiles.Count, IfLeftOpen);
             if (clause.Kind == ClauseKind.Directive
                 && clause.Term is CompoundTerm { Functor: ":-", Args: [var conditionBody] })
             {
                 conditionAt = clause.Position;
-                if (conditional.TryConsume(conditionBody)) continue;
+                if (conditional.TryConsume(conditionBody))
+                {
+                    if (conditional.Unmatched is { } word)
+                        warnings.Add(new ShmoCompileError(
+                            $"':- {word}' with no ':- if' open before it; it is ignored",
+                            clause.Position.Line, clause.Position.Column, reader.IncludedFile));
+                    continue;
+                }
             }
             if (!conditional.Including) continue;
             // ISO 7.4.2.7: the directive stands for the text of its file.
             if (Shumway.Compiler.Parsing.SourceInclusion.IsIncludeDirective(clause, out Term includeSpec))
             {
                 string? including = reader.IncludedFile;
+                int filesBefore = reader.IncludedFiles.Count;
                 if (IncludeFailure(reader, includeSpec, includeBaseDir, libraryDirs, readerFlags, sourceFile) is { } why)
                     errors.Add(new ShmoCompileError(why, clause.Position.Line, clause.Position.Column, including));
+                else if (reader.IncludedFiles.Count > filesBefore)
+                    conditional.EnterInclude(reader.IncludedFiles.Count, reader.IncludedFile!);
                 continue;
             }
             if (clause.Kind == ClauseKind.Directive
@@ -572,6 +587,8 @@ public static class ShmoCompiler
                 continue;
             rawClauses.Add(clause);
         }
+        conditional.LeaveEndedIncludes(0, IfLeftOpen);
+        if (conditional.CloseAtEnd() is > 0 and var openAtEnd) IfLeftOpen(null, openAtEnd);
         if (errors.Count >= maxErrors)
             return new ShmoCompileResult(null, errors, warnings);
         if (errors.Count > 0)
