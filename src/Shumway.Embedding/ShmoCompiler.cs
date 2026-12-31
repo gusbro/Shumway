@@ -651,6 +651,36 @@ public static class ShmoCompiler
                 if (TryExtractHead(clause) is { } h && Prelude.DynamicDeclarations.Contains(h))
                     dynamicSet.Add(h);
 
+        // ADR-077: a tabled predicate that is dynamic, or multifile, is the
+        // clause that calls the evaluation; its clauses are those of its
+        // kept name, which is the dynamic one, as a consult has it.
+        HashSet<int>? tabledDynamic = null;
+        if (tabledSet is { Count: > 0 })
+        {
+            HashSet<PredicateRef>? keptHeads = null;
+            foreach (var t in tabledSet)
+            {
+                if (!dynamicSet.Remove(t)) continue;
+                var kept = new PredicateRef(Shumway.Core.GeneratedNames.TableBase + t.Name, t.Arity);
+                dynamicSet.Add(kept);
+                if (multifileSet?.Remove(t) == true) multifileSet.Add(kept);
+                (keptHeads ??= new()).Add(t);
+                (tabledDynamic ??= new()).Add(Shumway.Core.FunctorTable.Intern(
+                    Shumway.Core.AtomTable.Intern(t.Name, permanent: true).Id, t.Arity));
+            }
+            if (keptHeads is not null)
+            {
+                var renamed = new List<Clause>(rawClauses.Count);
+                foreach (var clause in rawClauses)
+                    renamed.Add(clause.Kind is ClauseKind.Fact or ClauseKind.Rule
+                        && TryExtractHead(clause) is { } h && keptHeads.Contains(h)
+                        ? new Clause(clause.Kind, ConsultPipeline.WithHead(clause.Term,
+                            Shumway.Core.GeneratedNames.TableBase + h.Name), clause.Position)
+                        : clause);
+                rawClauses = renamed;
+            }
+        }
+
         // Partition raw clauses: dynamic-head ones become DynamicSeeds
         // (raw), the rest go through the same DcgTransform +
         // MetaTransform + PhraseTransform pipeline ConsultString uses.
@@ -746,7 +776,8 @@ public static class ShmoCompiler
             foreach (var t in tabledSet)
                 tabledFids.Add(Shumway.Core.FunctorTable.Intern(
                     Shumway.Core.AtomTable.Intern(t.Name, permanent: true).Id, t.Arity));
-            staticInput = PrologEngine.TransformTabledPredicates(staticInput, tabledFids, moduleName);
+            staticInput = ConsultPipeline.TransformTabledPredicates(staticInput, tabledFids, moduleName,
+                dynamic: tabledDynamic);
         }
 
         // Now apply the static-pipeline transforms. These may add
@@ -1224,15 +1255,9 @@ public static class ShmoCompiler
                 ensureLinked.Add(spec);
             return false;
         }
-        // :- table p/N — tabling. Recorded here so CompileFromParts can apply
-        // the semi-naive transform (PrologEngine.TransformTabledPredicates) at
-        // compile time, baking the '$shum_tbase$p'/'$shum_trec$p'/driver clauses into the
-        // .shmo bytecode. Without this the transform only ran at consult/load
-        // time off the entry's source — so a source-stripped (release) bundle
-        // could not table at all, and an IL bundle's raw-predicate IL shadowed
-        // the load-time driver. (The engine's consult-time transform stays for
-        // plain ConsultString and the debug-bundle re-consult path; no single
-        // path double-applies.)
+        // ADR-077: `:- table p/N`. CompileFromParts applies the transform, so
+        // the object's code is the tabled form and a bundle with no source
+        // tables too.
         if (body is CompoundTerm tbl && tbl.Functor == "table" && tbl.Args.Length == 1)
         {
             foreach (var spec in ReadFunctorSpecs(tbl.Args[0], "table"))

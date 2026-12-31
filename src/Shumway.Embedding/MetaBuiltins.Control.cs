@@ -983,6 +983,14 @@ public static partial class MetaBuiltins
             ? rule.Args[0] : clause.Term;
         Term body = clause.Term is CompoundTerm { Functor: ":-", Args.Length: 2 } rule2
             ? rule2.Args[1] : new AtomTerm("true");
+        // ADR-077: a clause of a predicate that is dynamic and tabled is
+        // under its kept name, and is given under the predicate's own.
+        if (host.Tables.KeptDynamics.Count > 0)
+        {
+            string stored = head is CompoundTerm hc ? hc.Functor : head is AtomTerm ha ? ha.Name : "";
+            if (stored.StartsWith(Shumway.Core.GeneratedNames.TableBase, StringComparison.Ordinal))
+                head = ConsultPipeline.WithHead(head, stored.Substring(Shumway.Core.GeneratedNames.TableBase.Length));
+        }
         // One materialization of the whole (Head :- Body) pair so the
         // clause's variables stay shared between the two unifications.
         Cell pair = Materializer.MaterializeAsCell(engine,
@@ -1032,6 +1040,16 @@ public static partial class MetaBuiltins
             Term clauseTerm = MaterializeClauseRegister(engine, 0);
             clauseTerm = SplitAssertQualifiers(clauseTerm, out string? context, out string? headModule);
             ValidateAssertClause(clauseTerm, engine);
+            // ADR-077: a clause of a predicate that is dynamic and tabled is
+            // one of its kept name.
+            if (host.Tables.KeptDynamics.Count > 0)
+            {
+                int written = HeadFunctorIdOfTerm(clauseTerm);
+                int named = host.DatabaseNameFor(headModule, written);
+                if (named != written)
+                    clauseTerm = ConsultPipeline.WithHead(clauseTerm,
+                        AtomTable.GetById(FunctorTable.Lookup(named).AtomId)!.Name);
+            }
             // ADR-038 (amendment): the clause is its head's module's, under
             // that module's key. Its body runs where it was asserted from:
             // the head's module, unless the head alone was qualified, when
@@ -1106,7 +1124,9 @@ public static partial class MetaBuiltins
         // wasted: the heap representation already has the functor id
         // sitting one slot inside the STR.
         int patternHeap = engine.MaterializeRegisterForTrace(0);
-        int patternFid = ReadPatternHeadFunctorId(engine, host, ref patternHeap);
+        int patternFid = ReadPatternHeadFunctorId(engine, host, ref patternHeap, out bool kept);
+        // A retry reads the pattern from the register again.
+        if (kept) engine.SetRegister(0, Cell.Ref(patternHeap));
 
         // ISO §7.12.2.h — retracting from a static
         // predicate is permission_error(modify, static_procedure, _),
@@ -1333,9 +1353,21 @@ public static partial class MetaBuiltins
     /// is qualified, <c>(M:H :- B)</c>, is rebuilt as <c>(H :- B)</c> over
     /// the same cells.</summary>
     private static int ReadPatternHeadFunctorId(Activation engine, PrologEngine host, ref int patternHeap)
+        => ReadPatternHeadFunctorId(engine, host, ref patternHeap, out _);
+
+    /// <param name="kept">The pattern was rebuilt under the kept name of a
+    /// predicate that is dynamic and tabled (ADR-077).</param>
+    private static int ReadPatternHeadFunctorId(Activation engine, PrologEngine host, ref int patternHeap,
+        out bool kept)
     {
         Cell head = PeelPatternQualifiers(engine, ref patternHeap, out string? module);
-        int key = host.DatabaseFunctorFor(module, ReadFunctorIdFromCell(engine, head));
+        int bare = ReadFunctorIdFromCell(engine, head);
+        // ADR-077: a predicate that is dynamic and tabled has its clauses
+        // under its kept name, and the pattern is read as one of that name.
+        int named = host.DatabaseNameFor(module, bare);
+        kept = named != bare;
+        if (kept) patternHeap = WithKeptHead(engine, patternHeap, head, named);
+        int key = host.DatabaseFunctorFor(module, named);
         // ADR-075, decision 9: a predicate's clauses are all there before a
         // database builtin looks at it.
         host.InstallPendingClauses(engine, key);
@@ -1477,6 +1509,7 @@ public static partial class MetaBuiltins
         var image = Shumway.Core.TermImageCopier.FromHeap(engine, c);
         if (image is null) return null;
         host.ImageFactsAsserted++;
+        if (host.DatabaseNameFor(module, fid) != fid) return null;   // ADR-077: its kept name
         storeFid = host.DatabaseFunctorFor(module, fid);
         return new Clause(image, storeFid);
     }

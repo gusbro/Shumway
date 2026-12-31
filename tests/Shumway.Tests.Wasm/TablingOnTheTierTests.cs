@@ -42,6 +42,10 @@ public sealed class TablingOnTheTierTests
         h1 :- nh(h2).
         h2 :- nh(h1).
         nh(G) :- \+ G.
+        :- dynamic dt/1.
+        :- table dt/1.
+        dt(1).
+        dt(X) :- dt(Y), X is Y * 2, X < 20.
         r(Goal, R) :- catch(( Goal -> R = yes ; R = no ), error(E, _), R = E).
         s(Goal, S) :- well_founded(Goal, S).
         """;
@@ -59,6 +63,8 @@ public sealed class TablingOnTheTierTests
     [InlineData("s(k1, S), S == undefined")]
     [InlineData("r(s(h1, _), R), R == permission_error(cut, incomplete_table, h2/0)")]
     [InlineData("assertz(edge(d, e)), findall(Y, path(a,Y), L), msort(L, S), S == [a,b,c,d,e]")]
+    [InlineData("findall(X, dt(X), L), msort(L, S), S == [1,2,4,8,16]")]
+    [InlineData("assertz(dt(3)), findall(X, dt(X), L), msort(L, S), S == [1,2,3,4,6,8,12,16], retract(dt(3))")]
     public void TheAnswerIsTheSameOnTheTier(string goal)
     {
         var (engine, members) = TieredEngine.Build(Corpus);

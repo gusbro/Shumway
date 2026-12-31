@@ -73,6 +73,14 @@ public sealed partial class PrologEngine
         seen.Add(own);
         seen.Add(kept);
         work.Add(kept);
+        // A tabled predicate that is dynamic: its own clauses, in the store.
+        if (index.TryGetValue(GeneratedNames.TableBase + name, out var keptNamed))
+            foreach (NamedPredicate p in keptNamed)
+                if (p.Dynamic && p.Arity == arity)
+                {
+                    dynamics.Add(p.Functor);
+                    if (seen.Add(p.Functor)) work.Add(p.Functor);
+                }
         // The module of the table, for the tabled predicates it calls.
         string module = predicate.Substring(0, predicate.IndexOf(':'));
         var terms = new List<Term>(32);
@@ -126,6 +134,51 @@ public sealed partial class PrologEngine
     {
         foreach (var d in defined) _codeWithoutText.Add((d.Indicator.Name, d.Indicator.Arity));
         _tableNameIndex = null;
+    }
+
+    /// <summary>The functor a database builtin works on when it is given
+    /// <paramref name="bareFid"/> from <paramref name="module"/>: the kept
+    /// one of a predicate that is dynamic and tabled, whose clauses are
+    /// there; any other functor itself.</summary>
+    internal int DatabaseNameFor(string? module, int bareFid)
+    {
+        if (Tables.KeptDynamics.Count == 0) return bareFid;
+        int kept = TableSpace.KeptFunctor(bareFid);
+        int key = DatabaseKeyOf(module, kept, create: false);
+        return key >= 0 && Tables.KeptDynamics.Contains(key) ? kept : bareFid;
+    }
+
+    /// <summary>ADR-077: the dynamic predicate of <paramref name="key"/> is
+    /// tabled. Its clauses go under <paramref name="keptKey"/>, the key of
+    /// its kept name, each with that name as its head; its own name is free
+    /// for the clause that calls the evaluation.</summary>
+    internal void KeepDynamicTabled(int key, int keptKey, int keptFid)
+    {
+        Tables.KeptDynamics.Add(keptKey);
+        _dynStore.MarkDynamic(keptKey);
+        if (_dynamicDeclaringModule.TryGetValue(key, out string? declarer))
+        {
+            _dynamicDeclaringModule[keptKey] = declarer;
+            _dynamicDeclaringModule.Remove(key);
+        }
+        if (_dynStore.HasClauses(key))
+        {
+            string keptName = AtomTable.GetById(FunctorTable.Lookup(keptFid).AtomId)!.Name;
+            var held = new List<Clause>(ClausesInStore(key));
+            foreach (Clause c in held)
+                Assertz(Clause.From(ConsultPipeline.WithHead(c.Term, keptName)), keptKey);
+        }
+        _dynStore.UnmarkDynamic(key);
+        _dynStore.RemoveSlot(key);
+        InvalidateDynamicCache(key);
+    }
+
+    /// <summary>The predicate of <paramref name="key"/>, abolished, is
+    /// dynamic with no clause.</summary>
+    internal void DeclareDynamicAgain(int key)
+    {
+        _dynStore.Abolished.Remove(key);
+        _dynStore.MarkDynamic(key);
     }
 
     // The static clauses of the program changed (ADR-077, section 8).

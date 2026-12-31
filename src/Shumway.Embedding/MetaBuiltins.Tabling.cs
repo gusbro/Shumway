@@ -307,6 +307,71 @@ public static partial class MetaBuiltins
         }
     }
 
+    // ----- a predicate that is dynamic and tabled (ADR-077) -----
+    // Its name is the clause that calls the evaluation; its clauses are a
+    // dynamic predicate under its kept name. A database builtin given the
+    // name works on the kept one: the head is rebuilt over the same
+    // argument cells, so what the builtin binds, the caller's term has.
+
+    private static Cell KeptHead(Activation engine, Cell head, int keptFid)
+    {
+        var (atomId, arity) = FunctorTable.Lookup(keptFid);
+        if (head.Tag == Tag.Atom) return Cell.Atom(atomId);
+        int from = head.AsHeapIndex;
+        int at = engine.AllocateHeap(arity + 1);
+        engine.SetHeap(at, Cell.Functor(keptFid));
+        for (int i = 1; i <= arity; i++) engine.SetHeap(at + i, engine.GetHeap(from + i));
+        return Cell.Str(at);
+    }
+
+    // The pattern at patternHeap, a head or (Head :- Body), with its head
+    // under the kept name; returns the cell that holds it.
+    private static int WithKeptHead(Activation engine, int patternHeap, Cell head, int keptFid)
+    {
+        Cell kept = KeptHead(engine, head, keptFid);
+        Cell pattern = engine.GetHeap(engine.Deref(patternHeap));
+        if (pattern.Tag == Tag.Str
+            && engine.GetHeap(pattern.AsHeapIndex) is { Tag: Tag.Functor } f && f.AsFunctorId == _ruleFunctorId)
+        {
+            int rule = engine.AllocateHeap(4);
+            engine.SetHeap(rule, Cell.Str(rule + 1));
+            engine.SetHeap(rule + 1, Cell.Functor(_ruleFunctorId));
+            engine.SetHeap(rule + 2, kept);
+            engine.SetHeap(rule + 3, engine.GetHeap(pattern.AsHeapIndex + 2));
+            return rule;
+        }
+        int home = engine.AllocateHeap(1);
+        engine.SetHeap(home, kept);
+        return home;
+    }
+
+    // clause/2: the head in headRegister and the Head-Body pair in
+    // pairRegister, under the kept name when the head names such a predicate.
+    private static void UseKeptHead(Activation engine, PrologEngine host, string? module,
+        int headRegister, int pairRegister)
+    {
+        if (host.Tables.KeptDynamics.Count == 0) return;
+        Cell head = engine.GetRegister(headRegister);
+        if (head.Tag is Tag.Ref or Tag.AttVar) head = engine.GetHeap(engine.Deref(head.AsHeapIndex));
+        int bare;
+        if (head.Tag == Tag.Atom) bare = FunctorTable.Intern(head.AsAtomId, 0);
+        else if (head.Tag == Tag.Str && engine.GetHeap(head.AsHeapIndex) is { Tag: Tag.Functor } f) bare = f.AsFunctorId;
+        else return;
+        int named = host.DatabaseNameFor(module, bare);
+        if (named == bare) return;
+        Cell kept = KeptHead(engine, head, named);
+        engine.SetRegister(headRegister, kept);
+        Cell pair = engine.GetRegister(pairRegister);
+        if (pair.Tag is Tag.Ref or Tag.AttVar) pair = engine.GetHeap(engine.Deref(pair.AsHeapIndex));
+        if (pair.Tag != Tag.Str) return;
+        int from = pair.AsHeapIndex;
+        int at = engine.AllocateHeap(3);
+        engine.SetHeap(at, engine.GetHeap(from));
+        engine.SetHeap(at + 1, kept);
+        engine.SetHeap(at + 2, engine.GetHeap(from + 2));
+        engine.SetRegister(pairRegister, Cell.Str(at));
+    }
+
     public static bool TableAbolishAll(Activation engine)
     {
         var tables = Tables(engine);

@@ -143,10 +143,37 @@ internal sealed class TableSpace : IExternalTrailTarget
     /// <summary>The functor a tabled predicate's clauses are kept under.</summary>
     public static int KeptFunctor(int functor)
     {
+        if (KeptOf.TryGetValue(functor, out int known)) return known;
         var (atomId, arity) = FunctorTable.Lookup(functor);
-        return FunctorTable.Intern(
+        int kept = FunctorTable.Intern(
             AtomTable.Intern(GeneratedNames.TableBase + AtomTable.GetById(atomId)!.Name, permanent: true).Id, arity);
+        KeptOf[functor] = kept;
+        return kept;
     }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, int> KeptOf = new();
+
+    /// <summary>True for the functor a tabled predicate's clauses are kept under.</summary>
+    public static bool IsKeptFunctor(int functor)
+        => AtomTable.GetById(FunctorTable.Lookup(functor).AtomId)?.Name
+            .StartsWith(GeneratedNames.TableBase, System.StringComparison.Ordinal) == true;
+
+    /// <summary>The functor of the tabled predicate whose clauses
+    /// <paramref name="kept"/> holds, or -1 for any other functor.</summary>
+    public static int TabledOfKept(int kept)
+    {
+        var (atomId, arity) = FunctorTable.Lookup(kept);
+        string? name = AtomTable.GetById(atomId)?.Name;
+        if (name is null || !name.StartsWith(GeneratedNames.TableBase, System.StringComparison.Ordinal)) return -1;
+        return FunctorTable.Intern(
+            AtomTable.Intern(name.Substring(GeneratedNames.TableBase.Length), permanent: true).Id, arity);
+    }
+
+    /// <summary>The keys of the dynamic predicates that hold the clauses of
+    /// a tabled predicate: one that is dynamic and tabled is the clause that
+    /// calls the evaluation under its own name, and a dynamic predicate
+    /// under its kept name, which the database builtins work on.</summary>
+    public readonly HashSet<int> KeptDynamics = new();
 
     /// <summary>A read outside any evaluation takes the undefined answers of
     /// a table with the true ones (<c>well_founded/2</c>).</summary>

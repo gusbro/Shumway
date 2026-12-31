@@ -858,8 +858,12 @@ public static class ModuleRewrite
     /// <summary>A name already carrying a module (<c>src$helper</c>, a
     /// clause pre-rewritten under another module's context) is left as it
     /// is. A name that starts with <c>$</c> is a program's or a helper's and
-    /// is the module's own like any other.</summary>
-    internal static bool IsMangledName(string name) => name.IndexOf('$', 1) > 0;
+    /// is the module's own like any other, and so is the name that keeps the
+    /// clauses of a tabled predicate (ADR-077), which a module's dynamic and
+    /// tabled predicate is stored under.</summary>
+    internal static bool IsMangledName(string name)
+        => name.IndexOf('$', 1) > 0
+           && !name.StartsWith(Shumway.Core.GeneratedNames.TableBase, StringComparison.Ordinal);
 
     /// <summary>Per ADR-008 the resolution order at call sites is "local
     /// predicates of the module ▸ builtins ▸ publics of other modules". A

@@ -2154,6 +2154,8 @@ internal sealed class BundleLoader
             // seed, each clause's body qualified with its source.
             if (manifest.OwnsDynamics)
                 fid = PrologEngine.MangleFunctor(entry.ModuleName, fid);
+            // ADR-077: the clauses of a predicate that is dynamic and tabled.
+            if (TableSpace.IsKeptFunctor(bareFid)) E.Tables.KeptDynamics.Add(fid);
             // Mirror the live consult exactly: it records the heads of
             // clauses in the source, so a `:- dynamic` prelude predicate
             // joins only when it ships initial clauses. '$wfs_active' (no

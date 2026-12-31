@@ -69,8 +69,18 @@ tabled as any other clause, and `:- table Name//Arity` is read.
 Nothing is made public. The table of a private predicate is keyed by the
 predicate, which is the module's own.
 
-A multifile predicate is tabled, and so is a dynamic one: section 8 says
-what happens to their tables when their clauses change.
+A multifile predicate is tabled, and so is a dynamic one. Its clauses are a
+dynamic predicate under the generated name, and its own name is still the
+one clause that hands the call to the evaluation. A database builtin given
+the predicate's name works on the generated one: `assertz/1`, `asserta/1`,
+`retract/1`, `retractall/1`, `abolish/1`, `clause/2`, `clause/3`,
+`predicate_property/2` and `listing/1`. A clause read back has the
+predicate's name in its head, and `current_predicate/1` does not list the
+generated name. `abolish/1` removes the clauses and the predicate stays
+dynamic and tabled. The two declarations may come in either order, and in
+different texts: the clauses the predicate has when the second one is read
+move to the generated name. Section 8 says what happens to its tables when
+its clauses change.
 
 ### 2. The table space is the engine's
 
@@ -312,6 +322,12 @@ same change of the stacks.
 of them (completeness through a helper, and the cost of a finished table)
 cannot be patched without the engine knowing which subgoals are complete
 and which depend on which, which is this ADR without the rest of it.
+
+**The clauses of a dynamic tabled predicate under its own name**, with only
+its calls sent to the evaluation. The engine compiles a dynamic predicate's
+clauses by the functor of their heads, so a head that differs from the key
+of the store gives a second, static copy of the predicate. The clauses take
+the generated name, and the database builtins translate (section 1).
 
 ## Decided on the proposal
 

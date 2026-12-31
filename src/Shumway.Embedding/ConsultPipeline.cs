@@ -2117,6 +2117,19 @@ internal sealed class ConsultPipeline
         List<(string Owner, int Key)>? pendingMultifileKeys = null;
         HashSet<int>? metaTemplatesChanged = null;
         HashSet<int>? tabledFunctors = null;
+        HashSet<int>? tabledDynamic = null;
+        // ADR-077: a tabled predicate is dynamic, or multifile, under its
+        // kept name: the functor a declaration of fid stands for.
+        int KeptIfTabled(int fid, string? qualifier)
+        {
+            if (!(qualifier is null && tabledFunctors?.Contains(fid) == true)
+                && !E.Tables.DeclaredIn.Contains((qualifier ?? moduleName, fid)))
+                return fid;
+            int kept = TableSpace.KeptFunctor(fid);
+            E.Tables.KeptDynamics.Add(qualifier is not null ? E.DatabaseFunctorFor(qualifier, kept)
+                : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, kept) : kept);
+            return kept;
+        }
         Dictionary<int, List<Shumway.Compiler.Modes.ModeDeclaration>>? pendingModes = null;
         List<Term>? initializationGoals = null;
         // ADR-015, amendment on the order of a file's directives: a goal
@@ -2508,6 +2521,7 @@ internal sealed class ConsultPipeline
                         DeclareHook(fid);
                         continue;
                     }
+                    fid = KeptIfTabled(fid, qm);
                     int key = qm is not null ? E.DatabaseFunctorFor(qm, fid)
                         : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
                     E._dynStore.MarkDynamic(key);
@@ -2568,6 +2582,8 @@ internal sealed class ConsultPipeline
                         continue;
                     }
                     pendingMultifile.Add(fid);
+                    fid = KeptIfTabled(fid, qm);
+                    pendingMultifile.Add(fid);
                     // A multifile predicate accumulates clauses from several
                     // sources (assert, other files) — so it is callable and
                     // must FAIL (not existence_error) when it currently has no
@@ -2625,8 +2641,27 @@ internal sealed class ConsultPipeline
             {
                 tabledFunctors ??= new HashSet<int>();
                 foreach (var (n, a) in tableSpecs)
-                    tabledFunctors.Add(FunctorTable.Intern(
-                        AtomTable.Intern(n, permanent: true).Id, a));
+                {
+                    int fid = FunctorTable.Intern(AtomTable.Intern(n, permanent: true).Id, a);
+                    tabledFunctors.Add(fid);
+                    // ADR-077: one that is dynamic keeps its clauses in the
+                    // store, under its kept name, which is the dynamic one.
+                    int key = ownsDynamics && !PrologEngine.IsGlobalHookFunctor(fid)
+                        ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
+                    if (!E._dynStore.IsDynamic(key)) continue;
+                    int kept = TableSpace.KeptFunctor(fid);
+                    int keptKey = key != fid ? PrologEngine.MangleFunctor(moduleName, kept) : kept;
+                    E.KeepDynamicTabled(key, keptKey, kept);
+                    if (declaredDynamic is not null)
+                        for (int i = 0; i < declaredDynamic.Count; i++)
+                            if (declaredDynamic[i].Key == key)
+                                declaredDynamic[i] = (keptKey, kept, declaredDynamic[i].Qualifier);
+                    if (pendingMultifile?.Contains(fid) == true) pendingMultifile.Add(kept);
+                    if (pendingMultifileKeys is not null)
+                        for (int i = 0; i < pendingMultifileKeys.Count; i++)
+                            if (pendingMultifileKeys[i].Key == key)
+                                pendingMultifileKeys[i] = (pendingMultifileKeys[i].Owner, keptKey);
+                }
             }
             else if (body is CompoundTerm { Functor: "$native_decls", Args: [StringTerm cText] })
             {
@@ -2968,6 +3003,24 @@ internal sealed class ConsultPipeline
                 MoveStaticClausesToDynamic(declaredDynamic, moduleName, MultifileCtx,
                     ref staticTurnedDynamic);
 
+            // ADR-077: a tabled predicate that is dynamic keeps its clauses
+            // in the store under its kept name, which is the dynamic one; its
+            // own name is the clause that calls the evaluation.
+            if (tabledFunctors is { Count: > 0 })
+            {
+                E.Tables.Declared.UnionWith(tabledFunctors);
+                foreach (int fid in tabledFunctors) E.Tables.DeclaredIn.Add((moduleName, fid));
+            }
+            if (E.Tables.DeclaredIn.Count > 0)
+                foreach (int fid in TabledIn(moduleName))
+                {
+                    bool own = ownsDynamics && !PrologEngine.IsGlobalHookFunctor(fid);
+                    int key = own ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
+                    int kept = TableSpace.KeptFunctor(fid);
+                    int keptKey = own ? PrologEngine.MangleFunctor(moduleName, kept) : kept;
+                    if (E.Tables.KeptDynamics.Contains(keptKey)) (tabledDynamic ??= new HashSet<int>()).Add(fid);
+                }
+
             var keptClauses = new List<Clause>(clauses.Count);
             _dynRoutedThisConsult = null;
             foreach (var c0 in clauses)
@@ -2989,6 +3042,14 @@ internal sealed class ConsultPipeline
                 {
                     int fid = FunctorTable.Intern(
                         AtomTable.Intern(n, permanent: true).Id, a);
+                    // ADR-077: a clause of a tabled predicate that is dynamic
+                    // is a clause of its kept name.
+                    if (tabledDynamic is not null && tabledDynamic.Contains(fid) && c.Kind != ClauseKind.DcgRule)
+                    {
+                        n = GeneratedNames.TableBase + n;
+                        c = new Clause(c.Kind, WithHead(c.Term, n), c.Position);
+                        fid = TableSpace.KeptFunctor(fid);
+                    }
                     if (E.IsDeclaredOnlyHook(fid))
                     {
                         // A hook clause from a source takes the static pipeline,
@@ -3174,7 +3235,7 @@ internal sealed class ConsultPipeline
         }
         if (E.Tables.Declared.Count > 0)
             clauses = TransformTabledPredicates(clauses, tabledFunctors ?? TabledIn(moduleName), moduleName,
-                headsAbove, E.Tables.Declared, E.Tables.Driven);
+                headsAbove, E.Tables.Declared, E.Tables.Driven, tabledDynamic);
 
         // implicit_dynamic pre-scan. When the flag is on
         // (the default), walk every clause body for a literal
@@ -4262,10 +4323,12 @@ internal sealed class ConsultPipeline
     /// source gave clauses, and so the clause that calls the evaluation.</param>
     /// <param name="given">The tabled predicates, by module, that have the
     /// clause that calls the evaluation; those given one here are added.</param>
+    /// <param name="dynamic">The tabled predicates of the text that are
+    /// dynamic: their clauses are in the store, under their kept name.</param>
     internal static List<Clause> TransformTabledPredicates(
         List<Clause> clauses, HashSet<int> tabled, string module,
         HashSet<int>? driven = null, HashSet<int>? known = null,
-        HashSet<(string Module, int Functor)>? given = null)
+        HashSet<(string Module, int Functor)>? given = null, HashSet<int>? dynamic = null)
     {
         var names = new HashSet<(string Name, int Arity)>();
         foreach (int fid in known ?? tabled)
@@ -4293,6 +4356,10 @@ internal sealed class ConsultPipeline
             }
             result.Add(ReferenceEquals(term, c.Term) ? c : new Clause(c.Kind, term, c.Position));
         }
+        // Those that are dynamic have their clauses in the store.
+        if (dynamic is not null)
+            foreach (int fid in dynamic)
+                if (seen.Add(fid)) present.Add(fid);
         foreach (int fid in present)
         {
             // One clause that calls the evaluation, whatever the texts that
@@ -4480,6 +4547,19 @@ internal sealed class ConsultPipeline
         foreach (var (declaredIn, fid) in E.Tables.DeclaredIn)
             if (declaredIn == module) own.Add(fid);
         return own;
+    }
+
+    /// <summary>A clause's term with the name of its head changed: a fact,
+    /// a rule, or a single-sided rule with or without a guard.</summary>
+    internal static Term WithHead(Term term, string name)
+    {
+        if (term is CompoundTerm { Functor: ":-" or "=>", Args.Length: 2 } rule)
+        {
+            Term head = rule.Functor == "=>" && rule.Args[0] is CompoundTerm { Functor: ",", Args.Length: 2 } guarded
+                ? guarded.Args[0] : rule.Args[0];
+            return ReplaceHead(term, head, Rehead(head, name));
+        }
+        return Rehead(term, name);
     }
 
     private static Clause MakeRule(Term head, Term body)

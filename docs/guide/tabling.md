@@ -144,6 +144,33 @@ L = [paris, oslo, rome, cairo].
 
 Loading or reloading a file empties every table.
 
+A tabled predicate can be dynamic itself. Declare both, in either order.
+`assertz/1`, `asserta/1`, `retract/1`, `retractall/1`, `abolish/1`,
+`clause/2` and `listing/1` work on it as on any dynamic predicate, and each
+change empties its tables.
+
+```prolog
+:- dynamic reach/2.
+:- table reach/2.
+reach(X, Y) :- reach(X, Z), link(Z, Y).
+reach(X, Y) :- link(X, Y).
+link(rome, paris).
+link(paris, oslo).
+```
+
+```
+?- findall(Y, reach(rome, Y), L).
+L = [paris, oslo].
+?- assertz(reach(rome, cairo)), findall(Y, reach(rome, Y), L).
+L = [paris, cairo, oslo].
+```
+
+`abolish/1` removes its clauses. The predicate stays dynamic and tabled.
+
+A multifile predicate is tabled the same way. When its files are compiled
+apart with `shumway-compile`, each file that gives it clauses declares both
+`:- multifile` and `:- table`.
+
 A goal built as the program runs is not seen. If a table depends on a
 dynamic predicate only through such a goal, empty it yourself:
 
@@ -152,8 +179,6 @@ dynamic predicate only through such a goal, empty it yourself:
 
 ## Limits
 
-- A predicate cannot yet be both dynamic and tabled. Table a predicate that
-  calls the dynamic one.
 - Tables with modes (`min`, `max`, lattices) are not supported.
 - A recursion of N levels with no loop uses N frames of the stack, as the
   same predicate without a table does.

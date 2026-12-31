@@ -71,6 +71,9 @@ public sealed partial class PrologEngine
     /// <paramref name="create"/>; else it holds nothing, and the key is
     /// -1, which no store entry has.</summary>
     internal int DatabaseFunctorFor(string? module, int bareFid, bool create = true)
+        => DatabaseKeyOf(module, bareFid, create);
+
+    private int DatabaseKeyOf(string? module, int bareFid, bool create)
     {
         module ??= DefaultModuleName;
         if (!_modules.TryGetValue(module, out var m))
