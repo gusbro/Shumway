@@ -308,7 +308,7 @@ public static class AtomCharBuiltins
             // source literal. The catch-all below would have taken it for a
             // bignum and died on the host's cast.
             Tag.Rational => engine.AsRational(numCell).ToString(),
-            _ => engine.AsBigInt(numCell).ToString(CultureInfo.InvariantCulture),
+            _ => BigIntegerText.ToDecimal(engine.AsBigInt(numCell)),
         };
         int listIdx = asCodes
             ? BuildIntCodesList(engine, text)

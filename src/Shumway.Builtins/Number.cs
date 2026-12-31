@@ -285,7 +285,7 @@ public readonly struct Number : IEquatable<Number>
     public override string ToString() => ValueKind switch
     {
         Kind.Float => FormatPrologFloat(FloatValue),
-        Kind.Big or Kind.Limbs or Kind.Scaled => BigValue.ToString(CultureInfo.InvariantCulture),
+        Kind.Big or Kind.Limbs or Kind.Scaled => BigIntegerText.ToDecimal(BigValue),
         Kind.Rat => RatValue.ToString(),
         _ => IntValue.ToString(CultureInfo.InvariantCulture),
     };

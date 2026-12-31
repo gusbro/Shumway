@@ -262,7 +262,7 @@ public static partial class TermRenderer
                 output.Write(cell.AsInt.ToString(CultureInfo.InvariantCulture));
                 return;
             case Tag.BigInt:
-                output.Write(engine.AsBigInt(cell).ToString(CultureInfo.InvariantCulture));
+                output.Write(BigIntegerText.ToDecimal(engine.AsBigInt(cell)));
                 return;
             case Tag.Rational:
             {
