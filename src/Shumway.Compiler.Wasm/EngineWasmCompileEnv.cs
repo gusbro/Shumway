@@ -104,7 +104,9 @@ public sealed class EngineWasmCompileEnv : IWasmCompileEnv
     public bool IsInlineMetaCall(int builtinId)
     {
         var entry = Shumway.Builtins.BuiltinsRegistry.GetById(builtinId);
-        return entry.Name == "call" && entry.Arity == 1;
+        // '$call'(Goal, Whole, V1..Vk) is call(Goal) for every goal the
+        // module takes; the rest step aside to the host, which has Whole.
+        return entry.Name == "call" && entry.Arity == 1 || entry.CarriesWhole;
     }
 
     public bool IsInlineMetaCallN(int builtinId, out int appended)

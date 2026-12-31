@@ -92,8 +92,8 @@ public sealed partial class PrologEngine
             engine.CurrentBuiltinId = -1;
             try { result = host.RunCatching(interp, program, engine, () => StartQuery(interp, program, engine)); }
             catch (PrologHaltException hex) { halted = true; host.LastHaltExitCode = hex.ExitCode; result = InterpreterResult.Failed; }
-            catch (ShumwayPrologException pex) { pex.CloseContext(engine); if (pex.EngineStackIsStale) { host.LastErrorStackTrace = Array.Empty<(string, int)>(); host.LastErrorStackTraceWithPositions = Array.Empty<PrologEngine.StackFrame>(); } else { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; } throw; }
-            catch (PrologRuntimeException pre) { MetaBuiltins.StampContext(pre, engine); { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; } }
+            catch (ShumwayPrologException pex) { pex.CloseContext(engine); if (pex.EngineStackIsStale) { host.LastErrorStackTrace = Array.Empty<(string, int)>(); host.LastErrorStackTraceWithPositions = Array.Empty<PrologEngine.StackFrame>(); } else { var st = host.CaptureStackTrace(engine, pex); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; } throw; }
+            catch (PrologRuntimeException pre) { MetaBuiltins.StampContext(pre, engine); { var st = host.CaptureStackTrace(engine, pre); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; } }
 
             while (!halted && result == InterpreterResult.Halted)
             {
@@ -124,8 +124,8 @@ public sealed partial class PrologEngine
                 if (isLast) break;
                 try { result = host.RunCatching(interp, program, engine, () => interp.Backtrack(program)); }
                 catch (PrologHaltException hex) { halted = true; host.LastHaltExitCode = hex.ExitCode; break; }
-                catch (ShumwayPrologException pex) { pex.CloseContext(engine); if (pex.EngineStackIsStale) { host.LastErrorStackTrace = Array.Empty<(string, int)>(); host.LastErrorStackTraceWithPositions = Array.Empty<PrologEngine.StackFrame>(); } else { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; } throw; }
-                catch (PrologRuntimeException pre) { MetaBuiltins.StampContext(pre, engine); { var st = host.CaptureStackTrace(engine); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; } }
+                catch (ShumwayPrologException pex) { pex.CloseContext(engine); if (pex.EngineStackIsStale) { host.LastErrorStackTrace = Array.Empty<(string, int)>(); host.LastErrorStackTraceWithPositions = Array.Empty<PrologEngine.StackFrame>(); } else { var st = host.CaptureStackTrace(engine, pex); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; } throw; }
+                catch (PrologRuntimeException pre) { MetaBuiltins.StampContext(pre, engine); { var st = host.CaptureStackTrace(engine, pre); host.LastErrorStackTrace = st.Plain; host.LastErrorStackTraceWithPositions = st.WithPositions; throw; } }
             }
         }
         finally
@@ -3075,6 +3075,18 @@ public sealed partial class PrologEngine
         return $"{pi} is declared public in module '{other}' already, so {refused} was not loaded. "
             + "Make it public in one of them, or declare it multifile in both";
     }
+
+    /// <summary>The module that declares <paramref name="fid"/> public, or null.</summary>
+    internal string? PublicOwner(int fid) => OtherPublicOwner("", fid);
+
+    /// <summary>What a text without a module directive declares public and a linked
+    /// file without <c>module/2</c> has public already is the text's own (ADR-056,
+    /// amendment): the linked code goes on calling the linked one. Those a text
+    /// declares <paramref name="multifile"/> are added to instead.</summary>
+    internal void KeepOwnOverLinked(HashSet<int> publics, Func<int, bool> multifile)
+        => publics.RemoveWhere(fid => OtherPublicOwner(DefaultModuleName, fid) is { } other
+            && _modules[other] is { Linked: true, IsExportQualified: false }
+            && !multifile(fid));
 
     private string? OtherPublicOwner(string module, int fid)
     {

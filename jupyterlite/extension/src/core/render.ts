@@ -42,8 +42,11 @@ const plain = (text: string, style = ''): IOutput => ({ 'text/plain': style + te
 function table(names: unknown[], rows: unknown[][]): IOutput {
   const line = (cells: unknown[]) => cells.map(cell => String(cell)).join(' | ') + ' | ';
   const text = [line(names), names.map(() => ':- | ').join(''), ...rows.map(line)].join('\n');
-  // In markdown these start a formula, a strikethrough and a column.
-  const cell = (value: unknown) => String(value).replace(/[$~|]/g, c => '\\' + c);
+  // In markdown these start a formula, a strikethrough and a column. HTML in
+  // markdown is HTML: a value is data, and `a<b` is not a tag. A line break
+  // would end the table.
+  const cell = (value: unknown) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/[$~|]/g, c => '\\' + c).replace(/\r?\n/g, '<br>');
   const markdown = [
     line(names.map(cell)),
     names.map(() => ':- | ').join(''),

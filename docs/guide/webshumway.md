@@ -109,6 +109,11 @@ Files live in the browser's private storage (OPFS) and survive a reload.
 **Download** saves one file to your computer; **Export** saves the whole
 workspace as a zip.
 
+If the browser cannot save a file, for example because there is no room left,
+the page says which file and why. The file stays open and works, but it is gone
+when you close the page: use **Export** to keep it. If a saved file cannot be
+read when the page opens, the page says so and does not write over it.
+
 Should the engine stop answering, which has been seen in Safari, the page
 says so and that only reloading it starts the engine again. Copy what you
 changed in the editor before you reload: it may not have been saved. A
@@ -434,6 +439,14 @@ the last two for the rest of that link). The fragment is cleared afterwards,
 which is also what lets the same link work twice: a browser already sitting on a
 URL does not navigate to it again.
 
+Nothing in a link runs until you press **Consult** or enter its query,
+also when debug mode was on. If a link brings a workspace and your engine has a
+program loaded, you are asked before that workspace is opened.
+
+Read a program before you run it. A program that runs in the page can read and
+change the files of all your workspaces and the libraries you imported, and it
+can send data to a web server. It cannot reach the files of your computer.
+
 ---
 
 ## What the page remembers
@@ -533,6 +546,9 @@ the zip, sharing both shapes, reopening a file that is already here, and the
 settings envelope. It is the only
 automatic test that reaches this layer: a browser-wasm project cannot be
 referenced by a normal test project.
+
+The check writes and deletes files, so it does not run in a browser that holds
+files of yours. Use a private window or a new profile.
 
 `#persist=write` then `#persist=check` (two loads, same profile) checks that a
 file survives a reload, which one page load cannot.

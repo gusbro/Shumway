@@ -6,6 +6,15 @@ namespace Shumway.Embedding;
 
 public static partial class MetaBuiltins
 {
+    /// <summary><c>'$runs_as_called'(+Goal, +Place)</c>, the guard of a goal
+    /// compiled in place (<c>MetaTransform</c>). Place is 1 where a cut of Goal
+    /// would reach the construct, plus 2 where Goal is left of a <c>;</c>.</summary>
+    public static bool RunsAsCalled2(Activation engine)
+    {
+        long place = engine.GetRegister(1).AsInt;
+        return MetaBodyConvert.RunsAsCalled(engine, engine.GetRegister(0), (place & 1) != 0, (place & 2) != 0);
+    }
+
     /// <summary><c>'$check_partial_list'(L, Name, Arity)</c> — succeeds when
     /// L is a partial list (a variable, or a list ending in [] or a variable)
     /// and raises <c>type_error(list, L)</c> otherwise. The solutions argument

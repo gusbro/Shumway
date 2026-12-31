@@ -313,11 +313,84 @@ public sealed partial class IlPredicateCompiler
 
     /// <summary>The store a builtin call makes before it runs: the builtin an
     /// error it raises names (<see cref="Activation.CurrentBuiltinId"/>).</summary>
-    private static void EmitCurrentBuiltin(IlEmit emit, int builtinId)
+    /// <remarks>The id stored names the call's place too
+    /// (<see cref="Activation.EncodeBuiltinSite"/>): a trace reads it, and the
+    /// call pays nothing for it.</remarks>
+    private static void EmitCurrentBuiltin(IlEmit emit, int builtinId, int pc)
     {
         emit.LoadArgument(0);
-        EmitBuiltinId(emit, builtinId);
+        if (!TryEmitBuiltinSite(emit, builtinId, pc)) EmitBuiltinId(emit, builtinId);
         emit.StoreField(CurrentBuiltinIdField);
+    }
+
+    /// <summary>Loads the site of the call of <paramref name="builtinId"/> at
+    /// <paramref name="pc"/> of the code being emitted; false, and nothing
+    /// loaded, when the code is no predicate's bytecode.</summary>
+    private static bool TryEmitBuiltinSite(IlEmit emit, int builtinId, int pc)
+    {
+        var frames = SiteFrames(pc);
+        if (frames is null) return false;
+        if (_persistPatches is null) emit.LoadConstant(Activation.EncodeBuiltinSite(builtinId, frames));
+        else
+        {
+            var entry = Shumway.Builtins.BuiltinsRegistry.GetById(builtinId);
+            var named = new (string, int, int)[frames.Count];
+            for (int i = 0; i < named.Length; i++)
+            {
+                var (atomId, arity) = FunctorTable.Lookup(frames[i].CodeFid);
+                named[i] = (AtomTable.GetById(atomId)?.Name ?? throw new InvalidOperationException(
+                    $"Persisted IL emit: functor id {frames[i].CodeFid} has no name."), arity, frames[i].Pc);
+            }
+            int sentinel = _persistNextSentinel++;
+            _persistPatches.Add(new IlPatchSite
+            {
+                Sentinel = sentinel,
+                Kind = IlPatchKind.BuiltinSite,
+                Name = entry.Name,
+                Arity = entry.Arity,
+                Frames = named,
+            });
+            emit.LoadConstant(sentinel);
+        }
+        return true;
+    }
+
+    private static readonly int IsBuiltinId = Shumway.Builtins.BuiltinsRegistry.TryGetByFunctor(
+        FunctorTable.Intern(AtomTable.Intern("is", permanent: true).Id, 2), out int isId) ? isId : -1;
+
+    /// <summary>The store of an arithmetic goal that leaves the inline lane,
+    /// where it can raise: its error names is/2, and the place is this one.
+    /// Never on the inline lane itself.</summary>
+    private static void EmitArithSite(IlEmit emit, int pc)
+    {
+        if (IsBuiltinId >= 0) EmitCurrentBuiltin(emit, IsBuiltinId, pc);
+    }
+
+    // The place of the builtin call at pc of the code being emitted: its
+    // predicate, then each predicate it is compiled into at a call that
+    // returns to it, with the pc inside that call. Null when the code is no
+    // predicate's bytecode.
+    private static List<(int CodeFid, int Pc)>? SiteFrames(int pc)
+    {
+        if (CodeFid == 0) return null;
+        var frames = new List<(int, int)>(2);
+        bool waits = true;
+        for (var f = _scope; f is not null; f = f.Outer)
+        {
+            var callee = f switch { LeafScope l => l.Callee, ChainScope c => c.Callee, _ => null };
+            if (callee is null) continue;
+            if (waits) frames.Add((callee.FunctorId, pc));
+            // A shared copy is entered from several calls: which is not known here.
+            if (f is ChainScope { Shared: not null })
+            {
+                frames.Add((CodeFid, -1));
+                return frames;
+            }
+            pc = f.CallerPcAfter - 1;
+            waits = f is not LeafScope { Tail: true };
+        }
+        if (waits) frames.Add((CodeFid, pc));
+        return frames;
     }
 
     private static void EmitBuiltinId(IlEmit emit, int builtinId)
@@ -1089,7 +1162,8 @@ public sealed partial class IlPredicateCompiler
                 // context is set, the block can't be recovered, or it uses a
                 // construct outside the compilable tier.
                 if (_nativeInline is not null && builtinEntry.Name == "$native_run"
-                    && NativeBlockInliner.TryEmit(emit, _nativeInline, regZeroAtom, failLabel))
+                    && NativeBlockInliner.TryEmit(emit, _nativeInline, regZeroAtom, failLabel,
+                        e => { if (!TryEmitBuiltinSite(e, builtinId, pc)) e.LoadConstant(-1); }))
                 {
                     if (_cps is { } nc) nc.NativeCode = true;   // ADR-061: see CompileCps
                     System.Threading.Interlocked.Increment(ref NativeBlocksInlined);
@@ -1217,7 +1291,12 @@ public sealed partial class IlPredicateCompiler
                     //   call/N : arity = N, barrier = engine.B
                     //   $call/2: arity = 1, barrier = X[1].AsInt
                     emit.LoadArgument(0);                    // engine
-                    if (builtinEntry.IsDollarCall)
+                    if (builtinEntry.CarriesWhole)
+                    {
+                        emit.LoadConstant(builtinArity);
+                        EmitHelperCall(emit, IlMetaCallHelperDispatchInMethod);
+                    }
+                    else if (builtinEntry.IsDollarCall)
                     {
                         emit.LoadConstant(1);                // arity 1
                         // barrier = ReadIntRegister(engine, 1) — derefs the
@@ -1234,8 +1313,11 @@ public sealed partial class IlPredicateCompiler
                     }
                     // convertBody: call/N converts (SS7.6.2); $call/2
                     // dispatches an already-converted body.
-                    emit.LoadConstant(!builtinEntry.IsDollarCall);
-                    EmitHelperCall(emit, IlMetaCallHelperDispatchMethod);
+                    if (!builtinEntry.CarriesWhole)
+                    {
+                        emit.LoadConstant(!builtinEntry.IsDollarCall);
+                        EmitHelperCall(emit, IlMetaCallHelperDispatchMethod);
+                    }
                     emit.StoreLocal(target);
 
                     // target == -1 → fail
@@ -1373,7 +1455,7 @@ public sealed partial class IlPredicateCompiler
                     CpsRecordContinuation(resumeCursor);   // ADR-061
                     NoteResumePoint(markerOwnerFid, resumeCursor, pc + OpcodeTable.Get(op).Size);   // ADR-049
                 }
-                if (!builtinEntry.IsFail) EmitCurrentBuiltin(emit, builtinId);
+                if (!builtinEntry.IsFail) EmitCurrentBuiltin(emit, builtinId, pc);
                 EmitBuiltinImplCall(emit, builtinId);
                 emit.BranchIfFalse(failLabel);
                 if (isBacktrackable)
@@ -1420,7 +1502,7 @@ public sealed partial class IlPredicateCompiler
                     EmitHelperCall(emit, EngineCpGetter);
                     EmitHelperCall(emit, EngineBuiltinReturnPcSetter);
                 }
-                if (!tailEntry.IsFail) EmitCurrentBuiltin(emit, tailBuiltinId);
+                if (!tailEntry.IsFail) EmitCurrentBuiltin(emit, tailBuiltinId, pc);
                 EmitBuiltinImplCall(emit, tailBuiltinId);
                 emit.BranchIfFalse(failLabel);
                 // Proceed. A builtin that itself threaded a tail dispatch set
@@ -2383,6 +2465,7 @@ public sealed partial class IlPredicateCompiler
                     pc += OpcodeTable.Get(op).Size;
                     continue;
                 }
+                EmitArithSite(emit, pc);
                 emit.LoadArgument(0);
                 emit.LoadConstant((packed >> 24) & 0xFF);               // op
                 emit.LoadConstant(packed & 0xFF);                       // aKind
@@ -2424,6 +2507,7 @@ public sealed partial class IlPredicateCompiler
                     pc += OpcodeTable.Get(op).Size;
                     continue;
                 }
+                EmitArithSite(emit, pc);
                 emit.LoadArgument(0);
                 emit.LoadConstant((packed >> 16) & 0xFF);               // rel
                 emit.LoadConstant(packed & 0xFF);                       // aKind

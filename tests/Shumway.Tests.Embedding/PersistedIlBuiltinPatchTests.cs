@@ -45,9 +45,14 @@ public sealed class PersistedIlBuiltinPatchTests
         Assert.Contains(("measure", 3),
             IlPersistedEntryCodec.Decode(entry.CompiledIlEntries!).Select(pe => (pe.Name, pe.Arity)));
         var named = IlPatchSiteCodec.Decode(entry.CompiledIlPatches!)
-            .Where(s => s.Kind == IlPatchKind.Builtin).Select(s => s.Name + "/" + s.Arity).ToList();
-        Assert.Equal(1, named.Count(n => n == "atom_length/2"));
-        Assert.Equal(2, named.Count(n => n == "$persisted_builtin_probe/1"));
+            .Where(s => s.Kind is IlPatchKind.Builtin or IlPatchKind.BuiltinSite)
+            .Select(s => s.Kind + " " + s.Name + "/" + s.Arity).ToList();
+        // The store of the builtin an error names carries the place of the call.
+        Assert.Equal(new[] { "BuiltinSite atom_length/2" }, named.Where(n => n.EndsWith("atom_length/2")));
+        Assert.Equal(new[] { "Builtin $persisted_builtin_probe/1", "BuiltinSite $persisted_builtin_probe/1" },
+            named.Where(n => n.EndsWith("$persisted_builtin_probe/1")).OrderBy(n => n, System.StringComparer.Ordinal));
+        var site = IlPatchSiteCodec.Decode(entry.CompiledIlPatches!).First(s => s.Kind == IlPatchKind.BuiltinSite);
+        Assert.Equal(("measure", 3), (site.Frames![0].Name[(site.Frames[0].Name.IndexOf('$') + 1)..], site.Frames[0].Arity));
 
         var engine = PrologEngine.FromBundle(BundleReader.FromBytes(result.Bytes!));
         int before = _probeCalls;

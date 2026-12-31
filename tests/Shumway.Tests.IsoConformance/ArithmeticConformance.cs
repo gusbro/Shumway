@@ -37,8 +37,8 @@ public class ArithmeticConformance
         // ISO: `mod` carries the sign of the divisor; `rem` carries the
         // sign of the dividend. (-7 mod 3) = 2 but (-7 rem 3) = -1.
         var engine = new PrologEngine();
-        Assert.Equal(Int(2), engine.Query("X is -7 mod 3.")["X"]);
-        Assert.Equal(Int(-1), engine.Query("X is -7 rem 3.")["X"]);
+        Assert.Equal(Int(2), engine.Ask("X is -7 mod 3.")["X"]);
+        Assert.Equal(Int(-1), engine.Ask("X is -7 rem 3.")["X"]);
     }
 
     [Fact]
@@ -51,8 +51,8 @@ public class ArithmeticConformance
     public void Is_MinMax()
     {
         var engine = new PrologEngine();
-        Assert.Equal(Int(3), engine.Query("X is min(3, 7).")["X"]);
-        Assert.Equal(Int(7), engine.Query("X is max(3, 7).")["X"]);
+        Assert.Equal(Int(3), engine.Ask("X is min(3, 7).")["X"]);
+        Assert.Equal(Int(7), engine.Ask("X is max(3, 7).")["X"]);
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public class ArithmeticConformance
             "X is float(1 rdiv 3), X =:= 1 / 3.0.",
             // Numerator and denominator past the double range, quotient not.
             "X is float((10^400 + 1) rdiv (3 * 10^400)), X =:= 1 / 3.0." })
-            Assert.True(engine.Query(goal).Success, goal);
+            Assert.True(engine.Ask(goal).Success, goal);
     }
 
     // ---------- Arithmetic comparison ----------
@@ -80,8 +80,8 @@ public class ArithmeticConformance
     public void ArithEq_ValueOnlyComparison()
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query("3 + 4 =:= 7.").Success);
-        Assert.False(engine.Query("3 + 4 =:= 8.").Success);
+        Assert.True(engine.Ask("3 + 4 =:= 7.").Success);
+        Assert.False(engine.Ask("3 + 4 =:= 8.").Success);
     }
 
     [Fact]
@@ -91,17 +91,17 @@ public class ArithmeticConformance
     public void Less_Greater()
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query("3 < 5.").Success);
-        Assert.True(engine.Query("5 > 3.").Success);
-        Assert.False(engine.Query("3 > 5.").Success);
+        Assert.True(engine.Ask("3 < 5.").Success);
+        Assert.True(engine.Ask("5 > 3.").Success);
+        Assert.False(engine.Ask("3 > 5.").Success);
     }
 
     [Fact]
     public void LessOrEq_GreaterOrEq()
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query("5 =< 5.").Success);
-        Assert.True(engine.Query("5 >= 5.").Success);
+        Assert.True(engine.Ask("5 =< 5.").Success);
+        Assert.True(engine.Ask("5 >= 5.").Success);
     }
 
     // ---------- Bitwise ----------
@@ -110,17 +110,17 @@ public class ArithmeticConformance
     public void Bitwise_AndOrXor()
     {
         var engine = new PrologEngine();
-        Assert.Equal(Int(0b0100), engine.Query("X is 12 /\\ 5.")["X"]);
-        Assert.Equal(Int(13), engine.Query("X is 12 \\/ 5.")["X"]);
-        Assert.Equal(Int(9), engine.Query("X is 12 xor 5.")["X"]);
+        Assert.Equal(Int(0b0100), engine.Ask("X is 12 /\\ 5.")["X"]);
+        Assert.Equal(Int(13), engine.Ask("X is 12 \\/ 5.")["X"]);
+        Assert.Equal(Int(9), engine.Ask("X is 12 xor 5.")["X"]);
     }
 
     [Fact]
     public void Bitwise_Shifts()
     {
         var engine = new PrologEngine();
-        Assert.Equal(Int(32), engine.Query("X is 8 << 2.")["X"]);
-        Assert.Equal(Int(2), engine.Query("X is 32 >> 4.")["X"]);
+        Assert.Equal(Int(32), engine.Ask("X is 8 << 2.")["X"]);
+        Assert.Equal(Int(2), engine.Ask("X is 32 >> 4.")["X"]);
     }
 
     // ---------- Errors ----------
@@ -134,7 +134,7 @@ public class ArithmeticConformance
         // PrologRuntimeException → error(...) bridge). The conformance
         // story is the user-visible one — they catch the ISO term.
         var engine = new PrologEngine();
-        var sol = engine.Query("catch(X is Y + 1, error(Kind, _), true).");
+        var sol = engine.Ask("catch(X is Y + 1, error(Kind, _), true).");
         Assert.True(sol.Success);
         Assert.Equal(new AtomTerm("instantiation_error"), sol["Kind"]);
     }
@@ -143,7 +143,7 @@ public class ArithmeticConformance
     public void Error_DivisionByZero_CaughtAsIsoError()
     {
         var engine = new PrologEngine();
-        var sol = engine.Query("catch(X is 5 / 0, error(Kind, _), true).");
+        var sol = engine.Ask("catch(X is 5 / 0, error(Kind, _), true).");
         Assert.True(sol.Success);
         // ISO: evaluation_error(zero_divisor).
         var k = sol["Kind"];
@@ -193,9 +193,9 @@ public class ArithmeticConformance
     {
         // ISO 9.1.6.1: round(x) = floor(x + 1/2).
         var engine = new PrologEngine();
-        Assert.Equal(Int(-3), engine.Query("X is round(-3.5).")["X"]);
-        Assert.Equal(Int(-4), engine.Query("X is round(-4.5).")["X"]);
-        Assert.Equal(Int(5), engine.Query("X is round(4.5).")["X"]);
+        Assert.Equal(Int(-3), engine.Ask("X is round(-3.5).")["X"]);
+        Assert.Equal(Int(-4), engine.Ask("X is round(-4.5).")["X"]);
+        Assert.Equal(Int(5), engine.Ask("X is round(4.5).")["X"]);
     }
 
     [Fact]
@@ -214,8 +214,8 @@ public class ArithmeticConformance
         // (undefined); any other integer base has no integer result —
         // type_error(float, Base).
         var engine = new PrologEngine();
-        Assert.Equal(Int(1), engine.Query("X is 1 ^ (-1).")["X"]);
-        Assert.Equal(Int(-1), engine.Query("X is (-1) ^ (-3).")["X"]);
+        Assert.Equal(Int(1), engine.Ask("X is 1 ^ (-1).")["X"]);
+        Assert.Equal(Int(-1), engine.Ask("X is (-1) ^ (-3).")["X"]);
         AssertSucceeds("catch(_ is 0 ^ (-42), error(evaluation_error(undefined), _), true).");
         AssertSucceeds("catch(_ is 2 ^ (-1), error(type_error(float, V), _), true), V == 2.");
     }
@@ -241,10 +241,10 @@ public class ArithmeticConformance
     public void Is_BitFunctions_MsbLsbPopcount()
     {
         var engine = new PrologEngine();
-        Assert.Equal(Int(7), engine.Query("X is msb(128).")["X"]);
-        Assert.Equal(Int(103), engine.Query("X is msb(2^103 + 1).")["X"]);
-        Assert.Equal(Int(103), engine.Query("X is lsb(2^103).")["X"]);
-        Assert.Equal(Int(4), engine.Query("X is popcount(170).")["X"]);
+        Assert.Equal(Int(7), engine.Ask("X is msb(128).")["X"]);
+        Assert.Equal(Int(103), engine.Ask("X is msb(2^103 + 1).")["X"]);
+        Assert.Equal(Int(103), engine.Ask("X is lsb(2^103).")["X"]);
+        Assert.Equal(Int(4), engine.Ask("X is popcount(170).")["X"]);
         AssertSucceeds("catch(_ is popcount(3.14), error(type_error(integer, V), _), true), V == 3.14.");
         AssertSucceeds("catch(_ is popcount(-1), error(domain_error(not_less_than_zero, V), _), true), V == -1.");
     }
@@ -287,7 +287,7 @@ public class ArithmeticConformance
     private static void AssertBinding(string query, string varName, Term expected)
     {
         var engine = new PrologEngine();
-        var sol = engine.Query(query);
+        var sol = engine.Ask(query);
         Assert.True(sol.Success, $"Query failed: {query}");
         Assert.Equal(expected, sol[varName]);
     }
@@ -295,6 +295,6 @@ public class ArithmeticConformance
     private static void AssertSucceeds(string query)
     {
         var engine = new PrologEngine();
-        Assert.True(engine.Query(query).Success, $"Query failed: {query}");
+        Assert.True(engine.Ask(query).Success, $"Query failed: {query}");
     }
 }

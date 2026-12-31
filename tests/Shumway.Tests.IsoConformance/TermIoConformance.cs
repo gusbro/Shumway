@@ -37,7 +37,7 @@ public class TermIoConformance : IDisposable
         File.WriteAllText(_tempPath, "foo(1, 2, 3).\n");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S), read(S, T), close(S).");
         Assert.True(sol.Success);
         var t = Assert.IsType<CompoundTerm>(sol["T"]);
@@ -51,7 +51,7 @@ public class TermIoConformance : IDisposable
         File.WriteAllText(_tempPath, "");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S), read(S, T), close(S).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("end_of_file"), sol["T"]);
@@ -63,7 +63,7 @@ public class TermIoConformance : IDisposable
         File.WriteAllText(_tempPath, "marker.\n");
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S), set_input(S), read(T), "
             + "set_input(user_input), close(S).");
         Assert.True(sol.Success);
@@ -76,7 +76,7 @@ public class TermIoConformance : IDisposable
         File.WriteAllBytes(_tempPath, new byte[] { 0x41 });
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, S, [type(binary)]), "
             + "catch(read(S, _T), error(permission_error(_, T, _), _), Caught = ok), "
             + "close(S).");
@@ -91,7 +91,7 @@ public class TermIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), write(S, foo(1, 2)), close(S).").Success);
         // Phase 33 ISO audit — no layout between arguments, matching
         // GNU Prolog / SWI (`foo(1,2)`).
@@ -103,7 +103,7 @@ public class TermIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), set_output(S), write(hello), "
             + "set_output(user_output), close(S).").Success);
         Assert.Equal("hello", File.ReadAllText(_tempPath));
@@ -118,7 +118,7 @@ public class TermIoConformance : IDisposable
         // would render it bare.
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), writeq(S, 'foo bar'), close(S).").Success);
         Assert.Equal("'foo bar'", File.ReadAllText(_tempPath));
     }
@@ -128,7 +128,7 @@ public class TermIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), set_output(S), writeq(plain_atom), "
             + "set_output(user_output), close(S).").Success);
         Assert.Equal("plain_atom", File.ReadAllText(_tempPath));
@@ -163,8 +163,8 @@ public class TermIoConformance : IDisposable
         // ISO §6.4.4: 0x / 0o / 0b are lowercase. Uppercase 0X is 0 followed by
         // a variable, so `X = 0X1` is a syntax error, while 0x1 is 1.
         var e = new PrologEngine();
-        Assert.True(e.Query("0x1f =:= 31.").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask("0x1f =:= 31.").Success);
+        Assert.True(e.Ask(
             "catch((read_term_from_atom('X = 0X1', _, []), fail), "
             + "error(syntax_error(_), _), true).").Success);
     }
@@ -174,12 +174,12 @@ public class TermIoConformance : IDisposable
     {
         // ISO §6.3.7: the character code of a quote is 0''' (doubled) or 0'\'.
         var e = new PrologEngine();
-        Assert.True(e.Query("0''' =:= 39.").Success);
-        Assert.True(e.Query("0'\\' =:= 39.").Success);
+        Assert.True(e.Ask("0''' =:= 39.").Success);
+        Assert.True(e.Ask("0'\\' =:= 39.").Success);
         // A lone quote after 0' is not a valid single-quoted character: the
         // reader raises a syntax error (surfaced here via read_term_from_atom,
         // which wraps the lexer error as a catchable syntax_error).
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "atom_codes(A, [0'0, 0''', 0''', 0'=]), "   // the atom "0''="
             + "catch((read_term_from_atom(A, _, []), fail), "
             + "error(syntax_error(_), _), true).").Success);
@@ -191,11 +191,11 @@ public class TermIoConformance : IDisposable
         // ISO §6.4.2.1: a backslash immediately before a newline is a line
         // continuation — it yields no character. '\<newline>a' is the atom a.
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "atom_codes(A, [0''', 0'\\\\, 0'\\n, 0'a, 0''']), "   // source '\<nl>a'
             + "read_term_from_atom(A, T, []), T == a.").Success);
         // A continuation in the middle elides only the newline: 'a\<nl>b' = ab.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "atom_codes(A, [0''', 0'a, 0'\\\\, 0'\\n, 0'b, 0''']), "
             + "read_term_from_atom(A, T, []), T == ab.").Success);
     }
@@ -207,12 +207,12 @@ public class TermIoConformance : IDisposable
         // must be escaped; reading one raises a catchable syntax_error.
         var e = new PrologEngine();
         // Source "'<rawtab>'" — a quoted atom whose only char is a raw tab.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "atom_codes(A, [0''', 0'\\t, 0''']), "
             + "catch((read_term_from_atom(A, _, []), fail), "
             + "error(syntax_error(_), _), true).").Success);
         // The escaped form '\t' reads fine (a one-char atom, code 9).
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "atom_codes(Src, [0''', 0'\\\\, 0't, 0''']), "
             + "read_term_from_atom(Src, T, []), atom_codes(T, [9]).").Success);
     }
@@ -229,7 +229,7 @@ public class TermIoConformance : IDisposable
         // A negative operand or `+` does not need it.
         Assert.Equal("- -1", Captured(e, "writeq(-(-1))"));
         // Round-trip: the compound survives write→read.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "with_output_to(atom(A), writeq(-(1))), read_term_from_atom(A, T, []), "
             + "T == -(1).").Success);
     }
@@ -271,7 +271,7 @@ public class TermIoConformance : IDisposable
         Assert.Equal("+ (1*2)^3", Captured(e, "writeq(+((1*2)^3))"));
         Assert.Equal("- ((1*2)^3)", Captured(e, "writeq(-((1*2)^3))"));
         // Round-trip both.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "with_output_to(atom(A), writeq(+((1*2)^3))), "
             + "read_term_from_atom(A, T, []), T == +((1*2)^3).").Success);
     }
@@ -285,7 +285,7 @@ public class TermIoConformance : IDisposable
         var e = new PrologEngine();
         Assert.Equal("(-)-(-)", Captured(e, "writeq(-(-,-))"));
         Assert.Equal("(*)=(*)", Captured(e, "writeq(=(*,*))"));
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "with_output_to(atom(A), writeq(-(-,-))), read_term_from_atom(A, T, []), "
             + "T == -(-,-).").Success);
         // …but an operator-atom as a functor argument stays bare.
@@ -311,11 +311,11 @@ public class TermIoConformance : IDisposable
         // or non-list -> domain_error(write_option, _). A bound-malformed
         // element wins over an earlier unbound one.
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(write_term(T, [variable_names([N=T])]), error(instantiation_error,_), true).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(write_term(T, [variable_names([7=T])]), error(domain_error(write_option,_),_), true).").Success);
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             "catch(write_term(T, [variable_names(notalist)]), error(domain_error(write_option,_),_), true).").Success);
         // A well-formed list still works.
         Assert.Equal("V", Captured(e, "write_term(X, [variable_names(['V'=X])])"));
@@ -323,7 +323,7 @@ public class TermIoConformance : IDisposable
 
     private static string Captured(PrologEngine e, string goal)
     {
-        var sol = e.Query($"with_output_to(atom(A), {goal}).");
+        var sol = e.Ask($"with_output_to(atom(A), {goal}).");
         Assert.True(sol.Success);
         return sol["A"]!.ToString()!;
     }
@@ -336,7 +336,7 @@ public class TermIoConformance : IDisposable
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
         // 1 + 2 in canonical form is +(1, 2), not "1 + 2".
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), write_canonical(S, 1 + 2), close(S).").Success);
         // Either "+(1, 2)" or "'+'(1, 2)" is valid canonical form —
         // both read back the same term. Pin the functional-vs-operator
@@ -354,7 +354,7 @@ public class TermIoConformance : IDisposable
         // SWI / GNU / SICStus.
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), write(S, 1 + 2), close(S).").Success);
         Assert.Equal("1+2", File.ReadAllText(_tempPath));
     }
@@ -366,7 +366,7 @@ public class TermIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), write_term(S, 'has space', [quoted(true)]), close(S).").Success);
         Assert.Equal("'has space'", File.ReadAllText(_tempPath));
     }
@@ -376,7 +376,7 @@ public class TermIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), write_term(S, 1 + 2, [ignore_ops(true)]), close(S).").Success);
         // Phase 33 ISO audit — compact layout, matching GNU Prolog.
         Assert.Equal("+(1,2)", File.ReadAllText(_tempPath));
@@ -404,7 +404,7 @@ public class TermIoConformance : IDisposable
         // numbervars(true) is on.
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, S), write_term(S, '$VAR'(0), [numbervars(true)]), close(S).").Success);
         Assert.Equal("A", File.ReadAllText(_tempPath));
     }
@@ -433,7 +433,7 @@ public class TermIoConformance : IDisposable
     {
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', write, S, [type(binary)]), "
             + "catch(write(S, hello), error(permission_error(_, T, _), _), Caught = ok), "
             + "close(S).");
@@ -449,11 +449,11 @@ public class TermIoConformance : IDisposable
         var path = _tempPath.Replace("\\", "\\\\");
         var e = new PrologEngine();
         // writeq + nl, read back.
-        Assert.True(e.Query(
+        Assert.True(e.Ask(
             $"open('{path}', write, W), writeq(W, foo(1, 'bar baz', [a,b,c])), "
             + "write(W, '.'), nl(W), close(W).").Success);
 
-        var sol = e.Query(
+        var sol = e.Ask(
             $"open('{path}', read, R), read(R, T), close(R).");
         Assert.True(sol.Success);
         var t = Assert.IsType<CompoundTerm>(sol["T"]);

@@ -126,13 +126,18 @@ internal static partial class WebShumwayApp
             return Convert.ToBase64String(buffer.ToArray());
         });
 
-    /// <summary>The active workspace's file names, newline-separated, sorted.</summary>
+    // The file calls name their workspace. A copy to or from storage is many
+    // of them, and the page can make another workspace active in between.
+
+    /// <summary>A workspace's file names, newline-separated, sorted; empty when
+    /// there is no such workspace.</summary>
     [JSExport]
-    internal static Task<string> WorkspaceList()
+    internal static Task<string> WorkspaceList(string workspace)
         => OnEngineOrParked(() =>
         {
-            EnsureWorkspace();
-            var names = Directory.GetFiles(ActiveWorkspaceDir)
+            string dir = DirectoryOf(workspace);
+            if (!Directory.Exists(dir)) return "";
+            var names = Directory.GetFiles(dir)
                 .Select(Path.GetFileName)
                 .Where(n => !string.IsNullOrEmpty(n))
                 .OrderBy(n => n, StringComparer.Ordinal);
@@ -141,22 +146,23 @@ internal static partial class WebShumwayApp
 
     /// <summary>A file's contents, or null when there is no such file.</summary>
     [JSExport]
-    internal static Task<string?> WorkspaceRead(string name)
+    internal static Task<string?> WorkspaceRead(string workspace, string name)
         => OnEngineOrParked(() =>
         {
-            string path = Resolve(name);
+            string path = Resolve(workspace, name);
             return File.Exists(path) ? File.ReadAllText(path) : null;
         });
 
     /// <summary>Creates or replaces a file. Returns null, or the error text.</summary>
     [JSExport]
-    internal static Task<string?> WorkspaceWrite(string name, string content)
+    internal static Task<string?> WorkspaceWrite(string workspace, string name, string content)
         => OnEngineOrParked(() =>
         {
             try
             {
-                EnsureWorkspace();
-                File.WriteAllText(Resolve(name), content);
+                string path = Resolve(workspace, name);
+                Directory.CreateDirectory(DirectoryOf(workspace));
+                File.WriteAllText(path, content);
                 return (string?)null;
             }
             catch (Exception ex) { return ex.Message; }
@@ -164,12 +170,12 @@ internal static partial class WebShumwayApp
 
     /// <summary>Removes a file. Returns null, or the error text.</summary>
     [JSExport]
-    internal static Task<string?> WorkspaceDelete(string name)
+    internal static Task<string?> WorkspaceDelete(string workspace, string name)
         => OnEngine(() =>
         {
             try
             {
-                string path = Resolve(name);
+                string path = Resolve(workspace, name);
                 if (File.Exists(path)) File.Delete(path);
                 return (string?)null;
             }
@@ -189,7 +195,7 @@ internal static partial class WebShumwayApp
                 // RE-consult, as the buffer path does: loading the same file
                 // twice must not define its predicates twice. Debug mode routes
                 // the Consult button here so breakpoints key by the file's name.
-                S.Engine.ReconsultFile(Resolve(name));
+                S.Engine.ReconsultFile(Resolve(_activeWorkspace, name));
                 return (string?)null;
             }
             catch (Exception ex) { return Describe(ex); }
@@ -208,15 +214,19 @@ internal static partial class WebShumwayApp
         return null;
     }
 
-    /// <summary>Rejects anything that would leave the active workspace. The page
+    private static string DirectoryOf(string workspace)
+        => InvalidWorkspaceName(workspace) is { } bad
+            ? throw new ArgumentException(bad, nameof(workspace))
+            : WorkspacesRoot + "/" + workspace;
+
+    /// <summary>Rejects anything that would leave the workspace. The page
     /// is not a hostile input, but a path assembled from a Prolog program's
     /// output is not obviously trustworthy either, and the rest of the in-memory
     /// filesystem holds the runtime's own files — and the other workspaces.</summary>
-    private static string Resolve(string name)
+    private static string Resolve(string workspace, string name)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
-        EnsureWorkspace();
-        string root = ActiveWorkspaceDir;
+        string root = DirectoryOf(workspace);
         string full = Path.GetFullPath(Path.Combine(root, name));
         if (!full.StartsWith(root + "/", StringComparison.Ordinal) && full != root)
             throw new ArgumentException($"'{name}' is outside the workspace", nameof(name));

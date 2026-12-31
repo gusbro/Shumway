@@ -205,6 +205,10 @@ public sealed partial class IlPredicateCompiler
                         FunctorTable.Lookup(engine.GetHeap(functorIdx).AsFunctorId);
                     argBase = functorIdx + 1;
                     break;
+                case Tag.Lis or Tag.Pstr when MetaBodyConvert.ListGoalArguments(engine, goal, out argBase):
+                    atomId = MetaBodyConvert.ListGoalAtomId;
+                    goalArity = 2;
+                    break;
                 // Named call/1, as the interpreter's DispatchCall names them.
                 case Tag.Ref:
                 case Tag.AttVar:
@@ -408,6 +412,7 @@ public sealed partial class IlPredicateCompiler
                         cache[routeKey] = new MetaRoute(MetaRouteKind.CallRecurse, builtinId);
                     return Dispatch(engine, builtin.Arity, engine.B, convertBody: true);
                 }
+                if (builtin.CarriesWhole) return DispatchIn(engine, builtin.Arity);
                 if (builtin.IsDollarCall)
                 {
                     if (routeCacheable)
@@ -536,6 +541,15 @@ public sealed partial class IlPredicateCompiler
         /// payload. Used by the IL emit to fetch <c>$call/2</c>'s
         /// cut-barrier argument (X[1]) without the IL needing to
         /// inline the deref logic.</summary>
+        /// <summary><c>'$call'(Goal, Whole, V1..Vk)</c>: Goal as
+        /// <c>call/1</c> runs it, or the helper that raises the error of
+        /// the whole argument.</summary>
+        public static int DispatchIn(Activation engine, int arity)
+        {
+            MetaBodyConvert.PrepareCallIn(engine, arity);
+            return Dispatch(engine, 1, engine.B, convertBody: true);
+        }
+
         public static int ReadIntRegister(Activation engine, int reg)
         {
             Cell c = engine.GetRegister(reg);

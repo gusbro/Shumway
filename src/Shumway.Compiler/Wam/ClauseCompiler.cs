@@ -535,12 +535,14 @@ public sealed partial class ClauseCompiler
 
     /// <summary>At the end of one path of the inline construct at
     /// <paramref name="goalIndex"/>: a fresh cell for each variable of the
-    /// other path that this one left without and a later goal uses.</summary>
-    private void GiveCells(CompileState s, Term otherPath, int goalIndex)
+    /// construct that this path left without and a later goal uses. Those of
+    /// the path itself too: <c>X = X</c> names a variable and compiles to
+    /// nothing.</summary>
+    private void GiveCells(CompileState s, Term construct, int goalIndex)
     {
         int scratch = -1;
         _walk.Reset();
-        _walk.Push(otherPath);
+        _walk.Push(construct);
         while (_walk.Count > 0)
         {
             Term t = _walk.Pop();
@@ -675,7 +677,7 @@ public sealed partial class ClauseCompiler
         }
 
         EmitBranch(FlattenConjunction(thenPart));
-        if (!isLast) GiveCells(s, elsePart, goalIndex);
+        if (!isLast) GiveCells(s, disj, goalIndex);
         int jumpPos = -1;
         if (!isLast)
         {
@@ -690,7 +692,7 @@ public sealed partial class ClauseCompiler
         EmitBranch(FlattenConjunction(elsePart));
         if (!isLast)
         {
-            GiveCells(s, disj.Args[0], goalIndex);
+            GiveCells(s, disj, goalIndex);
             s.Emitter.PatchInt32(jumpPos + 1, s.Emitter.Position);  // End:
             // The join: what a path initialised and no later goal uses may
             // stand in the set, since nothing asks for it again.

@@ -475,10 +475,83 @@ public sealed partial class Activation
     /// builtin raises names it as its context, <c>Name/Arity</c>, looked up
     /// only then. A builtin's return does not clear it; an error that may
     /// arise outside a builtin says so (<see cref="ErrorOrigin"/>).</summary>
-    public int CurrentBuiltinId { get => _currentBuiltinId; set => _currentBuiltinId = value; }
+    public int CurrentBuiltinId
+    {
+        get => _currentBuiltinId >= BuiltinSiteBase
+            ? System.Threading.Volatile.Read(ref _builtinSites)[_currentBuiltinId - BuiltinSiteBase].Builtin
+            : _currentBuiltinId;
+        set => _currentBuiltinId = value;
+    }
 
-    // A field: compiled code stores it without a call.
+    // A field: compiled code stores it without a call. A builtin's id, or a
+    // call site of one (from BuiltinSiteBase up).
     [EditorBrowsable(EditorBrowsableState.Never)] public int _currentBuiltinId = -1;
+
+    // Compiled code has no program counter to say where a builtin was called
+    // from: the id it stores before the call names the place too. A site is a
+    // row of a process-wide table, as a resume marker is: the code that holds
+    // it is shared by engines. Outer chains a callee compiled inline to the
+    // call of it its caller waits in; -1 for none.
+    public const int BuiltinSiteBase = 0x4000_0000;
+    private static (int Builtin, int CodeFid, int Pc, int Outer)[] _builtinSites =
+        new (int, int, int, int)[1024];
+    private static int _builtinSiteCount;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int, int, int, int), int>
+        _builtinSiteByKey = new();
+    private static readonly object _builtinSiteLock = new();
+
+    /// <summary>The id compiled code stores before it calls
+    /// <paramref name="builtinId"/> from <paramref name="frames"/>: the
+    /// predicate whose code makes the call and where in its bytecode, then
+    /// each predicate that code was compiled into, at the call it waits in.</summary>
+    public static int EncodeBuiltinSite(int builtinId, IReadOnlyList<(int CodeFid, int Pc)> frames)
+    {
+        int outer = -1;
+        for (int i = frames.Count - 1; i >= 0; i--)
+            outer = InternBuiltinSite((i == 0 ? builtinId : -1, frames[i].CodeFid, frames[i].Pc, outer));
+        return BuiltinSiteBase + outer;
+    }
+
+    private static int InternBuiltinSite((int, int, int, int) row)
+    {
+        if (_builtinSiteByKey.TryGetValue(row, out int id)) return id;
+        lock (_builtinSiteLock)
+        {
+            if (_builtinSiteByKey.TryGetValue(row, out id)) return id;
+            id = _builtinSiteCount;
+            var rows = _builtinSites;
+            if (id >= rows.Length)
+            {
+                var grown = new (int, int, int, int)[rows.Length * 2];
+                Array.Copy(rows, grown, rows.Length);
+                System.Threading.Volatile.Write(ref _builtinSites, grown);
+                rows = grown;
+            }
+            rows[id] = row;
+            _builtinSiteCount = id + 1;
+            _builtinSiteByKey[row] = id;   // last: a reader that finds the id sees the row
+            return id;
+        }
+    }
+
+    /// <summary>Where compiled code called the builtin the engine called last,
+    /// innermost first; false when bytecode called it, whose place P gives.</summary>
+    public bool TryGetBuiltinSite(out int builtinId, List<(int CodeFid, int Pc)> frames)
+        => TryDecodeBuiltinSite(_currentBuiltinId, out builtinId, frames);
+
+    /// <summary>The builtin and the frames of <paramref name="site"/>; false
+    /// when it is not one.</summary>
+    public static bool TryDecodeBuiltinSite(int site, out int builtinId, List<(int CodeFid, int Pc)>? frames)
+    {
+        builtinId = -1;
+        if (site < BuiltinSiteBase) return false;
+        var rows = System.Threading.Volatile.Read(ref _builtinSites);
+        int at = site - BuiltinSiteBase;
+        builtinId = rows[at].Builtin;
+        if (frames is not null)
+            for (; at >= 0; at = rows[at].Outer) frames.Add((rows[at].CodeFid, rows[at].Pc));
+        return true;
+    }
 
     /// <summary>Per-engine stream registry. Wired by the
     /// embedding layer at query setup; <c>StreamBuiltins</c> uses it
@@ -1047,11 +1120,28 @@ public sealed partial class Activation
     /// the builtin in progress. The mark makes the queue's next test take its
     /// cold path, which hands the activation to Tier-0 in the code the load
     /// retired; the driver drops it, as it drops a wake whose binding is gone.</summary>
-    public void MarkCodeRetired()
+    public void MarkCodeRetired() => MarkCodeRetired(_ilArtifact);
+
+    private void MarkCodeRetired(int artifact)
     {
         _codeRetired = true;
+        if (artifact != 0) _retiredArtifact = artifact;
         _pendingWakeups.Add((LazyAttrModuleId, 0, 0, RetirementHome));
     }
+
+    // The code the mark is for. A method that ends in a call has left the
+    // stack when the dispatch loop takes the mark at that call, and names
+    // itself no more.
+    private int _retiredArtifact;
+
+    /// <summary>The compiled code a pending mark is for, as
+    /// <see cref="RunningArtifact"/> names one: the method on the stack, or
+    /// the one that ran the load and left by a call since. 0 for none.</summary>
+    public int RetiredArtifact => _ilArtifact != 0 ? _ilArtifact : _retiredArtifact;
+
+    /// <summary>A load retired the method that made the call the dispatch loop
+    /// is about to make, and the mark is still in the queue.</summary>
+    public bool LeftRetiredCode => _codeRetired && _ilArtifact == 0 && _retiredArtifact != 0;
 
     // The home of a retirement mark: no binding, so a backtrack that undoes
     // bindings keeps it; the retired code may be what it resumes.
@@ -1111,7 +1201,7 @@ public sealed partial class Activation
             }
             // A load in the drain marked the owner: the flag, and the mark a
             // later test reads, are set when the drain returns to the code.
-            if (_drainOwners[depth].Retired) MarkCodeRetired();
+            if (_drainOwners[depth].Retired) MarkCodeRetired(artifact);
             if (!ok) return 0;
         }
         if (!_codeRetired) return 1;

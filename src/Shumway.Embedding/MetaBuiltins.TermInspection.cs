@@ -1417,8 +1417,8 @@ public static partial class MetaBuiltins
 
     /// <summary><c>'$listable_predicates'/1</c> — the user-defined
     /// predicates <c>listing/0,1</c> may print, each as a
-    /// <c>pi(Name, Arity, Dynamic)</c> term where <c>Dynamic</c> is
-    /// <c>true</c> or <c>false</c>. Builtins and the library predicates of
+    /// <c>pi(Name, Arity)</c> term, once however many modules have one of
+    /// the name. Builtins and the library predicates of
     /// <c>$prelude</c> / <c>clpfd</c> are excluded.</summary>
     public static bool ListablePredicates(Activation engine)
     {
@@ -1427,37 +1427,23 @@ public static partial class MetaBuiltins
                 "'$listable_predicates'/1 requires a PrologEngine host.");
 
         // ADR-077: the predicate that keeps the clauses of a tabled one is
-        // not listed; the tabled one is, as dynamic when that one is.
-        var listable = new List<(int Fid, bool IsDynamic)>(host.ListablePredicates());
-        HashSet<(string, int)>? keptDynamic = null;
+        // listed under the tabled one's name.
         string keptPrefix = Shumway.Core.GeneratedNames.TableBase;
-        foreach (var (fid, isDynamic) in listable)
-        {
-            var (atomId, arity) = FunctorTable.Lookup(fid);
-            string name = PrologEngine.DemangleLocalName(AtomTable.GetById(atomId)?.Name ?? "?");
-            if (isDynamic && name.StartsWith(keptPrefix, StringComparison.Ordinal))
-                (keptDynamic ??= new()).Add((name.Substring(keptPrefix.Length), arity));
-        }
         var entries = new List<Term>();
-        foreach (var (fid, wasDynamic) in listable)
+        var seen = new HashSet<(string, int)>();
+        foreach (var (fid, _) in host.ListablePredicates())
         {
             var (atomId, arity) = FunctorTable.Lookup(fid);
             string mangled = AtomTable.GetById(atomId)?.Name ?? "?";
             if (PrologEngine.DemangleLocalName(mangled).StartsWith(keptPrefix, StringComparison.Ordinal)) continue;
-            bool isDynamic = wasDynamic
-                || keptDynamic?.Contains((PrologEngine.DemangleLocalName(mangled), arity)) == true;
             // present the user-facing name. Local
             // predicates carry a "user$" (or other module) prefix
             // from ModuleRewrite; surface the unprefixed name so
             // `listing(foo)` finds the predicate the user wrote
             // as `foo(X) :- ...`.
             string name = PrologEngine.DemangleLocalName(mangled);
-            entries.Add(new CompoundTerm("pi", new Term[]
-            {
-                new AtomTerm(name),
-                new IntTerm(arity),
-                new AtomTerm(isDynamic ? "true" : "false"),
-            }));
+            if (!seen.Add((name, arity))) continue;
+            entries.Add(new CompoundTerm("pi", new Term[] { new AtomTerm(name), new IntTerm(arity) }));
         }
 
         Term listTerm = new AtomTerm("[]");
@@ -1467,7 +1453,8 @@ public static partial class MetaBuiltins
         return engine.UnifyRegisterWithCell(0, listCell);
     }
 
-    /// <summary><c>$listing_pred_source(+Name, +Arity)</c>.
+    /// <summary><c>$listing_pred_source(+In, +Name, +Arity)</c>: In is a module,
+    /// <c>*</c> for every module, <c>[]</c> or <c>user</c> for what a goal of <c>user</c> calls.
     /// Prints every AST clause whose head functor matches
     /// <c>Name/Arity</c>, using <see cref="AstTermRenderer"/> so the
     /// original <see cref="Shumway.Compiler.Ast.VarTerm.Name"/> from
@@ -1489,14 +1476,22 @@ public static partial class MetaBuiltins
     {
         if (engine.Host is not PrologEngine host)
             throw new InvalidOperationException(
-                "'$listing_pred_source'/2 requires a PrologEngine host.");
+                "'$listing_pred_source'/3 requires a PrologEngine host.");
 
-        Cell nameCell = MaterializeRegisterAsCell(engine, 0);
-        Cell arityCell = MaterializeRegisterAsCell(engine, 1);
-        if (nameCell.Tag != Tag.Atom || arityCell.Tag != Tag.Int)
+        Cell inCell = MaterializeRegisterAsCell(engine, 0);
+        Cell nameCell = MaterializeRegisterAsCell(engine, 1);
+        Cell arityCell = MaterializeRegisterAsCell(engine, 2);
+        if (inCell.Tag != Tag.Atom || nameCell.Tag != Tag.Atom || arityCell.Tag != Tag.Int)
             return false;
         string displayName = AtomTable.GetById(nameCell.AsAtomId)?.Name ?? "";
         int arity = (int)arityCell.AsInt;
+        string? module = AtomTable.GetById(inCell.AsAtomId)?.Name switch
+        {
+            "*" => null,
+            "[]" or PrologEngine.DefaultModuleName => host.ModuleUserCalls(FunctorTable.Intern(nameCell.AsAtomId, arity)),
+            { } named => named,
+            null => null,
+        };
 
         // ModuleRewrite mangles local predicates as
         // <module>$<name>. The user's `listing(helper)` arrives
@@ -1524,15 +1519,16 @@ public static partial class MetaBuiltins
 
         var output = Shumway.Builtins.IOBuiltins.CurrentWriter(engine);
         int printed = 0;
-        if (keptFids.Count > 0)
-        {
-            output.WriteLine($":- table {displayName}/{arity}.");
-            matchingFids = keptFids;
-        }
+        if (keptFids.Count > 0) matchingFids = keptFids;
         foreach (int fid in matchingFids)
         {
             host.InstallPendingClauses(engine, fid);
-            foreach (var clause in host.ClausesForListing(fid))
+            bool ofModule = module is null || host.IsOfModule(fid, module);
+            if (host.IsDynamic(fid) && ofModule)
+                output.Write(":- dynamic " + displayName + "/" + arity + ".\n");
+            if (keptFids.Count > 0 && ofModule)
+                output.Write(":- table " + displayName + "/" + arity + ".\n");
+            foreach (var clause in host.ClausesForListing(fid, module))
             {
                 PrintAstClause(output, keptFids.Count == 0 ? clause
                     : new Shumway.Compiler.Ast.Clause(clause.Kind,
@@ -1548,7 +1544,7 @@ public static partial class MetaBuiltins
             if (printed == 0)
             {
                 var pre = host.PrecompiledRecordFor(fid);
-                if (pre is not null)
+                if (pre is not null && (module is null || host.IsOfModule(fid, module)))
                 {
                     string clauseWord = pre.ClauseCount == 1 ? "clause" : "clauses";
                     output.WriteLine(

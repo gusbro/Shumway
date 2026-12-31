@@ -44,6 +44,58 @@ public sealed partial class PrologEngine
         return loaded && !m!.IsExportQualified ? DefaultModuleName : module;
     }
 
+    /// <inheritdoc/>
+    object IModuleNames.GoalAsWritten(object goal)
+    {
+        if (goal is not Term root) return goal;
+        // Each compound open on the way down: its arguments once one of them
+        // changed, and the one being rewritten. No C# frame per level: the
+        // term is the program's, as deep as it built it.
+        var open = new List<(CompoundTerm Node, Term[]? Args, int Index)>();
+        Term cur = root;
+        while (true)
+        {
+            while (cur is CompoundTerm c)
+            {
+                if (c.Functor == ModuleRewrite.MqualFunctor && c.Args.Length == 2) { cur = c.Args[1]; continue; }
+                if (c.Args.Length == 0) break;
+                open.Add((c, null, 0));
+                cur = c.Args[0];
+            }
+            Term done = cur is AtomTerm a && WrittenName(a.Name) is { } bare ? new AtomTerm(bare) : cur;
+            while (true)
+            {
+                if (open.Count == 0) return done;
+                var (node, args, index) = open[^1];
+                if (!ReferenceEquals(done, node.Args[index]))
+                {
+                    args ??= (Term[])node.Args.Clone();
+                    args[index] = done;
+                }
+                if (++index < node.Args.Length)
+                {
+                    open[^1] = (node, args, index);
+                    cur = node.Args[index];
+                    break;
+                }
+                open.RemoveAt(open.Count - 1);
+                string? name = WrittenName(node.Functor);
+                done = args is null && name is null
+                    ? node
+                    : new CompoundTerm(name ?? node.Functor, args ?? node.Args) { Position = node.Position };
+            }
+        }
+    }
+
+    // The name a predicate of a loaded module has in its text, when
+    // <paramref name="stored"/> is the one it is stored under; else null.
+    private string? WrittenName(string stored)
+    {
+        int at = stored.IndexOf('$');
+        return at > 0 && at < stored.Length - 1 && _modules.ContainsKey(stored.Substring(0, at))
+            ? stored.Substring(at + 1) : null;
+    }
+
     // A builtin or a predicate of the prelude, and no public the program put
     // in its place.
     private bool IsSystemsOwn(int fid)

@@ -49,6 +49,9 @@ public sealed class PrologRuntimeException : Exception
     /// error term.</summary>
     public object? Value { get; private set; }
 
+    /// <summary>The culprit, as the host rewrote it.</summary>
+    internal void ReplaceValue(object value) => Value = value;
+
     public PrologRuntimeException(string kind, string detail = "")
         : base(string.IsNullOrEmpty(detail) ? kind : $"{kind}: {detail}")
     {
@@ -86,6 +89,11 @@ public sealed class PrologRuntimeException : Exception
     /// term's Context slot can carry the proper indicator. Idempotent —
     /// a re-stamp from an outer dispatch (e.g. a meta-call) is ignored
     /// so the innermost builtin's identity wins.</summary>
+    /// <summary>The call of a builtin compiled code raised the error at, when
+    /// the code that raised it was given one
+    /// (<see cref="Activation.EncodeBuiltinSite"/>); -1 otherwise.</summary>
+    public int BuiltinSite { get; init; } = -1;
+
     public void StampBuiltin(string name, int arity)
     {
         if (BuiltinName is null)

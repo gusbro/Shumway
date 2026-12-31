@@ -525,3 +525,13 @@ bindings, or lost a solution.
 solve or the collector, found by the walk that finds a builtin that pushes a
 choice point. The recogniser of a guard and the description of a callee
 inlined in one refuse it. Tests: `GuardThatRunsAGoalTests`.
+
+## Amendment (2026-12-30): a builtin that names the choice point on top keeps the clause's
+
+`'$choice_level'/1` and `'$soft_cut'/1`, which the lowering of `*->` calls,
+name the choice point on top. While a clause keeps its alternative in IL
+locals that is an older one: a soft cut followed by `!`, or inside `\+`,
+removed the caller's clauses. `BuiltinEntry.NamesChoicePoint` says it of a
+builtin; the recogniser of a guard and the description of a callee inlined in
+one refuse it, as they refuse a builtin that may run a goal.
+Tests: `GoalShapeTests`.

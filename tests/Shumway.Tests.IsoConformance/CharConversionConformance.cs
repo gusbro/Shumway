@@ -19,8 +19,8 @@ public class CharConversionConformance
     public void CharConversion_RegistersMapping_VisibleViaCurrent()
     {
         var e = new PrologEngine();
-        Assert.True(e.Query("char_conversion('a', 'b').").Success);
-        var sol = e.Query("current_char_conversion('a', X).");
+        Assert.True(e.Ask("char_conversion('a', 'b').").Success);
+        var sol = e.Ask("current_char_conversion('a', X).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("b"), sol["X"]);
     }
@@ -29,17 +29,17 @@ public class CharConversionConformance
     public void CharConversion_IdentityRemovesEntry()
     {
         var e = new PrologEngine();
-        e.Query("char_conversion('a', 'b').");
-        e.Query("char_conversion('a', 'a').");
-        Assert.Empty(e.QueryAll("current_char_conversion('a', _).").ToList());
+        e.Ask("char_conversion('a', 'b').");
+        e.Ask("char_conversion('a', 'a').");
+        Assert.Empty(e.AskAll("current_char_conversion('a', _).").ToList());
     }
 
     [Fact]
     public void CurrentCharConversion_EnumeratesAll_ViaBacktracking()
     {
         var e = new PrologEngine();
-        e.Query("char_conversion('a', 'b'), char_conversion('c', 'd').");
-        var sols = e.QueryAll("current_char_conversion(I, O).").ToList();
+        e.Ask("char_conversion('a', 'b'), char_conversion('c', 'd').");
+        var sols = e.AskAll("current_char_conversion(I, O).").ToList();
         Assert.Equal(2, sols.Count);
     }
 
@@ -49,7 +49,7 @@ public class CharConversionConformance
         // §8.14.5.3: not a one-char atom → representation_error(character)
         // (current_char_conversion/2 is the one that uses type_error).
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(char_conversion(123, 'a'), error(representation_error(F), _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("character"), sol["F"]);
@@ -59,7 +59,7 @@ public class CharConversionConformance
     public void CharConversion_InstantiationError_OnUnboundArg()
     {
         var e = new PrologEngine();
-        var sol = e.Query(
+        var sol = e.Ask(
             "catch(char_conversion(_, 'a'), error(E, _), true).");
         Assert.True(sol.Success);
         Assert.Equal(Atom("instantiation_error"), sol["E"]);
@@ -72,9 +72,9 @@ public class CharConversionConformance
         // lexer honours it on subsequent consults.
         var e = new PrologEngine();
         e.Flags.CharConversionEnabled = true;
-        e.Query("char_conversion('Q', 'q').");
+        e.Ask("char_conversion('Q', 'q').");
         // 'Q' in an unquoted context (atom start) maps to 'q'.
         e.ConsultString("Q.");
-        Assert.True(e.Query("q.").Success);
+        Assert.True(e.Ask("q.").Success);
     }
 }

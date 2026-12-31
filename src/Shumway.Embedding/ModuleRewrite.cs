@@ -792,6 +792,7 @@ public static class ModuleRewrite
         ("\\+", 1) => Pos0,
         ("not", 1) => Pos0,
         ("call", 1) => Pos0,
+        ("$call", >= 3) => Pos0,
         ("call", 2) => Pos0,
         ("call", 3) => Pos0,
         ("call", 4) => Pos0,

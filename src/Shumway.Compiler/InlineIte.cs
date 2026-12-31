@@ -83,7 +83,7 @@ public static class InlineIte
         ("findall", 3) or ("findall", 4) or ("bagof", 3) or ("setof", 3) => true,
         ("forall", 2) or ("catch", 3) or ("throw", 1) => true,
         ("call", _) => true,
-        ("$get_cut_barrier", 1) or ("$call", 2) => true,
+        ("$get_cut_barrier", 1) or ("$call", _) => true,
         _ => false,
     };
 }

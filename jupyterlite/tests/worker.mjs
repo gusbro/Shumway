@@ -20,8 +20,9 @@ const SAFARI = 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko)
 
 /** The worker at `address`, in a browser that says it is `userAgent`. Answers
  *  the headers it gives the response to a request for `path`; `asked` has how
- *  it asked the server for each. */
-function worker(address, userAgent) {
+ *  it asked the server for each. `status` gives the status of an answer, by
+ *  how it was asked for. */
+function worker(address, userAgent, status = () => 200) {
   const handlers = {};
   const asked = [];
   const nothing = { match: async () => undefined, put: async () => {}, addAll: async () => {} };
@@ -36,7 +37,7 @@ function worker(address, userAgent) {
     caches: { open: async () => nothing, match: async () => undefined, keys: async () => [], delete: async () => true },
     fetch: async (request, options) => {
       asked.push(options?.cache ?? 'as the browser would');
-      return new Response('body', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+      return new Response('body', { status: status(asked.at(-1)), headers: { 'Content-Type': 'text/plain' } });
     }
   });
   const get = async (path, mode = 'no-cors') => {
@@ -46,6 +47,7 @@ function worker(address, userAgent) {
       respondWith: (response) => { answer = response; }
     });
     assert.ok(answer, `the worker left ${path} to the browser`);
+    get.status = (await answer).status;
     return (await answer).headers;
   };
   get.asked = asked;
@@ -126,6 +128,17 @@ await check('a file whose name stays is asked of the server each time', async ()
     '/site/jupyter/files/some.default.json',     // seven letters that are a word
     '/site/jupyter/files/some.defaced.js'])      // and seven that could be hex digits
     assert.equal(await how(path), 'no-cache', path);
+});
+
+await check('a bad answer the browser kept is asked of the server again', async () => {
+  const kept = (cache) => (cache === 'reload' ? 200 : 404);
+  const get = worker('https://host/site/sw.js', CHROMIUM, kept);
+  await get('/site/_framework/Some.Assembly.5xk2j9a0bq.wasm');
+  assert.deepEqual(get.asked, ['as the browser would', 'reload']);
+  assert.equal(get.status, 200);
+  const gone = worker('https://host/site/sw.js', CHROMIUM, () => 404);
+  await gone('/site/_framework/Some.Assembly.5xk2j9a0bq.wasm');
+  assert.equal(gone.status, 404);
 });
 
 console.log(`${failures} failed`);
