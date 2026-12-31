@@ -1570,49 +1570,6 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         return engine;
     }
 
-    // The engine whose builtin made this one, for a query run inside it.
-    private PrologEngine? _madeBy;
-
-    /// <summary>Builds a peer <see cref="PrologEngine"/> sharing this engine's
-    /// consulted modules and operator declarations. Used by meta-builtins like
-    /// <c>findall/3</c> that need to enumerate every solution of a goal
-    /// independently of the calling engine's choice-point stack.</summary>
-    internal PrologEngine CreateSubEngine()
-    {
-        InstallAllPendingClauses(null);
-        var sub = new PrologEngine { Out = Out, _madeBy = this, QueryMemoryLimit = QueryMemoryLimit };
-        sub._directory.LimitAs(_directory);
-        // Replace the sub-engine's default empty module set with deep copies
-        // of ours so modifications in the sub-engine never bleed back.
-        sub._modules.Clear();
-        foreach (var (name, manifest) in _modules)
-        {
-            var copy = new ModuleManifest(name) { NamedOnly = manifest.NamedOnly, Linked = manifest.Linked };
-            copy.Clauses.AddRange(manifest.Clauses);
-            copy.ShippedClauses.AddRange(manifest.ShippedClauses);
-            copy.PublicFunctors.UnionWith(manifest.PublicFunctors);
-            copy.DynamicFunctors.UnionWith(manifest.DynamicFunctors);
-            sub._modules[name] = copy;
-        }
-        // The copies of the facts kept as images claim their atoms in the
-        // sub-engine (ADR-003): a change of its store outside a run.
-        sub.HostChange(() =>
-        {
-            _dynStore.CopyInto(sub._dynStore);
-            foreach (var (fid, clauses) in _dynStore.Slots)
-                sub._dynStore[fid] = new List<Clause>(clauses);
-        });
-        foreach (var (fid, pred) in _dynamicPredicateCache)
-            sub._dynamicPredicateCache[fid] = pred;
-        // The sub-engine shares the parent's static program, so the
-        // parent's compiled-static-predicate cache is valid
-        // for it — pass it through so a meta-call's sub-engine query
-        // doesn't recompile the whole program from scratch.
-        foreach (var (fid, pred) in _staticPredicateCache)
-            sub._staticPredicateCache[fid] = pred;
-        return sub;
-    }
-
     /// <summary>Snapshot of every module currently loaded into the engine.
     /// Useful for tests and tooling; the underlying objects are live and
     /// shouldn't be mutated directly.</summary>

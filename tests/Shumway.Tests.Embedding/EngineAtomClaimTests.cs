@@ -19,7 +19,7 @@ public sealed class EngineAtomClaimTests
 {
     static EngineAtomClaimTests()
     {
-        MadeEngineBuiltin.Register();
+        NestedQueryBuiltin.Register();
         BuiltinsRegistry.Register("$atom_collect", 0, _ =>
         {
             AtomTable.RequestCollection();
@@ -162,20 +162,6 @@ public sealed class EngineAtomClaimTests
     }
 
     [Fact]
-    public void AnEngineWhoseBuiltinRunsAnotherHasItsOwnClaimant()
-    {
-        Claims.Clear();
-        Running.Clear();
-        Run(e => Assert.True(e.Query(
-            "'$engine_claim_probe', '$in_made_engine'('''$engine_claim_probe''').").Success));
-
-        Assert.Equal(2, Claims.Count);
-        Assert.NotNull(Claims[1]);
-        Assert.NotSame(Claims[0], Claims[1]);
-        Assert.Equal(new[] { true, true }, Running);
-    }
-
-    [Fact]
     public void ARunningEngineMarksAtTheSafePointsOfItsQuery()
     {
         string s = Suffix();
@@ -188,6 +174,6 @@ public sealed class EngineAtomClaimTests
     {
         string s = Suffix();
         Run(e => Assert.True(e.Query($"atom_concat(gk_, '{s}', K), nb_setval(K, 1), "
-            + "'$in_made_engine'('''$atom_collect'', countdown(10), ''$atom_collected''').").Success));
+            + "'$in_nested_query'('''$atom_collect'', countdown(10), ''$atom_collected''').").Success));
     }
 }
