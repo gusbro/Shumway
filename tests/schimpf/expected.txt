@@ -1,0 +1,3 @@
+summary(total(945),ok(914),failed(24),skipped(7),broken(0),malformed(8),non_test(0))
+failed 130 373 395 403 622 708 760 762 774 785 786 787 788 793 816 817 818 822 823 856 864 865 900 901
+skipped 357 358 361 388 393 394 396

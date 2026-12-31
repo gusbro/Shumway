@@ -45,6 +45,19 @@ summary(total(945),ok(914),failed(24),skipped(7),broken(0),malformed(8),non_test
   syntax); they are counted, not silently dropped.
 - **broken 0** — no test escaped the harness protocol.
 
+## The check
+
+`bash tests/conformance.sh`, from the root of the repository, runs the suite
+and compares the summary and the numbers of the failing and skipped tests
+with `expected.txt`. Any difference is an error, a test that now passes
+included. It runs once a week in CI (`.github/workflows/conformance.yml`),
+which downloads the suite, and in the `full` gate when `suite/` is on the
+machine.
+
+When a change makes a test pass, or a new divergence is accepted, record the
+result with `bash tests/conformance.sh --write-expected` and commit
+`expected.txt` with the change.
+
 ## Layout
 
 | File | Contents |

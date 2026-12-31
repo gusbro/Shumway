@@ -3,7 +3,7 @@
 #   powershell -File tests/gate.ps1                 # level from the changed files
 #   powershell -File tests/gate.ps1 -Level step     # Core, Interpreter, Compiler, ISO, Embedding
 #   powershell -File tests/gate.ps1 -Level engine   # + the wasm tests (Release, diagnostics)
-#   powershell -File tests/gate.ps1 -Level full     # + every Slow test, the net48 and web builds: before a merge
+#   powershell -File tests/gate.ps1 -Level full     # + every Slow test, the net48 and web builds, the conformance suites: before a merge
 #   powershell -File tests/gate.ps1 -Areas il,bundle   # + the Slow tests of those areas
 #   powershell -File tests/gate.ps1 -Level aot      # Native AOT alone: every two weeks, or by hand
 #   powershell -File tests/gate.ps1 -Level package  # the NuGet package alone: by hand, before it is published
@@ -189,6 +189,17 @@ if ($netfx) {
 }
 if ($Level -eq 'full') {
     Step 'web build' { dotnet build src/Shumway.Web/ --nologo -v q }
+    # The conformance suites written outside the project, when their data is
+    # on this machine (tests/conformance.sh). Git's bash: `bash` alone may be
+    # another system's.
+    Step 'conformance' {
+        $bash = Join-Path (Split-Path (Split-Path (Get-Command git).Source)) 'bin\bash.exe'
+        if (-not (Test-Path $bash)) { 'RESULT: SKIPPED conformance suites, no bash beside git'; $global:LASTEXITCODE = 0 }
+        else {
+            dotnet build -c Release --nologo -v q | Out-Null
+            & $bash tests/conformance.sh --skip-missing
+        }
+    }
 }
 "gate {0} in {1:N0} s: {2}" -f $Level, $sw.Elapsed.TotalSeconds, $(if ($failed) { 'FAILED' } else { 'PASSED' })
 if ($failed) { exit 1 }

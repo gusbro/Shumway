@@ -1,0 +1,8 @@
+# suite, the least number of rows it has, the rows that may fail (- for none)
+syntax 381 -
+number_chars 89 -
+variable_names 63 -
+length 37 -
+phrase 58 -
+cleanup 23 -
+dif 26 -

@@ -1,0 +1,63 @@
+# The two conformance suites written outside this project, once a week and
+# when their runners or what is expected of them change. Their data is not in
+# the repository: the test patterns are downloaded once and cached, and the
+# conformity suites are read from their site on each run, which is how a new
+# row there is noticed. A failure says either that the engine changed an
+# answer or that the site has a row the engine does not pass yet; the step's
+# output names the tests.
+
+name: Conformance suites
+
+on:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - tests/conformance.sh
+      - tests/schimpf/**
+      - tests/conformity/**
+      - .github/workflows/conformance.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    # What is expected was recorded on Windows: some of the test patterns
+    # are about files the system does not let a program write.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build -c Release --nologo -v q
+
+      - name: The test patterns, from the cache
+        uses: actions/cache@v4
+        with:
+          path: tests/schimpf/suite
+          key: iso-test-patterns-2013
+
+      - name: Run the suites
+        shell: bash
+        run: bash tests/conformance.sh --fetch
+
+      - name: Keep the output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-output
+          path: |
+            tests/conformance-out/
+            tests/conformity/artifacts/results.txt
+          if-no-files-found: ignore
