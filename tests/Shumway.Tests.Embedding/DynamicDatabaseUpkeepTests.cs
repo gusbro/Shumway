@@ -243,4 +243,73 @@ public sealed class DynamicDatabaseUpkeepTests
         Assert.True(engine.PersistentInvalidations > before);
         Assert.True(engine.Query("catch(big(_, _), error(existence_error(procedure, big/2), _), true).").Success);
     }
+
+    private const string Walked = @"
+        :- dynamic p/1, q/1.
+        p(1). p(2). p(X) :- q(X). p(4).
+        q(3).
+        churn(0) :- !.
+        churn(K) :- assertz(p(new(K))), retract(p(new(K))), K1 is K - 1, churn(K1).
+        ";
+
+    // A goal that walks a predicate while another part of the program adds
+    // clauses to it and retracts them: none of those is the goal's to see,
+    // so they leave the chain while its choice point rests there.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void ClausesAGoalCannotSee_LeaveTheChainWhileItWalks(int threshold)
+    {
+        var engine = Engine(Walked, threshold);
+        long before = engine.ChainReclaims;
+        Assert.True(engine.Query("findall(X, ( p(X), churn(300) ), L), L == [1,2,3,4].").Success);
+        Assert.True(engine.ChainReclaims > before, "no sweep ran under the resting choice point");
+        Assert.True(engine.Query("findall(X, p(X), L), L == [1,2,3,4].").Success);
+    }
+
+    // The clauses it has yet to see stay: one retracted after the goal began
+    // is still its to reach, whatever else comes and goes meanwhile.
+    [Theory]
+    [InlineData(0, "retract(p(2))", "[1,2,3,4]", "[1,3,4]")]
+    [InlineData(1, "retract(p(2))", "[1,2,3,4]", "[1,3,4]")]
+    [InlineData(0, "retract(p(4))", "[1,2,3,4]", "[1,2,3]")]
+    [InlineData(1, "retract(p(4))", "[1,2,3,4]", "[1,2,3]")]
+    [InlineData(0, "retract(q(3))", "[1,2,4]", "[1,2,4]")]
+    [InlineData(0, "( retract(p(2)), retract(p(4)) )", "[1,2,3,4]", "[1,3]")]
+    [InlineData(1, "( retract(p(2)), retract(p(4)) )", "[1,2,3,4]", "[1,3]")]
+    public void AClauseRetractedUnderAGoal_IsStillItsToSee(int threshold, string change, string seen, string after)
+    {
+        var engine = Engine(Walked, threshold);
+        Assert.True(engine.Query(
+            $"findall(X, ( p(X), ( X == 1 -> {change} ; true ), churn(300) ), L), L == {seen}.").Success);
+        Assert.True(engine.Query($"findall(X, p(X), L), L == {after}.").Success);
+    }
+
+    // Its choice point on a clause that came after it began, which is then
+    // retracted: the goal ends where its own clauses end.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AGoalRestingOnALaterClause_EndsWhereItsOwnEnd(int threshold)
+    {
+        var engine = Engine(Walked, threshold);
+        Assert.True(engine.Query(
+            "findall(X, ( p(X), ( X == 4 -> assertz(p(9)), retract(p(9)), churn(300), assertz(p(10)) ; churn(20) ) ), L),"
+            + " L == [1,2,3,4].").Success);
+        Assert.True(engine.Query("findall(X, p(X), L), L == [1,2,3,4,10].").Success);
+    }
+
+    // Two goals at different places of the same predicate, each with its
+    // own view.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void TwoGoalsWalkingOnePredicate_EachSeesItsOwn(int threshold)
+    {
+        var engine = Engine(Walked, threshold);
+        Assert.True(engine.Query(
+            "findall(X-Ys, ( p(X), ( X == 2 -> retract(p(4)) ; true ), churn(100),"
+            + " findall(Y, ( p(Y), churn(50) ), Ys) ), L),"
+            + " L == [1-[1,2,3,4], 2-[1,2,3], 3-[1,2,3], 4-[1,2,3]].").Success);
+    }
 }

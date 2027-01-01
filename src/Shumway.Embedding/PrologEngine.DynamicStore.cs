@@ -640,10 +640,18 @@ public sealed partial class PrologEngine
         return set;
     }
 
+    // Whether a choice point of the activation holds the sweep back: one
+    // that resumes at an entry of the chain and has yet to see a clause
+    // retracted since the last sweep (ADR-015, unlinking). One that resumes
+    // at a live entry and whose view holds none of them loses nothing: the
+    // entries the sweep unlinks are ones its check_visible would pass over.
+    // Resuming at a dead entry it holds back all the same: unlinked, that
+    // entry is no longer the chain's, and a later sweep would not find the
+    // choice point there.
     private bool ChoicePointInChain(Activation activation, DynChainState chain,
-        int lo, int hi, ref HashSet<int>? chainAddrs, ref int walked)
+        int lo, int hi, ref HashSet<int>? chainAddrs, ref int walked, byte[] program)
     {
-        foreach (var (_, savedBp, _) in activation.EnumerateChoicePoints())
+        foreach (var (stackB, savedBp, arity) in activation.EnumerateChoicePoints())
         {
             walked++;
             if (savedBp < lo || savedBp > hi) continue;
@@ -652,7 +660,11 @@ public sealed partial class PrologEngine
                 ChainAddressSetsBuilt++;
                 chainAddrs = BuildChainAddressSet(chain);
             }
-            if (chainAddrs.Contains(savedBp)) return true;
+            if (!chainAddrs.Contains(savedBp)) continue;
+            walked += chain.Entries.Count;
+            if (!chain.IsLiveEntryAt(savedBp)
+                || chain.HoldsRetiredVisibleAt(activation.ViewGenOf(stackB, arity), program))
+                return true;
         }
         return false;
     }
@@ -720,12 +732,13 @@ public sealed partial class PrologEngine
         if (chain.HeadClauseAddr > hi) hi = chain.HeadClauseAddr;
         HashSet<int>? chainAddrs = null;
         int walked = 0;
-        bool inChain = ChoicePointInChain(engine, chain, lo, hi, ref chainAddrs, ref walked);
+        byte[] code = engine.CurrentProgram;
+        bool inChain = ChoicePointInChain(engine, chain, lo, hi, ref chainAddrs, ref walked, code);
         // The goal walking the chain may be a suspended activation's: a
         // query nested in another runs on the same buffer.
         if (!inChain && ChainPatcher.OthersOnBuffer(engine) is { } others)
             foreach (var other in others)
-                if (ChoicePointInChain(other, chain, lo, hi, ref chainAddrs, ref walked))
+                if (ChoicePointInChain(other, chain, lo, hi, ref chainAddrs, ref walked, code))
                 {
                     inChain = true;
                     break;

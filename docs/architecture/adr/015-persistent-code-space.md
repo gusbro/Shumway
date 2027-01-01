@@ -313,11 +313,18 @@ pointed past them. Their bytes and their own `<next>` stay, since a choice
 point may resume there.
 
 **When.** A sweep of a predicate does not run while a choice point resumes
-at one of its chain entries. That goal began before the retracts and has to
-see the clauses they removed (section 3): its own next entry is intact
-either way, but a live entry further on would send it past the dead ones
-that follow. The choice points are those of every open activation on the
-buffer, not only the one that retracts: a query nested in another (a
+at one of its chain entries and its goal has yet to see a clause the sweep
+would unlink. A goal that began before a retract has to see the clause it
+removed (section 3): its own next entry is intact either way, but a live
+entry further on would send it past the dead ones that follow. The choice
+point holds its goal's view, and each dead entry its stamps, so the sweep
+asks: it waits when one of the clauses retracted since the last sweep is
+in that view, and when the choice point resumes at a dead entry. A goal
+resting on a live clause whose view holds none of them loses nothing, and
+the sweep runs under it: a loop driven by failure over a predicate that
+its own body adds to and retracts from would otherwise keep every clause
+it ever retracted. The choice points are those of every open activation on
+the buffer, not only the one that retracts: a query nested in another (a
 foreign predicate that runs a query, a consult) starts on the buffer the
 suspended one is on.
 

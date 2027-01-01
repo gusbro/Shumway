@@ -1229,6 +1229,24 @@ internal sealed class DynChainState
             map.Remove(e.EntryAddr);
     }
 
+    /// <summary>Whether a call whose view of the database is
+    /// <paramref name="view"/> sees a clause retracted since the last sweep.</summary>
+    public bool HoldsRetiredVisibleAt(long view, byte[] prog)
+    {
+        foreach (var e in _retiredInGroups)
+            if (VisibleAt(e, view, prog)) return true;
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="addr"/> is where a live clause's
+    /// chunk starts.</summary>
+    public bool IsLiveEntryAt(int addr)
+    {
+        foreach (var e in Entries)
+            if (!e.Retired && e.ChunkAddr == addr) return true;
+        return false;
+    }
+
     /// <summary>The entries the sweep has just taken out of the chain leave
     /// the groups: no choice point can be among them any more.</summary>
     public void DropSwept()
