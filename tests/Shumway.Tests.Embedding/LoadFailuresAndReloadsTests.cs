@@ -170,6 +170,31 @@ public sealed class LoadFailuresAndReloadsTests : IDisposable
         Assert.DoesNotContain(":- endif", _warnings.ToString());
     }
 
+    // The separate compiler keeps the clauses a consult keeps, and says the same.
+    [Fact]
+    public void TheSeparateCompiler_ReportsThemTheSame()
+    {
+        File("cinner.pl", ":- if(fail).\nnever(1).\n");
+        string path = File("croot.pl", ":- public k/1.\nk(1).\n:- include(cinner).\nk(2).\n:- endif.\nk(3).\n:- if(true).\n");
+        var result = ShmoCompiler.TryCompileFile(path, ShmoBuildMode.Release);
+        Assert.Empty(result.Errors);
+        Assert.NotNull(result.Object);
+        var texts = new System.Collections.Generic.List<string>();
+        foreach (var w in result.Warnings) texts.Add((w.File is null ? "" : Path.GetFileName(w.File) + ": ") + w.Message);
+        Assert.Contains(texts, t => t.StartsWith("cinner.pl: ends with an ':- if'"));
+        Assert.Contains(texts, t => t.Contains("':- endif' with no ':- if'"));
+        Assert.Contains(texts, t => t.StartsWith("ends with an ':- if'"));
+        // The three clauses are there: none was dropped with the open if.
+        var bytes = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { result.Object! },
+            EntryPoints = new[] { new PredicateRef("k", 1) },
+            BakePrelude = true,
+        }).Bytes!;
+        var engine = PrologEngine.FromBundle(BundleReader.FromBytes(bytes));
+        Assert.True(engine.Query("findall(X, k(X), L), L == [1,2,3].").Success);
+    }
+
     // ----- a restored state, and a declaration for another module -----
 
     [Fact]
