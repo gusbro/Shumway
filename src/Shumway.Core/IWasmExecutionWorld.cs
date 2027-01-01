@@ -77,7 +77,7 @@ public interface IWasmExecutionWorld
 
     /// <summary>Opens a chain against the engine's live state: areas staged,
     /// mailbox filled. The caller must Dispose exactly once. Chains nest only
-    /// through builtins (a findall sub-engine, a reentrant solve), and the
+    /// through builtins (a reentrant solve), and the
     /// builtin path re-syncs around the nested work, so each context is
     /// self-contained.</summary>
     IWasmChainContext BeginChain(Activation engine);

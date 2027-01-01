@@ -94,8 +94,8 @@ public sealed class BuiltinEntry
 
     /// <summary>True for a builtin that can replace or drop compiled code while
     /// it runs (assert, retract, abolish, the consult family, the clause
-    /// collectors, the tier switch), or run another activation (a sub-engine, a
-    /// foreign predicate). Compiled code names itself to its activation before
+    /// collectors, the tier switch), or run another activation (a
+    /// foreign predicate that queries the engine). Compiled code names itself to its activation before
     /// calling one, so the code stays claimed while its method is on the stack
     /// (ADR-003); every other call needs no such store.</summary>
     public bool MayChangeCode { get; internal set; }

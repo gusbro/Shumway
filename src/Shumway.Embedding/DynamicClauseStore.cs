@@ -322,20 +322,6 @@ internal sealed class DynamicClauseStore
     /// an empty slot included.</summary>
     public bool HoldsOnlyFacts(int fid) => !_notFacts.ContainsKey(fid);
 
-    /// <summary>Deep-copies this store's contents into
-    /// <paramref name="target"/> (fresh clause lists; shared Clause objects —
-    /// clauses are immutable ASTs or images). Used by sub-engine creation.</summary>
-    public void CopyInto(DynamicClauseStore target)
-    {
-        target._functors.UnionWith(_functors);
-        foreach (var (fid, clauses) in _clauses)
-        {
-            var copy = new List<Clause>(Dense(fid, clauses));
-            target._clauses[fid] = copy;
-            foreach (var c in copy) target.Claim(fid, c);
-        }
-    }
-
     // ----- open retract enumerations -----
 
     /// <summary>A retract/1 enumeration that has not copied its remaining
