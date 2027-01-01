@@ -138,7 +138,7 @@ public static class ShmoReader
         {
             string name = ReadLengthPrefixedUtf8(br);
             int arity = (int)br.ReadUInt32();
-            bool multifile = br.ReadBoolean();
+            byte seedFlags = br.ReadByte();
             uint clauseCount = br.ReadUInt32();
             var encoded = new byte[clauseCount][];
             for (uint j = 0; j < clauseCount; j++)
@@ -152,7 +152,7 @@ public static class ShmoReader
                 encoded[j] = bytes;
             }
             dynamicSeeds[i] = new ShmoDynamicSeed(
-                new PredicateRef(name, arity), encoded, multifile);
+                new PredicateRef(name, arity), encoded, (seedFlags & 1) != 0, (seedFlags & 2) != 0);
         }
 
         // clauseTerms trailer (the LTO channel).

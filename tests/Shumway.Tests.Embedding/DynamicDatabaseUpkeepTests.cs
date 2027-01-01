@@ -141,4 +141,34 @@ public sealed class DynamicDatabaseUpkeepTests
             Assert.True(engine.Query("assertz(plain(1)), asserta(plain(0)), findall(X, plain(X), L), L == [0,1].").Success);
         }
     }
+
+    // The same predicate in a linked program: its rules run, and the mark
+    // that refuses the assert comes with the bundle.
+    [Theory]
+    [InlineData(ShmoBuildMode.Release)]
+    [InlineData(ShmoBuildMode.Debug)]
+    public void InALinkedProgram_ItsRulesRun_AndTheAssertIsRefused(ShmoBuildMode mode)
+    {
+        const string program =
+            ":- public go/1.\n"
+            + ":- dynamic(s/2).\n"
+            + "s(X, S), X > 0 => ( X > 10 -> S = big ; S = small ).\n"
+            + "s(0, S) => S = zero.\n"
+            + ":- dynamic(plain/1).\n"
+            + "plain(1).\n"
+            + "go(r(A, B, C, D, E)) :- s(99, A), s(0, B),\n"
+            + "    catch(s(-1, _), error(existence_error(matching_rule, _), _), C = no_rule),\n"
+            + "    catch(assertz(s(99, asserted)), error(permission_error(assert, procedure, s/2), _), D = refused),\n"
+            + "    assertz(plain(2)), findall(X, plain(X), E).\n";
+        byte[] bytes = ShmoLinker.Link(new LinkConfig
+        {
+            Objects = new[] { ShmoCompiler.CompileSource(program, "ssl", mode) },
+            EntryPoints = new[] { new PredicateRef("go", 1) },
+            BakePrelude = true,
+        }).Bytes!;
+        var engine = PrologEngine.FromBundle(BundleReader.FromBytes(bytes));
+        for (int round = 0; round < 2; round++)
+            Assert.True(engine.Query("go(R), R = r(big, zero, no_rule, refused, [1|_]), s(3, S), S == small.").Success,
+                $"round {round}");
+    }
 }
