@@ -1749,6 +1749,34 @@ internal sealed class DynChainTable
     /// clause chunks by address (DynamicCodePatcher.NoteCodeUnit).</summary>
     public List<byte[]>? LiteralUnits;
     public Dictionary<int, byte[]>? LiteralChunks;
+    /// <summary>The dynamic region the buffer was built with. A clause in it
+    /// is part of one unit, whose literals only a new buffer releases; a
+    /// clause added later is a chunk, released when it is swept.</summary>
+    public int LaidOutStart, LaidOutEnd;
+
+    /// <summary>The bytes of that region whose predicates were abolished in
+    /// place: what waits for a new buffer to be released.</summary>
+    public int LaidOutAbolished;
+
+    /// <summary>Whether abolishing <paramref name="chain"/> in place leaves
+    /// little enough of the region waiting: under an eighth of it, or 16 KB.
+    /// Past that a new buffer is worth its cost, and frees it all.</summary>
+    public bool TakeAbolishInPlace(DynChainState chain)
+    {
+        int bytes = 0;
+        if (LaidOutEnd > LaidOutStart)
+            foreach (var e in chain.Entries)
+            {
+                if (e.Retired) continue;
+                int at = e.ChunkAddr >= 0 ? e.ChunkAddr : e.EntryAddr;
+                if (at >= LaidOutStart && at < LaidOutEnd) bytes += Math.Max(e.ChunkLength, 1);
+            }
+        if (bytes == 0) return true;
+        int room = Math.Max(16 * 1024, (LaidOutEnd - LaidOutStart) / 8);
+        if (LaidOutAbolished + bytes > room) return false;
+        LaidOutAbolished += bytes;
+        return true;
+    }
 
     /// <summary>The atoms the code units of this buffer claim (ADR-003), the
     /// clause chunks by address with their end.</summary>

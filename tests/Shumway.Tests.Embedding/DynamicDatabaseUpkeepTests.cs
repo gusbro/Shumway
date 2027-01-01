@@ -171,4 +171,76 @@ public sealed class DynamicDatabaseUpkeepTests
             Assert.True(engine.Query("go(R), R = r(big, zero, no_rule, refused, [1|_]), s(3, S), S == small.").Success,
                 $"round {round}");
     }
+
+    // A handler that starts by abolishing its scratch predicate: the program
+    // must not be laid out again for each abolish.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Abolish_DoesNotLayTheProgramOutAgain(int threshold)
+    {
+        var engine = Engine(@"
+            :- dynamic tmp/1.
+            tmp(0).
+            handle(N, L) :- abolish(tmp/1), assertz(tmp(N)), M is N + 1, assertz(tmp(M)), findall(X, tmp(X), L).
+            probe(R) :- catch(( tmp(_) -> R = yes ; R = no ), error(existence_error(procedure, tmp/1), _), R = unknown).
+            ", threshold);
+        Assert.True(engine.Query("handle(1, L), L == [1,2].").Success);
+        Assert.True(engine.Query("handle(1, L), L == [1,2].").Success);
+        long before = engine.PersistentInvalidations;
+        long builds = engine.ProgramProductBuilds;
+        for (int n = 2; n < 60; n++)
+            Assert.True(engine.Query($"handle({n}, L), L == [{n},{n + 1}].").Success, $"query {n}");
+        Assert.Equal(before, engine.PersistentInvalidations);
+        Assert.Equal(builds, engine.ProgramProductBuilds);
+        // From the program's own code too, before and after.
+        for (int round = 0; round < 3; round++)
+        {
+            Assert.True(engine.Query("probe(R), R == yes.").Success);
+            Assert.True(engine.Query("abolish(tmp/1), probe(R), R == unknown.").Success);
+            Assert.True(engine.Query("probe(R), R == unknown.").Success);
+            Assert.True(engine.Query("assertz(tmp(5)), probe(R), R == yes.").Success);
+        }
+        Assert.Equal(before, engine.PersistentInvalidations);
+
+        // Abolished, it is unknown, in the query that abolishes it and after;
+        // and an assert makes it again.
+        Assert.True(engine.Query("abolish(tmp/1), catch(tmp(_), error(existence_error(procedure, tmp/1), _), true).").Success);
+        Assert.True(engine.Query("catch(tmp(_), error(existence_error(procedure, tmp/1), _), true), \\+ predicate_property(tmp(_), _).").Success);
+        Assert.True(engine.Query("assertz(tmp(7)), findall(X, tmp(X), L), L == [7].").Success);
+        Assert.True(engine.Query("findall(X, tmp(X), L), L == [7], predicate_property(tmp(_), dynamic).").Success);
+        // After a load, and after the program is laid out again, it is as it was.
+        engine.ConsultString("other(1).");
+        Assert.True(engine.Query("findall(X, tmp(X), L), L == [7], other(1), abolish(tmp/1).").Success);
+        engine.ConsultString("again(1).");
+        Assert.True(engine.Query("catch(tmp(_), error(existence_error(procedure, tmp/1), _), true), again(1).").Success);
+        Assert.True(engine.Query("compact_dynamic_buffer.").Success);
+        Assert.True(engine.Query("probe(R), R == unknown, \\+ predicate_property(tmp(_), _).").Success);
+        Assert.True(engine.Query("assertz(tmp(8)), compact_dynamic_buffer.").Success);
+        Assert.True(engine.Query("probe(R), R == yes, findall(X, tmp(X), L), L == [8].").Success);
+    }
+
+    // A goal that is walking the predicate when it is abolished stops there.
+    [Fact]
+    public void Abolish_UnderAGoalThatWalksThePredicate()
+    {
+        var engine = Engine(":- dynamic w/1. w(1). w(2). w(3).");
+        Assert.True(engine.Query("findall(X, ( w(X), ( X == 1 -> abolish(w/1) ; true ) ), L), L = [1|_].").Success);
+        Assert.True(engine.Query("catch(w(_), error(existence_error(procedure, w/1), _), true).").Success);
+    }
+
+    // A predicate with much of the program's clauses is another matter: its
+    // code is released at the next query, which lays the program out again.
+    [Fact]
+    public void Abolish_OfALargePredicate_LaysTheProgramOutAgain()
+    {
+        var text = new System.Text.StringBuilder(":- dynamic big/2.\n");
+        for (int i = 0; i < 4000; i++) text.Append("big(").Append(i).Append(", row_").Append(i).Append(").\n");
+        var engine = Engine(text.ToString());
+        Assert.True(engine.Query("big(3999, row_3999).").Success);
+        long before = engine.PersistentInvalidations;
+        Assert.True(engine.Query("abolish(big/2).").Success);
+        Assert.True(engine.PersistentInvalidations > before);
+        Assert.True(engine.Query("catch(big(_, _), error(existence_error(procedure, big/2), _), true).").Success);
+    }
 }

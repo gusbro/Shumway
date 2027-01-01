@@ -757,17 +757,21 @@ public sealed partial class PrologEngine
     /// drops the functor from the dynamic registry, so subsequent calls raise
     /// "not declared dynamic" rather than fail silently. Mirrors ISO
     /// <c>abolish/1</c>.</summary>
-    internal void AbolishDynamic(int functorId)
+    internal void AbolishDynamic(int functorId) => AbolishDynamic(functorId, keepLayout: false);
+
+    private void AbolishDynamic(int functorId, bool keepLayout)
     {
         DropPendingClauses(functorId);
         _dynStore.RemoveSlot(functorId);
         _dynStore.UnmarkDynamic(functorId);
         _dynStore.Abolished.Add(functorId);
         InvalidateDynamicCache(functorId);
-        // dropping a dynamic functor changes the
-        // dynamic-region layout — the next query has to rebuild
-        // the persistent program.
-        InvalidatePersistent();
+        // Dropping a dynamic functor changes the layout of the dynamic
+        // region: the next query lays the program out again. Not when the
+        // goal's own chain loses the clauses in place: its trampoline stays,
+        // a call finds the predicate abolished, and the functor leaves the
+        // layout at the next build made for another reason.
+        if (!keepLayout) InvalidatePersistent();
     }
 
     /// <summary>ADR-015 chunk C step 4 — engine-aware overload that also
@@ -776,7 +780,17 @@ public sealed partial class PrologEngine
     /// abolished clauses out via <c>check_visible</c>.</summary>
     internal void AbolishDynamic(Activation engine, int functorId)
     {
-        AbolishDynamic(functorId);              // bumps _dbGeneration
+        // In place when the goal runs the program's own buffer: laying the
+        // whole program out again for each abolish was the cost of a handler
+        // that starts by abolishing its scratch predicates. The clauses added
+        // since the buffer was built are freed by the sweep; those laid out
+        // with it wait for the next buffer, so a predicate with much of the
+        // region keeps the other way (TakeAbolishInPlace).
+        bool inPlace = engine.CurrentProgram is not null && EngineOwnsHostBuffer(engine)
+            && GetChainTable(engine) is { } table && ReferenceEquals(table, DynChains)
+            && table.Chains.TryGetValue(functorId, out var chain)
+            && table.TakeAbolishInPlace(chain);
+        AbolishDynamic(functorId, keepLayout: inPlace);   // bumps _dbGeneration
         AbolishDynamicInChain(engine, functorId);
         // broadcast: suspended engines' dispatch must also
         // stop seeing the abolished clauses when they resume.
@@ -2099,7 +2113,11 @@ public sealed partial class PrologEngine
         }
         if (promoted is null) return;
         foreach (int fid in promoted)
-            if (!_liveDeclaredDynamics.Contains(fid))
+            // One abolished in place and asserted again has its trampoline
+            // where the product put it.
+            if (!_liveDeclaredDynamics.Contains(fid)
+                && !(_programProduct is { } held && held.DynamicFunctors.Contains(fid)
+                     && DynChains.Chains.ContainsKey(fid)))
             {
                 _programStamp++;
                 return;

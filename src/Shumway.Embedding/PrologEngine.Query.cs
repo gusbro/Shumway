@@ -2366,6 +2366,8 @@ public sealed partial class PrologEngine
             // clause by clause for its atoms; the static region's predicates claim
             // theirs version by version, its literals being pinned.
             ChainPatcher.NoteCodeUnit(DynChains, _dynamicLink!.Bytecode, System.Array.Empty<int>());
+            DynChains.LaidOutStart = _persistentPrefixLength + _staticLink!.Bytecode.Length;
+            DynChains.LaidOutEnd = DynChains.LaidOutStart + _dynamicLink!.Bytecode.Length;
             NoteDynamicRegionAtoms(program, _dynamicLink!);
             ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!, sourceOf: StaticRegionSources());
         }
