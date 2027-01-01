@@ -1067,6 +1067,9 @@ public static partial class MetaBuiltins
         // Before the database changes: a clause whose code cannot be placed
         // must leave nothing behind. A hole that size will do as well as room
         // at the end: the chunk is placed in the first hole it fits.
+        // A predicate of single-sided rules takes no clause beside them.
+        if (host.SingleSidedDynamics.Count > 0 && host.SingleSidedDynamics.Contains(fid))
+            throw host.SingleSidedAssertError(fid);
         if (engine.CodeRoom < PrologEngine.AssertCodeHeadroom
             && !host.HasFreeCodeChunk(engine, PrologEngine.AssertCodeHeadroom))
             throw new Shumway.Core.PrologRuntimeException("resource_error", "code_space");

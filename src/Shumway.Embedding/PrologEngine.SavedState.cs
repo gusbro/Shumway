@@ -368,6 +368,7 @@ public sealed partial class PrologEngine
         _ownedDynamicContexts.Clear();
         _assertContexts.Clear();
         ResetTables();
+        SingleSidedDynamics.Clear();
         _staticLink = null;
         InvalidatePersistent();
 

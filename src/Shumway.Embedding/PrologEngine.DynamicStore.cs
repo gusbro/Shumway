@@ -1695,6 +1695,22 @@ public sealed partial class PrologEngine
     /// <summary>The §7.12.2.h ball for modifying a static procedure or
     /// builtin, with the Name/Arity indicator riding in the Value slot so
     /// the translated permission_error carries the culprit.</summary>
+    /// <summary>The ball for an assert to a dynamic predicate whose clauses
+    /// are single-sided rules of a text.</summary>
+    internal Shumway.Core.PrologRuntimeException SingleSidedAssertError(int fid)
+    {
+        string? module = ((Shumway.Core.IModuleNames)this).ModuleOfPredicate(fid, out int bare, out _);
+        var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(bare);
+        return new Shumway.Core.PrologRuntimeException(
+            "permission_error", "assert,procedure",
+            (object)new CompoundTerm("/", new Term[]
+            {
+                new AtomTerm(Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "?"),
+                new IntTerm(arity),
+            }))
+        { Module = module };
+    }
+
     private Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
     {
         string? module = ((Shumway.Core.IModuleNames)this).ModuleOfPredicate(fid, out int bare, out _);

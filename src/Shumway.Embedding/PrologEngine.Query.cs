@@ -1313,6 +1313,16 @@ public sealed partial class PrologEngine
             _staticRewriteUserLocals = userLocalsCache;
             _staticRewriteModuleLocals = moduleLocalsCache;
             _staticRewriteHeadFids = new HashSet<int>(rewrittenHeadFids);
+#if DEBUG
+            // A predicate has its clauses in a module or in the store, not in
+            // both: the chain of one that had both would pair its entries
+            // with the wrong clauses (the consult moves them, and an assert
+            // to a predicate of single-sided rules is refused).
+            foreach (var (key, stored) in _dynStore.Slots)
+                if (stored.Count > 0 && rewrittenHeadFids.Contains(key))
+                    throw new InvalidOperationException("a predicate with clauses in a module and in the store: "
+                        + AtomTable.GetById(FunctorTable.Lookup(key).AtomId)?.Name + "/" + FunctorTable.Lookup(key).Arity);
+#endif
             _staticRewriteGen = _derivationGen;
             PruneDynamicCompiles(staticHeadsBefore, rewrittenHeadFids);
         }

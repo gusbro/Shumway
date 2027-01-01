@@ -117,4 +117,28 @@ public sealed class DynamicDatabaseUpkeepTests
         Assert.True(engine.Query("assertz((late(X) :- ( fact(X) -> true ; X = none ))).").Success);
         Assert.True(engine.Query("late(5), late(Z), Z == 2000.").Success);
     }
+
+    // Single-sided rules of a dynamic predicate are clauses of its text, not
+    // of the store. A plain clause asserted beside them was the only one the
+    // predicate then ran: the assert is refused.
+    [Theory]
+    [InlineData("", "")]
+    [InlineData(":- module(ssm, [s/2]).\n", "ssm:")]
+    public void ADynamicPredicateOfSingleSidedRules_TakesNoAssertedClause(string header, string qualifier)
+    {
+        foreach (int threshold in new[] { 0, 1 })
+        {
+            var engine = Engine(header
+                + ":- dynamic(s/2).\n"
+                + "s(X, S), X > 0 => ( X > 10 -> S = big ; S = small ).\n"
+                + "s(0, S) => S = zero.\n", threshold);
+            foreach (string assert in new[] { "assertz({0}s(99, asserted))", "asserta({0}s(99, asserted))", "assertz({0}s(99, asserted), _)" })
+                Assert.True(engine.Query("catch(" + string.Format(assert, qualifier)
+                    + ", error(permission_error(assert, procedure, s/2), _), true), "
+                    + "s(99, S), S == big, s(3, T), T == small, s(0, Z), Z == zero.").Success, assert);
+            Assert.True(engine.Query("catch(s(-1, _), error(existence_error(matching_rule, _), _), true).").Success);
+            // A dynamic predicate of plain clauses takes them as ever.
+            Assert.True(engine.Query("assertz(plain(1)), asserta(plain(0)), findall(X, plain(X), L), L == [0,1].").Success);
+        }
+    }
 }

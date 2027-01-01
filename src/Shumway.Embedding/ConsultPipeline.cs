@@ -3046,6 +3046,20 @@ internal sealed class ConsultPipeline
                     if (dcgT.Count == 1 && dcgT[0].Kind != ClauseKind.DcgRule)
                         c = dcgT[0];
                 }
+                // A single-sided rule of a dynamic predicate stays a clause of
+                // the text, compiled with the error of no matching rule after
+                // the last one: the predicate takes no asserted clause.
+                if (c.Term is CompoundTerm { Functor: "=>", Args.Length: 2 }
+                    && TabledHeadOf(c.Kind, c.Term, out Term? ruleHead, out _)
+                    && ruleHead is AtomTerm or CompoundTerm)
+                {
+                    int ruleFid = FunctorTable.Intern(AtomTable.Intern(
+                        ruleHead is CompoundTerm rc ? rc.Functor : ((AtomTerm)ruleHead).Name, permanent: true).Id,
+                        ruleHead is CompoundTerm ra ? ra.Args.Length : 0);
+                    int ruleKey = ownsDynamics && !PrologEngine.IsGlobalHookFunctor(ruleFid)
+                        ? PrologEngine.MangleFunctor(moduleName, ruleFid) : ruleFid;
+                    if (E._dynStore.IsDynamic(ruleKey)) E.SingleSidedDynamics.Add(ruleKey);
+                }
                 if (PrologEngine.TryExtractHead(c, out string n, out int a))
                 {
                     int fid = FunctorTable.Intern(
