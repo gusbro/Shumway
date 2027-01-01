@@ -542,6 +542,53 @@ public sealed partial class PrologEngine
         return true;
     }
 
+    /// <summary>Removes the clauses at <paramref name="positions"/> of the
+    /// physical list, ascending, or every clause when it is null: one change
+    /// of the database, and one sweep. The predicate stays dynamic.</summary>
+    internal void RemoveDynamicClauses(Activation engine, int functorId, List<int>? positions)
+    {
+        var list = _dynStore.PhysicalClauses(functorId);
+        if (positions is not null && positions.Count == list.Count - _dynStore.TombstoneCount(functorId))
+            positions = null;
+        InvalidateDynamicCache(functorId);
+        if (!EngineOwnsHostBuffer(engine)) InvalidateLayout(statics: false, "retractall by a non-owner");
+        var others = OtherLiveEnginesByTable(engine);
+        if (positions is null)
+        {
+            _dynStore.ClearClauses(functorId);
+            RemoveChainClauses(engine, functorId);
+            if (others is not null)
+                foreach (var other in others)
+                    if (!RemoveChainClauses(other, functorId)) RebuildEngineFidChainView(other, functorId);
+            return;
+        }
+        List<Activation>? unseen = null;
+        foreach (int at in positions)
+        {
+            Clause clause = list[at];
+            _dynStore.RetireClauseAt(functorId, at);
+            PatchDiedFromChainByClause(engine, functorId, clause);
+            if (others is null) continue;
+            foreach (var other in others)
+                if (PatchDiedFromChainByClause(other, functorId, clause) == 0
+                    && (unseen is null || !unseen.Contains(other)))
+                    (unseen ??= new List<Activation>()).Add(other);
+        }
+        _dynStore.CompactIfDue(functorId);
+        TryReclaimDeadDynamicChain(engine, functorId);
+        // No chain record: the view is rebuilt from the store.
+        if (unseen is not null)
+            foreach (var other in unseen) RebuildEngineFidChainView(other, functorId);
+    }
+
+    // The chain of the activation's view loses every clause; false when it
+    // has none.
+    private bool RemoveChainClauses(Activation engine, int functorId)
+    {
+        if (!AbolishDynamicInChain(engine, functorId)) return false;
+        GetChainTable(engine)!.Chains[functorId].NoteSameAsStore(_dynStore.ChangeStamp(functorId));
+        return true;
+    }
 
     /// <summary>Minimum number of dead (retracted-but-still-linked)
     /// clauses in a dynamic chain before reclamation kicks in.
@@ -809,11 +856,12 @@ public sealed partial class PrologEngine
                 AbolishDynamicInChain(other, functorId);
     }
 
-    private void AbolishDynamicInChain(Activation engine, int functorId)
+    // False when the activation has no chain of the predicate.
+    private bool AbolishDynamicInChain(Activation engine, int functorId)
     {
-        if (engine.CurrentProgram is null) return;
+        if (engine.CurrentProgram is null) return false;
         if (GetChainTable(engine) is not { } tbl
-            || !tbl.Chains.TryGetValue(functorId, out var chain)) return;
+            || !tbl.Chains.TryGetValue(functorId, out var chain)) return false;
         var program = engine.CurrentProgram;
         foreach (var entry in chain.Entries)
         {
@@ -844,6 +892,7 @@ public sealed partial class PrologEngine
         // may be, and under a goal that walks them too: no link of theirs is
         // rewritten, and a clause such a goal reaches is kept until it ends.
         GarbageCollectClauses(engine, functorId);
+        return true;
     }
 
     // ============================================================================
@@ -1711,9 +1760,8 @@ public sealed partial class PrologEngine
 
     private List<Clause> GetOrCreateDynamicSlot(int fid) => _dynStore.Slot(fid);
 
-    /// <summary>retractall/1 modifiability check (SWI / SICStus semantics):
-    /// returns <c>true</c> when the predicate is dynamic (so the retract loop
-    /// should run), <c>false</c> when it is undefined (retractall is then a
+    /// <summary>retractall/1 modifiability check: returns <c>true</c> when the
+    /// predicate is dynamic, <c>false</c> when it is undefined (retractall is then a
     /// silent no-op — the predicate is left undefined, no dispatch trampoline is
     /// fabricated), and throws <c>permission_error(modify, static_procedure)</c>
     /// for a static procedure or a builtin (you can't retractall those).</summary>
@@ -1736,7 +1784,7 @@ public sealed partial class PrologEngine
         { Module = module };
     }
 
-    private Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
+    internal Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
     {
         string? module = ((Shumway.Core.IModuleNames)this).ModuleOfPredicate(fid, out int bare, out _);
         var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(bare);

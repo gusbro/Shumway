@@ -533,6 +533,15 @@ internal sealed class DynamicClauseStore
     /// still there. Half the slot tombstoned triggers the compaction.</summary>
     public void RemoveClauseAt(int fid, int index)
     {
+        RetireClauseAt(fid, index);
+        CompactIfDue(fid);
+    }
+
+    /// <summary><see cref="RemoveClauseAt"/> without its compaction, for a
+    /// caller that holds more positions; it asks for it after the last
+    /// (<see cref="CompactIfDue"/>).</summary>
+    public void RetireClauseAt(int fid, int index)
+    {
         NotifyRemoveAt(fid, index);
         var list = _clauses[fid];
         Clause c = list[index];
@@ -543,7 +552,11 @@ internal sealed class DynamicClauseStore
         _tombstones[fid] = tombs;
         RankAdd(fid, index, list.Count);
         if (_indexes.TryGetValue(fid, out var ix)) ix.MarkDead(index, c);
-        if (tombs * CompactWhenOneIn >= list.Count) CompactSlot(fid);
+    }
+
+    public void CompactIfDue(int fid)
+    {
+        if (TombstoneCount(fid) * CompactWhenOneIn >= _clauses[fid].Count) CompactSlot(fid);
     }
 
     public void ClearClauses(int fid)

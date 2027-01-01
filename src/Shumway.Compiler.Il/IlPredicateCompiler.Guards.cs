@@ -392,7 +392,7 @@ public sealed partial class IlPredicateCompiler
     /// already rejected by the guard whitelist.</summary>
     private static bool IsDbMutationBuiltin(Shumway.Builtins.BuiltinEntry e)
         => (e.Name, e.Arity) is ("assert", 1) or ("asserta", 1) or ("assertz", 1)
-            or ("retractall", 1) or ("abolish", 1) or ("abolish", 2)
+            or ("$retractall", 1) or ("$retract_clause", 2) or ("abolish", 1) or ("abolish", 2)
             or ("consult", 1) or ("reconsult", 1) or ("restore_state", 1);
 
     // ADR-049 (point 14): a builtin that may load code. A load hands a method
@@ -402,7 +402,7 @@ public sealed partial class IlPredicateCompiler
     // activation.
     private static bool MayLoadCode(Shumway.Builtins.BuiltinEntry e)
         => e.MayChangeCode && e.Name is not ("assert" or "asserta" or "assertz" or "retract"
-            or "$retractall_modifiable" or "abolish" or "garbage_collect_clauses" or "compact_dynamic_buffer");
+            or "$retract_clause" or "$retractall" or "abolish" or "garbage_collect_clauses" or "compact_dynamic_buffer");
 
     // A builtin a clause may not call while its alternative is in IL locals.
     private static bool NeedsChoicePoint(Shumway.Builtins.BuiltinEntry e)

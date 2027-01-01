@@ -2938,6 +2938,12 @@ public sealed partial class Activation
     public void QueueWakeGoal(int goalIdx, int home)
         => _pendingWakeups.Add((LazyAttrModuleId, goalIdx, goalIdx, home));
 
+    /// <summary><see cref="QueueWakeGoal(int, int)"/> for a goal that belongs
+    /// to the binding of the last wakeup queued: a unification's bindings are
+    /// undone together. There is one pending.</summary>
+    public void QueueWakeGoal(int goalIdx)
+        => QueueWakeGoal(goalIdx, _pendingWakeups[_pendingWakeups.Count - 1].AttvarHome);
+
     /// <summary>True when attribute hooks are queued and waiting to run.
     /// The interpreter checks this at every goal boundary.</summary>
     public bool HasPendingWakeups => _pendingWakeups.Count > 0;

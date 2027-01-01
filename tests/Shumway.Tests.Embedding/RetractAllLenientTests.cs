@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary>retractall/1 leniency (SWI / SICStus): a no-op on an undefined
+/// <summary>retractall/1 leniency: a no-op on an undefined
 /// predicate (was raising permission_error via retract), an error on a static
 /// one, and a normal bulk-retract on a dynamic one.</summary>
 public sealed class RetractAllLenientTests
