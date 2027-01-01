@@ -17,7 +17,9 @@ namespace Shumway.Compiler.Parsing;
 ///
 /// <para>Only where the text comes from is the included file's own: a
 /// relative name in it resolves against its directory, and a diagnostic
-/// about it names it.</para>
+/// about it names it. And its conditional compilation: an <c>:- if</c> is
+/// closed in the file that opens it, so one a file leaves open is reported
+/// and closed at its end.</para>
 /// </summary>
 public static class SourceInclusion
 {

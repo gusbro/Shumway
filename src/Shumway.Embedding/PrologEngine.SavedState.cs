@@ -386,6 +386,9 @@ public sealed partial class PrologEngine
         _bareLibraryModules.Clear();
         _loadedEngineLibraries.Clear();
         _loadedCompatLibraries.Clear();
+        _swiShimLoaded = false;
+        _scryerShimLoaded = false;
+        _treallaShimLoaded = false;
         _bareLibraryAliases = null;
         _bareLibraryAliasOwners = null;
         _foreignClauses.Clear();

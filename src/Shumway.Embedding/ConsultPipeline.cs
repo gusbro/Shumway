@@ -101,6 +101,7 @@ internal sealed class ConsultPipeline
     /// record that it was loaded and when.</summary>
     private void LoadSourceFile(string path, bool reconsult, string? intoModule = null)
     {
+        bool wasLoaded = E.IsFileLoaded(path);
         E.NoteFileLoaded(path);
         // ISO include/1 — `:- include('lib/x.pl')` resolves relative to the
         // including file's directory, so consulting a file records its
@@ -150,6 +151,12 @@ internal sealed class ConsultPipeline
                 reconsult: reconsult,
                 intoModule: intoModule is not null,
                 file: loading);
+        }
+        catch (Exception ex) when (ex is not IRunExit)
+        {
+            // A load that threw is not the load: asked for again, it runs again.
+            E.NoteLoadFailed(path, wasLoaded);
+            throw;
         }
         finally
         {
@@ -962,6 +969,17 @@ internal sealed class ConsultPipeline
         }
     }
 
+    // An if a text leaves open would drop what follows, in silence.
+    private void WarnIfLeftOpen(string file, int open)
+        => E.Warn($"warning: {System.IO.Path.GetFileName(file)}: ends with "
+            + (open == 1 ? "an ':- if'" : $"{open} ':- if'") + " that no ':- endif' closes; closed at its end");
+
+    private string WhereIs(string? includedFile, SourcePosition position)
+    {
+        string? file = includedFile ?? E._currentLoadFile;
+        return (file is null ? "line " : System.IO.Path.GetFileName(file) + ":") + position.Line;
+    }
+
     private void WarnRedefined(string module, int fid, string bySource, string previousSource)
     {
         var (atomId, arity) = FunctorTable.Lookup(fid);
@@ -1757,11 +1775,12 @@ internal sealed class ConsultPipeline
     /// the clauses the source being consulted gives them. Adds each such
     /// functor to <paramref name="moved"/>.</summary>
     private void MoveStaticClausesToDynamic(List<(int Key, int Fid, string? Qualifier)> declared,
-        string moduleName, Func<ModuleRewrite.Context> multifileCtx, ref HashSet<int>? moved)
+        string moduleName, Func<ModuleRewrite.Context> multifileCtx, ref HashSet<int>? moved, bool named = false)
     {
         Dictionary<int, int>? keyOf = null;
         foreach (var (key, fid, qualifier) in declared)
-            if ((qualifier is null || qualifier == moduleName) && E._dynStore.IsDynamic(key)
+            if ((named ? qualifier == moduleName : qualifier is null || qualifier == moduleName)
+                && E._dynStore.IsDynamic(key)
                 && E.MayHaveStaticClauses(fid))
                 (keyOf ??= new())[fid] = key;
         if (keyOf is null || !E._modules.TryGetValue(moduleName, out var manifest)) return;
@@ -1940,12 +1959,23 @@ internal sealed class ConsultPipeline
             string? prevMultifileSource = _multifileSource;
             ContiguityState? prevContiguity = _contiguity;
             _contiguity = new ContiguityState();
+            var prevDeclared = _declaredUncommitted;
+            string? prevEarlyHook = _earlyHookOpen;
+            _declaredUncommitted = null;
+            _earlyHookOpen = null;
             try
             {
                 ConsultStringLocked(source, moduleNameFallback, reconsult, intoModule, file);
             }
+            catch (Exception ex) when (ex is not IRunExit)
+            {
+                UndoUncommitted();
+                throw;
+            }
             finally
             {
+                _declaredUncommitted = prevDeclared;
+                _earlyHookOpen = prevEarlyHook;
                 if (recordInHistory) _recordedConsults--;
                 _multifileSource = prevMultifileSource;
                 _contiguity = prevContiguity;
@@ -1956,6 +1986,34 @@ internal sealed class ConsultPipeline
                 E.IlPromotion.PromotionsSuspended = wasSuspended;
             }
         }
+    }
+
+    // What the segment being read has done to the engine before its commit:
+    // the dynamic predicates its declarations made, and the hidden module of
+    // its early hooks. A load that throws there takes them back.
+    private List<int>? _declaredUncommitted;
+    private string? _earlyHookOpen;
+
+    private void UndoUncommitted()
+    {
+        if (_declaredUncommitted is { } declared)
+            foreach (int key in declared)
+            {
+                if (E._dynStore.TryGetClauses(key, out var clauses) && clauses.Count > 0) continue;
+                E._dynStore.UnmarkDynamic(key);
+                E._dynStore.RemoveSlot(key);
+                E._dynamicDeclaringModule.Remove(key);
+                E.InvalidateDynamicCache(key);
+            }
+        _declaredUncommitted = null;
+        if (_earlyHookOpen is { } hidden)
+        {
+            E._modules.Remove(hidden);
+            E.DropStaticClauseCaches();
+            E._hookIndexValid = false;
+            E.InvalidatePersistent();
+        }
+        _earlyHookOpen = null;
     }
 
     // The consults in progress that save_state/1 records. One inside another
@@ -2115,6 +2173,8 @@ internal sealed class ConsultPipeline
         // qualified declaration names), and those whose static clauses went.
         List<(int Key, int Fid, string? Qualifier)>? declaredDynamic = null;
         HashSet<int>? staticTurnedDynamic = null;
+        // The same for the predicates of other modules, by module.
+        Dictionary<string, HashSet<int>>? turnedElsewhere = null;
         HashSet<int>? pendingDiscontiguous = null;
         HashSet<int>? pendingMultifile = null;
         List<(string Owner, int Key)>? pendingMultifileKeys = null;
@@ -2296,11 +2356,13 @@ internal sealed class ConsultPipeline
         int expandedAt = 0;
 
     nextSegment:
+        _declaredUncommitted = null;
         clauses = new List<Clause>();
         foreignStatic = null;
         foreignDynamic = null;
         declaredDynamic = null;
         staticTurnedDynamic = null;
+        turnedElsewhere = null;
         pendingImports = null;
         pendingImportedModules = null;
         pendingAwaited = null;
@@ -2324,14 +2386,26 @@ internal sealed class ConsultPipeline
             else
             {
                 expanded = null;
-                if (!rawEnum.MoveNext()) break;
+                if (!rawEnum.MoveNext())
+                {
+                    // The text ended: what it left open says so.
+                    conditional.LeaveEndedIncludes(0, WarnIfLeftOpen);
+                    if (conditional.CloseAtEnd() is > 0 and var open)
+                        WarnIfLeftOpen(E._currentLoadFile ?? "the text", open);
+                    break;
+                }
                 var rawClause0 = rawEnum.Current;
+                if (liveReader is not null)
+                    conditional.LeaveEndedIncludes(liveReader.IncludedFiles.Count, WarnIfLeftOpen);
                 // Conditional-compilation directives update the include state and are
                 // consumed; a clause in an inactive branch is dropped before expansion.
                 if (rawClause0.Kind == ClauseKind.Directive
                     && rawClause0.Term is CompoundTerm { Args.Length: 1 } condWrap
                     && conditional.TryConsume(condWrap.Args[0]))
                 {
+                    if (conditional.Unmatched is { } word)
+                        E.Warn($"warning: {WhereIs(liveReader?.IncludedFile, rawClause0.Position)}: "
+                            + $"':- {word}' with no ':- if' open before it; it is ignored");
                     // A condition only a goal answers is a stop.
                     if (conditional.Pending is { } pendingCondition)
                     {
@@ -2345,8 +2419,12 @@ internal sealed class ConsultPipeline
                 // read next by the same reader.
                 if (Shumway.Compiler.Parsing.SourceInclusion.IsIncludeDirective(rawClause0, out Term includeSpec))
                 {
-                    Include(liveReader ?? throw new InvalidOperationException(
-                        "the prelude includes no file"), includeSpec);
+                    var includer = liveReader ?? throw new InvalidOperationException(
+                        "the prelude includes no file");
+                    int filesBefore = includer.IncludedFiles.Count;
+                    Include(includer, includeSpec);
+                    if (includer.IncludedFiles.Count > filesBefore)
+                        conditional.EnterInclude(includer.IncludedFiles.Count, includer.IncludedFile!);
                     continue;
                 }
                 // Recorded so predicate_property/2 reports a library's predicates as
@@ -2374,6 +2452,7 @@ internal sealed class ConsultPipeline
                     earlyHooksActive = true;
                     int seq = E._earlyHookSeq++;
                     earlyHookModuleName = "$early_hooks$" + seq;
+                    _earlyHookOpen = earlyHookModuleName;
                     earlyHookPredName = GeneratedNames.Prefix + "early_te$" + seq;
                     var earlyManifest = new ModuleManifest(earlyHookModuleName);
                     foreach (var pc in clauses)
@@ -2473,6 +2552,10 @@ internal sealed class ConsultPipeline
                 moduleName = name;
                 E._currentLoadModule = name;   // prolog_load_context(module, _)
                 moduleDirectiveSeen = true;
+                // A module's file loaded again replaces what its last load
+                // gave the module, its dynamic predicates too: the ones this
+                // text declares are declared and seeded below.
+                if (!E._flags.ArityCompat) E.DropDeclaredDynamicsOf(name!);
                 // ADR-038 — the two-arg `:- module(Name, [p/N, ...])` form makes
                 // this an export-qualified module: Every predicate is mangled
                 // Name$x (nothing bare-global), and the export list is the
@@ -2530,7 +2613,7 @@ internal sealed class ConsultPipeline
                     fid = KeptIfTabled(fid, qm);
                     int key = qm is not null ? E.DatabaseFunctorFor(qm, fid)
                         : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
-                    E._dynStore.MarkDynamic(key);
+                    if (E._dynStore.MarkDynamic(key)) (_declaredUncommitted ??= new()).Add(key);
                     (declaredDynamic ??= new()).Add((key, fid, qm));
                     // Remember the declaring module (separate compilation seeds
                     // each dynamic from its declaring module's .shmo exactly
@@ -2599,7 +2682,7 @@ internal sealed class ConsultPipeline
                     // before any clause is added, relying on failure.)
                     int key = qm is not null ? E.DatabaseFunctorFor(qm, fid)
                         : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
-                    E._dynStore.MarkDynamic(key);
+                    if (E._dynStore.MarkDynamic(key)) (_declaredUncommitted ??= new()).Add(key);
                     if (!E._dynStore.HasClauses(key))
                         E._dynStore[key] = new List<Clause>();
                     // What the declaration names, for the owner's manifest: the
@@ -3010,6 +3093,17 @@ internal sealed class ConsultPipeline
                 && (moduleName == PrologEngine.DefaultModuleName || intoModule))
                 MoveStaticClausesToDynamic(declaredDynamic, moduleName, MultifileCtx,
                     ref staticTurnedDynamic);
+            // A declaration written for another module (`:- dynamic m:p/1`)
+            // keeps the static clauses that module has for it, the same way.
+            if (declaredDynamic is not null)
+                foreach (var (_, _, qualifier) in declaredDynamic)
+                    if (qualifier is not null && qualifier != moduleName
+                        && (turnedElsewhere is null || !turnedElsewhere.ContainsKey(qualifier)))
+                    {
+                        HashSet<int>? turned = null;
+                        MoveStaticClausesToDynamic(declaredDynamic, qualifier, MultifileCtx, ref turned, named: true);
+                        (turnedElsewhere ??= new())[qualifier] = turned ?? new HashSet<int>();
+                    }
 
             // ADR-077: a tabled predicate that is dynamic keeps its clauses
             // in the store under its kept name, which is the dynamic one; its
@@ -3551,6 +3645,7 @@ internal sealed class ConsultPipeline
         // commit above carries the hooks (guarded) and the helpers; drop it.
         if (earlyHooksActive && earlyHookModuleName is not null)
         {
+            _earlyHookOpen = null;
             E._modules.Remove(earlyHookModuleName);
             E.DropStaticClauseCaches();
             E._hookIndexValid = false;
@@ -3706,11 +3801,22 @@ internal sealed class ConsultPipeline
                         E.InvalidateIlForFunctor(fid);
                         E.IlPromotion.StaticClausesChanged(fid);
                     }
+        if (turnedElsewhere is not null)
+            foreach (var (module, fids) in turnedElsewhere)
+                foreach (int bare in fids)
+                    foreach (int fid in new[] { bare, PrologEngine.MangleFunctor(module, bare) })
+                    {
+                        E.InvalidateIlForFunctor(fid);
+                        E.IlPromotion.StaticClausesChanged(fid);
+                    }
         FinishLiveRelink(changedHeads, runningCodeError);
         // Step 2 adopts a load that adds static clauses and links callers
         // again; the others lay the program out.
         if (deferred && staticTurnedDynamic is not null)
             E.NoteTurnedDynamic(E._consultDepth, moduleName, staticTurnedDynamic);
+        if (deferred && turnedElsewhere is not null)
+            foreach (var (module, fids) in turnedElsewhere)
+                if (fids.Count > 0) E.NoteTurnedDynamic(E._consultDepth, module, fids);
         // And one a module's new load declares dynamic.
         if (deferred && removedHeads is not null)
             E.NoteTurnedDynamic(E._consultDepth, moduleName, removedHeads);

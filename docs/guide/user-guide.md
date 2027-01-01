@@ -1262,6 +1262,11 @@ Two things to know going in:
   - `exists_source(Spec)`, for a file or a library: one Shumway ships, or one
     in the `-L` folders, in `SHUMWAY_LIBRARY_PATH` or next to the file.
 
+  Each `:- if` needs its `:- endif` in the same file. If the `:- endif` is
+  missing, you get a warning and the `:- if` ends with the file. An
+  `:- else`, `:- elif` or `:- endif` without an `:- if` is ignored, with a
+  warning.
+
   A consult runs any other condition as a goal, and the goal sees the text
   above it. If the goal raises an error, the condition counts as false and
   you get a warning. A file-at-a-time compile cannot run such a condition: it
@@ -1649,6 +1654,15 @@ second time:
   `dynamic` declaration. A goal above that place still sees the old
   definition. A predicate that the new text does not mention stays as it was.
 - In a module file, the previous load is removed before the new one starts.
+  This includes the predicates it declared `dynamic`, with all their clauses,
+  also the ones added with `assertz/1`. Dynamic predicates that were never
+  declared, only created with `assertz/1`, are kept.
+
+If a file fails to load, `ensure_loaded/1` and `use_module/1` try to load it
+again the next time.
+
+When `use_module/1,2` cannot load a file, a goal gets the error. A directive
+prints a warning, and the rest of the file is loaded.
 
 A goal can assert clauses for a predicate before the file mentions it.
 `consult/1` treats them like clauses asserted before the load: it keeps them
