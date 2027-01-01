@@ -16,6 +16,22 @@ public sealed class DroppedCodeTests
     static DroppedCodeTests()
     {
         BuiltinsRegistry.Register("$dropped_code_count", 1, DroppedCount);
+        // Where the second clause of pq/1 starts, and the heap filled up to a top.
+        BuiltinsRegistry.Register("$second_clause_of_pq", 1, a =>
+        {
+            var host = (PrologEngine)a.Host!;
+            int fid = Shumway.Core.FunctorTable.Intern(Shumway.Core.AtomTable.Intern("pq", permanent: true).Id, 1);
+            var chain = host.GetChainTable(a)!.Chains[fid];
+            int second = Shumway.Core.BytecodeIO.ReadInt32(a.CurrentProgram!, chain.HeadClauseAddr + 1);
+            return a.UnifyRegisterWithCell(0, Shumway.Core.Cell.Int(second));
+        });
+        BuiltinsRegistry.Register("$heap_top_to", 1, a =>
+        {
+            long top = RegisterMarshalling.DerefRegisterCell(a, 0).AsInt;
+            if (a.HeapTop > top) return false;
+            while (a.HeapTop < top) a.AllocateHeapUnbound();
+            return true;
+        });
         BuiltinsRegistry.Register("$dropped_code_length", 1, a =>
             a.UnifyRegisterWithCell(0, Shumway.Core.Cell.Int(a.ProgramLength)));
         // The bytes, the switch tables and the address-map entries the query holds.
@@ -275,6 +291,39 @@ public sealed class DroppedCodeTests
 
         Assert.True(after.Success);
         Assert.True(long.Parse(after.Bindings["C"].ToString()!) < 16, $"{after.Bindings["C"]} dropped ranges still held");
+    }
+
+    // A choice point under the loop whose saved heap top is an address in the
+    // second clause of the queue, at its chain instruction (4) or in its body
+    // (20). The heap is then filled past the program, so that no other heap
+    // top falls in it. Read as an address, that one word kept the clause and
+    // every clause the queue held after it.
+    [Theory]
+    [InlineData(4)]
+    [InlineData(20)]
+    public void ASavedHeapTopThatReadsAsAnAddress_KeepsNoClause(int offset)
+    {
+        var e = Engine("""
+            :- dynamic(pq/1).
+            fill(N, N) :- !.
+            fill(I, N) :- assertz(pq(I)), I1 is I + 1, fill(I1, N).
+            churn(0) :- !.
+            churn(N) :- retract(pq(X)), !, Y is X + 100, assertz(pq(Y)), N1 is N - 1, churn(N1).
+            cp.
+            cp :- fail.
+            under(Offset, N, Kept, Grown) :-
+                '$second_clause_of_pq'(Second), Top is Second + Offset,
+                '$dropped_code_length'(Before),
+                '$heap_top_to'(Top), cp, '$heap_top_to'(400000),
+                churn(N),
+                '$dropped_code_count'(Kept), '$dropped_code_length'(After), Grown is After - Before.
+            """);
+        e.IlPromotion.Threshold = 0;
+        Assert.True(e.Query("fill(0, 100).").Success);
+        var r = e.Query($"under({offset}, 20000, Kept, Grown).");
+        Assert.True(r.Success, "the heap was already past the clause");
+        long kept = long.Parse(r.Bindings["Kept"].ToString()!), grown = long.Parse(r.Bindings["Grown"].ToString()!);
+        Assert.True(kept < 64 && grown < 8192, $"{kept} dropped clauses kept, the program grew by {grown} bytes");
     }
 
     [Fact]

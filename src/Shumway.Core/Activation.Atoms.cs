@@ -214,7 +214,30 @@ public sealed partial class Activation
             Reach(at.Cp, starts, ends, reached, atEntry);
             Reach(at.BuiltinReturn, starts, ends, reached, atEntry);
         }
-        for (int i = 0; i < _stackTop; i++)
+        // The control stack, every raw word of it, except in a live choice
+        // point's frame: there the continuation and the alternative are the
+        // addresses, and the other control words are not (the saved heap
+        // tops, trail tops, view and frame pointers). Read as addresses, the
+        // heap tops of the choice point a retract holds moved through the
+        // code in step with the clauses a queue dropped, and kept them all.
+        int hi = _stackTop;
+        for (int b = _b; b >= 0 && b < hi;)
+        {
+            int arity = (int)_stack[b + CpArityOffset].Data;
+            int end = b + CpSize(arity);
+            if (arity < 0 || end > hi) break;
+            for (int i = end; i < hi; i++)
+                if (_stack[i].Tag == Tag.RawInt) Reach((int)_stack[i].Data, starts, ends, reached, atEntry);
+            for (int i = b + CpArg1Offset; i < b + CpArg1Offset + arity; i++)
+                if (_stack[i].Tag == Tag.RawInt) Reach((int)_stack[i].Data, starts, ends, reached, atEntry);
+            Reach((int)_stack[b + CpCpOffset(arity)].Data, starts, ends, reached, atEntry);
+            Reach((int)_stack[b + CpBpOffset(arity)].Data, starts, ends, reached, atEntry);
+            hi = b;
+            int prev = (int)_stack[b + CpBOffset(arity)].Data;
+            if (prev >= b) break;
+            b = prev;
+        }
+        for (int i = 0; i < hi; i++)
             if (_stack[i].Tag == Tag.RawInt) Reach((int)_stack[i].Data, starts, ends, reached, atEntry);
         for (int i = 0; i < _catchFrames.Count; i++) Reach(_catchFrames[i].RecoveryCp, starts, ends, reached, atEntry);
         // And where a builtin's choice point returns its next solution.

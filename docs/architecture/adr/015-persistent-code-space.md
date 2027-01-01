@@ -1084,7 +1084,12 @@ Not built:
 Code dropped from a buffer is released once no activation on the buffer
 reaches it. A pass keeps what a running clause's continuation reaches, and
 what any raw word of the control stack could name, and it reads every word
-of every activation's control stack. What is kept keeps the dropped code
+of every activation's control stack. In a live choice point's frame it
+reads the continuation, the alternative and the saved arguments only: the
+frame's other control words are heap tops, trail tops, a view and frame
+pointers, and the heap tops of the choice point a retract holds move
+through the addresses of the code in step with the clauses a queue drops.
+What is kept keeps the dropped code
 its own addresses name, with one exception: a clause's link to the next
 clause of its chain counts only when the word names the clause's first
 instruction, which is where a choice point resumes. A word into the body is
