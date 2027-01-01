@@ -974,8 +974,9 @@ public sealed partial class PrologEngine
         }
         // Retract leaves tombstones so no clause position moves mid-query;
         // readers compact the slot they touch and the proportional trigger
-        // bounds the rest, and this tidies up whatever is left at a point
-        // where nothing holds a position.
+        // bounds the rest. Here nothing holds a position, and the slots with
+        // a fair share of tombstones are closed up; not every slot that has
+        // one, which is a pass over a large predicate for each query.
         if (_debugEvalDepth == 0) CompactClauseSlots();
         // The dynamic predicates a goal made in this buffer join the layout;
         // those that cannot take a new product.
@@ -1312,6 +1313,16 @@ public sealed partial class PrologEngine
             _staticRewriteUserLocals = userLocalsCache;
             _staticRewriteModuleLocals = moduleLocalsCache;
             _staticRewriteHeadFids = new HashSet<int>(rewrittenHeadFids);
+#if DEBUG
+            // A predicate has its clauses in a module or in the store, not in
+            // both: the chain of one that had both would pair its entries
+            // with the wrong clauses (the consult moves them, and an assert
+            // to a predicate of single-sided rules is refused).
+            foreach (var (key, stored) in _dynStore.Slots)
+                if (stored.Count > 0 && rewrittenHeadFids.Contains(key))
+                    throw new InvalidOperationException("a predicate with clauses in a module and in the store: "
+                        + AtomTable.GetById(FunctorTable.Lookup(key).AtomId)?.Name + "/" + FunctorTable.Lookup(key).Arity);
+#endif
             _staticRewriteGen = _derivationGen;
             PruneDynamicCompiles(staticHeadsBefore, rewrittenHeadFids);
         }
@@ -1892,6 +1903,7 @@ public sealed partial class PrologEngine
             _adoptedEntries.Clear();
             _adoptedAddresses.Clear();
             _adoptedTables.Clear();
+            _freeSnapshotTables.Clear();
             _staticCodeGone = null;
             int dynamicLoadOffset = prefix.Length + staticLink.Bytecode.Length;
             _dynamicLink = new Linker { Aliases = BareLibraryAliases() }.Link(
@@ -2350,10 +2362,11 @@ public sealed partial class PrologEngine
             // (nested-query) engines still running on their buffers.
             ResetDynChains();
             PopulateDynChains(program, addressMap, mergedPredicatesByAddress);
-            // The dynamic region: a unit of the new buffer for its literals, and
-            // clause by clause for its atoms; the static region's predicates claim
-            // theirs version by version, its literals being pinned.
-            ChainPatcher.NoteCodeUnit(DynChains, _dynamicLink!.Bytecode, System.Array.Empty<int>());
+            // The dynamic region claims its literals and atoms clause by clause;
+            // the static region's predicates claim their atoms version by version,
+            // its literals being pinned.
+            ChainPatcher.NoteLaidOutRegion(DynChains, _dynamicLink!.Bytecode,
+                _persistentPrefixLength + _staticLink!.Bytecode.Length);
             NoteDynamicRegionAtoms(program, _dynamicLink!);
             ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!, sourceOf: StaticRegionSources());
         }

@@ -156,8 +156,8 @@ public sealed class LiteralPoolLifetimeTests
             Assert.True(engine.Query("big(f(a, b, c, d, e, f, g, h, i)), big(g(1, 2, 3, 4, 5, 6, 7, 8, 9)), big(h(0)), findall(X, big(X), L), length(L, 3).").Success);
         Assert.True(Promoted(engine, "big/1"), engine.IlPromotion.DescribePromotionState());
         Assert.Equal(count, images.Count);
-        // Abolished, the code goes with the next query's setup, and nothing
-        // names the images: the sweep frees them.
+        // Abolished, the code goes and nothing names the images: the sweep
+        // frees them.
         Assert.True(engine.Query("abolish(big/1).").Success);
         Assert.True(engine.Query("true.").Success);
         int freed = images.Sweep();

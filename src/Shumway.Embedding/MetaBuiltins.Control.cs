@@ -1067,6 +1067,9 @@ public static partial class MetaBuiltins
         // Before the database changes: a clause whose code cannot be placed
         // must leave nothing behind. A hole that size will do as well as room
         // at the end: the chunk is placed in the first hole it fits.
+        // A predicate of single-sided rules takes no clause beside them.
+        if (host.SingleSidedDynamics.Count > 0 && host.SingleSidedDynamics.Contains(fid))
+            throw host.SingleSidedAssertError(fid);
         if (engine.CodeRoom < PrologEngine.AssertCodeHeadroom
             && !host.HasFreeCodeChunk(engine, PrologEngine.AssertCodeHeadroom))
             throw new Shumway.Core.PrologRuntimeException("resource_error", "code_space");
@@ -1094,22 +1097,6 @@ public static partial class MetaBuiltins
     /// retracts the next matching clause, so <c>(retract(C), fail ; true)</c>
     /// removes every match. The candidate set is snapshotted at call time
     /// (ISO's logical-update view).</summary>
-    /// <summary><c>'$retractall_modifiable'(Head)</c> — retractall/1's guard
-    /// (see <see cref="PrologEngine.IsRetractAllModifiable"/>): succeeds when
-    /// Head's predicate is dynamic (run the retract loop), fails when it is
-    /// undefined (retractall is a no-op), and raises
-    /// <c>permission_error(modify, static_procedure)</c> for a static procedure
-    /// or builtin.</summary>
-    public static bool RetractAllModifiable(Activation engine)
-    {
-        if (engine.Host is not PrologEngine host)
-            throw new InvalidOperationException(
-                "'$retractall_modifiable'/1: PrologEngine host required.");
-        int headHeap = engine.MaterializeRegisterForTrace(0);
-        int fid = ReadPatternHeadFunctorId(engine, host, ref headHeap);
-        return host.IsRetractAllModifiable(fid);
-    }
-
     public static bool Retract(Activation engine)
     {
         if (engine.Host is not PrologEngine host)
@@ -1574,13 +1561,22 @@ public static partial class MetaBuiltins
             index = host.ClauseIndexFor(patternFid);
         }
         int matchIndex = FindRetractMatch(
-            engine, host, candidates, 0, candidates.Count, patternHeap, index, key);
+            engine, host, candidates, 0, candidates.Count, patternHeap, out bool wakes, index, key);
         if (matchIndex < 0)
         {
             RetractTrace.NoMatch(candidates.Count);
             return false;
         }
         RetractTrace.MatchFound(matchIndex, candidates[matchIndex]);
+        if (wakes)
+        {
+            // The clause goes after the goals its match wakes, and before the
+            // code that follows: the retry has the control for that.
+            var waking = new RetractCursor(host, patternFid,
+                (List<Clause>)candidates, matchIndex, candidates.Count, returnPc);
+            engine.PushBuiltinChoicePoint(waking.Resume, arity: 1, waking.OnPrune);
+            return false;
+        }
 
         // Push the choice point before the real unification below, so a
         // backtrack's trail unwind peels off exactly this solution's
@@ -1636,6 +1632,121 @@ public static partial class MetaBuiltins
         host.RemoveDynamicByReference(engine, patternFid, candidate,
             knownIndex: matchIndex);
         engine.SetHb(savedHb);
+        return true;
+    }
+
+    private static readonly int RetractClauseFunctorId =
+        FunctorTable.Intern(AtomTable.Intern("$retract_clause", permanent: true).Id, 2);
+
+    /// <summary>Leaves the removal of a clause a retract has matched to a goal
+    /// behind the wakeups its match queued: the clause goes only if the goals
+    /// it woke succeed (docs/design/builtin-continues-after-wakeups.md).</summary>
+    private static void QueueRemoval(Activation engine, PrologEngine host, int fid, Clause clause,
+        int knownIndex)
+    {
+        int f = engine.AllocateHeap(3);
+        engine.SetHeap(f, Cell.Functor(RetractClauseFunctorId));
+        engine.SetHeap(f + 1, Cell.Int(host.ClauseRefFor(fid, clause)));
+        engine.SetHeap(f + 2, Cell.Int(knownIndex));
+        int goal = engine.AllocateHeap(1);
+        engine.SetHeap(goal, Cell.Str(f));
+        engine.QueueWakeGoal(goal);
+    }
+
+    /// <summary><c>'$retract_clause'(Ref, Index)</c>: the removal a retract
+    /// left behind the goals its match woke. True also when one of them has
+    /// removed the clause.</summary>
+    public static bool RetractClause(Activation engine)
+    {
+        var host = (PrologEngine)engine.Host!;
+        long id = engine.GetHeap(engine.MaterializeRegisterForTrace(0)) is { Tag: Tag.Int } r ? r.AsInt : 0;
+        int index = engine.GetHeap(engine.MaterializeRegisterForTrace(1)) is { Tag: Tag.Int } i ? (int)i.AsInt : -1;
+        if (host.TryGetClauseByRef(id, out int fid, out Clause clause))
+            host.RemoveDynamicByReference(engine, fid, clause, index);
+        return true;
+    }
+
+    /// <summary><c>'$retractall'(Head)</c>: removes every clause whose head
+    /// unifies with Head, in one pass. Fails, with nothing removed, when a
+    /// match wakes a goal. An undefined predicate has nothing to remove; a
+    /// static one is a permission_error.</summary>
+    public static bool RetractAll(Activation engine)
+    {
+        if (engine.Host is not PrologEngine host)
+            throw new InvalidOperationException("retractall/1: PrologEngine host required.");
+        int pattern = engine.MaterializeRegisterForTrace(0);
+        int fid = ReadPatternHeadFunctorId(engine, host, ref pattern);
+        if (!host.IsRetractAllModifiable(fid)) return true;
+        // The single-sided rules of a text are not in the store.
+        if (host.SingleSidedDynamics.Contains(fid)) throw host.StaticProcedureError(fid);
+        IReadOnlyList<Clause> clauses = host.PhysicalClausesFor(fid);
+        if (clauses.Count == 0) return true;
+        bool ruleForm = IsRuleFormPattern(engine, pattern);
+        if (!ruleForm && IsMostGeneralHead(engine, pattern))
+        {
+            host.RemoveDynamicClauses(engine, fid, null);
+            return true;
+        }
+        if (ruleForm) pattern = ConvertRetractPattern(engine, pattern);
+
+        DynamicClauseIndex? index = null;
+        DynFirstArgKey key = default;
+        if (PatternFirstArgKey(engine, pattern) is { } k)
+        {
+            key = k;
+            index = host.ClauseIndexFor(fid);
+        }
+        List<int>? matched = null;
+        int heapTop = engine.HeapTop, bindings = engine.BindingTrailTop, extra = engine.ExtraTrailTop;
+        int hb = engine.Hb, wakeups = engine.PendingWakeupCount;
+        bool wakes = false;
+        for (int i = 0; i < clauses.Count && !wakes; i++)
+        {
+            if (index is not null && ((i = index.FirstCandidateFrom(key, i)) < 0 || i >= clauses.Count)) break;
+            if (ReferenceEquals(clauses[i], DynamicClauseStore.Tombstone)) continue;
+            host.RetractCandidatesTried++;
+            Clause clause = clauses[i];
+            Term? head = ruleForm || clause.HeadImage is not null ? null : HeadOf(clause.Term);
+            if (head is null ? DefiniteMismatch(engine, pattern, clause, ruleForm)
+                             : DefiniteMismatch(engine, pattern, head, depth: 4))
+                continue;
+            engine.SetHb(heapTop);
+            Cell cell = head is null ? CandidateCell(engine, clause, ruleForm)
+                                     : Materializer.MaterializeAsCell(engine, head);
+            int slot = engine.AllocateHeap(1);
+            engine.SetHeap(slot, cell);
+            bool matches = engine.Unify(pattern, slot);
+            wakes = matches && engine.PendingWakeupCount > wakeups;
+            engine.UnwindTrails(bindings, extra);
+            engine.SetHeapTop(heapTop);
+            engine.SetHb(hb);
+            engine.TruncatePendingWakeups(wakeups);
+            if (matches) (matched ??= new List<int>()).Add(i);
+        }
+        if (wakes) return false;
+        if (matched is not null) host.RemoveDynamicClauses(engine, fid, matched);
+        return true;
+    }
+
+    private static Term HeadOf(Term clause)
+        => clause is CompoundTerm { Functor: ":-", Args: [var head, _] } ? head : clause;
+
+    // Whether every argument is a plain variable of its own, so that any
+    // clause matches and no binding wakes a goal.
+    private static bool IsMostGeneralHead(Activation engine, int pattern)
+    {
+        Cell c = engine.GetHeap(engine.Deref(pattern));
+        if (c.Tag == Tag.Atom) return true;
+        if (c.Tag != Tag.Str) return false;
+        int at = c.AsHeapIndex;
+        var (_, arity) = FunctorTable.Lookup(engine.GetHeap(at).AsFunctorId);
+        for (int i = 1; i <= arity; i++)
+        {
+            int v = engine.Deref(at + i);
+            if (engine.GetHeap(v).Tag != Tag.Ref) return false;
+            for (int j = 1; j < i; j++)
+                if (engine.Deref(at + j) == v) return false;
+        }
         return true;
     }
 
@@ -1774,6 +1885,7 @@ public static partial class MetaBuiltins
             // the pattern cell.
             int patternHeap = engine.MaterializeRegisterForTrace(0);
             PeelPatternQualifiers(engine, ref patternHeap, out _);
+            patternHeap = ConvertRetractPattern(engine, patternHeap);
             RetractTrace.StepEntry(engine, isResume: true, _start);
 
             // Re-read each time: a mutation between resumes can have copied
@@ -1790,7 +1902,7 @@ public static partial class MetaBuiltins
                 index = _host.ClauseIndexFor(_patternFid);
             }
             int matchIndex = FindRetractMatch(
-                engine, _host, src, _start, endExclusive, patternHeap, index, key);
+                engine, _host, src, _start, endExclusive, patternHeap, out bool wakes, index, key);
             if (matchIndex < 0)
             {
                 Close();
@@ -1830,18 +1942,21 @@ public static partial class MetaBuiltins
             // In window mode the match index is the live index, so the O(N)
             // IndexOf is not needed; a copied-out snapshot's indices do not
             // map onto the live list, so that path still passes -1.
-            _host.RemoveDynamicByReference(engine, _patternFid, candidate,
-                knownIndex: wasWindow ? matchIndex : -1);
+            int liveIndex = wasWindow ? matchIndex : -1;
+            if (wakes) QueueRemoval(engine, _host, _patternFid, candidate, liveIndex);
+            else _host.RemoveDynamicByReference(engine, _patternFid, candidate, liveIndex);
             engine.SetHb(savedHb);
             if (!morePending) Close();
-            engine.ResumeAtReturnPc(_returnPc);
+            if (wakes) engine.ResumeAtReturnPcAfterWakeups(arity: 1, _returnPc);
+            else engine.ResumeAtReturnPc(_returnPc);
             return true;
         }
     }
 
     /// <summary>Index of the first candidate (from <paramref name="startIndex"/>)
     /// whose clause unifies with the retract pattern in register 0, or −1
-    /// when none does. The trial unification is fully rolled back; the
+    /// when none does; <paramref name="wakes"/> says whether the match binds
+    /// an attributed variable. The trial unification is fully rolled back; the
     /// caller re-does it for the chosen candidate after its choice point
     /// is in place.
     ///
@@ -1881,12 +1996,14 @@ public static partial class MetaBuiltins
 
     private static int FindRetractMatch(
         Activation engine, PrologEngine host, IReadOnlyList<Clause> candidates,
-        int startIndex, int endExclusive, int patternHeap,
+        int startIndex, int endExclusive, int patternHeap, out bool wakes,
         DynamicClauseIndex? index = null, DynFirstArgKey key = default)
     {
         // endExclusive bounds the scan explicitly — a resume's
         // candidates live in a pooled buffer that may be longer than the
         // snapshot it holds, so candidates.Count is not the right bound.
+        wakes = false;
+        int wakeups = engine.PendingWakeupCount;
         bool ruleForm = IsRuleFormPattern(engine, patternHeap);
         // With an index, the walk visits only the clauses whose first argument
         // does not rule them out, in clause order; without one it visits every
@@ -1917,10 +2034,12 @@ public static partial class MetaBuiltins
             int candSlot = engine.AllocateHeap(1);
             engine.SetHeap(candSlot, candidateCell);
             bool matches = engine.Unify(patternHeap, candSlot);
+            wakes = matches && engine.PendingWakeupCount > wakeups;
 
             engine.UnwindTrails(savedBindingTrail, savedExtraTrail);
             engine.SetHeapTop(savedHeapTop);
             engine.SetHb(savedHb);
+            engine.TruncatePendingWakeups(wakeups);
             if (matches) return i;
         }
         return -1;

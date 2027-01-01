@@ -106,6 +106,15 @@ public sealed class AttVarWasmDifferentialTests(ITestOutputHelper o, ClpfdEngine
         park_l([H|_], H).
         park_n(g(f(Y)), Y).
         park_nl(g([H|_]), H).
+        :- dynamic rp/1.
+        :- public rp_set/0.
+        :- public rp_first/1.
+        :- public rp_past/2.
+        :- public rp_all/1.
+        rp_set :- retractall(rp(_)), assertz(rp(1)), assertz(rp(2)), assertz(rp(3)).
+        rp_first(X) :- retract(rp(X)), !.
+        rp_past(X, N) :- retract(rp(X)), X > N, !.
+        rp_all(X) :- retractall(rp(X)).
         """;
 
     public static TheoryData<string, string> Shapes() => new()
@@ -207,6 +216,19 @@ public sealed class AttVarWasmDifferentialTests(ITestOutputHelper o, ClpfdEngine
           "=../2 taking apart a compound whose argument slots are the attvars' homes" },
     };
 
+    /// <summary>A clause goes only when the goals its match wakes succeed.</summary>
+    public static TheoryData<string, string> RetractShapes() => new()
+    {
+        { "rp_set, freeze(X, X =:= 2), rp_first(X), X == 2, findall(Y, rp(Y), L), L == [1,3].",
+          "retract/1 before a cut, the first match refused" },
+        { "rp_set, freeze(X, true), rp_past(X, 1), X == 2, findall(Y, rp(Y), L), L == [3].",
+          "retract/1 before a comparison compiled in line" },
+        { "rp_set, freeze(X, X =:= 2), rp_all(X), findall(Y, rp(Y), L), L == [1,3].",
+          "retractall/1, all but one refused" },
+        { "rp_set, rp_all(2), findall(Y, rp(Y), L), L == [1,3], rp_all(_), \\+ rp(_).",
+          "retractall/1 with nothing to wake" },
+    };
+
     private static PrologEngine Tier0()
     {
         EnsureProbe();
@@ -250,6 +272,10 @@ public sealed class AttVarWasmDifferentialTests(ITestOutputHelper o, ClpfdEngine
     [Theory]
     [MemberData(nameof(KeptVariableShapes))]
     public void BothTiersHandBackTheVariable(string goal, string what) => Agree(goal, what, mustSucceed: true);
+
+    [Theory]
+    [MemberData(nameof(RetractShapes))]
+    public void AClauseStaysWhenAGoalItsMatchWakesFails(string goal, string what) => Agree(goal, what, mustSucceed: true);
 
     private void Agree(string goal, string what, bool mustSucceed)
     {

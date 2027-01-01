@@ -136,6 +136,22 @@ internal sealed class DynamicClauseStore
         foreach (int fid in new List<int>(_tombstones.Keys)) CompactSlot(fid);
     }
 
+    /// <summary>Closes up the slots whose tombstones are one in
+    /// <paramref name="oneIn"/> of their entries or more. A pass over a slot
+    /// then pays for the retracts that caused it, as the rule of a retract
+    /// does: closing up every slot that has one tombstone costs a pass over
+    /// a large predicate for each clause retracted from it.</summary>
+    public void CompactSlotsPast(int oneIn)
+    {
+        if (_tombstones.Count == 0) return;
+        List<int>? due = null;
+        foreach (var (fid, tombs) in _tombstones)
+            if (_clauses.TryGetValue(fid, out var list) && (long)tombs * oneIn >= list.Count)
+                (due ??= new List<int>()).Add(fid);
+        if (due is null) return;
+        foreach (int fid in due) CompactSlot(fid);
+    }
+
     private List<Clause> Dense(int fid, List<Clause> list)
     {
         if (TombstoneCount(fid) != 0) CompactSlot(fid);
@@ -284,6 +300,10 @@ internal sealed class DynamicClauseStore
 
     internal Action<int[]>? ClaimAtoms, ReleaseAtoms;
 
+    /// <summary>Told of each clause that leaves the store, when something
+    /// keeps a record by clause (the clause references). Null until then.</summary>
+    internal Action<Clause>? Released;
+
     private void Claim(int fid, Clause c)
     {
         if (c.HeadImage is { } image && ClaimAtoms is { } claim) claim(image.TransientAtomIds);
@@ -296,6 +316,7 @@ internal sealed class DynamicClauseStore
 
     private void Release(int fid, Clause c)
     {
+        Released?.Invoke(c);
         if (c.HeadImage is { } image && ReleaseAtoms is { } release) release(image.TransientAtomIds);
         if (c.Kind != ClauseKind.Fact && _notFacts.TryGetValue(fid, out int n))
         {
@@ -498,6 +519,15 @@ internal sealed class DynamicClauseStore
     /// still there. Half the slot tombstoned triggers the compaction.</summary>
     public void RemoveClauseAt(int fid, int index)
     {
+        RetireClauseAt(fid, index);
+        CompactIfDue(fid);
+    }
+
+    /// <summary><see cref="RemoveClauseAt"/> without its compaction, for a
+    /// caller that holds more positions; it asks for it after the last
+    /// (<see cref="CompactIfDue"/>).</summary>
+    public void RetireClauseAt(int fid, int index)
+    {
         NotifyRemoveAt(fid, index);
         var list = _clauses[fid];
         Clause c = list[index];
@@ -508,7 +538,11 @@ internal sealed class DynamicClauseStore
         _tombstones[fid] = tombs;
         RankAdd(fid, index, list.Count);
         if (_indexes.TryGetValue(fid, out var ix)) ix.MarkDead(index, c);
-        if (tombs * CompactWhenOneIn >= list.Count) CompactSlot(fid);
+    }
+
+    public void CompactIfDue(int fid)
+    {
+        if (TombstoneCount(fid) * CompactWhenOneIn >= _clauses[fid].Count) CompactSlot(fid);
     }
 
     public void ClearClauses(int fid)

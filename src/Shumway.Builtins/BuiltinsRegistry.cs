@@ -41,7 +41,7 @@ public static class BuiltinsRegistry
     // marked when it registers.
     private static readonly HashSet<string> CodeChangers = new()
     {
-        "assert", "asserta", "assertz", "retract", "$retractall_modifiable", "abolish",
+        "assert", "asserta", "assertz", "retract", "$retract_clause", "$retractall", "abolish",
         "consult", "reconsult", "ensure_loaded", "use_module", "$load_text", "restore", "restore_state", "expand_term",
         "garbage_collect_clauses", "compact_dynamic_buffer", "jit_compile",
     };

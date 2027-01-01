@@ -763,8 +763,25 @@ public static class ShmoCompiler
         // call form the engine evicts on the first mutation.
         var dynamicClauseAccum = new Dictionary<PredicateRef, List<Clause>>();
         var staticInput = new List<Clause>(rawClauses.Count);
+        // The dynamic predicates with single-sided rules in the text: the
+        // rules are compiled as written, and the predicate takes no asserted
+        // clause (the loader is told through its seed).
+        HashSet<PredicateRef>? singleSided = null;
         foreach (var clause in rawClauses)
         {
+            if (clause.Term is CompoundTerm { Functor: "=>", Args.Length: 2 } ssu)
+            {
+                Term ruleHead = ssu.Args[0] is CompoundTerm { Functor: ",", Args.Length: 2 } guarded
+                    ? guarded.Args[0] : ssu.Args[0];
+                PredicateRef? ruleOf = ruleHead switch
+                {
+                    AtomTerm at => new PredicateRef(at.Name, 0),
+                    CompoundTerm ct => new PredicateRef(ct.Functor, ct.Args.Length),
+                    _ => null,
+                };
+                if (ruleOf is { } sided && dynamicSet.Contains(sided))
+                    (singleSided ??= new HashSet<PredicateRef>()).Add(sided);
+            }
             PredicateRef? head = TryExtractHead(clause);
             if (head is not null && dynamicSet.Contains(head.Value))
             {
@@ -1085,11 +1102,17 @@ public static class ShmoCompiler
                 var pre = new List<byte[]>(raw.Count);
                 foreach (var c in raw)
                     pre.Add(TermCodec.EncodeClause(ModuleRewrite.Rewrite(c, rewriteCtx)));
-                dynamicSeeds.Add(new ShmoDynamicSeed(ind, pre, multifile: true));
+                dynamicSeeds.Add(new ShmoDynamicSeed(ind, pre, multifile: true,
+                    singleSided: singleSided?.Remove(ind) == true));
             }
             else
-                dynamicSeeds.Add(new ShmoDynamicSeed(ind, encodedList));
+                dynamicSeeds.Add(new ShmoDynamicSeed(ind, encodedList,
+                    singleSided: singleSided?.Remove(ind) == true));
         }
+        // Those with no clause for the store: the mark alone.
+        if (singleSided is not null)
+            foreach (var ind in singleSided)
+                dynamicSeeds.Add(new ShmoDynamicSeed(ind, Array.Empty<byte[]>(), singleSided: true));
 
         // the LTO channel: persist the raw static clauses
         // (pre-unfold, pre-pipeline) so the linker can re-run the full

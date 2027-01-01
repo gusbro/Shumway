@@ -2139,14 +2139,9 @@ internal static class Prelude
 
 
         %! retractall(+Head) | Database | iso | Removes every clause whose head unifies with Head.
-        % retract/1 is re-satisfiable, so a failure-driven loop retracts
-        % every match; the `fail` undoes each solution's bindings, keeping
-        % Head general. Facts are retracted by the head form, rules by the
-        % (Head :- Body) form.
-        % retractall on an UNDEFINED predicate is a silent no-op (SWI / SICStus);
-        % on a STATIC one it raises permission_error. '$retractall_modifiable'
-        % succeeds only for a dynamic predicate, so the retract loop runs just
-        % then; undefined makes it fail into the `true` arm.
+        % '$retractall'/1 removes them in one pass, and fails having removed
+        % nothing when a head binds an attributed variable: its goals run for
+        % each clause, which goes only if they succeed.
         % The qualified form keeps its module: the predicate is M's own in
         % the modern world, the global one in the legacy world (ADR-038,
         % amendment); the module slot is validated first.
@@ -2159,14 +2154,12 @@ internal static class Prelude
             ),
             '$retractall_in'(M, H).
         retractall(Head) :-
-            ( '$retractall_modifiable'(Head)
-            -> ( retract(Head), fail ; true ),
-               ( retract((Head :- _)), fail ; true )
+            ( '$retractall'(Head) -> true
+            ; retract((Head :- _)), fail
             ; true ).
         '$retractall_in'(M, Head) :-
-            ( '$retractall_modifiable'(M:Head)
-            -> ( retract(M:Head), fail ; true ),
-               ( retract(M:(Head :- _)), fail ; true )
+            ( '$retractall'(M:Head) -> true
+            ; retract(M:(Head :- _)), fail
             ; true ).
 
         %! listing | Database | Lists the clauses of every user-defined predicate, consulted or asserted, never builtins or library predicates.

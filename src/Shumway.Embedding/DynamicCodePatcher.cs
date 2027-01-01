@@ -81,9 +81,14 @@ internal sealed partial class DynamicCodePatcher
             foreach (var code in units) E._literalPools.Release(code);
             table.LiteralUnits = null;
         }
+        if (table.LiteralRanges is { } ranges)
+        {
+            foreach (var code in ranges) E._literalPools.Release(code.Array!, code.Offset, code.Count);
+            table.LiteralRanges = null;
+        }
         if (table.LiteralChunks is { } chunks)
         {
-            foreach (var code in chunks.Values) E._literalPools.Release(code);
+            foreach (var code in chunks.Values) E._literalPools.Release(code.Array!, code.Offset, code.Count);
             table.LiteralChunks = null;
         }
         if (table.AtomUnits is { } atomUnits)
@@ -152,11 +157,14 @@ internal sealed partial class DynamicCodePatcher
             _reachStarts = new int[size];
             _reachEnds = new int[size];
             _reachFlags = new bool[size];
+            _reachEntry = new bool[size];
         }
         var starts = _reachStarts.AsSpan(0, n);
         var ends = _reachEnds.AsSpan(0, n);
         var reached = _reachFlags.AsSpan(0, n);
+        var atEntry = _reachEntry.AsSpan(0, n);
         reached.Clear();
+        atEntry.Clear();
         for (int i = 0; i < n; i++)
         {
             starts[i] = dropped[i].Start;
@@ -168,7 +176,7 @@ internal sealed partial class DynamicCodePatcher
             if (_liveEngines[i].TryGetTarget(out var engine)
                 && ReferenceEquals(engine.HostChainTable, table))
             {
-                scanned += engine.MarkReachedCode(starts, ends, reached);
+                scanned += engine.MarkReachedCode(starts, ends, reached, atEntry);
                 program ??= engine.CurrentProgram;
             }
         ReleasePassWords += scanned;
@@ -189,7 +197,7 @@ internal sealed partial class DynamicCodePatcher
         else if (versions && E.IlPromotion.ReachedSources() is { } sources)
             for (int i = 0; i < n; i++)
                 if (dropped[i].Version is { } v && sources.Contains(v.Pred)) reached[i] = true;
-        if (program is not null) ReachThroughCode(program, starts, ends, reached);
+        if (program is not null) ReachThroughCode(program, starts, ends, reached, atEntry, dropped);
         int kept = 0;
         for (int i = 0; i < n; i++)
         {
@@ -208,8 +216,13 @@ internal sealed partial class DynamicCodePatcher
     // chunk's <next> leads to the dead chunk after it, which a choice point
     // resuming into the first runs next. Followed to a fixpoint over the address
     // operands of the reached code.
+    //
+    // A chunk's <next> is followed only when the chunk is reached at its chain
+    // instruction: a word into its body is a continuation, which runs the body
+    // and never the link. Read as any other, a saved heap top that falls in
+    // one dead chunk of a queue kept every clause the queue held afterwards.
     private static void ReachThroughCode(byte[] program, ReadOnlySpan<int> starts, ReadOnlySpan<int> ends,
-        Span<bool> reached)
+        Span<bool> reached, Span<bool> atEntry, List<DroppedCode> dropped)
     {
         Stack<int>? work = null;
         for (int i = 0; i < reached.Length; i++)
@@ -218,10 +231,16 @@ internal sealed partial class DynamicCodePatcher
         {
             int r = work.Pop();
             int end = System.Math.Min(ends[r], program.Length);
+            bool skipLink = dropped[r].Chunk && !atEntry[r];
             for (int pc = starts[r]; pc < end;)
             {
                 var info = Shumway.Core.OpcodeTable.Get(program[pc]);
                 if (!info.IsDefined || info.Size == 0) break;
+                if (skipLink && pc == starts[r])
+                {
+                    pc += info.Size;
+                    continue;
+                }
                 if (info.OperandKinds is { } kinds)
                 {
                     int at = pc + 1;
@@ -231,10 +250,16 @@ internal sealed partial class DynamicCodePatcher
                         {
                             int target = Shumway.Core.BytecodeIO.ReadInt32(program, at);
                             int t = RangeAtOrBefore(starts, target);
-                            if (t >= 0 && target < ends[t] && !reached[t])
+                            if (t >= 0 && target < ends[t])
                             {
-                                reached[t] = true;
-                                work.Push(t);
+                                // Reached again at its entry: its link counts now.
+                                bool entry = target - starts[t] < Activation.ChainEntrySpan && !atEntry[t];
+                                if (entry) atEntry[t] = true;
+                                if (!reached[t] || (entry && dropped[t].Chunk))
+                                {
+                                    reached[t] = true;
+                                    work.Push(t);
+                                }
                             }
                         }
                         at += kind == Shumway.Core.OperandKind.LongValue ? 8 : 4;
@@ -270,12 +295,14 @@ internal sealed partial class DynamicCodePatcher
     private int[] _reachStarts = System.Array.Empty<int>();
     private int[] _reachEnds = System.Array.Empty<int>();
     private bool[] _reachFlags = System.Array.Empty<bool>();
+    private bool[] _reachEntry = System.Array.Empty<bool>();
 
     // A breakpoint patched into recycled bytes would restore its old byte over
     // new code: with a debug session, the bytes stay.
     private void Release(DynChainTable table, in DroppedCode code, bool recycle, byte[]? program = null)
     {
-        if (code.Literals is { } literals) E._literalPools.Release(literals);
+        if (code.Literals.Array is { } literals)
+            E._literalPools.Release(literals, code.Literals.Offset, code.Literals.Count);
         E.DropCode(code.Atoms);
         code.Forget?.Invoke();
         if (recycle && code.Recycle && E.DebugSession is null && !NoRecycle)
@@ -360,7 +387,8 @@ internal sealed partial class DynamicCodePatcher
                     E.ForgetCallSitesOf(old.Pred, old.Start);
                 }
                 Drop(table, new DroppedCode(trampoline ? old.Start + TrampolineSize : old.Start,
-                    old.End, old.Literals, old.Atoms, recycle: true, Forget(old, trampoline), old));
+                    old.End, old.Literals is { } held ? new ArraySegment<byte>(held) : default, old.Atoms,
+                    recycle: true, Forget(old, trampoline), old));
                 table.RemoveByStart(old);
             }
             var version = new LinkedVersion(addr, addr + pred.Bytecode.Length, atoms, code,
@@ -413,10 +441,42 @@ internal sealed partial class DynamicCodePatcher
     /// (<see cref="DropChunk"/>), else with the buffer.</summary>
     internal void NoteClauseChunk(DynChainTable table, int chunkAddr, int length, byte[] body, int[] atoms)
     {
-        if (E._literalPools.AddRefs(body)) (table.LiteralChunks ??= new())[chunkAddr] = body;
+        if (E._literalPools.AddRefs(body))
+            (table.LiteralChunks ??= new())[chunkAddr] = new ArraySegment<byte>(body);
         if (atoms.Length == 0) return;
         E.RetainCode(atoms);
         (table.AtomChunks ??= new())[chunkAddr] = (chunkAddr + length, atoms);
+    }
+
+    /// <summary>Claims the literals of the dynamic region a buffer is built
+    /// with, <paramref name="code"/> laid at <paramref name="at"/>. Each
+    /// clause's are its chunk's, released when the chain drops it; the rest of
+    /// the region's are the buffer's. Not one unit: a goal that never ends
+    /// gets no new buffer, and would keep the literals of every clause the
+    /// program came with.</summary>
+    internal void NoteLaidOutRegion(DynChainTable table, byte[] code, int at)
+    {
+        var chunks = new List<(int Start, int Length)>();
+        foreach (var chain in table.Chains.Values)
+            foreach (var e in chain.Entries)
+                if (e.ChunkAddr >= at && e.ChunkLength > 0 && e.ChunkAddr + e.ChunkLength <= at + code.Length)
+                    chunks.Add((e.ChunkAddr - at, e.ChunkLength));
+        chunks.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+        int from = 0;
+        foreach (var (start, length) in chunks)
+        {
+            ClaimRange(table, code, from, start - from);
+            if (E._literalPools.AddRefs(code, start, length))
+                (table.LiteralChunks ??= new())[at + start] = new ArraySegment<byte>(code, start, length);
+            from = start + length;
+        }
+        ClaimRange(table, code, from, code.Length - from);
+    }
+
+    private void ClaimRange(DynChainTable table, byte[] code, int start, int length)
+    {
+        if (length > 0 && E._literalPools.AddRefs(code, start, length))
+            (table.LiteralRanges ??= new()).Add(new ArraySegment<byte>(code, start, length));
     }
 
     /// <summary>The chain bypasses the chunk of <paramref name="length"/> bytes at
@@ -426,12 +486,12 @@ internal sealed partial class DynamicCodePatcher
     /// follows the batch.</summary>
     internal void DropChunk(DynChainTable table, int chunkAddr, int length, bool recycle)
     {
-        byte[]? body = null;
+        ArraySegment<byte> body = default;
         if (table.LiteralChunks is { } chunks) chunks.Remove(chunkAddr, out body);
         int[] atoms = System.Array.Empty<int>();
         if (table.AtomChunks is { } atomChunks && atomChunks.Remove(chunkAddr, out var chunk))
             atoms = chunk.Atoms;
-        Drop(table, new DroppedCode(chunkAddr, chunkAddr + length, body, atoms, recycle));
+        Drop(table, new DroppedCode(chunkAddr, chunkAddr + length, body, atoms, recycle, chunk: true));
     }
 
     /// <summary>The code of an open query (its transient region), released
@@ -1229,6 +1289,24 @@ internal sealed class DynChainState
             map.Remove(e.EntryAddr);
     }
 
+    /// <summary>Whether a call whose view of the database is
+    /// <paramref name="view"/> sees a clause retracted since the last sweep.</summary>
+    public bool HoldsRetiredVisibleAt(long view, byte[] prog)
+    {
+        foreach (var e in _retiredInGroups)
+            if (VisibleAt(e, view, prog)) return true;
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="addr"/> is where a live clause's
+    /// chunk starts.</summary>
+    public bool IsLiveEntryAt(int addr)
+    {
+        foreach (var e in Entries)
+            if (!e.Retired && e.ChunkAddr == addr) return true;
+        return false;
+    }
+
     /// <summary>The entries the sweep has just taken out of the chain leave
     /// the groups: no choice point can be among them any more.</summary>
     public void DropSwept()
@@ -1748,8 +1826,9 @@ internal sealed class DynChainTable
     /// <summary>The code units of this buffer that name pool literals, the
     /// clause chunks by address (DynamicCodePatcher.NoteCodeUnit).</summary>
     public List<byte[]>? LiteralUnits;
-    public Dictionary<int, byte[]>? LiteralChunks;
-
+    public Dictionary<int, ArraySegment<byte>>? LiteralChunks;
+    /// <summary>The parts of a laid-out region outside its clauses' chunks.</summary>
+    public List<ArraySegment<byte>>? LiteralRanges;
     /// <summary>The atoms the code units of this buffer claim (ADR-003), the
     /// clause chunks by address with their end.</summary>
     public List<int[]>? AtomUnits;
@@ -1853,16 +1932,20 @@ internal sealed class DynChainTable
 internal readonly struct DroppedCode
 {
     public readonly int Start, End;
-    public readonly byte[]? Literals;
+    public readonly ArraySegment<byte> Literals;
     public readonly int[] Atoms;
     public readonly bool Recycle;
     public readonly Action? Forget;
     /// <summary>The version a later link replaced, when the code is one.</summary>
     public readonly LinkedVersion? Version;
+    /// <summary>A clause's chunk: its first instruction is its link in the
+    /// chain, which only one that enters the chunk there follows.</summary>
+    public readonly bool Chunk;
 
-    public DroppedCode(int start, int end, byte[]? literals, int[] atoms, bool recycle, Action? forget = null,
-        LinkedVersion? version = null)
+    public DroppedCode(int start, int end, ArraySegment<byte> literals, int[] atoms, bool recycle, Action? forget = null,
+        LinkedVersion? version = null, bool chunk = false)
     {
+        Chunk = chunk;
         Start = start;
         End = end;
         Literals = literals;

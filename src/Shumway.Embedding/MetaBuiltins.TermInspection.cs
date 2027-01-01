@@ -1713,7 +1713,7 @@ public static partial class MetaBuiltins
             throw new InvalidOperationException(
                 "garbage_collect_clauses/0 requires a PrologEngine host.");
         foreach (int fid in host.AllDynamicFunctors())
-            host.GarbageCollectClauses(engine, fid);
+            host.GarbageCollectClausesUnlessWalked(engine, fid);
         return true;
     }
 
@@ -1730,7 +1730,7 @@ public static partial class MetaBuiltins
         {
             int fid = FunctorTable.Intern(
                 AtomTable.Intern(name.Name, permanent: true).Id, (int)arity.Value);
-            host.GarbageCollectClauses(engine, fid);
+            host.GarbageCollectClausesUnlessWalked(engine, fid);
             return true;
         }
         if (spec is VarTerm)

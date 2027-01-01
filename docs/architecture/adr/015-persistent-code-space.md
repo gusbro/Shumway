@@ -313,11 +313,18 @@ pointed past them. Their bytes and their own `<next>` stay, since a choice
 point may resume there.
 
 **When.** A sweep of a predicate does not run while a choice point resumes
-at one of its chain entries. That goal began before the retracts and has to
-see the clauses they removed (section 3): its own next entry is intact
-either way, but a live entry further on would send it past the dead ones
-that follow. The choice points are those of every open activation on the
-buffer, not only the one that retracts: a query nested in another (a
+at one of its chain entries and its goal has yet to see a clause the sweep
+would unlink. A goal that began before a retract has to see the clause it
+removed (section 3): its own next entry is intact either way, but a live
+entry further on would send it past the dead ones that follow. The choice
+point holds its goal's view, and each dead entry its stamps, so the sweep
+asks: it waits when one of the clauses retracted since the last sweep is
+in that view, and when the choice point resumes at a dead entry. A goal
+resting on a live clause whose view holds none of them loses nothing, and
+the sweep runs under it: a loop driven by failure over a predicate that
+its own body adds to and retracts from would otherwise keep every clause
+it ever retracted. The choice points are those of every open activation on
+the buffer, not only the one that retracts: a query nested in another (a
 foreign predicate that runs a query, a consult) starts on the buffer the
 suspended one is on.
 
@@ -345,14 +352,16 @@ interns nothing.
 
 **Counted.** Every other code unit adds one reference per literal operand
 when it enters the live code, by a walk of its bytecode, and releases them
-when it leaves. The units of a buffer are the dynamic region linked at
-setup, each clause chunk an assert appends, an assert's helpers, a
-trampoline and a wasm shadow snapshot (ADR-054); they are recorded on the
-buffer's chain table and released when the buffer dies, which is when the
-host has replaced its table and no activation runs on it. A clause chunk
-goes earlier: when the chain reclaim bypasses it (the addendum above), its
-code cannot run again, so its literals go then; this is what bounds the
-one query that never ends. A query's transient region is a unit of the
+when it leaves. The units of a buffer are each clause of the dynamic region
+linked at setup and what that region holds outside its clauses, each clause
+chunk an assert appends, an assert's helpers, a trampoline and a wasm shadow
+snapshot (ADR-054); they are recorded on the buffer's chain table and
+released when the buffer dies, which is when the host has replaced its
+table and no activation runs on it. A clause goes earlier, whether it came
+with the program or was asserted: when the chain reclaim bypasses it (the
+addendum above), its code cannot run again, so its literals go then; this
+is what bounds the one query that never ends. `abolish/1` reclaims at once
+the clauses it removes. A query's transient region is a unit of the
 query, released when the query ends.
 
 **The compiled tiers.** The IL emitted at run time holds its packed text
@@ -378,10 +387,8 @@ from the one they were taken at, where they used to refresh when a count
 grew. A freed id is reused only once no live code names it, so a copy is
 stale only at ids nothing reads.
 
-**What stays.** A clause of the dynamic region retracted inside a query
-keeps its literals until the buffer dies (it is not reclaimed in place);
-the helper registry pins the literals
-of an asserted clause's control constructs, as it keeps their code.
+**What stays.** The helper registry pins the literals of an asserted
+clause's control constructs, as it keeps their code.
 
 ## Consequences
 
@@ -1077,7 +1084,19 @@ Not built:
 Code dropped from a buffer is released once no activation on the buffer
 reaches it. A pass keeps what a running clause's continuation reaches, and
 what any raw word of the control stack could name, and it reads every word
-of every activation's control stack. A pass at every drop was quadratic for
+of every activation's control stack. In a live choice point's frame it
+reads the continuation, the alternative and the saved arguments only: the
+frame's other control words are heap tops, trail tops, a view and frame
+pointers, and the heap tops of the choice point a retract holds move
+through the addresses of the code in step with the clauses a queue drops.
+What is kept keeps the dropped code
+its own addresses name, with one exception: a clause's link to the next
+clause of its chain counts only when the word names the clause's first
+instruction, which is where a choice point resumes. A word into the body is
+a continuation, and a continuation never runs the link. Without the
+exception one saved heap top that read as an address inside a dead clause
+kept every clause that followed it in a queue, for as long as the goal ran.
+A pass at every drop was quadratic for
 a goal that retracts many clauses, and for a recursion that retracts once
 per level. A pass runs when the dropped code is twice what the last pass
 kept and at least the control words it read over eight, and when an
