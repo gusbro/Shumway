@@ -1,4 +1,5 @@
 using System.IO;
+using Shumway.Builtins;
 using Shumway.Embedding;
 using Xunit;
 
@@ -12,6 +13,13 @@ namespace Shumway.Tests.Embedding;
 /// retracted clause.</summary>
 public sealed class DynamicDatabaseUpkeepTests
 {
+    // The images of the engine's pool and the bytes of the program, as the
+    // running goal finds them.
+    static DynamicDatabaseUpkeepTests()
+        => BuiltinsRegistry.Register("$upkeep_size", 2, static a =>
+            a.UnifyRegisterWithCell(0, Shumway.Core.Cell.Int(((PrologEngine)a.Host!)._literalPools.Images.Count))
+            && a.UnifyRegisterWithCell(1, Shumway.Core.Cell.Int(a.ProgramLength)));
+
     private static PrologEngine Engine(string program, int threshold = 0)
     {
         var engine = new PrologEngine { Error = TextWriter.Null };
@@ -229,10 +237,10 @@ public sealed class DynamicDatabaseUpkeepTests
         Assert.True(engine.Query("catch(w(_), error(existence_error(procedure, w/1), _), true).").Success);
     }
 
-    // A predicate with much of the program's clauses is another matter: its
-    // code is released at the next query, which lays the program out again.
+    // Large or small: the clauses the program came with go in the goal that
+    // abolishes them, which may never end.
     [Fact]
-    public void Abolish_OfALargePredicate_LaysTheProgramOutAgain()
+    public void Abolish_OfALargePredicate_DoesNotLayTheProgramOutAgain()
     {
         var text = new System.Text.StringBuilder(":- dynamic big/2.\n");
         for (int i = 0; i < 4000; i++) text.Append("big(").Append(i).Append(", row_").Append(i).Append(").\n");
@@ -240,8 +248,64 @@ public sealed class DynamicDatabaseUpkeepTests
         Assert.True(engine.Query("big(3999, row_3999).").Success);
         long before = engine.PersistentInvalidations;
         Assert.True(engine.Query("abolish(big/2).").Success);
-        Assert.True(engine.PersistentInvalidations > before);
+        Assert.Equal(before, engine.PersistentInvalidations);
         Assert.True(engine.Query("catch(big(_, _), error(existence_error(procedure, big/2), _), true).").Success);
+    }
+
+    // A goal walking a predicate that is abolished sees the clauses it had
+    // when the goal began, whatever is asserted into the room meanwhile.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Abolish_LeavesAWalkingGoalItsClauses(int threshold)
+    {
+        var engine = Engine(@"
+            :- dynamic w/2, v/2.
+            w(1, f(a, 1)). w(2, f(b, 2)). w(3, f(c, 3)). w(4, f(d, 4)). w(5, f(e, 5)).
+            fill(0) :- !.
+            fill(N) :- assertz(v(N, g(x, N))), M is N - 1, fill(M).
+            walk(L) :- findall(X-Y, ( w(X, Y), ( X == 2 -> abolish(w/2), fill(50) ; true ) ), L).
+            ", threshold);
+        Assert.True(engine.Query(
+            "walk(L), L == [1-f(a,1), 2-f(b,2), 3-f(c,3), 4-f(d,4), 5-f(e,5)].").Success);
+        Assert.True(engine.Query("findall(X, v(X, g(x, X)), L), length(L, 50).").Success);
+    }
+
+    // The clauses a program came with are released by the goal that removes
+    // them, literals and bytes, with no query after it.
+    [Theory]
+    [InlineData("abolish(big/2)")]
+    [InlineData("retractall(big(_, _))")]
+    [InlineData("( retract(big(_, _)), fail ; true )")]
+    public void ClausesOfTheText_AreReleasedByTheGoalThatRemovesThem(string remove)
+    {
+        const int n = 1000;
+        var text = new System.Text.StringBuilder(":- dynamic big/2, new/2.\n");
+        for (int i = 0; i < n; i++)
+            text.Append("big(").Append(i).Append(", f(g(a, ").Append(i).Append("), [x, y, z])).\n");
+        text.Append(@"
+            fill(0) :- !.
+            fill(N) :- assertz(new(N, h(k(b, N), [x, y, z]))), M is N - 1, fill(M).
+            ");
+        var engine = Engine(text.ToString());
+        // Without the release, as many images again and twice the bytes.
+        Assert.True(engine.Query($"'$upkeep_size'(I0, B0), {remove}, fill({n}), '$upkeep_size'(I, B), "
+            + $"I < I0 + {n / 2}, B < B0 + B0 // 4, findall(x, new(_, _), L), length(L, {n}).").Success);
+    }
+
+    // One goal that abolishes and asserts for ever keeps its size.
+    [Fact]
+    public void AGoalThatAbolishesForEver_KeepsItsSize()
+    {
+        var engine = Engine(@"
+            :- dynamic tmp/2.
+            tmp(0, f(zero)).
+            turn(N) :- abolish(tmp/2), assertz(tmp(N, f(N))), M is N + 1, assertz(tmp(M, f(M))), tmp(M, f(M)).
+            loop(N, N) :- !.
+            loop(I, N) :- turn(I), J is I + 1, loop(J, N).
+            ");
+        Assert.True(engine.Query("loop(0, 500), '$upkeep_size'(_, B0), loop(500, 20000), "
+            + "'$upkeep_size'(_, B), B < B0 + 20000.").Success);
     }
 
     private const string Walked = @"

@@ -81,9 +81,14 @@ internal sealed partial class DynamicCodePatcher
             foreach (var code in units) E._literalPools.Release(code);
             table.LiteralUnits = null;
         }
+        if (table.LiteralRanges is { } ranges)
+        {
+            foreach (var code in ranges) E._literalPools.Release(code.Array!, code.Offset, code.Count);
+            table.LiteralRanges = null;
+        }
         if (table.LiteralChunks is { } chunks)
         {
-            foreach (var code in chunks.Values) E._literalPools.Release(code);
+            foreach (var code in chunks.Values) E._literalPools.Release(code.Array!, code.Offset, code.Count);
             table.LiteralChunks = null;
         }
         if (table.AtomUnits is { } atomUnits)
@@ -296,7 +301,8 @@ internal sealed partial class DynamicCodePatcher
     // new code: with a debug session, the bytes stay.
     private void Release(DynChainTable table, in DroppedCode code, bool recycle, byte[]? program = null)
     {
-        if (code.Literals is { } literals) E._literalPools.Release(literals);
+        if (code.Literals.Array is { } literals)
+            E._literalPools.Release(literals, code.Literals.Offset, code.Literals.Count);
         E.DropCode(code.Atoms);
         code.Forget?.Invoke();
         if (recycle && code.Recycle && E.DebugSession is null && !NoRecycle)
@@ -381,7 +387,8 @@ internal sealed partial class DynamicCodePatcher
                     E.ForgetCallSitesOf(old.Pred, old.Start);
                 }
                 Drop(table, new DroppedCode(trampoline ? old.Start + TrampolineSize : old.Start,
-                    old.End, old.Literals, old.Atoms, recycle: true, Forget(old, trampoline), old));
+                    old.End, old.Literals is { } held ? new ArraySegment<byte>(held) : default, old.Atoms,
+                    recycle: true, Forget(old, trampoline), old));
                 table.RemoveByStart(old);
             }
             var version = new LinkedVersion(addr, addr + pred.Bytecode.Length, atoms, code,
@@ -434,10 +441,42 @@ internal sealed partial class DynamicCodePatcher
     /// (<see cref="DropChunk"/>), else with the buffer.</summary>
     internal void NoteClauseChunk(DynChainTable table, int chunkAddr, int length, byte[] body, int[] atoms)
     {
-        if (E._literalPools.AddRefs(body)) (table.LiteralChunks ??= new())[chunkAddr] = body;
+        if (E._literalPools.AddRefs(body))
+            (table.LiteralChunks ??= new())[chunkAddr] = new ArraySegment<byte>(body);
         if (atoms.Length == 0) return;
         E.RetainCode(atoms);
         (table.AtomChunks ??= new())[chunkAddr] = (chunkAddr + length, atoms);
+    }
+
+    /// <summary>Claims the literals of the dynamic region a buffer is built
+    /// with, <paramref name="code"/> laid at <paramref name="at"/>. Each
+    /// clause's are its chunk's, released when the chain drops it; the rest of
+    /// the region's are the buffer's. Not one unit: a goal that never ends
+    /// gets no new buffer, and would keep the literals of every clause the
+    /// program came with.</summary>
+    internal void NoteLaidOutRegion(DynChainTable table, byte[] code, int at)
+    {
+        var chunks = new List<(int Start, int Length)>();
+        foreach (var chain in table.Chains.Values)
+            foreach (var e in chain.Entries)
+                if (e.ChunkAddr >= at && e.ChunkLength > 0 && e.ChunkAddr + e.ChunkLength <= at + code.Length)
+                    chunks.Add((e.ChunkAddr - at, e.ChunkLength));
+        chunks.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+        int from = 0;
+        foreach (var (start, length) in chunks)
+        {
+            ClaimRange(table, code, from, start - from);
+            if (E._literalPools.AddRefs(code, start, length))
+                (table.LiteralChunks ??= new())[at + start] = new ArraySegment<byte>(code, start, length);
+            from = start + length;
+        }
+        ClaimRange(table, code, from, code.Length - from);
+    }
+
+    private void ClaimRange(DynChainTable table, byte[] code, int start, int length)
+    {
+        if (length > 0 && E._literalPools.AddRefs(code, start, length))
+            (table.LiteralRanges ??= new()).Add(new ArraySegment<byte>(code, start, length));
     }
 
     /// <summary>The chain bypasses the chunk of <paramref name="length"/> bytes at
@@ -447,7 +486,7 @@ internal sealed partial class DynamicCodePatcher
     /// follows the batch.</summary>
     internal void DropChunk(DynChainTable table, int chunkAddr, int length, bool recycle)
     {
-        byte[]? body = null;
+        ArraySegment<byte> body = default;
         if (table.LiteralChunks is { } chunks) chunks.Remove(chunkAddr, out body);
         int[] atoms = System.Array.Empty<int>();
         if (table.AtomChunks is { } atomChunks && atomChunks.Remove(chunkAddr, out var chunk))
@@ -1787,36 +1826,9 @@ internal sealed class DynChainTable
     /// <summary>The code units of this buffer that name pool literals, the
     /// clause chunks by address (DynamicCodePatcher.NoteCodeUnit).</summary>
     public List<byte[]>? LiteralUnits;
-    public Dictionary<int, byte[]>? LiteralChunks;
-    /// <summary>The dynamic region the buffer was built with. A clause in it
-    /// is part of one unit, whose literals only a new buffer releases; a
-    /// clause added later is a chunk, released when it is swept.</summary>
-    public int LaidOutStart, LaidOutEnd;
-
-    /// <summary>The bytes of that region whose predicates were abolished in
-    /// place: what waits for a new buffer to be released.</summary>
-    public int LaidOutAbolished;
-
-    /// <summary>Whether abolishing <paramref name="chain"/> in place leaves
-    /// little enough of the region waiting: under an eighth of it, or 16 KB.
-    /// Past that a new buffer is worth its cost, and frees it all.</summary>
-    public bool TakeAbolishInPlace(DynChainState chain)
-    {
-        int bytes = 0;
-        if (LaidOutEnd > LaidOutStart)
-            foreach (var e in chain.Entries)
-            {
-                if (e.Retired) continue;
-                int at = e.ChunkAddr >= 0 ? e.ChunkAddr : e.EntryAddr;
-                if (at >= LaidOutStart && at < LaidOutEnd) bytes += Math.Max(e.ChunkLength, 1);
-            }
-        if (bytes == 0) return true;
-        int room = Math.Max(16 * 1024, (LaidOutEnd - LaidOutStart) / 8);
-        if (LaidOutAbolished + bytes > room) return false;
-        LaidOutAbolished += bytes;
-        return true;
-    }
-
+    public Dictionary<int, ArraySegment<byte>>? LiteralChunks;
+    /// <summary>The parts of a laid-out region outside its clauses' chunks.</summary>
+    public List<ArraySegment<byte>>? LiteralRanges;
     /// <summary>The atoms the code units of this buffer claim (ADR-003), the
     /// clause chunks by address with their end.</summary>
     public List<int[]>? AtomUnits;
@@ -1920,7 +1932,7 @@ internal sealed class DynChainTable
 internal readonly struct DroppedCode
 {
     public readonly int Start, End;
-    public readonly byte[]? Literals;
+    public readonly ArraySegment<byte> Literals;
     public readonly int[] Atoms;
     public readonly bool Recycle;
     public readonly Action? Forget;
@@ -1930,7 +1942,7 @@ internal readonly struct DroppedCode
     /// chain, which only one that enters the chunk there follows.</summary>
     public readonly bool Chunk;
 
-    public DroppedCode(int start, int end, byte[]? literals, int[] atoms, bool recycle, Action? forget = null,
+    public DroppedCode(int start, int end, ArraySegment<byte> literals, int[] atoms, bool recycle, Action? forget = null,
         LinkedVersion? version = null, bool chunk = false)
     {
         Chunk = chunk;

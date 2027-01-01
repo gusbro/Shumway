@@ -795,14 +795,11 @@ public sealed partial class PrologEngine
     {
         // In place when the goal runs the program's own buffer: laying the
         // whole program out again for each abolish was the cost of a handler
-        // that starts by abolishing its scratch predicates. The clauses added
-        // since the buffer was built are freed by the sweep; those laid out
-        // with it wait for the next buffer, so a predicate with much of the
-        // region keeps the other way (TakeAbolishInPlace).
+        // that starts by abolishing its scratch predicates. The sweep frees
+        // the clauses.
         bool inPlace = engine.CurrentProgram is not null && EngineOwnsHostBuffer(engine)
             && GetChainTable(engine) is { } table && ReferenceEquals(table, DynChains)
-            && table.Chains.TryGetValue(functorId, out var chain)
-            && table.TakeAbolishInPlace(chain);
+            && table.Chains.ContainsKey(functorId);
         AbolishDynamic(functorId, keepLayout: inPlace);   // bumps _dbGeneration
         AbolishDynamicInChain(engine, functorId);
         // broadcast: suspended engines' dispatch must also
@@ -843,9 +840,10 @@ public sealed partial class PrologEngine
             Shumway.Core.BytecodeIO.WriteInt32(program, chain.HeadClauseAddr + 1, engine.DynamicFailStubAddr);
             chain.TailNextAddr = chain.HeadClauseAddr + 1;
         }
-        // No retract follows to sweep them: a loop that abolishes and consults
-        // would otherwise lay every file's clauses after the last.
-        TryReclaimDeadDynamicChain(engine, functorId);
+        // No retract follows to sweep them, so they are swept here, few as they
+        // may be, and under a goal that walks them too: no link of theirs is
+        // rewritten, and a clause such a goal reaches is kept until it ends.
+        GarbageCollectClauses(engine, functorId);
     }
 
     // ============================================================================

@@ -2362,12 +2362,11 @@ public sealed partial class PrologEngine
             // (nested-query) engines still running on their buffers.
             ResetDynChains();
             PopulateDynChains(program, addressMap, mergedPredicatesByAddress);
-            // The dynamic region: a unit of the new buffer for its literals, and
-            // clause by clause for its atoms; the static region's predicates claim
-            // theirs version by version, its literals being pinned.
-            ChainPatcher.NoteCodeUnit(DynChains, _dynamicLink!.Bytecode, System.Array.Empty<int>());
-            DynChains.LaidOutStart = _persistentPrefixLength + _staticLink!.Bytecode.Length;
-            DynChains.LaidOutEnd = DynChains.LaidOutStart + _dynamicLink!.Bytecode.Length;
+            // The dynamic region claims its literals and atoms clause by clause;
+            // the static region's predicates claim their atoms version by version,
+            // its literals being pinned.
+            ChainPatcher.NoteLaidOutRegion(DynChains, _dynamicLink!.Bytecode,
+                _persistentPrefixLength + _staticLink!.Bytecode.Length);
             NoteDynamicRegionAtoms(program, _dynamicLink!);
             ChainPatcher.NoteLinkedVersions(DynChains, _staticLink!, sourceOf: StaticRegionSources());
         }

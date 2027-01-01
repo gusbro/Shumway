@@ -352,14 +352,16 @@ interns nothing.
 
 **Counted.** Every other code unit adds one reference per literal operand
 when it enters the live code, by a walk of its bytecode, and releases them
-when it leaves. The units of a buffer are the dynamic region linked at
-setup, each clause chunk an assert appends, an assert's helpers, a
-trampoline and a wasm shadow snapshot (ADR-054); they are recorded on the
-buffer's chain table and released when the buffer dies, which is when the
-host has replaced its table and no activation runs on it. A clause chunk
-goes earlier: when the chain reclaim bypasses it (the addendum above), its
-code cannot run again, so its literals go then; this is what bounds the
-one query that never ends. A query's transient region is a unit of the
+when it leaves. The units of a buffer are each clause of the dynamic region
+linked at setup and what that region holds outside its clauses, each clause
+chunk an assert appends, an assert's helpers, a trampoline and a wasm shadow
+snapshot (ADR-054); they are recorded on the buffer's chain table and
+released when the buffer dies, which is when the host has replaced its
+table and no activation runs on it. A clause goes earlier, whether it came
+with the program or was asserted: when the chain reclaim bypasses it (the
+addendum above), its code cannot run again, so its literals go then; this
+is what bounds the one query that never ends. `abolish/1` reclaims at once
+the clauses it removes. A query's transient region is a unit of the
 query, released when the query ends.
 
 **The compiled tiers.** The IL emitted at run time holds its packed text
@@ -385,10 +387,8 @@ from the one they were taken at, where they used to refresh when a count
 grew. A freed id is reused only once no live code names it, so a copy is
 stale only at ids nothing reads.
 
-**What stays.** A clause of the dynamic region retracted inside a query
-keeps its literals until the buffer dies (it is not reclaimed in place);
-the helper registry pins the literals
-of an asserted clause's control constructs, as it keeps their code.
+**What stays.** The helper registry pins the literals of an asserted
+clause's control constructs, as it keeps their code.
 
 ## Consequences
 

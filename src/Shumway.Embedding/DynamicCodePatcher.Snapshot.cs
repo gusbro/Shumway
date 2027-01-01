@@ -253,5 +253,5 @@ internal sealed class DynChainSnapshot
     /// activation reaches it, and what it reaches, the clause chunks its
     /// leaves jump to, is kept with it.</summary>
     public void Retire()
-        => DynamicCodePatcher.Drop(_table, new DroppedCode(Entry, End, null, _atoms, recycle: true, _forget));
+        => DynamicCodePatcher.Drop(_table, new DroppedCode(Entry, End, default, _atoms, recycle: true, _forget));
 }
