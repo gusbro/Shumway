@@ -1084,7 +1084,14 @@ Not built:
 Code dropped from a buffer is released once no activation on the buffer
 reaches it. A pass keeps what a running clause's continuation reaches, and
 what any raw word of the control stack could name, and it reads every word
-of every activation's control stack. A pass at every drop was quadratic for
+of every activation's control stack. What is kept keeps the dropped code
+its own addresses name, with one exception: a clause's link to the next
+clause of its chain counts only when the word names the clause's first
+instruction, which is where a choice point resumes. A word into the body is
+a continuation, and a continuation never runs the link. Without the
+exception one saved heap top that read as an address inside a dead clause
+kept every clause that followed it in a queue, for as long as the goal ran.
+A pass at every drop was quadratic for
 a goal that retracts many clauses, and for a recursion that retracts once
 per level. A pass runs when the dropped code is twice what the last pass
 kept and at least the control words it read over eight, and when an

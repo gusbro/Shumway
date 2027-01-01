@@ -312,4 +312,28 @@ public sealed class DynamicDatabaseUpkeepTests
             + " findall(Y, ( p(Y), churn(50) ), Ys) ), L),"
             + " L == [1-[1,2,3,4], 2-[1,2,3], 3-[1,2,3], 4-[1,2,3]].").Success);
     }
+
+    // A predicate used as a queue by one long goal: the clauses it drops are
+    // released as it goes, whatever the goal's saved heap tops read as. One
+    // that read as an address inside a dead clause used to keep every clause
+    // the queue held afterwards, and the program's code grew with the loop.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AQueueChurnedByOneGoal_DoesNotGrowTheProgram(int threshold)
+    {
+        var engine = Engine(@"
+            :- dynamic q/1.
+            fill(N, N) :- !.
+            fill(I, N) :- assertz(q(I)), I1 is I + 1, fill(I1, N).
+            churn(0) :- !.
+            churn(N) :- retract(q(X)), !, Y is X + 100, assertz(q(Y)), N1 is N - 1, churn(N1).
+            ", threshold);
+        Assert.True(engine.Query("fill(0, 100).").Success);
+        int before = engine._persistentLength;
+        Assert.True(engine.Query("churn(60000).").Success);
+        int grown = engine._persistentLength - before;
+        Assert.True(grown < 300_000, $"the program grew by {grown} bytes over 60,000 turns of a queue of 100");
+        Assert.True(engine.Query("findall(X, q(X), L), length(L, 100), msort(L, S), S = [60000|_].").Success);
+    }
 }

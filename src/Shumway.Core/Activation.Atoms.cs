@@ -187,26 +187,39 @@ public sealed partial class Activation
     /// looks like an address keeps a range longer. Answers how many words it
     /// read.</summary>
     public int MarkReachedCode(ReadOnlySpan<int> starts, ReadOnlySpan<int> ends, Span<bool> reached)
+        => MarkReachedCode(starts, ends, reached, default);
+
+    /// <summary>A word within this many bytes of a range's start names its
+    /// first instruction: for a clause's chunk, the chain instruction, whose
+    /// link only a choice point's alternative or a call about to run it
+    /// follows (the widest one, try_me_else).</summary>
+    public const int ChainEntrySpan = 9;
+
+    /// <summary>As <see cref="MarkReachedCode(ReadOnlySpan{int}, ReadOnlySpan{int}, Span{bool})"/>,
+    /// and sets <c>atEntry[i]</c> for a range a word reaches within
+    /// <see cref="ChainEntrySpan"/> of its start.</summary>
+    public int MarkReachedCode(ReadOnlySpan<int> starts, ReadOnlySpan<int> ends, Span<bool> reached,
+        Span<bool> atEntry)
     {
         // Every word of the control state that can hold a code address: the
         // continuation, the program counter and the return of the builtin in
         // progress, the control stack's words, the catches' recoveries.
-        Reach(_cp, starts, ends, reached);
-        Reach(_p, starts, ends, reached);
-        Reach(BuiltinReturnPc, starts, ends, reached);
+        Reach(_cp, starts, ends, reached, atEntry);
+        Reach(_p, starts, ends, reached, atEntry);
+        Reach(BuiltinReturnPc, starts, ends, reached, atEntry);
         for (int i = 0; i < _interruptedDepth; i++)
         {
             ref readonly var at = ref _interrupted[i];
-            Reach(at.Pc, starts, ends, reached);
-            Reach(at.Cp, starts, ends, reached);
-            Reach(at.BuiltinReturn, starts, ends, reached);
+            Reach(at.Pc, starts, ends, reached, atEntry);
+            Reach(at.Cp, starts, ends, reached, atEntry);
+            Reach(at.BuiltinReturn, starts, ends, reached, atEntry);
         }
         for (int i = 0; i < _stackTop; i++)
-            if (_stack[i].Tag == Tag.RawInt) Reach((int)_stack[i].Data, starts, ends, reached);
-        for (int i = 0; i < _catchFrames.Count; i++) Reach(_catchFrames[i].RecoveryCp, starts, ends, reached);
+            if (_stack[i].Tag == Tag.RawInt) Reach((int)_stack[i].Data, starts, ends, reached, atEntry);
+        for (int i = 0; i < _catchFrames.Count; i++) Reach(_catchFrames[i].RecoveryCp, starts, ends, reached, atEntry);
         // And where a builtin's choice point returns its next solution.
         for (int i = 0; i < _ilCpTop; i++)
-            if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) Reach(holder.ReturnPc, starts, ends, reached);
+            if (_ilCpStack[i].Del is { Target: IReturnHolder holder }) Reach(holder.ReturnPc, starts, ends, reached, atEntry);
         return 3 + 3 * _interruptedDepth + _stackTop + _catchFrames.Count + _ilCpTop;
     }
 
@@ -364,7 +377,8 @@ public sealed partial class Activation
         }
     }
 
-    private static void Reach(int word, ReadOnlySpan<int> starts, ReadOnlySpan<int> ends, Span<bool> reached)
+    private static void Reach(int word, ReadOnlySpan<int> starts, ReadOnlySpan<int> ends, Span<bool> reached,
+        Span<bool> atEntry)
     {
         int lo = 0, hi = starts.Length - 1;
         while (lo <= hi)
@@ -375,6 +389,7 @@ public sealed partial class Activation
             else
             {
                 reached[mid] = true;
+                if (!atEntry.IsEmpty && word - starts[mid] < ChainEntrySpan) atEntry[mid] = true;
                 return;
             }
         }

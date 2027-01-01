@@ -152,11 +152,14 @@ internal sealed partial class DynamicCodePatcher
             _reachStarts = new int[size];
             _reachEnds = new int[size];
             _reachFlags = new bool[size];
+            _reachEntry = new bool[size];
         }
         var starts = _reachStarts.AsSpan(0, n);
         var ends = _reachEnds.AsSpan(0, n);
         var reached = _reachFlags.AsSpan(0, n);
+        var atEntry = _reachEntry.AsSpan(0, n);
         reached.Clear();
+        atEntry.Clear();
         for (int i = 0; i < n; i++)
         {
             starts[i] = dropped[i].Start;
@@ -168,7 +171,7 @@ internal sealed partial class DynamicCodePatcher
             if (_liveEngines[i].TryGetTarget(out var engine)
                 && ReferenceEquals(engine.HostChainTable, table))
             {
-                scanned += engine.MarkReachedCode(starts, ends, reached);
+                scanned += engine.MarkReachedCode(starts, ends, reached, atEntry);
                 program ??= engine.CurrentProgram;
             }
         ReleasePassWords += scanned;
@@ -189,7 +192,7 @@ internal sealed partial class DynamicCodePatcher
         else if (versions && E.IlPromotion.ReachedSources() is { } sources)
             for (int i = 0; i < n; i++)
                 if (dropped[i].Version is { } v && sources.Contains(v.Pred)) reached[i] = true;
-        if (program is not null) ReachThroughCode(program, starts, ends, reached);
+        if (program is not null) ReachThroughCode(program, starts, ends, reached, atEntry, dropped);
         int kept = 0;
         for (int i = 0; i < n; i++)
         {
@@ -208,8 +211,13 @@ internal sealed partial class DynamicCodePatcher
     // chunk's <next> leads to the dead chunk after it, which a choice point
     // resuming into the first runs next. Followed to a fixpoint over the address
     // operands of the reached code.
+    //
+    // A chunk's <next> is followed only when the chunk is reached at its chain
+    // instruction: a word into its body is a continuation, which runs the body
+    // and never the link. Read as any other, a saved heap top that falls in
+    // one dead chunk of a queue kept every clause the queue held afterwards.
     private static void ReachThroughCode(byte[] program, ReadOnlySpan<int> starts, ReadOnlySpan<int> ends,
-        Span<bool> reached)
+        Span<bool> reached, Span<bool> atEntry, List<DroppedCode> dropped)
     {
         Stack<int>? work = null;
         for (int i = 0; i < reached.Length; i++)
@@ -218,10 +226,16 @@ internal sealed partial class DynamicCodePatcher
         {
             int r = work.Pop();
             int end = System.Math.Min(ends[r], program.Length);
+            bool skipLink = dropped[r].Chunk && !atEntry[r];
             for (int pc = starts[r]; pc < end;)
             {
                 var info = Shumway.Core.OpcodeTable.Get(program[pc]);
                 if (!info.IsDefined || info.Size == 0) break;
+                if (skipLink && pc == starts[r])
+                {
+                    pc += info.Size;
+                    continue;
+                }
                 if (info.OperandKinds is { } kinds)
                 {
                     int at = pc + 1;
@@ -231,10 +245,16 @@ internal sealed partial class DynamicCodePatcher
                         {
                             int target = Shumway.Core.BytecodeIO.ReadInt32(program, at);
                             int t = RangeAtOrBefore(starts, target);
-                            if (t >= 0 && target < ends[t] && !reached[t])
+                            if (t >= 0 && target < ends[t])
                             {
-                                reached[t] = true;
-                                work.Push(t);
+                                // Reached again at its entry: its link counts now.
+                                bool entry = target - starts[t] < Activation.ChainEntrySpan && !atEntry[t];
+                                if (entry) atEntry[t] = true;
+                                if (!reached[t] || (entry && dropped[t].Chunk))
+                                {
+                                    reached[t] = true;
+                                    work.Push(t);
+                                }
                             }
                         }
                         at += kind == Shumway.Core.OperandKind.LongValue ? 8 : 4;
@@ -270,6 +290,7 @@ internal sealed partial class DynamicCodePatcher
     private int[] _reachStarts = System.Array.Empty<int>();
     private int[] _reachEnds = System.Array.Empty<int>();
     private bool[] _reachFlags = System.Array.Empty<bool>();
+    private bool[] _reachEntry = System.Array.Empty<bool>();
 
     // A breakpoint patched into recycled bytes would restore its old byte over
     // new code: with a debug session, the bytes stay.
@@ -431,7 +452,7 @@ internal sealed partial class DynamicCodePatcher
         int[] atoms = System.Array.Empty<int>();
         if (table.AtomChunks is { } atomChunks && atomChunks.Remove(chunkAddr, out var chunk))
             atoms = chunk.Atoms;
-        Drop(table, new DroppedCode(chunkAddr, chunkAddr + length, body, atoms, recycle));
+        Drop(table, new DroppedCode(chunkAddr, chunkAddr + length, body, atoms, recycle, chunk: true));
     }
 
     /// <summary>The code of an open query (its transient region), released
@@ -1905,10 +1926,14 @@ internal readonly struct DroppedCode
     public readonly Action? Forget;
     /// <summary>The version a later link replaced, when the code is one.</summary>
     public readonly LinkedVersion? Version;
+    /// <summary>A clause's chunk: its first instruction is its link in the
+    /// chain, which only one that enters the chunk there follows.</summary>
+    public readonly bool Chunk;
 
     public DroppedCode(int start, int end, byte[]? literals, int[] atoms, bool recycle, Action? forget = null,
-        LinkedVersion? version = null)
+        LinkedVersion? version = null, bool chunk = false)
     {
+        Chunk = chunk;
         Start = start;
         End = end;
         Literals = literals;

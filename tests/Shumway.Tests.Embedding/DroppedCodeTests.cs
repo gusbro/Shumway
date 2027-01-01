@@ -223,8 +223,9 @@ public sealed class DroppedCodeTests
     }
 
     // The rule goes on running while it retracts itself and every fact after
-    // it: its continuation reaches its chunk, and each dead chunk's <next> the
-    // dead chunk after it, so no pass frees any of them.
+    // it: its continuation reaches its chunk, which no pass frees while it
+    // runs. The facts' chunks are freed: a continuation runs the body it is
+    // in, and never the chunk's link to the next.
     private const string Drain = """
         :- dynamic(q/1). :- dynamic(junk/1).
         done.
@@ -249,13 +250,24 @@ public sealed class DroppedCodeTests
         Assert.True(looked < 20 * n, $"the passes looked at {looked} dropped ranges for {n} retracts");
     }
 
+    // Each rule retracts itself and calls the next before it ends: at the
+    // last one, every rule before it is dead and has a continuation in it.
+    private const string Nested = """
+        :- dynamic(s/1).
+        done.
+        build(N) :- ( between(1, N, I),
+                      assertz((s(I) :- retract((s(I) :- _)), J is I + 1, s(J), done)), fail ; true ),
+                    N1 is N + 1,
+                    assertz((s(N1) :- '$dropped_code_count'(C), nb_setval(held, C))).
+        """;
+
     [Fact]
     public void WhatAQueryKeptIsFreedWhenItEnds()
     {
-        const int n = 4000;
-        var e = Engine(Drain);
-        Assert.True(e.Query($"fill({n}).").Success);
-        var held = e.Query("q(go), '$dropped_code_count'(C).");
+        const int n = 2000;
+        var e = Engine(Nested);
+        Assert.True(e.Query($"build({n}).").Success);
+        var held = e.Query("s(1), nb_getval(held, C).");
         Assert.True(held.Success);
         Assert.True(long.Parse(held.Bindings["C"].ToString()!) >= n / 2, $"the query held {held.Bindings["C"]}");
 
