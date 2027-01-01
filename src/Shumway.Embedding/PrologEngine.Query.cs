@@ -974,8 +974,9 @@ public sealed partial class PrologEngine
         }
         // Retract leaves tombstones so no clause position moves mid-query;
         // readers compact the slot they touch and the proportional trigger
-        // bounds the rest, and this tidies up whatever is left at a point
-        // where nothing holds a position.
+        // bounds the rest. Here nothing holds a position, and the slots with
+        // a fair share of tombstones are closed up; not every slot that has
+        // one, which is a pass over a large predicate for each query.
         if (_debugEvalDepth == 0) CompactClauseSlots();
         // The dynamic predicates a goal made in this buffer join the layout;
         // those that cannot take a new product.
@@ -1892,6 +1893,7 @@ public sealed partial class PrologEngine
             _adoptedEntries.Clear();
             _adoptedAddresses.Clear();
             _adoptedTables.Clear();
+            _freeSnapshotTables.Clear();
             _staticCodeGone = null;
             int dynamicLoadOffset = prefix.Length + staticLink.Bytecode.Length;
             _dynamicLink = new Linker { Aliases = BareLibraryAliases() }.Link(

@@ -1,0 +1,120 @@
+using System.IO;
+using Shumway.Embedding;
+using Xunit;
+
+namespace Shumway.Tests.Embedding;
+
+/// <summary>The upkeep of the dynamic database does not change an answer
+/// nor cost in proportion to what it leaves alone: a sweep the program asks
+/// for waits while a goal walks the predicate; a clause reference goes with
+/// its clause; a call to an unknown predicate reads nothing of the store;
+/// and a query's setup does not pass over a large predicate for one
+/// retracted clause.</summary>
+public sealed class DynamicDatabaseUpkeepTests
+{
+    private static PrologEngine Engine(string program, int threshold = 0)
+    {
+        var engine = new PrologEngine { Error = TextWriter.Null };
+        engine.IlPromotion.BackgroundCompilation = false;
+        engine.IlPromotion.Threshold = threshold;
+        engine.ConsultString(program);
+        return engine;
+    }
+
+    // A call that began before the retract still sees the clause, and the
+    // sweep must not take it out of the chain the call is walking.
+    [Theory]
+    [InlineData(":- dynamic p/1. p(1). p(2). p(3).", "true", "garbage_collect_clauses")]
+    [InlineData(":- dynamic p/1. p(1). p(2). p(3).", "true", "garbage_collect_clauses(p/1)")]
+    [InlineData(":- dynamic p/1.", "assertz(p(1)), assertz(p(2)), assertz(p(3))", "garbage_collect_clauses")]
+    [InlineData(":- dynamic p/1.", "assertz(p(1)), assertz(p(2)), assertz(p(3))", "garbage_collect_clauses(p/1)")]
+    public void ASweepTheProgramAsksFor_WaitsWhileAGoalWalksThePredicate(string program, string setup, string sweep)
+    {
+        foreach (int threshold in new[] { 0, 1 })
+        {
+            var engine = Engine(program, threshold);
+            Assert.True(engine.Query(setup + ".").Success);
+            Assert.True(engine.Query(
+                $"findall(X, ( p(X), ( X == 1 -> retract(p(3)), {sweep} ; true ) ), L), L == [1,2,3].").Success);
+            // Once the call is over the clause is gone, and the sweep is free to run.
+            Assert.True(engine.Query($"{sweep}, findall(X, p(X), L), L == [1,2].").Success);
+        }
+    }
+
+    [Fact]
+    public void ASweepWithNoGoalInTheChain_StillRuns()
+    {
+        var engine = Engine(":- dynamic q/1.");
+        Assert.True(engine.Query("assertz(q(1)), assertz(q(2)), assertz(q(3)), retract(q(1)), retract(q(2)).").Success);
+        long before = engine.ChainRethreadLinks;
+        Assert.True(engine.Query("garbage_collect_clauses(q/1), findall(X, q(X), L), L == [3].").Success);
+        Assert.True(engine.ChainRethreadLinks > before, "the sweep replayed no link");
+    }
+
+    // assertz/2 and erase/1 used as a queue: a reference is kept while its
+    // clause is in the store, and no longer.
+    [Fact]
+    public void AClauseReference_GoesWithItsClause()
+    {
+        var engine = Engine(@"
+            :- dynamic job/1, kept/1.
+            turn(0) :- !.
+            turn(N) :- assertz(job(N), R), clause(job(M), true, R), M == N, erase(R), N1 is N - 1, turn(N1).
+            ");
+        Assert.True(engine.Query("assertz(kept(1), R), turn(2000), clause(kept(X), true, R), X == 1.").Success);
+        Assert.Equal(1, engine.ClauseRefCount);
+        // An erased clause's reference names nothing, and so does one of a
+        // clause a retract or an abolish took.
+        Assert.True(engine.Query(
+            "assertz(job(a), R), erase(R), \\+ clause(_, _, R), "
+            + "assertz(job(b), S), retract(job(b)), \\+ clause(_, _, S), "
+            + "assertz(job(c), T), retractall(job(_)), \\+ clause(_, _, T).").Success);
+        Assert.Equal(1, engine.ClauseRefCount);
+        Assert.True(engine.Query("clause(kept(_), true, R), abolish(kept/1), \\+ clause(_, _, R).").Success);
+        Assert.Equal(0, engine.ClauseRefCount);
+    }
+
+    // One retract from a large predicate for each query: the setup of the
+    // next query must not close up the whole slot each time.
+    [Fact]
+    public void AQuerysSetup_DoesNotPassOverALargePredicateForOneRetractedClause()
+    {
+        var engine = Engine(@"
+            :- dynamic big/2.
+            fill(0) :- !.
+            fill(N) :- assertz(big(N, N)), N1 is N - 1, fill(N1).
+            ");
+        Assert.True(engine.Query("fill(4000).").Success);
+        long before = engine.ClauseSlotCompactions;
+        for (int k = 1; k <= 200; k++)
+            Assert.True(engine.Query($"retract(big({k}, _)).").Success);
+        long passes = engine.ClauseSlotCompactions - before;
+        Assert.True(passes <= 4, $"{passes} passes over the slot for 200 retracts");
+        Assert.True(engine.Query("aggregate_all(count, big(_, _), N), N == 3800, \\+ big(7, _), big(4000, _).").Success);
+        // A small predicate is closed up at the next setup, as before.
+        Assert.True(engine.Query("assertz(small(1)), assertz(small(2)), assertz(small(3)), retract(small(2)).").Success);
+        Assert.True(engine.Query("findall(X, small(X), L), L == [1,3].").Success);
+    }
+
+    // Under unknown = fail a program calls predicates that do not exist as a
+    // matter of course; such a call must not read the store.
+    [Fact]
+    public void ACallToAnUnknownPredicate_AnswersTheSameWithALargeStore()
+    {
+        var engine = Engine(@"
+            :- dynamic fact/1, rule/1.
+            fill(0) :- !.
+            fill(N) :- assertz(fact(N)), N1 is N - 1, fill(N1).
+            rule(X) :- ( fact(X) -> true ; X = none ).
+            ");
+        Assert.True(engine.Query("fill(2000), rule(5), rule(Y), Y == 2000.").Success);
+        Assert.True(engine.Query("set_prolog_flag(unknown, fail).").Success);
+        Assert.True(engine.Query("\\+ no_such_predicate(1), \\+ no_such(_, _), rule(5).").Success);
+        Assert.True(engine.Query("set_prolog_flag(unknown, error).").Success);
+        Assert.True(engine.Query("catch(no_such_predicate(1), error(existence_error(procedure, no_such_predicate/1), _), true).").Success);
+        // A rule with a control construct asserted in one query and called in
+        // the next: its helper is still found.
+        Assert.True(engine.Query("assertz((late(X) :- ( fact(X) -> true ; X = none ))).").Success);
+        Assert.True(engine.Query("late(5), late(Z), Z == 2000.").Success);
+    }
+}
