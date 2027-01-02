@@ -65,6 +65,7 @@ public sealed partial class IlPredicateCompiler
             {
                 var bin = (BinOp)BytecodeIO.ReadInt32(code, pc + 1);
                 if (!ArithBounds.IsLaneBinOp(bin)) return false;
+                bin = Shumway.Builtins.ArithmeticEvaluator.OnIntegers(bin);
                 if (depth < 2) return false;
                 long? ac = consts[^2], bc = consts[^1];
                 if (bin is BinOp.IntDiv or BinOp.Mod or BinOp.Rem && bc == 0) return false;
@@ -150,7 +151,7 @@ public sealed partial class IlPredicateCompiler
                     var b = stack[^1];
                     var a = stack[^2];
                     stack.RemoveRange(stack.Count - 2, 2);
-                    stack.Add(EmitLaneBinary(emit, (BinOp)a1, a, b, width, slow, Load, Temp, Release));
+                    stack.Add(EmitLaneBinary(emit, Shumway.Builtins.ArithmeticEvaluator.OnIntegers((BinOp)a1), a, b, width, slow, Load, Temp, Release));
                     break;
                 }
                 case Opcode.AEvalUn:
@@ -213,7 +214,9 @@ public sealed partial class IlPredicateCompiler
     private static bool TryEmitFusedBinLane(IlEmit emit, byte[] code, int pc, IlLabel failLabel)
     {
         int packed = BytecodeIO.ReadInt32(code, pc + 1);
-        var bin = (BinOp)((packed >> 24) & 0xFF);
+        // The slow path runs the operation as written, which may take floats.
+        var written = (BinOp)((packed >> 24) & 0xFF);
+        var bin = Shumway.Builtins.ArithmeticEvaluator.OnIntegers(written);
         int aKind = packed & 0xFF, bKind = (packed >> 8) & 0xFF, tKind = (packed >> 16) & 0xFF;
         int aVal = BytecodeIO.ReadInt32(code, pc + 5);
         int bVal = BytecodeIO.ReadInt32(code, pc + 9);
@@ -246,7 +249,7 @@ public sealed partial class IlPredicateCompiler
         emit.MarkLabel(slow);
         EmitArithSite(emit, pc);
         emit.LoadArgument(0);
-        emit.LoadConstant((int)bin);
+        emit.LoadConstant((int)written);
         emit.LoadConstant(aKind);
         emit.LoadConstant(aVal);
         emit.LoadConstant(bKind);

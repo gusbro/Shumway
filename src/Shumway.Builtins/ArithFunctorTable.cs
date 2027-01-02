@@ -64,7 +64,7 @@ public static class ArithFunctorTable
     }
 
     private static bool ReadsAnotherWayUnderArity(Atom? atom, int arity)
-        => atom is not null && ((arity == 2 && atom.Name == "mod") || (arity == 1 && atom.Name is "log" or "ln"));
+        => atom is not null && ((arity == 2 && atom.Name is "mod" or "^" or "<<" or ">>") || (arity == 1 && atom.Name is "log" or "ln"));
 
     public static int[] Rows => Current(out _);
 

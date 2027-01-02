@@ -92,7 +92,7 @@ public static class ArithBounds
     /// without the evaluator.</summary>
     public static bool IsLaneBinOp(BinOp op)
         => op is BinOp.Add or BinOp.Sub or BinOp.Mul or BinOp.IntDiv or BinOp.Mod or BinOp.Rem
-            or BinOp.Min or BinOp.Max;
+            or BinOp.Min or BinOp.Max or BinOp.ArityIntDiv or BinOp.ArityRem;
 
     /// <summary>The unary operators the compiled tiers evaluate on integers
     /// without the evaluator.</summary>
@@ -124,7 +124,7 @@ public static class ArithBounds
                 var a = stack[stack.Count - 2];
                 stack.RemoveRange(stack.Count - 2, 2);
                 double aMag = System.Math.Max(-a.Lo, a.Hi), bMag = System.Math.Max(-b.Lo, b.Hi);
-                switch ((BinOp)s.A1)
+                switch (Shumway.Builtins.ArithmeticEvaluator.OnIntegers((BinOp)s.A1))
                 {
                     case BinOp.Add: r = (a.Lo + b.Lo, a.Hi + b.Hi); break;
                     case BinOp.Sub: r = (a.Lo - b.Hi, a.Hi - b.Lo); break;

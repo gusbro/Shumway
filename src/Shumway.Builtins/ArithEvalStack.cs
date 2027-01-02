@@ -522,6 +522,7 @@ public static class ArithEvalStack
                 if (a != 0 && r / a != b) { r = 0; return false; }
                 return Fits60(r);
             case ArithmeticEvaluator.BinOp.IntDiv:
+            case ArithmeticEvaluator.BinOp.ArityIntDiv:
                 if (b == 0) { r = 0; return false; }
                 r = a / b;                         // ISO //: truncate toward zero
                 return Fits60(r);                  // -(2^59) // -1 leaves the range
@@ -531,6 +532,7 @@ public static class ArithEvalStack
                 if (r != 0 && ((r ^ b) < 0)) r += b;
                 return true;
             case ArithmeticEvaluator.BinOp.Rem:
+            case ArithmeticEvaluator.BinOp.ArityRem:
                 if (b == 0) { r = 0; return false; }
                 r = a % b;                         // the sign of the dividend
                 return true;
@@ -539,6 +541,18 @@ public static class ArithEvalStack
                 r = a / b;                         // ISO div: floor division
                 if (a % b != 0 && ((a ^ b) < 0)) r--;
                 return Fits60(r);
+            // The dialect's bit operators on two integers (ArityFunctions).
+            case ArithmeticEvaluator.BinOp.ArityAnd: r = a & b; return true;
+            case ArithmeticEvaluator.BinOp.ArityOr: r = a | b; return true;
+            case ArithmeticEvaluator.BinOp.ArityXor: r = a ^ b; return true;
+            case ArithmeticEvaluator.BinOp.ArityShl:
+                if (a is < int.MinValue or > int.MaxValue) { r = 0; return false; }
+                r = (int)a << (int)(b & 31);       // a shift of 32 bits
+                return true;
+            case ArithmeticEvaluator.BinOp.ArityShr:
+                if (a is < int.MinValue or > int.MaxValue) { r = 0; return false; }
+                r = (int)a >> (int)(b & 31);
+                return true;
             default:
                 r = 0;
                 return false;

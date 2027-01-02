@@ -29,9 +29,13 @@ public static class ArithmeticEvaluator
     private static Number Evaluate(Activation engine, Cell cell, int depth)
     {
         cell = ResolveRef(engine, cell);
-        return cell.Tag == Tag.Str
-            ? EvaluateCompound(engine, cell, depth)
-            : EvaluateLeaf(engine, cell);
+        if (cell.Tag == Tag.Str) return EvaluateCompound(engine, cell, depth);
+        if (cell.Tag is Tag.Lis or Tag.Pstr && engine.ArityArithmetic)
+        {
+            cell = OnlyElement(engine, cell);
+            if (cell.Tag == Tag.Str) return EvaluateCompound(engine, cell, depth);
+        }
+        return EvaluateLeaf(engine, cell);
     }
 
     /// <summary>How deep the walk may recurse before moving to the explicit
@@ -58,6 +62,21 @@ public static class ArithmeticEvaluator
             // travels in the exception so the value slot binds to it.
             _ => throw new PrologRuntimeException("type_error", "evaluable", engine, cell),
         };
+
+    // Under arity_compat a list of one element is the value of the element,
+    // through any nesting; so "a" is 97. Any other list comes back as it is.
+    private static Cell OnlyElement(Activation engine, Cell list)
+    {
+        Cell cell = list;
+        while (cell.Tag is Tag.Lis or Tag.Pstr)
+        {
+            if (!engine.TryUnconsListLike(cell, out Cell head, out Cell tail)) return list;
+            tail = ResolveRef(engine, tail);
+            if (tail.Tag != Tag.Atom || tail.AsAtomId != AtomTable.EmptyListId) return list;
+            cell = ResolveRef(engine, head);
+        }
+        return cell;
+    }
 
     private static Cell ResolveRef(Activation engine, Cell cell)
     {
@@ -89,6 +108,8 @@ public static class ArithmeticEvaluator
             // shim) — the same exception random_float already makes.
             case "rand" when engine.Host is IRandomHost rh2:
                 return new Number(rh2.Random.Next());
+            case "random" when engine.ArityArithmetic && engine.Host is IRandomHost rh3:
+                return new Number(rh3.Random.NextDouble());
         }
         // ISO §7.1.2 / §7.9.2: any other atom in arithmetic position raises
         // type_error(evaluable, Name/0) — the culprit is the indicator
@@ -107,6 +128,11 @@ public static class ArithmeticEvaluator
     private const int OpMsb = 0x3001;
     private const int OpLsb = 0x3002;
     private const int OpPopcount = 0x3003;
+    // Of any arity, under arity_compat.
+    private const int OpMany = 0x4000;
+    private const int OpMinOf = 0x4000;
+    private const int OpMaxOf = 0x4001;
+    private const int OpIfThenElse = 0x4002;
     private const int OpCodeMask = 0x0FFF;
 
     /// <summary>Resolves a compound's functor to an operation code, raising the
@@ -142,7 +168,27 @@ public static class ArithmeticEvaluator
         {
             return OpBinary | (int)b;
         }
+        if (engine.ArityArithmetic)
+        {
+            if (name == "min") return OpMinOf;
+            if (name == "max") return OpMaxOf;
+            if (name == "ifthenelse" && ar == 3) return OpIfThenElse;
+        }
         throw EvaluableTypeError(engine, name, ar);
+    }
+
+    // The argument ifthenelse/3 takes its value from: only it is evaluated.
+    private static int ChosenArgument(Number condition) => Compare(condition, new Number(0L)) != 0 ? 2 : 3;
+
+    private static Number EvaluateMany(Activation engine, int functorIdx, int op, int arity, int depth)
+    {
+        Number value = Evaluate(engine, engine.GetHeap(functorIdx + 1), depth + 1);
+        if (op == OpIfThenElse)
+            return Evaluate(engine, engine.GetHeap(functorIdx + ChosenArgument(value)), depth + 1);
+        for (int i = 2; i <= arity; i++)
+            value = ApplyBin(op == OpMinOf ? BinOp.Min : BinOp.Max, value,
+                Evaluate(engine, engine.GetHeap(functorIdx + i), depth + 1));
+        return value;
     }
 
     /// <summary>Applies a resolved unary code to an evaluated operand.</summary>
@@ -172,6 +218,7 @@ public static class ArithmeticEvaluator
         public readonly int Arity;
         public EvalStep(Cell cell) { Cell = cell; Op = Eval; Arity = 0; }
         public EvalStep(int op, int arity) { Cell = default; Op = op; Arity = arity; }
+        public EvalStep(int op, Cell expression) { Cell = expression; Op = op; Arity = 1; }
     }
 
     /// <summary>Evaluates a compound arithmetic expression.
@@ -197,8 +244,13 @@ public static class ArithmeticEvaluator
         int op = ResolveEvaluable(engine, functorIdx, out int arity);
         if (depth >= RecursionBudget) return EvaluateNested(engine, strCell, op, arity);
         if (arity == 1)
+        {
+            // min and max of one argument, under arity_compat.
+            if ((op & ~OpCodeMask) == OpMany) return EvaluateMany(engine, functorIdx, op, arity, depth);
             return ApplyResolvedUnary(engine, op,
                 Evaluate(engine, engine.GetHeap(functorIdx + 1), depth + 1));
+        }
+        if ((op & ~OpCodeMask) == OpMany) return EvaluateMany(engine, functorIdx, op, arity, depth);
         return ApplyBin((BinOp)(op & OpCodeMask),
             Evaluate(engine, engine.GetHeap(functorIdx + 1), depth + 1),
             Evaluate(engine, engine.GetHeap(functorIdx + 2), depth + 1),
@@ -224,12 +276,7 @@ public static class ArithmeticEvaluator
         EvalStep[] work = _steps ??= new EvalStep[64];
         Number[] values = _operands ??= new Number[64];
         int wTop = 0, vTop = 0;
-        int rootIdx = strCell.AsHeapIndex;
-        work[wTop++] = new EvalStep(rootOp, rootArity);
-        // Pushed right to left, so the left operand is evaluated first — the
-        // order errors and random/1 were raised in.
-        for (int i = rootArity; i >= 1; i--)
-            work[wTop++] = new EvalStep(engine.GetHeap(rootIdx + i));
+        Push(strCell, rootOp, rootArity);
 
         while (wTop > 0)
         {
@@ -237,7 +284,21 @@ public static class ArithmeticEvaluator
             if (step.Op != EvalStep.Eval)
             {
                 Number result;
-                if (step.Arity == 1)
+                if (step.Op == OpIfThenElse)
+                {
+                    int chosen = ChosenArgument(values[--vTop]);
+                    work[wTop++] = new EvalStep(engine.GetHeap(step.Cell.AsHeapIndex + chosen));
+                    continue;
+                }
+                if (step.Op is OpMinOf or OpMaxOf)
+                {
+                    int first = vTop - step.Arity;
+                    result = values[first];
+                    for (int i = first + 1; i < vTop; i++)
+                        result = ApplyBin(step.Op == OpMinOf ? BinOp.Min : BinOp.Max, result, values[i]);
+                    vTop = first;
+                }
+                else if (step.Arity == 1)
                 {
                     result = ApplyResolvedUnary(engine, step.Op, values[vTop - 1]);
                     vTop -= 1;
@@ -252,6 +313,7 @@ public static class ArithmeticEvaluator
                 continue;
             }
             Cell cell = ResolveRef(engine, step.Cell);
+            if (cell.Tag is Tag.Lis or Tag.Pstr && engine.ArityArithmetic) cell = OnlyElement(engine, cell);
             if (cell.Tag != Tag.Str)
             {
                 if (vTop == values.Length)
@@ -264,16 +326,30 @@ public static class ArithmeticEvaluator
             }
             int fIdx = cell.AsHeapIndex;
             int op = ResolveEvaluable(engine, fIdx, out int arity);
+            Push(cell, op, arity);
+        }
+        return values[0];
+
+        // Right to left, so the left operand is evaluated first: the order
+        // errors and random/1 are raised in.
+        void Push(Cell expression, int op, int arity)
+        {
             if (wTop + arity + 1 > work.Length)
             {
-                System.Array.Resize(ref work, work.Length * 2);
+                System.Array.Resize(ref work, System.Math.Max(work.Length * 2, wTop + arity + 1));
                 _steps = work;
+            }
+            int at = expression.AsHeapIndex;
+            if (op == OpIfThenElse)
+            {
+                work[wTop++] = new EvalStep(op, expression);
+                work[wTop++] = new EvalStep(engine.GetHeap(at + 1));
+                return;
             }
             work[wTop++] = new EvalStep(op, arity);
             for (int i = arity; i >= 1; i--)
-                work[wTop++] = new EvalStep(engine.GetHeap(fIdx + i));
+                work[wTop++] = new EvalStep(engine.GetHeap(at + i));
         }
-        return values[0];
     }
 
     /// <summary>The ISO ball for an unknown evaluable: the culprit is the
@@ -394,6 +470,10 @@ public static class ArithmeticEvaluator
         PowFloat,      // (**)/2 — ISO: result is always a float (^ keeps if)
         Rdiv,          // (rdiv)/2 — exact rational division (ADR-039)
         LogBase,       // log(Base, X) — Cor.2 two-argument logarithm
+        // As arity_compat reads the names (ArityFunctions).
+        ArityIntDiv, ArityRem, ArityPow, ArityAnd, ArityOr, ArityXor, ArityShl, ArityShr,
+        RoundTo, BothTrue, EitherTrue,
+        IsEqual, IsNotEqual, IsLess, IsGreater, IsLessOrEqual, IsGreaterOrEqual,
     }
 
     public enum UnOp : byte
@@ -404,7 +484,18 @@ public static class ArithmeticEvaluator
         // Append only.
         Numerator, Denominator, Rationalize,
         Sinh, Cosh, Tanh, Asinh, Acosh, Atanh, Log10,
+        IsZero,        // not/1, as arity_compat reads it
     }
+
+    /// <summary>The operation that computes what <paramref name="op"/> does when
+    /// both operands are integers of 60 bits: the lanes of the compiled tiers
+    /// and of the eval stack know these alone.</summary>
+    public static BinOp OnIntegers(BinOp op) => op switch
+    {
+        BinOp.ArityIntDiv => BinOp.IntDiv,
+        BinOp.ArityRem => BinOp.Rem,
+        _ => op,
+    };
 
     public enum RelOp : byte { Eq, Neq, Lt, Gt, Le, Ge }
 
@@ -434,11 +525,11 @@ public static class ArithmeticEvaluator
     }
 
     /// <summary><see cref="TryBinOp(string, out BinOp)"/> as the name reads
-    /// under arity_compat when <paramref name="arity"/>: <c>mod</c> is the
-    /// remainder of the truncating division there.</summary>
+    /// under arity_compat when <paramref name="arity"/>
+    /// (<see cref="ArityFunctions"/>).</summary>
     public static bool TryBinOp(string name, bool arity, out BinOp op)
     {
-        if (arity && name == "mod") { op = BinOp.Rem; return true; }
+        if (arity && ArityFunctions.TryBinOp(name, out op)) return true;
         return TryBinOp(name, out op);
     }
 
@@ -452,6 +543,7 @@ public static class ArithmeticEvaluator
             {
                 case "log": op = UnOp.Log10; return true;
                 case "ln": op = UnOp.Log; return true;
+                case "not": op = UnOp.IsZero; return true;
             }
         return TryUnOp(name, out op);
     }
@@ -605,6 +697,7 @@ public static class ArithmeticEvaluator
         BinOp.PowFloat => PowFloatChecked(a, b),
         BinOp.Rdiv => RationalDivide(a, b),
         BinOp.LogBase => LogBase(a, b),
+        >= BinOp.ArityIntDiv and <= BinOp.IsGreaterOrEqual => ArityFunctions.Apply(op, a, b),
         // Unreachable by construction: `op` was decoded from compiled code, and
         // an unknown user functor already errs with a culprit at lookup. Landing
         // here means a corrupted operand (the cross-process bundle flake once
@@ -613,7 +706,7 @@ public static class ArithmeticEvaluator
             $"ApplyBin reached with undecodable BinOp {(int)op} - corrupted arithmetic operand"),
     };
 
-    private static PrologRuntimeException EvalError(string what)
+    internal static PrologRuntimeException EvalError(string what)
         => new("evaluation_error", what);
 
     /// <summary>The operand of a float-domain function as a double: an
@@ -659,7 +752,7 @@ public static class ArithmeticEvaluator
     /// negative exponent divides by zero; a negative base demands an
     /// integral exponent (a fractional one is complex — undefined); a
     /// finite-input infinity is float_overflow.</summary>
-    private static Number PowFloatChecked(Number a, Number b)
+    internal static Number PowFloatChecked(Number a, Number b)
     {
         double x = FloatOperand(a), y = b.AsDouble();
         if (x == 0 && y < 0) throw EvalError("zero_divisor");
@@ -758,6 +851,7 @@ public static class ArithmeticEvaluator
         UnOp.Numerator => Numerator(a),
         UnOp.Denominator => Denominator(a),
         UnOp.Rationalize => Rationalize(a),
+        UnOp.IsZero => new Number(Compare(a, new Number(0L)) == 0 ? 1L : 0L),
         // ISO Cor.2 hyperbolics, same domain discipline: acosh below 1 and
         // atanh at or beyond ±1 are undefined; sinh/cosh overflow.
         UnOp.Sinh => FiniteOrOverflow(Math.Sinh(FloatOperand(a))),
@@ -925,21 +1019,21 @@ public static class ArithmeticEvaluator
         return new Number(~a.IntValue);
     }
 
-    private static Number BitwiseAnd(Number a, Number b)
+    internal static Number BitwiseAnd(Number a, Number b)
     {
         EnsureBothInt(a, b);
         if (a.IsBig || b.IsBig) return new Number(a.AsBigInteger() & b.AsBigInteger());
         return new Number(a.IntValue & b.IntValue);
     }
 
-    private static Number BitwiseOr(Number a, Number b)
+    internal static Number BitwiseOr(Number a, Number b)
     {
         EnsureBothInt(a, b);
         if (a.IsBig || b.IsBig) return new Number(a.AsBigInteger() | b.AsBigInteger());
         return new Number(a.IntValue | b.IntValue);
     }
 
-    private static Number BitwiseXor(Number a, Number b)
+    internal static Number BitwiseXor(Number a, Number b)
     {
         EnsureBothInt(a, b);
         if (a.IsBig || b.IsBig) return new Number(a.AsBigInteger() ^ b.AsBigInteger());
@@ -951,7 +1045,7 @@ public static class ArithmeticEvaluator
     private static long ShiftCount(Number b)
         => !b.IsBig ? b.IntValue : b.AsBigInteger().Sign < 0 ? long.MinValue : long.MaxValue;
 
-    private static Number ShiftLeft(Number a, Number b)
+    internal static Number ShiftLeft(Number a, Number b)
     {
         EnsureBothInt(a, b);
         // Not a bare (int) cast: it truncated the count, so `1 << 4294967296`
@@ -983,7 +1077,7 @@ public static class ArithmeticEvaluator
         return new Number((System.Numerics.BigInteger)v << shift);
     }
 
-    private static Number ShiftRight(Number a, Number b)
+    internal static Number ShiftRight(Number a, Number b)
     {
         EnsureBothInt(a, b);
         // Mirror of ShiftLeft's count handling — the bare (int) cast truncated
@@ -1052,7 +1146,7 @@ public static class ArithmeticEvaluator
         return new Number(b.IntValue < 0 ? Rational.Create(den, num) : Rational.Create(num, den));
     }
 
-    private static Number Power(Number a, Number b, bool preferRationals = false)
+    internal static Number Power(Number a, Number b, bool preferRationals = false)
     {
         if (!b.IsFloat && !b.IsRat)
         {
@@ -1120,7 +1214,7 @@ public static class ArithmeticEvaluator
     /// function fed a float or a rational — the culprit is the offending value, boxed
     /// (these helpers run without an Activation, shared with the compiled
     /// tier).</summary>
-    private static PrologRuntimeException IntTypeError(Number offender)
+    internal static PrologRuntimeException IntTypeError(Number offender)
         => new("type_error", "integer",
             offender.IsRat ? (object)offender.RatValue : offender.FloatValue);
 
@@ -1245,7 +1339,7 @@ public static class ArithmeticEvaluator
         return FloatChecked(FloatOperand(a), bv, FloatOperand(a) / bv);
     }
 
-    private static Number IntegerDivide(Number a, Number b)
+    internal static Number IntegerDivide(Number a, Number b)
     {
         EnsureBothInt(a, b);
         if (a.IsLimbs && b.IsInt && LimbArith.IsSmallDivisor(b.IntValue))
@@ -1282,7 +1376,7 @@ public static class ArithmeticEvaluator
         return new Number(r);
     }
 
-    private static Number Remainder(Number a, Number b)
+    internal static Number Remainder(Number a, Number b)
     {
         EnsureBothInt(a, b);
         if (a.IsLimbs && b.IsInt && LimbArith.IsSmallDivisor(b.IntValue))

@@ -23,13 +23,13 @@ public sealed class ArityArithmeticErrTests
         is_case(float_overflow, X) :- F = 1.0e308, X is F * 10.
         is_case(sequence_overflow, X) :- F = 1.0e308, X is F * 10 + 1.
         is_case(term_overflow, X) :- E = 1.0e308 * 10, X is E.
-        is_case(type_integer, X) :- F = 1.5, X is F mod 2.
+        is_case(type_integer, X) :- F = 1.5, X is \ F.
         is_case(undefined, X) :- N = -1, X is log(N).
         is_case(middle, X) :- A = foo, X is 1 + A * 2.
         is_case(operator, X) :- D = 0, X is 1 + 2 // D * 3.
         is_case(unary, X) :- N = -4, X is sqrt(N) + 1.
         is_case(of_err, X) :- E = err, X is E + 1.
-        is_case(too_big, X) :- N = 3000000000, X is 1 << N.
+        is_case(too_big, X) :- N = 3000000000, X is 2 ^ N.
         is_case(first, X) :- Y is foo, X = Y.
         is_case(permanent, X) :- Y is foo, id(_), X = Y.
         is_case(meta, X) :- G = (X is foo), call(G).

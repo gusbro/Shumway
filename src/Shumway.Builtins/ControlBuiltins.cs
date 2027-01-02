@@ -42,10 +42,12 @@ public static class ControlBuiltins
         string name = AtomTable.GetById(n.AsAtomId)?.Name ?? "";
         return a.AsInt switch
         {
-            0 => name is "pi" or "e" or "epsilon" or "random_float",
+            0 => name is "pi" or "e" or "epsilon" or "random_float"
+                || name == "random" && engine.ArityArithmetic,
             1 => ArithmeticEvaluator.TryUnOp(name, engine.ArityArithmetic, out _)
                  || name is "msb" or "lsb" or "popcount" or "random",
             2 => ArithmeticEvaluator.TryBinOp(name, engine.ArityArithmetic, out _),
+            3 => engine.ArityArithmetic && name == "ifthenelse",
             _ => false,
         };
     }
