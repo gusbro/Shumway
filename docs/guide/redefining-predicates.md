@@ -330,6 +330,23 @@ These forms of Arity's compiler are taken too:
   them `/` of two integers gives an integer in Arity, and the program would
   compute other numbers here.
 
+One thing is not as in Arity. There a compiled predicate and the clauses
+asserted under its name are two predicates: a call written in the module
+runs the compiled one, `assertz/1`, `retract/1` and `clause/2` work on the
+other, and `call/1` and `findall/3` reach the compiled one only when it is
+declared `:- visible`. Here:
+
+- A predicate declared `:- visible` is one predicate. A call, `call/1`,
+  `findall/3` and `clause/2` see the clauses of the text and the ones added
+  later, and `retract/1` can remove a clause of the text.
+- A predicate of a file with no declaration keeps its compiled clauses apart
+  from the ones asserted under its name for a call written in the file, as
+  in Arity. But `call/1` and `findall/3` in that file run the file's
+  compiled predicate, with or without `:- visible`.
+
+So a program that has compiled clauses and asserted clauses under one name
+gets other answers here.
+
 The library of the mode also defines these predicates of Arity
 ([predicates.md](predicates.md) has each one):
 

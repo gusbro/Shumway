@@ -436,6 +436,11 @@ Under the flag:
   the last, the formats `general`, `fixed(N)` and `scientific(N)` for the
   second, a text that is given read and compared by value, and failure for
   anything else.
+- Not followed: in the dialect a compiled predicate and the clauses asserted
+  under its name are two predicates, and `call/1` reaches a compiled one
+  only when it is `:- visible`. Here `:- visible` declares one dynamic
+  predicate that starts with the clauses of the text (ADR-023), and a
+  meta-call reaches every predicate of its file. The guide says so.
 - The library defines the dialect's predicates on terms (`arg0/3`,
   `argrep/4`, `term_concat/3`, `eq/2`, `compare/4`, `varnames/1`), on the
   bits of a 32-bit integer, on the recorded database by position and by
