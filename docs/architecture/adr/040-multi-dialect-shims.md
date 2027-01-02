@@ -371,8 +371,14 @@ Under the flag:
   `rename/2`, `mkdir/1` and `rmdir/1` write it on `user_error` and fail, and `consult/1` and
   `reconsult/1` fail without a word. A load looks for a name without an
   extension as that name, then with `.ari`, then with `.pl`.
-- The integers 0, 1 and 2 are the handles of `user_input`, `user_output`
-  and `user_error` wherever a stream is taken.
+- The integers 0, 1 and 2 are handles wherever a stream is taken: 0 the
+  current input and 1 the current output, as `see/1` and `tell/1` have them
+  at that moment, and 2 `user_error`.
+- A file is one byte a character: until the `encoding` flag is set, the
+  default of a source and of a stream the program opens is ISO-8859-1
+  (`PrologFlags.DefaultTextEncoding`, `StreamRegistry.DefaultEncodingName`),
+  and UTF-8 again with the mode off. A BOM, `:- encoding/1`,
+  `shumway-compile --encoding` and the flag come first.
 - `open/3` also takes Arity's order, `open(-Handle, +File, +Access)` with
   the access `r`, `w`, `a`, `rw` or `ra`. The file must exist. `w` writes
   over it from its start, `a` at its end, and `rw` and `ra` read and write
@@ -389,6 +395,61 @@ Under the flag:
   character after it a code (`SentenceScanner`).
 - `get0/1,2`, `get/1,2` and `skip/1,2` fail at the end of the input. The
   standard's `get_code/2` and `get_char/2` follow the stream's `eof_action`.
+  `get/1,2` gives the next printing character in either mode: a code up to
+  32 and the code 127 are passed over.
+- A cut written in a snip, in the condition of `ifthenelse/3` or `ifthen/2`,
+  in `not/1` or in `\+` cuts the clause; in `call/1`, `findall/3` and
+  `bagof/3`, and in a variable goal, it is local. The program's clauses are
+  compiled so (`MetaTransform.CutsReachTheClause`, which replaces such a cut
+  by a cut to the clause's barrier before the construct is expanded); a goal
+  built as the program runs is converted the same way where it is called
+  (`MetaBodyConvert.CutsToTheCall`, under `Activation.ArityArithmetic`), and
+  a wasm module leaves those constructs to the engine under the mode. The
+  prelude and a module with `module/2` keep the standard's local cut.
+- Arithmetic has the dialect's functions (`ArityFunctions`): `round/2` (a
+  half to the even digit, from the exact value: `FloatDecimals`), `min` and
+  `max` of any number of arguments, `ifthenelse/3`, which evaluates the one
+  branch it gives, a logical `not/1`, `and`, `or`, `\+/`, a list of one
+  element, `^` with a negative exponent, the integer operators on the whole
+  part of a float, shifts of 32 bits, a comparison as a function with its
+  sides exchanged, and `random/0`. The integer lanes of the two tiers and of
+  wasm compute the same for integers (`ArithmeticEvaluator.OnIntegers`).
+- A float is written in 11 significant digits, a half to the even one, plain
+  from 1.0e-12 up to 1.0e12 and with an exponent outside
+  (`Number.FormatArityFloat`), by the writers and by the predicates that
+  give a number's text.
+- `write/1,2`, `writeq/1,2`, `print/1,2`, `display/1,2`, `string_term/2` and
+  `string_termq/2` lay a term out as the dialect does
+  (`TermRenderOptions.ArityLayout`): a space on each side of an infix
+  operator and after a prefix one, none after the comma of an argument, a
+  space inside the brackets of a quoted list, only a prefix operator atom on
+  the left of an infix one in parentheses, `display/1` quoted, and
+  `'$VAR'(N)` as any other term. `write_term/2` and `write_canonical/1` keep
+  the standard's layout. `listing/1` and `portray_clause/1` write each term
+  so (`AstTermRenderer`, with the dialect's operators), and `listing/1`
+  writes no `:- dynamic` line and no message for a predicate that is not
+  there.
+- `int_text/2`, `float_text/3` and `name/2` relate a number and its text as
+  the dialect does (`ArityTextBuiltins`): an integer only for the first and
+  the last, the formats `general`, `fixed(N)` and `scientific(N)` for the
+  second, a text that is given read and compared by value, and failure for
+  anything else.
+- A goal directive of a file that `consult/1` or `reconsult/1` loads as the
+  program runs is run where it stands, as the dialect's interpreter does;
+  the program's own text is its compiler's, which takes none, and keeps the
+  warning.
+- The compiler's forms: `:- extrn (p/1, q/2):interp`, `:- visible all` and
+  `:- visible arity_builtins` (nothing to declare here), `#prolog` as the end
+  of a `:- c.` section, with a warning for a section that has no end, a C
+  block variable of no type as a `long` and `(X, Y): type` for several. `:-
+  arith(long)` and `:- arith(short)` are an error: they make `/` of two
+  integers an integer, which is not done here.
+- `:- define`, in either mode (`ClauseReader`): a macro with arguments is
+  matched by unification, which may bind variables of the clause;
+  `define(A is E)` evaluates E where A is used and gives `err` for what it
+  cannot; `define(N/A =.. T)` names T's name, arity and argument positions;
+  `define(Name)` stands for 1. What a macro gave is looked at again, and one
+  that gives itself back is an error of its clause.
 - `mod` is the remainder of the truncating division, `log/1` the base 10
   logarithm and `ln/1` the natural one. The program's clauses are compiled
   with those operations (`ClauseCompiler.ArityArithmetic`), so a call pays
@@ -452,8 +513,12 @@ of the library's own builtins. The errors are `instantiation_error`,
 `representation_error`, and a `permission_error` that is not about a file or
 a stream.
 
-What still raises: a syntax error whose setting is on, a file or stream error
-the settings do not cover, a resource error, and a ball the program throws.
+What still raises: a file or stream error the settings do not cover, a
+resource error, and a ball the program throws. A term that `read/1,2` cannot
+read raises nothing: with `syntaxerrors` on the read reports it on
+`user_error` and reads the next term, and with it off the read of that term
+fails. `string_term/2` and `string_termq/2` fail in either case, and give
+`end_of_file` for a text with no term.
 
 Arithmetic answers `err`, as Arity's does. An evaluation that raises gives
 the atom instead: `is/2` binds it, arithmetic on it gives it again, and a
@@ -507,4 +572,7 @@ Tests: `ArityLibraryTests`, `ArityLibraryPredicatesTests`,
 `ArityControlCharacterTests`, `FileSystemOpsTests`, `ArityNeverRaisesTests`,
 `ArityNeverRaisesWasmTests`, `ArityFailureInCompiledCodeTests`,
 `ArityFailureInTheModuleTests`, `ArityConsultedDatabaseTests`,
-`ArityOwnMeaningsTests`.
+`ArityOwnMeaningsTests`, `ArityCutReachTests`, `ArityCutReachWasmTests`,
+`ArityArithmeticFunctionsTests`, `ArityArithmeticFunctionsWasmTests`,
+`ArityWriterLayoutTests`, `ArityNumberTextTests`, `ArityReadAndFilesTests`,
+`ArityDefineTests`, `ArityCompilerFormsTests`.

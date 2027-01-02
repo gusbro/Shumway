@@ -46,6 +46,7 @@ There are three pieces to a native-using program:
 ## 2. The `:- c` region: declarations
 
 Everything between `:- c.` and the terminating `:- prolog.` is C declaration text.
+A line that starts with `#prolog` ends the region too.
 Shumway extracts what it needs and skips the rest (preprocessor lines, comments,
 structs, function-pointer typedefs…), so a region full of preprocessed headers is
 fine. What is used:
@@ -171,8 +172,10 @@ So: **guard the variables your block uses.**
 
 The type can also come from a block-local `Var: type` declaration, from the C type
 of an `is` right-hand side (a local, a prototype's return type, an integer
-literal), or from the string intrinsics below, so an explicit guard is not always
-required, but adding one is the reliable way to make a block compile.
+literal), or from the string intrinsics below. A variable whose type nothing
+says is a signed `long`, as in Arity: `X = 7, {Y is X * 3 + 1}` gives `22`.
+A guard is still what to write for a float or a string. One declaration can
+give several variables a type: `{(X, Y): long, Y is X * 3 + 1}`.
 
 ### The string intrinsics (you do **not** implement these)
 

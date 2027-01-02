@@ -1062,17 +1062,25 @@ nothing changes.
   snapshot bound at load runs with no guard, so its predicate's floor starts
   at the bottom of the stack: the first change walks the whole stack once,
   and no call enters that code after it.
-- **Builtins.** `retract/1` reads the end of its window from the live list at
-  each step and does not copy the list when a clause in it is removed.
-  `clause/2` and `clause/3` walk the live list from where they are. The clause
-  part of `recorded/3` and `recorded_tro/3` (ADR-040) goes through `clause/3`.
+- **Builtins.** `retract/1`, `clause/2` and `clause/3` walk the live list,
+  and the clause they go on at is the one after the clause they gave,
+  whatever its arguments: Arity's do not look at the first argument, as a
+  call does. So a choice point stays while the predicate has a later clause,
+  a retry searches from that clause on and reaches what was added meanwhile,
+  and after the last clause the walk has ended (`retract(q(a, X))` in a loop
+  that adds `q(a, Y)` goes on while a clause of another key stands after the
+  one taken). `retract/1` reads the end of its window from the live list at
+  each step and does not copy the list when a clause in it is removed. The
+  clause part of `recorded/3` and `recorded_tro/3` (ADR-040) goes through
+  `clause/3`.
 - **Unlinking** keeps its rule: a choice point on the chain keeps the entries
   of its predicate linked (addendum on unlinking dead entries).
 
 Cost: an OR at each `enter_dynamic`, a test of the mode at each entry into
 the snapshot index or the IL snapshot and at each call a fact table answers,
 the choice point the first argument asks for where the table alone would
-leave none, and on each change of a predicate with
+leave none, the choice point of a `retract/1` or `clause/2` with a key where
+a later clause of another key stands, and on each change of a predicate with
 a call in that code a walk of the choice points above the floor. A bundle's
 snapshot costs nothing at a call, and a copy of the list of its clauses at
 load. Without the flag a change costs a test of the flag. A goal such as

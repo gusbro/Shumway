@@ -194,7 +194,9 @@ practice:
 So `X is A /\ 3 + 1` computes `A /\ (3 + 1)`, a goal `(A /\ 16) =:= 0`
 needs its parentheses, `p, q -> r` is `p, (q -> r)`, and `- A mod 2` is
 `-(A mod 2)`. `current_op/3` lists the whole table. Terms written with
-`writeq/1` read back as they were.
+`writeq/1` read back as they were, but for one: a minus sign applied to a
+number, `-(1)`, is written `- 1`, which is read as the number `-1`, as in
+Arity.
 
 `case([C1 -> A1, C2 -> A2 | Default])` runs the action of the first
 condition that holds, and `Default` when none does; without a default it
@@ -219,6 +221,114 @@ A key of the recorded database is its name and arity. `recordz(cust(1), a, _)`
 and `recordz(cust(2), b, _)` go to the same chain, `recorded(cust(_), X, _)`
 gives both, and `eraseall(cust(_))` empties it. A loop that reads a record
 and records another under the same key goes on to the one it added.
+
+A cut written inside a snip, in the condition of `ifthenelse/3` or
+`ifthen/2`, or inside `not/1` or `\+`, cuts the clause it is written in: the
+other clauses of the predicate are not tried, and a goal that fails after it
+fails the predicate. Inside `call/1`, `findall/3` and `bagof/3` a cut is
+local to that goal, and so is a cut a variable holds (`G = !, G`). A module
+that starts with `:- module/2` keeps the standard's cut, which is local in
+all of these.
+
+Arithmetic reads these as Arity does:
+
+- `round(X, N)` rounds X to N decimals, a half to the even digit:
+  `round(2.5, 0)` is `2` and `round(1234.5, -2)` is `1200`.
+- `min` and `max` take any number of arguments.
+- `ifthenelse(C, A, B)` is A when C is not zero and B when it is. Only the
+  one it gives is evaluated.
+- `not(X)` is 1 when X is zero and 0 otherwise. `and` and `or` give 1 or 0.
+  `\+/` is the exclusive or of the bits.
+- A list of one element, or a string of one character, is the value of that
+  element: `X is "a"` gives `97`.
+- `2 ^ (-1)` is `0.5`. `0 ^ 0` answers `err`.
+- `//`, `/\`, `\/`, `\+/`, `<<` and `>>` take the whole part of a float.
+  `mod` takes floats: `7.5 mod 2` is `1.5`.
+- A shift works on 32 bits: `1 << 31` is `-2147483648` and `1 << 32` is `1`.
+- A comparison used as a function gives 1 or 0, and its two sides are
+  compared the other way round: `X is 1 < 2` gives `0`.
+- `random` is a float between 0 and 1.
+
+An integer past 32 bits stays an integer here. In Arity it becomes a float.
+
+A float is written with 11 digits, with no zeros at the end: `0.1 + 0.2`
+writes `0.3` and `1 / 3` writes `0.33333333333`. From `1.0E12` up, and below
+`0.000000000001`, it is written with an exponent, as `1.5E20`.
+
+`write/1`, `writeq/1`, `print/1`, `display/1`, `string_term/2` and
+`string_termq/2` lay a term out as Arity does:
+
+- An infix operator has a space on each side, the comma too: `a = b`,
+  `foo / 2`, `a :- b , c`. A prefix operator has a space after it: `- a`.
+- The arguments of a term have no space after the comma: `f(a + b,c)`.
+- `writeq/1` puts a space inside the brackets of a list: `[ a,b ]`. `write/1`
+  does not.
+- `display/1` quotes atoms as `writeq/1` does: `'+'(a,b)`.
+- `'$VAR'(1)` is written as it is. `write/1` does not turn it into a
+  variable name.
+
+`write_canonical/1` and `write_term/2` keep the standard layout.
+
+`listing/1` writes the clauses and nothing else: no `:- dynamic` line before
+them, and no message for a predicate that does not exist. Inside `tell/1`
+such a message would go to the file.
+
+A file is read and written one byte a character (ISO-8859-1), so an accented
+letter of a DOS or Windows source is one character, and `put(233)` writes
+one byte. This is the default of source files and of the files the program
+opens. `shumway-compile --encoding`, a `:- encoding/1` directive and
+`set_prolog_flag(encoding, utf8)` choose another one.
+
+A term that `read/1` or `read/2` cannot read does not stop the program.
+With `syntaxerrors` on, the read writes `syntax error:` and what is wrong on
+the error output, passes over that term and reads the next one. With
+`syntaxerrors` off, the read of that term fails and the next read goes on
+after it. `string_term/2` and `string_termq/2` fail for a text that is no
+term and write nothing, and give `end_of_file` for an empty text.
+
+`get/1` and `get/2` give the next printing character: a space, a control
+character and a delete (127) are passed over.
+
+The handles 0 and 1 are the input and the output of the moment. After
+`see(File)`, `read_line(0, L)` reads a line of the file, and after
+`tell(File)`, `write(1, X)` writes to it.
+
+`int_text/2` relates an integer and its text. The text may have spaces
+around the number. Any other text fails, a float too. `float_text/3` writes
+a number as its format says: `general` (`3` is `'3.0'`), `fixed(N)` with N
+decimals, a half rounded to the even digit, or `scientific(N)` with N
+digits (`'1.23E3'`). It fails for any other format. When the text is given,
+both read it and compare it with the number by value, so
+`int_text(12, '012')` holds. `name/2` gives a number only for a text that
+is an integer: `name(X, "1.5")` gives the atom `'1.5'`.
+
+`:- define` has these forms:
+
+| Directive | What it does |
+|---|---|
+| `:- define(lim = 7).` | `lim` is replaced by `7` |
+| `:- define(double(X) = X * 2).` | `double(4)` is replaced by `4 * 2` |
+| `:- define(half(X) is X / 2).` | `half(4)` is replaced by `2`, computed when the file is read |
+| `:- define(debug).` | `debug` is defined, for `:- if(defined(debug))`, and stands for `1` |
+| `:- define ptF/ptN =.. point(ptX, ptY).` | `ptF` is `point`, `ptN` is `2`, `ptX` is `1` and `ptY` is `2` |
+
+A macro with arguments matches by unification. What a macro gives is looked
+at again, so a macro can use another one, defined before or after it. A
+second `define` of the same name and number of arguments replaces the first.
+A macro that gives itself back is an error of the clause that uses it. A
+`define(Term is Expression)` that cannot be computed gives `err`.
+
+These forms of Arity's compiler are taken too:
+
+- `:- extrn (p/1, q/2):interp.` declares each predicate of the list.
+- `:- visible all.` and `:- visible arity_builtins.` need nothing here:
+  `call/1` reaches every predicate.
+- A line `#prolog` ends a `:- c.` section, as `:- prolog.` does. The
+  compiler warns about a section that reaches the end of the file, since
+  everything after `:- c.` is then read as C.
+- `:- arith(long).` and `:- arith(short).` are refused with an error. Under
+  them `/` of two integers gives an integer in Arity, and the program would
+  compute other numbers here.
 
 ## Introspection after a redefinition
 

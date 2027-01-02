@@ -1700,9 +1700,13 @@ If the clauses of a predicate are not together and the file has no
 Everything above the last goal directive before that clause stays loaded,
 and the goals up there have already run.
 
-Under `arity_compat` goal directives do not run. The load warns about each
-one and goes on. The clauses of a predicate need not be together: all of
-them load, in the order of the text, with no error and no warning.
+Under `arity_compat` the goal directives of the program's own files do not
+run, as Arity's compiler takes none. The load warns about each one and goes
+on. A file that `consult/1` or `reconsult/1` loads while the program runs is
+read as Arity's interpreter reads it: each goal directive runs where it
+stands, after the clauses above it. The clauses of a predicate need not be
+together: all of them load, in the order of the text, with no error and no
+warning.
 
 ### Standard order of terms
 
@@ -1783,9 +1787,13 @@ Under the flag this writes the numbers 1 to 5. Without it, it writes 1 and
 X + 1, assertz(p(Y)), fail` writes only 1: the call is in its last clause
 when it adds the new one.
 
-`retract/1`, `clause/2` and `clause/3` see the clauses the same way, and
-`recorded/3` and `retrieveh/3` the terms recorded under a key or in a hash
-table. A clause that `assert/2` puts at a position follows the same rule.
+`retract/1`, `clause/2` and `clause/3` see the clauses as they are too. They
+go on at the clause after the one they gave, whatever its arguments are. So
+`retract(q(Key, X))` in a loop that adds clauses for the same key reaches
+them while some clause stands after the one it took, and stops when it took
+the last one. They differ from a call in this, as they do in Arity.
+`recorded/3` and `retrieveh/3` read the terms recorded under a key or in a
+hash table as they are at each retry. A clause that `assert/2` puts at a position follows the same rule.
 A clause that `replace/2` puts in place of another is seen by a call that
 has not entered the old one yet. `restore/0` keeps the clauses a predicate
 starts with in common with the state it goes back to, so a call running in
