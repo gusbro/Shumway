@@ -1606,9 +1606,13 @@ public static partial class MetaBuiltins
         // then retract is deterministic: no choice point, so no view to keep
         // and no copy to make. `retract(p(K))` over a predicate keyed on K is
         // the common shape where that is true of every call.
-        bool morePending = index is not null
-            ? index.FirstCandidateFrom(key, matchIndex + 1) >= 0
-            : matchIndex + 1 < candidates.Count;
+        // ADR-015: under arity_compat the retry goes on at the clause after
+        // the match, whatever it is, so one is enough to leave a choice point.
+        bool morePending = engine.ImmediateView
+            ? HasClauseFrom(candidates, matchIndex + 1, candidates.Count)
+            : index is not null
+                ? index.FirstCandidateFrom(key, matchIndex + 1) >= 0
+                : matchIndex + 1 < candidates.Count;
         if (morePending)
         {
             // The remaining candidates are the enumeration's logical update
@@ -1653,6 +1657,14 @@ public static partial class MetaBuiltins
             knownIndex: matchIndex);
         engine.SetHb(savedHb);
         return true;
+    }
+
+    // Whether a slot from `from` on holds a clause: a removed one is not one.
+    private static bool HasClauseFrom(IReadOnlyList<Clause> clauses, int from, int end)
+    {
+        for (int i = from; i < end; i++)
+            if (!ReferenceEquals(clauses[i], DynamicClauseStore.Tombstone)) return true;
+        return false;
     }
 
     private static readonly int RetractClauseFunctorId =
@@ -1964,10 +1976,12 @@ public static partial class MetaBuiltins
             RetractTrace.MatchFound(matchIndex, src[matchIndex]);
 
             Clause candidate = src[matchIndex];
-            bool morePending = index is not null
-                ? index.FirstCandidateFrom(key, matchIndex + 1) is var nx
-                  && nx >= 0 && nx < endExclusive
-                : matchIndex + 1 < endExclusive;
+            bool morePending = _immediate && _snap is null
+                ? HasClauseFrom(src, matchIndex + 1, endExclusive)
+                : index is not null
+                    ? index.FirstCandidateFrom(key, matchIndex + 1) is var nx
+                      && nx >= 0 && nx < endExclusive
+                    : matchIndex + 1 < endExclusive;
             // Advance past the match before removing it, so the tombstone
             // lands below the window and costs nothing -- including on the
             // last candidate, where the window goes empty.

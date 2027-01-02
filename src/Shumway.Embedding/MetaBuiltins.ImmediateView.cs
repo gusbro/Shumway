@@ -35,10 +35,11 @@ public static partial class MetaBuiltins
 
     /// <summary>ADR-015, amendment of 2026-12-07: a walk of the live clause
     /// list of a dynamic predicate under <c>arity_compat</c>. The clause it
-    /// tries next is fixed when it yields one: the next the pattern's first
-    /// argument may match. A clause removed before the walk reaches it is not
-    /// tried, and one added at the end before then is. A change the walk
-    /// cannot follow (the list cleared, replaced or reloaded) ends it.</summary>
+    /// goes on at is fixed when it yields one: the next of the predicate,
+    /// whatever its arguments, so a walk with a later clause leaves a choice
+    /// point. A clause removed before the walk reaches it is not tried, and
+    /// one added at the end before then is. A change the walk cannot follow
+    /// (the list cleared, replaced or reloaded) ends it.</summary>
     private sealed class LiveClauseWalk : DynamicClauseStore.IClauseWindow, IReturnHolder
     {
         int IReturnHolder.ReturnPc => _returnPc;
@@ -123,7 +124,9 @@ public static partial class MetaBuiltins
                 return false;
             }
             Clause clause = _list[at];
-            int next = Find(engine, at + 1, headHeap);
+            int next = -1;
+            for (int i = at + 1; i < _list.Count; i++)
+                if (!ReferenceEquals(_list[i], DynamicClauseStore.Tombstone)) { next = i; break; }
             if (next >= 0)
             {
                 _next = next;

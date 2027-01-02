@@ -56,6 +56,26 @@ public sealed class ArityImmediateViewTests
         retract_last :- retract(e(X)), write(X), write(' '), X < 3, Y is X + 1, assertz(e(Y)), fail.
         retract_last.
 
+        :- dynamic(ra/2).
+        ra(a, 1). ra(b, 2).
+        retract_keyed :- retract(ra(a, X)), write(X), write(' '), X < 4, Y is X + 1, assertz(ra(a, Y)), fail.
+        retract_keyed.
+
+        :- dynamic(ca/2).
+        ca(a, 1). ca(b, 2).
+        clause_keyed :- clause(ca(a, X), true), write(X), write(' '), X < 4, Y is X + 1, assertz(ca(a, Y)), fail.
+        clause_keyed.
+
+        :- dynamic(cb/2).
+        cb(1, a). cb(2, b).
+        clause_second :- clause(cb(X, a), true), write(X), write(' '), X < 4, Y is X + 1, assertz(cb(Y, a)), fail.
+        clause_second.
+
+        :- dynamic(rkl/2).
+        rkl(b, 2). rkl(a, 1).
+        retract_keyed_last :- retract(rkl(a, X)), write(X), write(' '), X < 4, Y is X + 1, assertz(rkl(a, Y)), fail.
+        retract_keyed_last.
+
         :- dynamic(c/1).
         c(1). c(2).
         clauses :- clause(c(X), true), write(X), write(' '), X < 3, Y is X + 1, assertz(c(Y)), fail.
@@ -238,7 +258,8 @@ public sealed class ArityImmediateViewTests
     {
         output.GetStringBuilder().Clear();
         Assert.True(e.Query(goal + ".").Success, goal);
-        return output.ToString();
+        // Under the mode write/1 puts a space on each side of an operator.
+        return output.ToString().Replace(" - ", "-");
     }
 
     private static void Prints(string tier, string goal, string arity, string standard)
@@ -671,6 +692,20 @@ public sealed class ArityImmediateViewTests
         Prints(tier, "refs", arity: "1 2 2 3 3 ", standard: "1 2 ");
         Prints(tier, "qualified", arity: "1 2 2 3 3 ", standard: "1 2 ");
         Prints(tier, "recs", arity: "1 2 2 3 3 ", standard: "1 2 ");
+    }
+
+    // retract/1 and clause/2 go on at the clause after the one they gave,
+    // whatever its arguments: with one there, what is added meanwhile is
+    // reached; with none, the walk has ended.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("compiled")]
+    public void RetractAndClauseWithAKey_GoOnAtTheNextClause(string tier)
+    {
+        Prints(tier, "retract_keyed", arity: "1 2 ", standard: "1 ");
+        Prints(tier, "clause_keyed", arity: "1 2 ", standard: "1 ");
+        Prints(tier, "clause_second", arity: "1 2 ", standard: "1 ");
+        Prints(tier, "retract_keyed_last", arity: "1 ", standard: "1 ");
     }
 
     [Theory]
