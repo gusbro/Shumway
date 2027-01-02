@@ -2219,6 +2219,22 @@ internal sealed class BundleLoader
                 fid = PrologEngine.MangleFunctor(entry.ModuleName, fid);
             // ADR-077: the clauses of a predicate that is dynamic and tabled.
             if (TableSpace.IsKeptFunctor(bareFid)) E.Tables.KeptDynamics.Add(fid);
+            // Its clauses are single-sided rules, in the entry's code: with
+            // none for the store, the code is what a call runs, and a chain
+            // of no clause would stand in front of it.
+            if (seed.SingleSided)
+            {
+                E.SingleSidedDynamics.Add(fid);
+                if (seed.EncodedClauses.Count == 0)
+                {
+                    if (!(E._dynStore.TryGetClauses(fid, out var stored) && stored.Count > 0))
+                    {
+                        E._dynStore.UnmarkDynamic(fid);
+                        E._dynStore.RemoveSlot(fid);
+                    }
+                    continue;
+                }
+            }
             // Mirror the live consult exactly: it records the heads of
             // clauses in the source, so a `:- dynamic` prelude predicate
             // joins only when it ships initial clauses. '$wfs_active' (no

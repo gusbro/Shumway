@@ -115,15 +115,6 @@ public sealed class EngineDirectory
         return roots;
     }
 
-    /// <summary>Limits the programs of a peer engine as <paramref name="other"/>'s are.</summary>
-    public void LimitAs(EngineDirectory other)
-    {
-        _access = other._access;
-        _readRoots = other._readRoots;
-        _writeRoots = other._writeRoots;
-        _hostLibraries.AddRange(other._hostLibraries);
-    }
-
     /// <summary>A library directory the host added: a program may read it.</summary>
     public void AddHostLibrary(string directory) => _hostLibraries.Add(WithoutSeparator(FullPath(directory)));
 

@@ -452,11 +452,20 @@ public sealed class ShmoDynamicSeed
     /// modules contribute to one fid, and a single module context would
     /// rewrite the other contributors' clauses under the wrong locals.</summary>
     public bool Multifile { get; }
+    /// <summary>True for a dynamic predicate whose text has single-sided
+    /// rules (<c>Head =&gt; Body</c>). They are compiled code, not clauses of
+    /// the seed, and the predicate takes no asserted clause.</summary>
+    public bool SingleSided { get; }
+
+    /// <summary>The two flags as the one byte an object and a bundle hold.</summary>
+    internal byte Flags => (byte)((Multifile ? 1 : 0) | (SingleSided ? 2 : 0));
+
     public ShmoDynamicSeed(PredicateRef indicator, IReadOnlyList<byte[]> encodedClauses,
-        bool multifile = false)
+        bool multifile = false, bool singleSided = false)
     {
         Indicator = indicator;
         EncodedClauses = encodedClauses;
         Multifile = multifile;
+        SingleSided = singleSided;
     }
 }

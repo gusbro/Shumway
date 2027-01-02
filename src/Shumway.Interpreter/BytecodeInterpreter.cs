@@ -300,7 +300,7 @@ public sealed partial class BytecodeInterpreter
     /// </summary>
     /// <summary>Ticks spent inside the dispatch loop, counted only at the
     /// outermost entry: Run re-enters itself (a catch frame's recovery goal,
-    /// a sub-engine), and nesting would add the same time twice.
+    /// a query a builtin runs), and nesting would add the same time twice.
     ///
     /// <para>Splits what a browser measurement could otherwise only call
     /// "outside the tier": with this, interpreter = thisRun - delegate, and

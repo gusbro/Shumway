@@ -181,6 +181,13 @@ public sealed partial class PrologEngine
         _dynStore.MarkDynamic(key);
     }
 
+    /// <summary>The dynamic predicates whose clauses are single-sided rules
+    /// (<c>Head =&gt; Body</c>) of a text, by store key. Such rules are
+    /// compiled as written, with the error of no matching rule after them,
+    /// and are not in the store; a plain clause asserted beside them would
+    /// be the only one the predicate runs. An assert to one is refused.</summary>
+    internal readonly HashSet<int> SingleSidedDynamics = new();
+
     // The program was dropped, for one to be loaded in its place.
     private void ResetTables()
     {

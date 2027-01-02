@@ -1067,8 +1067,8 @@ public sealed partial class PrologEngine
                             dirDialect = DialectForResolvedPath(libPath);
                         }
                         return dirDialect is not null
-                            ? WithDialect(dirDialect, () => LoadResolvedLibrary(libName, libPath))
-                            : LoadResolvedLibrary(libName, libPath);
+                            ? WithDialect(dirDialect, () => LoadResolvedLibrary(libName, libPath, raise: throwOnUnresolved))
+                            : LoadResolvedLibrary(libName, libPath, raise: throwOnUnresolved);
                     }
                     // (3) built-in Scryer/Trealla compatibility table. Most
                     // entries are bare-global (nothing to import); the ones
@@ -1133,7 +1133,7 @@ public sealed partial class PrologEngine
                     $"warning: use_module/1 target '{fileAtom.Name}' not found — ignored");
                 return null;
             }
-            return LoadResolvedLibrary(fileAtom.Name, path);
+            return LoadResolvedLibrary(fileAtom.Name, path, raise: throwOnUnresolved);
         }
         return null;
     }
@@ -1166,7 +1166,7 @@ public sealed partial class PrologEngine
     // ConsultFile is extension-routed (.shum → LoadBundle, else source). A failed
     // import warns and continues — a predicate genuinely needed surfaces a clearer
     // existence_error at its call site — rather than aborting the importing consult.
-    private string? LoadResolvedLibrary(string name, string path, bool refusedBefore = false)
+    private string? LoadResolvedLibrary(string name, string path, bool refusedBefore = false, bool raise = false)
     {
         string full;
         try { full = _directory.FullPath(path); }
@@ -1276,10 +1276,13 @@ public sealed partial class PrologEngine
             if (loaded is not null) _libraryModuleByPath[full] = loaded;
             return ExportQualifiedNameOrNull(loaded);
         }
-        catch (System.Exception ex)
+        // A goal that halts, aborts or is cancelled inside the load does so.
+        catch (System.Exception ex) when (ex is not IRunExit and not OperationCanceledException)
         {
-            Warn(
-                $"warning: use_module(library({name})) failed: {ex.Message}");
+            // The goal use_module/1,2 raises what the load raised. The
+            // directive warns and the file that imports goes on.
+            if (raise) throw;
+            Warn($"warning: {name} was not loaded: {ex.Message}");
             return null;
         }
     }

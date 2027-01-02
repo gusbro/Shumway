@@ -60,6 +60,7 @@ internal sealed class ConditionalCompilation
     /// condition is evaluated only where its branch could be taken.</summary>
     internal bool TryConsume(Term body)
     {
+        Unmatched = null;
         switch (body)
         {
             case CompoundTerm { Functor: "if", Args: [var condition] }:
@@ -71,7 +72,7 @@ internal sealed class ConditionalCompilation
             }
             case CompoundTerm { Functor: "elif", Args: [var condition] }:
             {
-                if (_frames.Count == 0) return true;
+                if (_frames.Count <= IncludeFloor) { Unmatched = "elif"; return true; }
                 var top = _frames[^1];
                 if (!OuterActive || top.AnyTaken) { _frames[^1] = (false, top.AnyTaken); return true; }
                 if (Answer(condition) is not bool on) { Defer(condition, elif: true); return true; }
@@ -80,17 +81,60 @@ internal sealed class ConditionalCompilation
             }
             case AtomTerm { Name: "else" }:
             {
-                if (_frames.Count == 0) return true;
+                if (_frames.Count <= IncludeFloor) { Unmatched = "else"; return true; }
                 var top = _frames[^1];
                 _frames[^1] = (OuterActive && !top.AnyTaken, true);
                 return true;
             }
             case AtomTerm { Name: "endif" }:
-                if (_frames.Count > 0) _frames.RemoveAt(_frames.Count - 1);
+                if (_frames.Count <= IncludeFloor) { Unmatched = "endif"; return true; }
+                _frames.RemoveAt(_frames.Count - 1);
                 return true;
             default:
                 return false;
         }
+    }
+
+    /// <summary>The <c>elif</c>, <c>else</c> or <c>endif</c> the last
+    /// <see cref="TryConsume"/> took with no <c>if</c> open in its file; null
+    /// otherwise. The directive changed nothing.</summary>
+    internal string? Unmatched { get; private set; }
+
+    // The included files being read, innermost last: the depth the reader
+    // had inside each, the ifs open where it was included, and its name. An
+    // if belongs to the file that opens it: one an included file leaves open
+    // would drop the text of the file that includes it.
+    private readonly List<(int ReaderDepth, int Frames, string File)> _includes = new();
+
+    private int IncludeFloor => _includes.Count == 0 ? 0 : _includes[^1].Frames;
+
+    /// <summary>The reader starts an included file; <paramref name="readerDepth"/>
+    /// is the number of included files it is in from here.</summary>
+    internal void EnterInclude(int readerDepth, string file) => _includes.Add((readerDepth, _frames.Count, file));
+
+    /// <summary>Before a clause is taken, with the number of included files
+    /// the reader is in: each included file that ended with ifs open is
+    /// given to <paramref name="leftOpen"/> with their number, and they are
+    /// closed.</summary>
+    internal void LeaveEndedIncludes(int readerDepth, Action<string, int> leftOpen)
+    {
+        while (_includes.Count > 0 && readerDepth < _includes[^1].ReaderDepth)
+        {
+            var (_, frames, file) = _includes[^1];
+            _includes.RemoveAt(_includes.Count - 1);
+            if (_frames.Count <= frames) continue;
+            leftOpen(file, _frames.Count - frames);
+            _frames.RemoveRange(frames, _frames.Count - frames);
+        }
+    }
+
+    /// <summary>At the end of the text: the number of ifs still open, which
+    /// are closed.</summary>
+    internal int CloseAtEnd()
+    {
+        int open = _frames.Count;
+        _frames.Clear();
+        return open;
     }
 
     /// <summary>Takes the answer the reader's goal gave for <see cref="Pending"/>.</summary>

@@ -95,12 +95,16 @@ internal sealed partial class DynamicCodePatcher
         // Past every slot a table of the program holds, so that a later query
         // keeps them where this one put them (ADR-015, amendment on adopted
         // code).
-        int tableBase = E.SnapshotTableBase(tables.Count);
+        // In the slots a retired index left, when it left enough: a predicate
+        // that is swept and indexed again for the life of a goal would keep
+        // every table it ever had in the list.
+        int tableBase = E.TakeFreeSnapshotTables(index.SwitchTables.Count, tables);
+        if (tableBase < 0) tableBase = E.SnapshotTableBase(tables.Count);
         var link = new Linker().Link(new[] { index }, engine.ProgramLength,
             externalSymbols: null, switchTableIdBase: tableBase);
         int start = engine.AppendCode(link.Bytecode);
-        while (tables.Count < tableBase) tables.Add(null!);
-        tables.AddRange(link.SwitchTables);
+        while (tables.Count < tableBase + link.SwitchTables.Count) tables.Add(null!);
+        for (int i = 0; i < link.SwitchTables.Count; i++) tables[tableBase + i] = link.SwitchTables[i];
         var placed = new List<SwitchTable>(link.SwitchTables);
         for (int i = 0; i < placed.Count; i++) E._adoptedTables.Add((tableBase + i, placed[i]));
         SyncOrInvalidateAfterMutation(engine, ownedHostBuffer: true);
@@ -110,11 +114,16 @@ internal sealed partial class DynamicCodePatcher
         E.RetainCode(atoms);
         var host = E;
         DynChainSnapshot? released = null;
+        // Once nothing runs the index: its slots are free for the next one.
         void Forget()
         {
             if (released is not null) state.Retired?.Remove(released);
             if (placed.Count == 0) return;
             host._adoptedTables.RemoveAll(t => placed.Contains(t.Table));
+            for (int i = 0; i < placed.Count; i++)
+                if (tableBase + i < tables.Count && ReferenceEquals(tables[tableBase + i], placed[i]))
+                    tables[tableBase + i] = null!;
+            host.FreeSnapshotTables(tableBase, placed.Count);
         }
         var snapshot = new DynChainSnapshot(host, table, start, start + link.Bytecode.Length,
             tableBase, placed.Count > 0 ? placed[0] : null, atoms, Forget, unindexed, firstOnly);
@@ -265,5 +274,5 @@ internal sealed class DynChainSnapshot
     /// activation reaches it, and what it reaches, the clause chunks its
     /// leaves jump to, is kept with it.</summary>
     public void Retire()
-        => DynamicCodePatcher.Drop(_table, new DroppedCode(Entry, End, null, _atoms, recycle: true, _forget));
+        => DynamicCodePatcher.Drop(_table, new DroppedCode(Entry, End, default, _atoms, recycle: true, _forget));
 }

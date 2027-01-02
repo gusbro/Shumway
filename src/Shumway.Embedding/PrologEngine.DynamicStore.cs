@@ -414,7 +414,9 @@ public sealed partial class PrologEngine
     /// <summary>Compacts every slot holding tombstones — called at the
     /// query-setup safe point; a never-returning query compacts through the
     /// store's proportional trigger instead.</summary>
-    internal void CompactClauseSlots() => _dynStore.CompactAllSlots();
+    // Between queries nothing holds a position, so a slot is closed up
+    // earlier than a retract would: at one tombstone in eight.
+    internal void CompactClauseSlots() => _dynStore.CompactSlotsPast(8);
 
     internal long ClauseSlotCompactions => _dynStore.Compactions;
 
@@ -452,8 +454,9 @@ public sealed partial class PrologEngine
     // Opaque ids handed out lazily per Clause object (the dynamic store
     // keeps the identical instance from assert to retract, so identity is
     // the stable key; clause_3_02 requires the same clause to yield the
-    // same reference on every lookup). Stale entries after erase/abolish
-    // are harmless: every fetch re-verifies liveness against the store.
+    // same reference on every lookup). A reference goes when its clause
+    // leaves the store, so one that is here is of a live clause, and a
+    // program that asserts and erases for ever keeps none.
     private long _nextClauseRefId = 1;
     private readonly Dictionary<long, (int Fid, Clause Clause)> _clauseRefsById = new();
     private readonly Dictionary<Clause, long> _clauseRefIds = new(ReferenceEqualityComparer.Instance);
@@ -461,10 +464,21 @@ public sealed partial class PrologEngine
     internal long ClauseRefFor(int fid, Clause clause)
     {
         if (_clauseRefIds.TryGetValue(clause, out long id)) return id;
+        _dynStore.Released ??= ForgetClauseRef;
         id = _nextClauseRefId++;
         _clauseRefIds[clause] = id;
         _clauseRefsById[id] = (fid, clause);
         return id;
+    }
+
+    /// <summary>The clause references the engine holds.</summary>
+    internal int ClauseRefCount => _clauseRefsById.Count;
+
+    private void ForgetClauseRef(Clause clause)
+    {
+        if (!_clauseRefIds.TryGetValue(clause, out long id)) return;
+        _clauseRefIds.Remove(clause);
+        _clauseRefsById.Remove(id);
     }
 
     internal bool TryGetClauseByRef(long id, out int fid, out Clause clause)
@@ -472,10 +486,7 @@ public sealed partial class PrologEngine
         if (_clauseRefsById.TryGetValue(id, out var e))
         {
             (fid, clause) = e;
-            // liveness: the clause must still sit in its predicate's list.
-            if (_dynStore.TryGetClauses(fid, out var list))
-                for (int i = 0; i < list.Count; i++)
-                    if (ReferenceEquals(list[i], clause)) return true;
+            return true;
         }
         fid = 0;
         clause = null!;
@@ -542,6 +553,64 @@ public sealed partial class PrologEngine
         return true;
     }
 
+    /// <summary>Removes the clauses at <paramref name="positions"/> of the
+    /// physical list, ascending, or every clause when it is null: one change
+    /// of the database, and one sweep. The predicate stays dynamic.</summary>
+    internal void RemoveDynamicClauses(Activation engine, int functorId, List<int>? positions)
+    {
+        var list = _dynStore.PhysicalClauses(functorId);
+        if (engine.ImmediateView)
+        {
+            // ADR-015: a goal at rest in the chain goes on from the clause it
+            // rests on to the ones added later, so the chain is not cut.
+            if (positions is null)
+            {
+                positions = new List<int>(list.Count);
+                for (int i = 0; i < list.Count; i++)
+                    if (!ReferenceEquals(list[i], DynamicClauseStore.Tombstone)) positions.Add(i);
+            }
+        }
+        else if (positions is not null && positions.Count == list.Count - _dynStore.TombstoneCount(functorId))
+            positions = null;
+        InvalidateDynamicCache(functorId);
+        if (!EngineOwnsHostBuffer(engine)) InvalidateLayout(statics: false, "retractall by a non-owner");
+        var others = OtherLiveEnginesByTable(engine);
+        if (positions is null)
+        {
+            _dynStore.ClearClauses(functorId);
+            RemoveChainClauses(engine, functorId);
+            if (others is not null)
+                foreach (var other in others)
+                    if (!RemoveChainClauses(other, functorId)) RebuildEngineFidChainView(other, functorId);
+            return;
+        }
+        List<Activation>? unseen = null;
+        foreach (int at in positions)
+        {
+            Clause clause = list[at];
+            _dynStore.RetireClauseAt(functorId, at);
+            PatchDiedFromChainByClause(engine, functorId, clause);
+            if (others is null) continue;
+            foreach (var other in others)
+                if (PatchDiedFromChainByClause(other, functorId, clause) == 0
+                    && (unseen is null || !unseen.Contains(other)))
+                    (unseen ??= new List<Activation>()).Add(other);
+        }
+        _dynStore.CompactIfDue(functorId);
+        TryReclaimDeadDynamicChain(engine, functorId);
+        // No chain record: the view is rebuilt from the store.
+        if (unseen is not null)
+            foreach (var other in unseen) RebuildEngineFidChainView(other, functorId);
+    }
+
+    // The chain of the activation's view loses every clause; false when it
+    // has none.
+    private bool RemoveChainClauses(Activation engine, int functorId)
+    {
+        if (!AbolishDynamicInChain(engine, functorId)) return false;
+        GetChainTable(engine)!.Chains[functorId].NoteSameAsStore(_dynStore.ChangeStamp(functorId));
+        return true;
+    }
 
     /// <summary>Minimum number of dead (retracted-but-still-linked)
     /// clauses in a dynamic chain before reclamation kicks in.
@@ -640,10 +709,18 @@ public sealed partial class PrologEngine
         return set;
     }
 
+    // Whether a choice point of the activation holds the sweep back: one
+    // that resumes at an entry of the chain and has yet to see a clause
+    // retracted since the last sweep (ADR-015, unlinking). One that resumes
+    // at a live entry and whose view holds none of them loses nothing: the
+    // entries the sweep unlinks are ones its check_visible would pass over.
+    // Resuming at a dead entry it holds back all the same: unlinked, that
+    // entry is no longer the chain's, and a later sweep would not find the
+    // choice point there.
     private bool ChoicePointInChain(Activation activation, DynChainState chain,
-        int lo, int hi, ref HashSet<int>? chainAddrs, ref int walked)
+        int lo, int hi, ref HashSet<int>? chainAddrs, ref int walked, byte[] program)
     {
-        foreach (var (_, savedBp, _) in activation.EnumerateChoicePoints())
+        foreach (var (stackB, savedBp, arity) in activation.EnumerateChoicePoints())
         {
             walked++;
             if (savedBp < lo || savedBp > hi) continue;
@@ -652,9 +729,43 @@ public sealed partial class PrologEngine
                 ChainAddressSetsBuilt++;
                 chainAddrs = BuildChainAddressSet(chain);
             }
-            if (chainAddrs.Contains(savedBp)) return true;
+            if (!chainAddrs.Contains(savedBp)) continue;
+            walked += chain.Entries.Count;
+            if (!chain.IsLiveEntryAt(savedBp)
+                || chain.HoldsRetiredVisibleAt(activation.ViewGenOf(stackB, arity), program))
+                return true;
         }
         return false;
+    }
+
+    /// <summary>The sweep of <see cref="GarbageCollectClauses"/> for the
+    /// program's own <c>garbage_collect_clauses</c>: not while a goal is
+    /// walking the predicate, in this activation or in one suspended on the
+    /// same buffer. Its choice point rests on an entry of the chain, and the
+    /// sweep would take out of the chain the clauses it has yet to reach.</summary>
+    internal int GarbageCollectClausesUnlessWalked(Activation engine, int functorId)
+    {
+        if (engine.CurrentProgram is null || GetChainTable(engine) is not { } tbl
+            || !tbl.Chains.TryGetValue(functorId, out var chain))
+            return 0;
+        HashSet<int> addresses = BuildChainAddressSet(chain);
+        // A clause that came with the source has no chunk: its entry in the
+        // chain is where its link is.
+        if (chain.SourceBlockEntries > 0)
+            foreach (var e in chain.Entries)
+                if (e.ChunkAddr < 0 && e.NextOperandAddr > 0) addresses.Add(e.NextOperandAddr - 1);
+        if (RestsIn(engine, addresses)) return 0;
+        if (ChainPatcher.OthersOnBuffer(engine) is { } others)
+            foreach (var other in others)
+                if (RestsIn(other, addresses)) return 0;
+        return GarbageCollectClauses(engine, functorId);
+
+        static bool RestsIn(Activation activation, HashSet<int> addresses)
+        {
+            foreach (var (_, savedBp, _) in activation.EnumerateChoicePoints())
+                if (addresses.Contains(savedBp)) return true;
+            return false;
+        }
     }
 
     private void TryReclaimDeadDynamicChain(Activation engine, int functorId)
@@ -690,12 +801,13 @@ public sealed partial class PrologEngine
         if (chain.HeadClauseAddr > hi) hi = chain.HeadClauseAddr;
         HashSet<int>? chainAddrs = null;
         int walked = 0;
-        bool inChain = ChoicePointInChain(engine, chain, lo, hi, ref chainAddrs, ref walked);
+        byte[] code = engine.CurrentProgram;
+        bool inChain = ChoicePointInChain(engine, chain, lo, hi, ref chainAddrs, ref walked, code);
         // The goal walking the chain may be a suspended activation's: a
         // query nested in another runs on the same buffer.
         if (!inChain && ChainPatcher.OthersOnBuffer(engine) is { } others)
             foreach (var other in others)
-                if (ChoicePointInChain(other, chain, lo, hi, ref chainAddrs, ref walked))
+                if (ChoicePointInChain(other, chain, lo, hi, ref chainAddrs, ref walked, code))
                 {
                     inChain = true;
                     break;
@@ -727,17 +839,21 @@ public sealed partial class PrologEngine
     /// drops the functor from the dynamic registry, so subsequent calls raise
     /// "not declared dynamic" rather than fail silently. Mirrors ISO
     /// <c>abolish/1</c>.</summary>
-    internal void AbolishDynamic(int functorId)
+    internal void AbolishDynamic(int functorId) => AbolishDynamic(functorId, keepLayout: false);
+
+    private void AbolishDynamic(int functorId, bool keepLayout)
     {
         DropPendingClauses(functorId);
         _dynStore.RemoveSlot(functorId);
         _dynStore.UnmarkDynamic(functorId);
         _dynStore.Abolished.Add(functorId);
         InvalidateDynamicCache(functorId);
-        // dropping a dynamic functor changes the
-        // dynamic-region layout — the next query has to rebuild
-        // the persistent program.
-        InvalidatePersistent();
+        // Dropping a dynamic functor changes the layout of the dynamic
+        // region: the next query lays the program out again. Not when the
+        // goal's own chain loses the clauses in place: its trampoline stays,
+        // a call finds the predicate abolished, and the functor leaves the
+        // layout at the next build made for another reason.
+        if (!keepLayout) InvalidatePersistent();
     }
 
     /// <summary>ADR-015 chunk C step 4 — engine-aware overload that also
@@ -746,7 +862,14 @@ public sealed partial class PrologEngine
     /// abolished clauses out via <c>check_visible</c>.</summary>
     internal void AbolishDynamic(Activation engine, int functorId)
     {
-        AbolishDynamic(functorId);              // bumps _dbGeneration
+        // In place when the goal runs the program's own buffer: laying the
+        // whole program out again for each abolish was the cost of a handler
+        // that starts by abolishing its scratch predicates. The sweep frees
+        // the clauses.
+        bool inPlace = engine.CurrentProgram is not null && EngineOwnsHostBuffer(engine)
+            && GetChainTable(engine) is { } table && ReferenceEquals(table, DynChains)
+            && table.Chains.ContainsKey(functorId);
+        AbolishDynamic(functorId, keepLayout: inPlace);   // bumps _dbGeneration
         AbolishDynamicInChain(engine, functorId);
         // broadcast: suspended engines' dispatch must also
         // stop seeing the abolished clauses when they resume.
@@ -755,11 +878,12 @@ public sealed partial class PrologEngine
                 AbolishDynamicInChain(other, functorId);
     }
 
-    private void AbolishDynamicInChain(Activation engine, int functorId)
+    // False when the activation has no chain of the predicate.
+    private bool AbolishDynamicInChain(Activation engine, int functorId)
     {
-        if (engine.CurrentProgram is null) return;
+        if (engine.CurrentProgram is null) return false;
         if (GetChainTable(engine) is not { } tbl
-            || !tbl.Chains.TryGetValue(functorId, out var chain)) return;
+            || !tbl.Chains.TryGetValue(functorId, out var chain)) return false;
         var program = engine.CurrentProgram;
         foreach (var entry in chain.Entries)
         {
@@ -786,9 +910,11 @@ public sealed partial class PrologEngine
             Shumway.Core.BytecodeIO.WriteInt32(program, chain.HeadClauseAddr + 1, engine.DynamicFailStubAddr);
             chain.TailNextAddr = chain.HeadClauseAddr + 1;
         }
-        // No retract follows to sweep them: a loop that abolishes and consults
-        // would otherwise lay every file's clauses after the last.
-        TryReclaimDeadDynamicChain(engine, functorId);
+        // No retract follows to sweep them, so they are swept here, few as they
+        // may be, and under a goal that walks them too: no link of theirs is
+        // rewritten, and a clause such a goal reaches is kept until it ends.
+        GarbageCollectClauses(engine, functorId);
+        return true;
     }
 
     // ============================================================================
@@ -1041,8 +1167,9 @@ public sealed partial class PrologEngine
     /// CP into a dead entry's <c>retry_me_else</c> address still resume
     /// there correctly — they hit the dead entry's
     /// <c>check_visible</c> which filters by their captured view-gen.
-    /// Calling GC mid-query while another goal is iterating the same
-    /// dynamic predicate is the case to avoid; documentation only.</para>
+    /// Not while a goal is walking the predicate: its callers test it
+    /// (<see cref="TryReclaimDeadDynamicChain"/>,
+    /// <see cref="GarbageCollectClausesUnlessWalked"/>).</para>
     /// </summary>
     internal int GarbageCollectClauses(Activation engine, int functorId)
     {
@@ -1731,16 +1858,31 @@ public sealed partial class PrologEngine
 
     private List<Clause> GetOrCreateDynamicSlot(int fid) => _dynStore.Slot(fid);
 
-    /// <summary>retractall/1 modifiability check (SWI / SICStus semantics):
-    /// returns <c>true</c> when the predicate is dynamic (so the retract loop
-    /// should run), <c>false</c> when it is undefined (retractall is then a
+    /// <summary>retractall/1 modifiability check: returns <c>true</c> when the
+    /// predicate is dynamic, <c>false</c> when it is undefined (retractall is then a
     /// silent no-op — the predicate is left undefined, no dispatch trampoline is
     /// fabricated), and throws <c>permission_error(modify, static_procedure)</c>
     /// for a static procedure or a builtin (you can't retractall those).</summary>
     /// <summary>The §7.12.2.h ball for modifying a static procedure or
     /// builtin, with the Name/Arity indicator riding in the Value slot so
     /// the translated permission_error carries the culprit.</summary>
-    private Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
+    /// <summary>The ball for an assert to a dynamic predicate whose clauses
+    /// are single-sided rules of a text.</summary>
+    internal Shumway.Core.PrologRuntimeException SingleSidedAssertError(int fid)
+    {
+        string? module = ((Shumway.Core.IModuleNames)this).ModuleOfPredicate(fid, out int bare, out _);
+        var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(bare);
+        return new Shumway.Core.PrologRuntimeException(
+            "permission_error", "assert,procedure",
+            (object)new CompoundTerm("/", new Term[]
+            {
+                new AtomTerm(Shumway.Core.AtomTable.GetById(atomId)?.Name ?? "?"),
+                new IntTerm(arity),
+            }))
+        { Module = module };
+    }
+
+    internal Shumway.Core.PrologRuntimeException StaticProcedureError(int fid)
     {
         string? module = ((Shumway.Core.IModuleNames)this).ModuleOfPredicate(fid, out int bare, out _);
         var (atomId, arity) = Shumway.Core.FunctorTable.Lookup(bare);
@@ -2128,7 +2270,11 @@ public sealed partial class PrologEngine
         }
         if (promoted is null) return;
         foreach (int fid in promoted)
-            if (!_liveDeclaredDynamics.Contains(fid))
+            // One abolished in place and asserted again has its trampoline
+            // where the product put it.
+            if (!_liveDeclaredDynamics.Contains(fid)
+                && !(_programProduct is { } held && held.DynamicFunctors.Contains(fid)
+                     && DynChains.Chains.ContainsKey(fid)))
             {
                 _programStamp++;
                 return;
@@ -3563,6 +3709,10 @@ public sealed partial class PrologEngine
     /// register, patch call sites (materializing callee helpers recursively —
     /// registration-before-patch makes self/mutual recursion converge). Returns
     /// the linked address, or -1 when the fid is not a known assert helper.</summary>
+    private static bool IsHelperName(int fid)
+        => AtomTable.GetById(FunctorTable.Lookup(fid).AtomId)?.Name
+            .Contains(GeneratedNames.Prefix, StringComparison.Ordinal) == true;
+
     internal int TryMaterializeAssertHelper(Activation engine, int fid)
     {
         // A predicate a load removed: the rewrite caches still hold it until
@@ -3577,13 +3727,17 @@ public sealed partial class PrologEngine
             // linked into that setup's regions only). Their ASTs are in the
             // rewrite caches; compile the requested one on demand and memoize.
             List<Clause>? clauses = null;
-            foreach (var entry in _dynamicRewriteCache.Values)
-            {
-                for (int i = 0; i < entry.HeadFids.Count; i++)
-                    if (entry.HeadFids[i] == fid)
-                        (clauses ??= new List<Clause>()).Add(entry.Clauses[i]);
-                if (clauses is not null) break;
-            }
+            // Only a helper is looked for among the dynamic predicates, and a
+            // helper has the engine's prefix in its name: a call to any other
+            // undefined name must not read a head for each clause of the store.
+            if (IsHelperName(fid))
+                foreach (var entry in _dynamicRewriteCache.Values)
+                {
+                    for (int i = 0; i < entry.HeadFids.Count; i++)
+                        if (entry.HeadFids[i] == fid)
+                            (clauses ??= new List<Clause>()).Add(entry.Clauses[i]);
+                    if (clauses is not null) break;
+                }
             if (clauses is null && _staticRewriteHeadFids is { } sh && sh.Contains(fid)
                 && _staticRewriteClauses is { } sc)
             {

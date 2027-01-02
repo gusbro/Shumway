@@ -692,6 +692,47 @@ public sealed partial class PrologEngine
     /// adopted one, so the slots are the same in every query after.</summary>
     internal int SnapshotTableBase(int listCount) => QueryTableBase(listCount);
 
+    // The slots retired snapshot indexes left, as runs: no table of the
+    // program nor an adopted one is there, in this query or in a later one.
+    private readonly List<(int Start, int Count)> _freeSnapshotTables = new();
+
+    internal void FreeSnapshotTables(int start, int count)
+    {
+        if (count > 0) _freeSnapshotTables.Add((start, count));
+    }
+
+    /// <summary>The first slot of a free run of <paramref name="count"/>
+    /// among those retired snapshot indexes left, which it takes; -1 when
+    /// there is none. A run something else took since (a link made while
+    /// the goal runs looks for empty slots too) is dropped.</summary>
+    internal int TakeFreeSnapshotTables(int count, List<Shumway.Core.SwitchTable> tables)
+    {
+        if (count <= 0) return -1;
+        for (int i = 0; i < _freeSnapshotTables.Count; i++)
+        {
+            var (start, free) = _freeSnapshotTables[i];
+            if (!StillFree(start, free))
+            {
+                _freeSnapshotTables.RemoveAt(i--);
+                continue;
+            }
+            if (free < count) continue;
+            if (free == count) _freeSnapshotTables.RemoveAt(i);
+            else _freeSnapshotTables[i] = (start + count, free - count);
+            return start;
+        }
+        return -1;
+
+        bool StillFree(int start, int free)
+        {
+            for (int at = start; at < start + free && at < tables.Count; at++)
+                if (tables[at] is not null) return false;
+            foreach (var (index, _) in _adoptedTables)
+                if (index >= start && index < start + free) return false;
+            return true;
+        }
+    }
+
     /// <summary>A debug session keeps a record per buffer of what is in it, and
     /// debug code is stepped clause by clause: no snapshot index then.</summary>
     internal bool DynamicSnapshotsBlocked

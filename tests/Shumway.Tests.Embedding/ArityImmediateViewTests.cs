@@ -105,6 +105,8 @@ public sealed class ArityImmediateViewTests
         v(1). v(2).
         next_removed :- v(X), write(X), write(' '), X == 1, retract(v(2)), assertz(v(3)), fail.
         next_removed.
+        all_removed :- v(X), write(X), write(' '), X == 1, retractall(v(_)), assertz(v(8)), assertz(v(9)), fail.
+        all_removed.
 
         :- dynamic(n/1).
         n(1). n(2). n(3).
@@ -713,6 +715,15 @@ public sealed class ArityImmediateViewTests
         }
         return (e, output);
     }
+
+    // retractall/1 takes them in one pass, and keeps the chain.
+    [Theory]
+    [InlineData("interpreted")]
+    [InlineData("table")]
+    [InlineData("site")]
+    [InlineData("compiled")]
+    public void EveryClauseRemovedUnderTheCall_LeadsToTheOnesAddedAfter(string tier)
+        => Prints(tier, "all_removed", arity: "1 8 9 ", standard: "1 2 ");
 
     // Its entry stays linked, and leads to the clauses after it.
     [Theory]

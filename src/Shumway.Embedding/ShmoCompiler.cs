@@ -380,21 +380,36 @@ public static class ShmoCompiler
         // The reader applies some directives as it reads them: not one in a
         // branch this pass skips.
         reader.Including = () => conditional.Including;
+        void IfLeftOpen(string? file, int open)
+            => warnings.Add(new ShmoCompileError(
+                "ends with " + (open == 1 ? "an ':- if'" : $"{open} ':- if'")
+                + " that no ':- endif' closes; closed at its end", 0, 0, file));
         foreach (var clause in ReadClauses())
         {
+            conditional.LeaveEndedIncludes(reader.IncludedFiles.Count, IfLeftOpen);
             if (clause.Kind == ClauseKind.Directive
                 && clause.Term is CompoundTerm { Functor: ":-", Args: [var conditionBody] })
             {
                 conditionAt = clause.Position;
-                if (conditional.TryConsume(conditionBody)) continue;
+                if (conditional.TryConsume(conditionBody))
+                {
+                    if (conditional.Unmatched is { } word)
+                        warnings.Add(new ShmoCompileError(
+                            $"':- {word}' with no ':- if' open before it; it is ignored",
+                            clause.Position.Line, clause.Position.Column, reader.IncludedFile));
+                    continue;
+                }
             }
             if (!conditional.Including) continue;
             // ISO 7.4.2.7: the directive stands for the text of its file.
             if (Shumway.Compiler.Parsing.SourceInclusion.IsIncludeDirective(clause, out Term includeSpec))
             {
                 string? including = reader.IncludedFile;
+                int filesBefore = reader.IncludedFiles.Count;
                 if (IncludeFailure(reader, includeSpec, includeBaseDir, libraryDirs, readerFlags, sourceFile) is { } why)
                     errors.Add(new ShmoCompileError(why, clause.Position.Line, clause.Position.Column, including));
+                else if (reader.IncludedFiles.Count > filesBefore)
+                    conditional.EnterInclude(reader.IncludedFiles.Count, reader.IncludedFile!);
                 continue;
             }
             if (clause.Kind == ClauseKind.Directive
@@ -580,6 +595,8 @@ public static class ShmoCompiler
                 continue;
             rawClauses.Add(clause);
         }
+        conditional.LeaveEndedIncludes(0, IfLeftOpen);
+        if (conditional.CloseAtEnd() is > 0 and var openAtEnd) IfLeftOpen(null, openAtEnd);
         if (errors.Count >= maxErrors)
             return new ShmoCompileResult(null, errors, warnings);
         if (errors.Count > 0)
@@ -789,8 +806,25 @@ public static class ShmoCompiler
         // call form the engine evicts on the first mutation.
         var dynamicClauseAccum = new Dictionary<PredicateRef, List<Clause>>();
         var staticInput = new List<Clause>(rawClauses.Count);
+        // The dynamic predicates with single-sided rules in the text: the
+        // rules are compiled as written, and the predicate takes no asserted
+        // clause (the loader is told through its seed).
+        HashSet<PredicateRef>? singleSided = null;
         foreach (var clause in rawClauses)
         {
+            if (clause.Term is CompoundTerm { Functor: "=>", Args.Length: 2 } ssu)
+            {
+                Term ruleHead = ssu.Args[0] is CompoundTerm { Functor: ",", Args.Length: 2 } guarded
+                    ? guarded.Args[0] : ssu.Args[0];
+                PredicateRef? ruleOf = ruleHead switch
+                {
+                    AtomTerm at => new PredicateRef(at.Name, 0),
+                    CompoundTerm ct => new PredicateRef(ct.Functor, ct.Args.Length),
+                    _ => null,
+                };
+                if (ruleOf is { } sided && dynamicSet.Contains(sided))
+                    (singleSided ??= new HashSet<PredicateRef>()).Add(sided);
+            }
             PredicateRef? head = TryExtractHead(clause);
             if (head is not null && dynamicSet.Contains(head.Value))
             {
@@ -1149,11 +1183,17 @@ public static class ShmoCompiler
                 var pre = new List<byte[]>(raw.Count);
                 foreach (var c in raw)
                     pre.Add(TermCodec.EncodeClause(ModuleRewrite.Rewrite(c, rewriteCtx)));
-                dynamicSeeds.Add(new ShmoDynamicSeed(ind, pre, multifile: true));
+                dynamicSeeds.Add(new ShmoDynamicSeed(ind, pre, multifile: true,
+                    singleSided: singleSided?.Remove(ind) == true));
             }
             else
-                dynamicSeeds.Add(new ShmoDynamicSeed(ind, encodedList));
+                dynamicSeeds.Add(new ShmoDynamicSeed(ind, encodedList,
+                    singleSided: singleSided?.Remove(ind) == true));
         }
+        // Those with no clause for the store: the mark alone.
+        if (singleSided is not null)
+            foreach (var ind in singleSided)
+                dynamicSeeds.Add(new ShmoDynamicSeed(ind, Array.Empty<byte[]>(), singleSided: true));
 
         // the LTO channel: persist the raw static clauses
         // (pre-unfold, pre-pipeline) so the linker can re-run the full

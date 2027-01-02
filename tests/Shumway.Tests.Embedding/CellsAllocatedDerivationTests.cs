@@ -19,7 +19,8 @@ namespace Shumway.Tests.Embedding;
 /// baseline (the wakeups row moved by eight with the module-owned dynamics,
 /// PR #215, which the per-allocation counter on that main confirmed; and by
 /// 156 with the projection of the constraints its answer leaves, #306, and by
-/// 32 with the one of a dif shown from any variable it watches).</summary>
+/// 32 with the one of a dif shown from any variable it watches; the asserts row
+/// lost the cells of the loop retractall/1 was).</summary>
 public sealed class CellsAllocatedDerivationTests
 {
     static CellsAllocatedDerivationTests()
@@ -111,7 +112,7 @@ public sealed class CellsAllocatedDerivationTests
         colls 318 318
         gc 120005 120005
         autogc 2400061 2400061
-        asserts 20619 20619
+        asserts 12115 12115
         wakeups 761 767
         trials 104 104
         bigs 13 13

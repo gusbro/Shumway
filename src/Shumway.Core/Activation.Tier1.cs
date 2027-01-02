@@ -2248,6 +2248,17 @@ public sealed partial class Activation
         _ilTailCallPending = ResumeFromBuiltin;
     }
 
+    /// <summary><see cref="ResumeAtReturnPc"/> after the goals the retry has
+    /// woken, for a builtin whose effect waits for them. The next goal
+    /// boundary would run them too, but a comparison compiled in line may fail
+    /// before it. The registers past <paramref name="arity"/>, the builtin's
+    /// own, hold nothing the clause reads again.</summary>
+    public void ResumeAtReturnPcAfterWakeups(int arity, int returnPc)
+    {
+        if (!_codeRetired && TryWakeInterrupt(arity, returnPc)) IlTailCallPending = true;
+        else ResumeAtReturnPc(returnPc);
+    }
+
     /// <summary><see cref="ResumeAtReturnPc"/> for a <paramref name="pc"/>
     /// that may be a predicate's entry, which the interpreter then
     /// dispatches like a call.</summary>

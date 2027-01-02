@@ -368,6 +368,7 @@ public sealed partial class PrologEngine
         _ownedDynamicContexts.Clear();
         _assertContexts.Clear();
         ResetTables();
+        SingleSidedDynamics.Clear();
         _staticLink = null;
         InvalidatePersistent();
 
@@ -386,6 +387,9 @@ public sealed partial class PrologEngine
         _bareLibraryModules.Clear();
         _loadedEngineLibraries.Clear();
         _loadedCompatLibraries.Clear();
+        _swiShimLoaded = false;
+        _scryerShimLoaded = false;
+        _treallaShimLoaded = false;
         _bareLibraryAliases = null;
         _bareLibraryAliasOwners = null;
         _foreignClauses.Clear();

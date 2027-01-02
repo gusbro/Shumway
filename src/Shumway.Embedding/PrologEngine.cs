@@ -333,6 +333,31 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         catch { /* unresolvable path — idempotency simply won't apply */ }
     }
 
+    /// <summary>Whether <paramref name="path"/> counts as loaded.</summary>
+    internal bool IsFileLoaded(string path)
+    {
+        try { return _consultedPaths.Contains(_directory.FullPath(path)); }
+        catch { return false; }
+    }
+
+    /// <summary>The load of <paramref name="path"/> did not end: a file that
+    /// was not loaded before does not count as loaded, and one that was is
+    /// read again by the next load that asks for it.</summary>
+    internal void NoteLoadFailed(string path, bool wasLoaded)
+    {
+        try
+        {
+            string full = _directory.FullPath(path);
+            if (wasLoaded) _loadStamps[full] = (default, -2);
+            else
+            {
+                _consultedPaths.Remove(full);
+                _loadStamps.Remove(full);
+            }
+        }
+        catch { /* a path that does not resolve was never marked */ }
+    }
+
     /// <summary>The text loaded for <paramref name="fullPath"/> was not read
     /// from the disk: a file there now with another one differs from it.</summary>
     internal void NoteFileMayDiffer(string fullPath)
@@ -1774,49 +1799,6 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
         foreach (var (goal, module) in initialization)
             engine.RunInitializationGoal(goal, module);
         return engine;
-    }
-
-    // The engine whose builtin made this one, for a query run inside it.
-    private PrologEngine? _madeBy;
-
-    /// <summary>Builds a peer <see cref="PrologEngine"/> sharing this engine's
-    /// consulted modules and operator declarations. Used by meta-builtins like
-    /// <c>findall/3</c> that need to enumerate every solution of a goal
-    /// independently of the calling engine's choice-point stack.</summary>
-    internal PrologEngine CreateSubEngine()
-    {
-        InstallAllPendingClauses(null);
-        var sub = new PrologEngine { Out = Out, _madeBy = this, QueryMemoryLimit = QueryMemoryLimit };
-        sub._directory.LimitAs(_directory);
-        // Replace the sub-engine's default empty module set with deep copies
-        // of ours so modifications in the sub-engine never bleed back.
-        sub._modules.Clear();
-        foreach (var (name, manifest) in _modules)
-        {
-            var copy = new ModuleManifest(name) { NamedOnly = manifest.NamedOnly, Linked = manifest.Linked };
-            copy.Clauses.AddRange(manifest.Clauses);
-            copy.ShippedClauses.AddRange(manifest.ShippedClauses);
-            copy.PublicFunctors.UnionWith(manifest.PublicFunctors);
-            copy.DynamicFunctors.UnionWith(manifest.DynamicFunctors);
-            sub._modules[name] = copy;
-        }
-        // The copies of the facts kept as images claim their atoms in the
-        // sub-engine (ADR-003): a change of its store outside a run.
-        sub.HostChange(() =>
-        {
-            _dynStore.CopyInto(sub._dynStore);
-            foreach (var (fid, clauses) in _dynStore.Slots)
-                sub._dynStore[fid] = new List<Clause>(clauses);
-        });
-        foreach (var (fid, pred) in _dynamicPredicateCache)
-            sub._dynamicPredicateCache[fid] = pred;
-        // The sub-engine shares the parent's static program, so the
-        // parent's compiled-static-predicate cache is valid
-        // for it — pass it through so a meta-call's sub-engine query
-        // doesn't recompile the whole program from scratch.
-        foreach (var (fid, pred) in _staticPredicateCache)
-            sub._staticPredicateCache[fid] = pred;
-        return sub;
     }
 
     /// <summary>Snapshot of every module currently loaded into the engine.

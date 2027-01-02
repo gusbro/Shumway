@@ -202,7 +202,8 @@ public static partial class MetaBuiltins
             + "checked, not what is compacted.");
         BuiltinsRegistry.Register("retract", 1, Retract,
             Database, "retract(+Clause)", "Removes the first clause that unifies with the argument.", kind: PredicateKind.Iso);
-        BuiltinsRegistry.Register("$retractall_modifiable", 1, RetractAllModifiable);
+        BuiltinsRegistry.Register("$retract_clause", 2, RetractClause);
+        BuiltinsRegistry.Register("$retractall", 1, RetractAll);
         // ADR-016: reachability-based heap garbage collection. Runs as a
         // goal (a safe point — all structures complete and rooted in
         // registers / Y slots / choice points). Always succeeds.

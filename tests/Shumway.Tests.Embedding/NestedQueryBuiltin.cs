@@ -5,22 +5,21 @@ using Shumway.Embedding;
 
 namespace Shumway.Tests.Embedding;
 
-/// <summary><c>'$in_made_engine'(+GoalText)</c>, for tests: a builtin that
-/// makes an engine and runs a query on it while its own query waits. The
-/// goal is the text of an atom.</summary>
-internal static class MadeEngineBuiltin
+/// <summary><c>'$in_nested_query'(+GoalText)</c>, for tests: a builtin that
+/// runs a query on its own engine while the query that called it waits, as
+/// a foreign predicate may. The goal is the text of an atom.</summary>
+internal static class NestedQueryBuiltin
 {
     private static int _registered;
 
     public static void Register()
     {
         if (Interlocked.Exchange(ref _registered, 1) == 1) return;
-        int id = BuiltinsRegistry.Register("$in_made_engine", 1, a =>
+        int id = BuiltinsRegistry.Register("$in_nested_query", 1, a =>
         {
             var host = (PrologEngine)a.Host!;
             string goal = AtomTable.GetById(RegisterMarshalling.DerefRegisterCell(a, 0).AsAtomId)!.Name;
-            foreach (var _ in host.CreateSubEngine().QueryAll(goal + ".")) return true;
-            return false;
+            return host.Query(goal + ".").Success;
         });
         BuiltinsRegistry.MarkMayChangeCode(id);
     }

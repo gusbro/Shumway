@@ -319,6 +319,27 @@ public sealed partial class PrologEngine
     /// locals are taken from them again when next asked.</summary>
     internal void ForgetCurrentLocals(string module) => _localsByManifest.Remove(module);
 
+    /// <summary>The dynamic predicates a load of <paramref name="module"/>'s
+    /// file declared go, with their clauses: its file is being loaded again
+    /// and declares the ones it has now. A multifile one stays, with what
+    /// other sources gave it, and so does one only an assert made.</summary>
+    internal void DropDeclaredDynamicsOf(string module)
+    {
+        if (!_modules.ContainsKey(module)) return;
+        List<int>? keys = null;
+        foreach (var (key, declarer) in _dynamicDeclaringModule)
+            if (declarer == module && !IsMultifileFunctor(key)
+                && TryDemangleModule(key, out string owner, out _) && owner == module)
+                (keys ??= new List<int>()).Add(key);
+        if (keys is null) return;
+        foreach (int key in keys)
+        {
+            _dynamicDeclaringModule.Remove(key);
+            if (_liveConsultEngine is { } live) AbolishDynamic(live, key);
+            else AbolishDynamic(key);
+        }
+    }
+
     /// <summary>The module whose context the setup rewrites the clauses of
     /// dynamic predicate <paramref name="fid"/> in: the modern module that
     /// owns it, else the legacy module that seeded it, else user.</summary>

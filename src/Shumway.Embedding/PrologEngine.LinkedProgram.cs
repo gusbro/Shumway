@@ -162,10 +162,9 @@ public sealed partial class PrologEngine
     /// builtins.</summary>
     private readonly List<Activation> _running = new();
 
-    /// <summary>The innermost activation running on this thread's stack, of this engine
-    /// or of the engine whose builtin made this one (<see cref="CreateSubEngine"/>).</summary>
+    /// <summary>The innermost activation of this engine running on this thread's stack.</summary>
     private Activation? RunningActivation()
-        => _running.Count > 0 ? _running[^1] : _madeBy?.RunningActivation();
+        => _running.Count > 0 ? _running[^1] : null;
 
     // What this engine keeps beyond its activations claims atoms through this, from
     // the first run or change with collection on (ADR-003).

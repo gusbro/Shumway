@@ -103,6 +103,19 @@ and, with wakeups pending, queues `'$append_gen'/3` instead of running the
 first clause of the next level in line. `'$append_gen'/3` starts the cursor
 over from the tail and the rest of L3.
 
+In `retract/1`: a match that wakes a goal removes its clause only when the
+goals succeed, as `clause/3` followed by `erase/1` does. The step binds the
+pattern and queues `'$retract_clause'/2` behind the hooks, with the clause's
+reference. Here the next goal boundary is too late: in
+`retract(p(X)), X > 1` the comparison is compiled in line and may fail before
+it, with the clause still there. So the step runs as a retry, which hands
+control back to the dispatch loop, and arms the wake interrupt itself with
+the builtin's return address as the resume point
+(`ResumeAtReturnPcAfterWakeups`). A first call whose match wakes a goal
+pushes its choice point on that match and fails into it. `retractall/1`
+removes in one pass what wakes nothing, and otherwise is the loop over
+`retract/1`.
+
 The wasm tier opens only the deterministic mode of `append/3` in line; an
 open tail steps out to the host, and the host builtins are the ones above.
 The IL tier calls the same builtins and flushes the batch at the same
@@ -119,3 +132,7 @@ split the bound admits, and a cut right after the enumeration commits to
 the first position. Under a cut, `( @A #= @B, append(A, B, L) -> true )`,
 `once/1` and a `!` after the split find the halves of a list of four and of
 six; the flush run item by item raised a type error there instead.
+
+`RetractWithWokenGoalsTests`: a clause whose goals fail or throw stays, one
+whose goal removes it is no error, each solution of a goal is a solution of
+the retract, and the goals run before a comparison that follows.
