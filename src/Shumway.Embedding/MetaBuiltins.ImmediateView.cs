@@ -51,7 +51,7 @@ public static partial class MetaBuiltins
         private readonly int _arity;
         private readonly int _returnPc;
         private readonly Func<Activation, Clause, bool> _yield;
-        private readonly List<Clause> _list;
+        private readonly ClauseList _list;
 
         // The slot of the clause fixed as the next one, tracked while the
         // window is open.
@@ -94,6 +94,9 @@ public static partial class MetaBuiltins
 
         public void BeforeCompact(DynamicClauseStore store, int fid)
             => _next -= store.TombstonesBefore(fid, _next);
+
+        public void BeforeDropEnds(int first, int last, int end)
+            => _next = Math.Min(Math.Max(_next - first, 0), end);
 
         public void Materialize()
         {

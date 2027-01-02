@@ -2147,7 +2147,7 @@ internal sealed class BundleLoader
                     E._dynamicDeclaringModule[key] = string.IsNullOrEmpty(entry.ModuleName)
                         ? PrologEngine.DefaultModuleName : entry.ModuleName;
                 if (!E._dynStore.HasClauses(key))
-                    E._dynStore[key] = new List<Clause>();
+                    E._dynStore[key] = new ClauseList();
             }
             // An expansion hook is global, as the consult that compiled this
             // module made it (see the shipped clauses below).

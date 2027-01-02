@@ -133,7 +133,12 @@ public sealed partial class PrologEngine
             return false;
 
         var entries = chain.Entries;
-        int from = entries.IndexOf(predecessor), to = entries.IndexOf(after);
+        int from = -1, to = -1;
+        for (int i = 0; i < entries.Count && to < 0; i++)
+        {
+            if (ReferenceEquals(entries[i], predecessor)) from = i;
+            else if (ReferenceEquals(entries[i], after)) to = i;
+        }
         if (from < 0 || to <= from) return false;
         int target = after.NextOperandAddr - 1;
         byte[] program = engine.CurrentProgram;

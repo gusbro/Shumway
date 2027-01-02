@@ -1042,7 +1042,7 @@ public static partial class MetaBuiltins
         if (engine.ImmediateView && statics.Count == 0 && host.IsDynamic(fid))
             return LiveClauseWalk.Start(engine, host, fid, headPattern, headRegister: 0, peel: false,
                 arity: 2, (e, c) => ClauseEnumUnify(e, c, pairRegister: 1));
-        List<Clause> physical = host.PhysicalClausesFor(fid);
+        ClauseList physical = host.PhysicalClausesFor(fid);
         if (physical.Count > 0)
         {
             DynamicClauseIndex? index = null;

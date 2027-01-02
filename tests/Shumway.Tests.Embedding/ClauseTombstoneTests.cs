@@ -37,7 +37,8 @@ public sealed class ClauseTombstoneTests
     /// the halving trigger gives 15/16/17 at 32,000/64,000/128,000 -- where a
     /// periodic trigger gives O(n) passes and eager removal shifted on every
     /// single retract. More than a few dozen compactions here means the
-    /// trigger stopped being proportional.</summary>
+    /// trigger stopped being proportional. A clause stays at each end: a slot
+    /// emptied there goes at once and compacts nothing.</summary>
     [Fact]
     public void ADrainCompactsLogarithmicallyManyTimes()
     {
@@ -45,8 +46,8 @@ public sealed class ClauseTombstoneTests
         {
             var e = new PrologEngine { Out = new StringWriter() };
             e.ConsultString(Program);
-            e.ConsultString($":- mk({n}), drain({n}).");
-            Assert.False(e.Query("tok(_).").Success);
+            e.ConsultString($":- assertz(tok(first)), mk({n}), assertz(tok(last)), drain({n}).");
+            Assert.True(e.Query("findall(X, tok(X), L), L == [first, last].").Success);
             // Anti-vacuity on both sides: it compacted, and it compacted few.
             Assert.True(e.ClauseSlotCompactions > 3,
                 $"{e.ClauseSlotCompactions} compactions -- tombstoning inert?");

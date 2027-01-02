@@ -1140,7 +1140,7 @@ internal sealed class DynChainState
     /// (a clause index is a position here), so it stays a plain list; the
     /// buckets beside it are maintained by the mutators below and must be
     /// the only way it changes.</summary>
-    public readonly List<DynChainEntry> Entries = new();
+    public readonly TwoEndedList<DynChainEntry> Entries = new();
 
     // Dispatch-time selection asks "which clauses could match this first
     // argument", once per call. Answering it by walking the chain made that
@@ -1549,7 +1549,7 @@ internal sealed class DynChainState
             else if (r < VerifiedCount) verifiedKept++;
             Entries[w++] = Entries[r];
         }
-        Entries.RemoveRange(w, Entries.Count - w);
+        Entries.RemoveLast(Entries.Count - w);
         RetiredCount = 0;
         VerifiedFrom = keptBefore;
         VerifiedCount = keptBefore + verifiedKept;
@@ -1627,7 +1627,7 @@ internal sealed class DynChainState
             // Still in the chain until the sweep: a choice point may rest on it.
             WidenBounds(oldHeadAddr);
         }
-        Entries.Insert(0, e); Index(e, first: true); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
+        Entries.AddFirst(e); Index(e, first: true); WidenBounds(e.ChunkAddr); CountUp(e.Clause);
         if (e.ChunkAddr < 0) SourceBlockEntries++;
         if (!_byClause.TryAdd(e.Clause, e)) _byClause[e.Clause] = null;
         e.NextLive = FirstLive;

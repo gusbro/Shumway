@@ -25,14 +25,14 @@ internal sealed class DynamicClauseIndex
     /// <summary>Sequence numbers, parallel to the clause list and ascending —
     /// so position order is sequence order, and a binary search converts
     /// between them.</summary>
-    private readonly List<long> _seqs = new();
+    private readonly TwoEndedList<long> _seqs = new();
 
-    private readonly Dictionary<DynFirstArgKey, List<long>> _byKey = new();
+    private readonly Dictionary<DynFirstArgKey, TwoEndedList<long>> _byKey = new();
 
     /// <summary>Clauses whose first argument rules nothing out (a variable, a
     /// float, a big integer). They are a candidate for every call, so every
     /// lookup merges them in.</summary>
-    private readonly List<long> _anything = new();
+    private readonly TwoEndedList<long> _anything = new();
 
     private long _nextUp, _nextDown = -1;
 
@@ -48,13 +48,13 @@ internal sealed class DynamicClauseIndex
     public void Prepend(Clause c)
     {
         long seq = _nextDown--;
-        _seqs.Insert(0, seq);
-        Bucket(DynFirstArgKey.Of(c)).Insert(0, seq);
+        _seqs.AddFirst(seq);
+        Bucket(DynFirstArgKey.Of(c)).AddFirst(seq);
     }
 
     /// <summary>The clause at <paramref name="index"/> has been tombstoned.
-    /// Its sequence number stays in <see cref="_seqs"/> because the store
-    /// keeps the slot and no position moves; only the bucket entry goes,
+    /// Its sequence number stays in <see cref="_seqs"/> while the store
+    /// keeps the slot (<see cref="DropEnds"/>); only the bucket entry goes,
     /// which is what stops the clause being a candidate.
     ///
     /// <para><paramref name="c"/> is the clause that was there, passed in so
@@ -64,18 +64,30 @@ internal sealed class DynamicClauseIndex
     public void MarkDead(int index, Clause c)
         => RemoveSeq(Bucket(DynFirstArgKey.Of(c)), _seqs[index]);
 
+    /// <summary>The store has given up this many slots at each end, all of
+    /// them retired.</summary>
+    public void DropEnds(int first, int last)
+    {
+        if (last > 0) _seqs.RemoveLast(last);
+        if (first > 0) _seqs.RemoveFirst(first);
+    }
+
     /// <summary>Rebuilds from the clause list. Used when the list changes in a
     /// way the incremental path does not describe (bulk load, in-place clause
     /// replacement, a slot swapped out), and as the self-heal when the index
     /// and the list disagree on how many clauses there are.</summary>
-    public void Rebuild(List<Clause> clauses)
+    public void Rebuild(ClauseList clauses)
     {
         _seqs.Clear();
         _byKey.Clear();
         _anything.Clear();
         _nextUp = 0;
         _nextDown = -1;
-        foreach (var c in clauses) Append(c);
+        // A tombstone has a position and is no candidate: in a bucket, its
+        // number would outlive the slot.
+        foreach (var c in clauses)
+            if (ReferenceEquals(c, DynamicClauseStore.Tombstone)) _seqs.Add(_nextUp++);
+            else Append(c);
     }
 
     /// <summary>The position of the first clause at or after
@@ -94,15 +106,15 @@ internal sealed class DynamicClauseIndex
         return pos < 0 ? -1 : pos;
     }
 
-    private List<long> Bucket(DynFirstArgKey key)
+    private TwoEndedList<long> Bucket(DynFirstArgKey key)
     {
         if (key.MatchesEverything) return _anything;
         if (!_byKey.TryGetValue(key, out var bucket))
-            _byKey[key] = bucket = new List<long>();
+            _byKey[key] = bucket = new TwoEndedList<long>();
         return bucket;
     }
 
-    private static bool RemoveSeq(List<long> bucket, long seq)
+    private static bool RemoveSeq(TwoEndedList<long> bucket, long seq)
     {
         int i = bucket.BinarySearch(seq);
         if (i < 0) return false;
@@ -110,7 +122,7 @@ internal sealed class DynamicClauseIndex
         return true;
     }
 
-    private static long? FirstAtOrAfter(List<long> sorted, long seq)
+    private static long? FirstAtOrAfter(TwoEndedList<long> sorted, long seq)
     {
         int i = sorted.BinarySearch(seq);
         if (i < 0) i = ~i;
