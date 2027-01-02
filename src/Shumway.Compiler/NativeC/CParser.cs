@@ -45,6 +45,7 @@ public sealed class CParser
             // interchangeable in Arity native blocks).
             if (p.Is(CTokenKind.Semicolon) || p.Is(CTokenKind.Comma)) { p.Next(); continue; }
             int before = p._i;
+            if (p.TryParseDeclarationOfSeveral(stmts)) continue;
             stmts.Add(p.ParseStatement());
             if (p._i == before)
                 throw new CParseException($"no progress at {p.Peek()}", p.Peek().Offset);
@@ -71,6 +72,34 @@ public sealed class CParser
     // -----------------------------------------------------------------------
     // Statements
     // -----------------------------------------------------------------------
+
+    // `(Var, Var, ...) : type`: each of the variables has the type.
+    private bool TryParseDeclarationOfSeveral(List<CStmt> stmts)
+    {
+        if (!Is(CTokenKind.LParen)) return false;
+        int ahead = 1;
+        while (Peek(ahead).Kind == CTokenKind.Ident
+               && Peek(ahead + 1).Kind is CTokenKind.Comma or CTokenKind.RParen)
+        {
+            if (Peek(ahead + 1).Kind == CTokenKind.RParen) break;
+            ahead += 2;
+        }
+        if (Peek(ahead).Kind != CTokenKind.Ident || Peek(ahead + 1).Kind != CTokenKind.RParen
+            || Peek(ahead + 2).Kind != CTokenKind.Colon)
+            return false;
+        var names = new List<string>();
+        Next();
+        while (!Is(CTokenKind.RParen))
+        {
+            if (Is(CTokenKind.Comma)) { Next(); continue; }
+            names.Add(Next().Text);
+        }
+        Next();
+        Expect(CTokenKind.Colon);
+        CType type = ParseType();
+        foreach (string name in names) stmts.Add(new CVarDeclStmt(name, type));
+        return true;
+    }
 
     private CStmt ParseStatement()
     {

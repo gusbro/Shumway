@@ -164,7 +164,7 @@ public class Chunk437Tests
     }
 
     [Fact]
-    public void Define_SinglePass_NoReExpansion()
+    public void Define_WhatAMacroGave_IsLookedAtAgain()
     {
         var e = new PrologEngine();
         e.ConsultString("""
@@ -173,9 +173,9 @@ public class Chunk437Tests
             v(a).
             w(b).
             """);
-        // a -> b (not chained on to c); b -> c.
-        Assert.True(e.Query("v(b).").Success);
-        Assert.False(e.Query("v(c).").Success);
+        // a -> b -> c, as in Arity.
+        Assert.True(e.Query("v(c).").Success);
+        Assert.False(e.Query("v(b).").Success);
         Assert.True(e.Query("w(c).").Success);
     }
 
@@ -209,7 +209,7 @@ public class Chunk437Tests
     public void Define_CompoundLhs_SubtermReplaced()
     {
         var e = new PrologEngine();
-        // Non-atom LHS exercises the linear (non-dictionary) store.
+        // A left side with arguments matches by unification.
         e.ConsultString("""
             :- define(f(1) = one).
             r(f(1), f(2)).
@@ -237,8 +237,8 @@ public class Chunk437Tests
     [Fact]
     public void Define_Malformed_ErrorDiagnosticNotCrash()
     {
-        // No `=` inside define/1.
-        var r1 = ShmoCompiler.TryCompileSource(":- define(x).\np(1).\n");
+        // Neither a name nor one of the forms.
+        var r1 = ShmoCompiler.TryCompileSource(":- define(3).\np(1).\n");
         Assert.False(r1.Success);
         Assert.Contains(r1.Errors,
             err => err.Message.Contains("define(TermA = TermB)"));

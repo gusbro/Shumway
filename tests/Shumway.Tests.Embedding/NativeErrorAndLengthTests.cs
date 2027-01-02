@@ -92,12 +92,13 @@ public sealed class NativeErrorAndLengthTests
     [Fact]
     public void InferenceError_NamesPredicate()
     {
-        // X and Y have no guards / type source — a genuine inference failure. The
-        // message must name the predicate (foo/1) so the author can find it.
+        // `counter` is no variable of the clause and no `:- c` global: an error of
+        // the block. The message must name the predicate (foo/1) so the author
+        // can find it. (A variable with no type is a long, as in Arity.)
         var e = new PrologEngine();
         var ex = Assert.ThrowsAny<Exception>(() => e.ConsultString("""
             :- set_prolog_flag(arity_compat, true).
-            foo(X) :- { Y is X + 1 }.
+            foo(X) :- { Y is X + counter }.
             """));
         Assert.Contains("foo/1", ex.Message);
     }
@@ -109,7 +110,7 @@ public sealed class NativeErrorAndLengthTests
         const string src =
             ":- set_prolog_flag(arity_compat, true).\n" +     // line 1
             "a(1).\n" +                                       // line 2
-            "foo(X) :- { Y is X + 1 }.\n";                    // line 3 — the block
+            "foo(X) :- { Y is X + counter }.\n";              // line 3 — the block
         var result = ShmoCompiler.TryCompileSource(src, "prog", ShmoBuildMode.Release,
             arityCompat: true);
         Assert.False(result.Success);

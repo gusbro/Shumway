@@ -424,9 +424,12 @@ public static class ShmoCompiler
                 if (d.Args[0] is CompoundTerm { Functor: "meta_predicate", Args.Length: 1 } metaDir)
                     ModuleRewrite.RecordMetaTemplate(fileMetaTemplates, metaDir.Args[0]);
                 if (d.Args[0] is CompoundTerm nd && nd.Functor == "$native_decls"
-                    && nd.Args.Length == 1 && nd.Args[0] is StringTerm ndText)
+                    && nd.Args.Length is 1 or 2 && nd.Args[0] is StringTerm ndText)
                 {
                     nativeDecls.Append(ndText.Content).Append('\n');
+                    if (nd.Args.Length == 2)
+                        warnings.Add(ShmoCompileError.At(
+                            Shumway.Compiler.Parsing.ClauseReader.UnclosedNativeSection, clause.Position));
                     continue;
                 }
                 if (d.Args[0] is CompoundTerm { Functor: "set_prolog_flag", Args: [AtomTerm spfFlag, var spfValue] }
@@ -562,7 +565,9 @@ public static class ShmoCompiler
                 // carry directives (`:- extrn ...`, `:- disable_*`)
                 // with no Shumway meaning; compilation continues.
                 // readerFlags reflects in-file set_prolog_flag flips.
-                if (readerFlags.ArityCompat)
+                if (RefusedArithmeticOption(d.Args[0]) is { } refused)
+                    errors.Add(ShmoCompileError.At(refused, clause.Position));
+                else if (readerFlags.ArityCompat)
                 {
                     string dirName = d.Args[0] switch
                     {
@@ -881,7 +886,12 @@ public static class ShmoCompiler
         var lowered = SsuTransform.Apply(staticInput).ToList();
         var preMeta = DcgTransform.Apply(MetaWrapperUnfold.Apply(lowered),
             failFast: buildMode != ShmoBuildMode.Debuggable);
-        var clauses = PhraseTransform.Apply(MetaTransform.Apply(preMeta));
+        bool arityCuts = arityCompat && !isExportQualified;
+        bool prevCuts = MetaTransform.CutsReachTheClause;
+        MetaTransform.CutsReachTheClause = arityCuts;
+        List<Clause> clauses;
+        try { clauses = PhraseTransform.Apply(MetaTransform.Apply(preMeta)); }
+        finally { MetaTransform.CutsReachTheClause = prevCuts; }
 
         // module-wide direct / meta reference sets. A
         // target lands in metaRefs when referenced from inside a
@@ -1117,7 +1127,8 @@ public static class ShmoCompiler
             var snapInput = new List<Clause>();
             foreach (var kv in dynamicClauseAccum)
                 snapInput.AddRange(
-                    ClausePipeline.Apply(kv.Value, new Shumway.Compiler.Modes.ModeTable()));
+                    ClausePipeline.Apply(kv.Value, new Shumway.Compiler.Modes.ModeTable(),
+                        cutsReachTheClause: arityCuts));
             var snapRewritten = new List<Clause>(snapInput.Count);
             foreach (var c in snapInput)
                 snapRewritten.Add(ModuleRewrite.Rewrite(c, rewriteCtx));
@@ -1299,7 +1310,8 @@ public static class ShmoCompiler
         string? sourceEncoding = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        string source = Shumway.Core.TextFile.ReadAllText(path, sourceEncoding ?? "utf8");
+        string source = Shumway.Core.TextFile.ReadAllText(path, sourceEncoding
+            ?? (arityCompat ? Shumway.Compiler.Parsing.PrologFlags.ArityTextEncoding : "utf8"));
         string fallback = Path.GetFileNameWithoutExtension(path);
         return TryCompileSource(source, fallback, buildMode, maxErrors, arityCompat,
             includeBaseDir: Path.GetDirectoryName(Path.GetFullPath(path)), withSource: withSource,
@@ -1349,6 +1361,9 @@ public static class ShmoCompiler
             && (dyn.Functor == "dynamic" || dyn.Functor == "visible")
             && dyn.Args.Length == 1)
         {
+            // Arity's `:- visible all` and `:- visible arity_builtins` let
+            // call/1 reach what it reaches here without them.
+            if (IsVisibleOfAll(dyn)) return false;
             foreach (var spec in ReadFunctorSpecs(dyn.Args[0], dyn.Functor))
                 dynamicSet.Add(spec);
             return false;
@@ -1395,6 +1410,20 @@ public static class ShmoCompiler
         // by the shmo writer — they don't affect link-time semantics.
         return false;
     }
+
+    /// <summary>Arity's <c>:- arith(long)</c> and <c>:- arith(short)</c>
+    /// compile a file with integer arithmetic, where <c>/</c> of two integers
+    /// is an integer. Every result of the file would be another here, so the
+    /// directive is refused and not passed over. Null for any other one.</summary>
+    internal static string? RefusedArithmeticOption(Term directive)
+        => directive is CompoundTerm { Functor: "arith", Args: [AtomTerm { Name: "long" or "short" } option] }
+            ? $"':- arith({option.Name})' is not supported: under it '/' of two integers gives an integer, "
+                + "and this program would compute other numbers. Take the directive out and write '//' "
+                + "where the program needs an integer."
+            : null;
+
+    internal static bool IsVisibleOfAll(Term directive)
+        => directive is CompoundTerm { Functor: "visible", Args: [AtomTerm { Name: "all" or "arity_builtins" }] };
 
     private static IEnumerable<PredicateRef> ReadFunctorSpecs(Term arg, string directive)
     {
@@ -1500,6 +1529,24 @@ public static class ShmoCompiler
                 specs.Add(indicator);
             else if (t is CompoundTerm { Functor: "/", Args: [AtomTerm name, CompoundTerm { Functor: ":", Args: [IntTerm arity, AtomTerm { Name: "interp" }] }] })
                 specs.Add(new CompoundTerm("/", new Term[] { name, arity }));
+            // `(p/1, q/2):interp`: the annotation is of each of them.
+            else if (t is CompoundTerm { Functor: ":", Args: [CompoundTerm { Functor: "," or "." } several, AtomTerm { Name: "interp" }] })
+            {
+                var inside = new Stack<Term>();
+                inside.Push(several);
+                var found = new List<Term>();
+                while (inside.Count > 0)
+                {
+                    Term one = inside.Pop();
+                    if (one is CompoundTerm { Functor: "," or ".", Args.Length: 2 } more)
+                    {
+                        inside.Push(more.Args[1]);
+                        inside.Push(more.Args[0]);
+                    }
+                    else if (one is CompoundTerm { Functor: "/", Args: [AtomTerm, IntTerm] }) found.Add(one);
+                }
+                specs.AddRange(found);
+            }
         }
         if (specs.Count == 0) return null;
         Term list = new AtomTerm("[]");

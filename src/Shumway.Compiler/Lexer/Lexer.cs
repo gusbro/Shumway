@@ -249,9 +249,12 @@ public sealed class Lexer
     /// Line/column tracking is maintained (every character goes
     /// through <see cref="Advance"/>); <c>#line</c> markers inside the
     /// C text are deliberately not interpreted — positions continue
-    /// the current numbering, which stays monotonic and sane.</summary>
-    public string SkipNativeCodeSection()
+    /// the current numbering, which stays monotonic and sane. A line that
+    /// starts with <c>#prolog</c> ends the section too.
+    /// <paramref name="closed"/> is false when the source ended first.</summary>
+    public string SkipNativeCodeSection(out bool closed)
     {
+        closed = true;
         // ADR-022 — return the raw C declaration text of the
         // region (everything between `:- c.` and the terminating `:- prolog.`,
         // including C on the `:- c.` line itself), so a later stage can hand it
@@ -265,12 +268,31 @@ public sealed class Lexer
         {
             Advance();   // consume the newline; cursor is at a line start
             int lineStart = _offset;
-            if (TryConsumePrologDirective())
+            if (TryConsumePrologDirective() || TryConsumeHashProlog())
                 return _source.Substring(start, lineStart - start);
             while (_offset < _source.Length && _source[_offset] != '\n') Advance();
         }
         // EOF inside the section — the C text runs to end of source.
+        closed = false;
         return _source.Substring(start, _offset - start);
+    }
+
+    // `#prolog` at the start of a line, with nothing but layout after it.
+    private bool TryConsumeHashProlog()
+    {
+        int scan = _offset;
+        while (scan < _source.Length && (_source[scan] == ' ' || _source[scan] == '\t')) scan++;
+        if (scan + 7 > _source.Length || string.CompareOrdinal(_source, scan, "#prolog", 0, 7) != 0)
+            return false;
+        scan += 7;
+        int rest = scan;
+        while (rest < _source.Length && _source[rest] != '\n')
+        {
+            if (!char.IsWhiteSpace(_source[rest])) return false;
+            rest++;
+        }
+        while (_offset < scan) Advance();
+        return true;
     }
 
     /// <summary>Arity embedded native goals

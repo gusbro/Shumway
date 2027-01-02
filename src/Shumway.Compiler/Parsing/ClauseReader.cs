@@ -131,80 +131,138 @@ public sealed class ClauseReader
     }
 
     // ------------------------------------------------------------------
-    // `:- define(TermA = TermB).` (always active, not gated
-    // by arity_compat). After the directive, every subterm of a
-    // subsequent clause that is value-equal to TermA is replaced by
-    // TermB. The directive is consumed here — it never reaches the
-    // compile/consult directive pass. Fast path: the overwhelmingly
-    // common LHS is an atom, probed O(1) by name; non-atom LHSs go in a
-    // (rare) linear list.
+    // `:- define(...)`, Arity's macros (always active, not gated by
+    // arity_compat). After the directive, a subterm of a later clause that
+    // the macro's left side unifies with is replaced by its right side, and
+    // what it gave is looked at again. The directive is consumed here: it
+    // never reaches the compile/consult directive pass. An atom is probed by
+    // name and a compound by name and arity, so a clause with none pays a
+    // lookup a node.
     // ------------------------------------------------------------------
-    private Dictionary<string, Term>? _atomDefines;
+    private sealed class Define
+    {
+        public readonly Term Lhs, Rhs;
+        /// <summary><c>Lhs is Rhs</c>: the right side is evaluated where the
+        /// macro is used, and the number stands there.</summary>
+        public readonly bool Computed;
+        public readonly bool HasVariables;
+
+        public Define(Term lhs, Term rhs, bool computed)
+        {
+            Lhs = lhs;
+            Rhs = rhs;
+            Computed = computed;
+            HasVariables = HoldsVariable(lhs) || HoldsVariable(rhs);
+        }
+
+        private static bool HoldsVariable(Term term)
+        {
+            var pending = new Stack<Term>();
+            pending.Push(term);
+            while (pending.Count > 0)
+            {
+                Term t = pending.Pop();
+                if (t is VarTerm) return true;
+                if (t is CompoundTerm c)
+                    foreach (Term arg in c.Args) pending.Push(arg);
+            }
+            return false;
+        }
+    }
+
+    private Dictionary<string, Define>? _atomDefines;
+    private Dictionary<(string Name, int Arity), Define>? _macroDefines;
+    // A left side that is a number or a text: replaced where it stands.
     private List<(Term Lhs, Term Rhs)>? _otherDefines;
 
-    /// <summary>Recognises and records a
-    /// <c>:- define(TermA = TermB).</c> directive. Returns true when the
-    /// directive was consumed here (the caller drops it). Semantic
-    /// choices:
+    private const string DefineForms =
+        "define directive: expected :- define(TermA = TermB), define(Term is Expression), "
+        + "define(Name/Arity =.. Term) or define(Name).";
+
+    /// <summary>Recognises and records a <c>:- define(...)</c> directive.
+    /// Returns true when the directive was consumed here (the caller drops
+    /// it). Its forms are Arity's:
     /// <list type="bullet">
-    /// <item>Always active — not gated by arity_compat. The directive
-    /// has no clash with any ISO directive name.</item>
-    /// <item>A redefinition of the same LHS overwrites the earlier
-    /// mapping (last definition wins from that point in the source
-    /// on).</item>
-    /// <item>A structurally wrong define (<c>:- define(x).</c> without
-    /// <c>=</c>, wrong arity, …) throws <see cref="ParseException"/> —
-    /// an error diagnostic in the collecting path, never a crash.</item>
-    /// </list></summary>
+    /// <item><c>define(A = B)</c>: A is replaced by B. With arguments in A, a
+    /// term A unifies with is replaced, with B's variables bound by it.</item>
+    /// <item><c>define(A is E)</c>: as above, and E is evaluated where A is
+    /// used; what cannot be evaluated gives <c>err</c>.</item>
+    /// <item><c>define(N/A =.. T)</c>: N is T's name, A its arity, and each
+    /// argument of T, an atom, its position.</item>
+    /// <item><c>define(Name)</c>: Name is defined, and stands for 1.</item>
+    /// </list>
+    /// A macro is one for its name and arity: a later definition replaces it.
+    /// Any other shape throws <see cref="ParseException"/>, an error
+    /// diagnostic in the collecting path.</summary>
     private bool TryHandleDefineDirective(Clause clause)
     {
         if (clause.Term is not CompoundTerm d || d.Args.Length != 1) return false;
         if (d.Args[0] is not CompoundTerm { Functor: "define" } def) return false;
-        if (def.Args.Length != 1
-            || def.Args[0] is not CompoundTerm { Functor: "=", Args.Length: 2 } eq)
-            throw new ParseException(
-                "define directive: expected :- define(TermA = TermB).",
-                clause.Position);
-
-        Term lhs = eq.Args[0];
-        Term rhs = eq.Args[1];
-        if (lhs is AtomTerm lhsAtom)
+        if (def.Args.Length != 1) throw new ParseException(DefineForms, clause.Position);
+        switch (def.Args[0])
         {
-            // Fast path: atom LHS keyed by name, O(1) probe per atom
-            // subterm during substitution.
-            (_atomDefines ??= new Dictionary<string, Term>())[lhsAtom.Name] = rhs;
-        }
-        else
-        {
-            _otherDefines ??= new List<(Term, Term)>();
-            for (int i = 0; i < _otherDefines.Count; i++)
+            case CompoundTerm { Functor: "=", Args: [var lhs, var rhs] }:
+                AddDefine(lhs, rhs, computed: false, clause.Position);
+                return true;
+            case CompoundTerm { Functor: "is", Args: [var lhs, var expression] }:
+                AddDefine(lhs, expression, computed: true, clause.Position);
+                return true;
+            case CompoundTerm { Functor: "=..", Args: [CompoundTerm { Functor: "/", Args: [AtomTerm name, AtomTerm arity] }, var shape] }
+                    when shape is AtomTerm or CompoundTerm:
             {
-                if (_otherDefines[i].Lhs.Equals(lhs))
-                {
-                    _otherDefines[i] = (lhs, rhs);
-                    return true;
-                }
+                Term[] fields = shape is CompoundTerm c ? c.Args : Array.Empty<Term>();
+                foreach (Term field in fields)
+                    if (field is not AtomTerm) throw new ParseException(DefineForms, clause.Position);
+                string shapeName = shape is CompoundTerm named ? named.Functor : ((AtomTerm)shape).Name;
+                AddDefine(name, new AtomTerm(shapeName), computed: false, clause.Position);
+                AddDefine(arity, new IntTerm(fields.Length), computed: false, clause.Position);
+                for (int i = 0; i < fields.Length; i++)
+                    AddDefine(fields[i], new IntTerm(i + 1), computed: false, clause.Position);
+                return true;
             }
-            _otherDefines.Add((lhs, rhs));
+            case AtomTerm flag:
+                AddDefine(flag, new IntTerm(1), computed: false, clause.Position);
+                return true;
+            default:
+                throw new ParseException(DefineForms, clause.Position);
         }
-        return true;
     }
 
-    /// <summary>Applies every active define to
-    /// <paramref name="clause"/>'s term. Semantic choices:
+    private void AddDefine(Term lhs, Term rhs, bool computed, SourcePosition position)
+    {
+        switch (lhs)
+        {
+            case AtomTerm atom:
+                (_atomDefines ??= new Dictionary<string, Define>())[atom.Name] = new Define(lhs, rhs, computed);
+                return;
+            case CompoundTerm macro:
+                (_macroDefines ??= new Dictionary<(string, int), Define>())[(macro.Functor, macro.Args.Length)]
+                    = new Define(lhs, rhs, computed);
+                return;
+            case VarTerm:
+                throw new ParseException(DefineForms, position);
+        }
+        _otherDefines ??= new List<(Term, Term)>();
+        for (int i = 0; i < _otherDefines.Count; i++)
+            if (_otherDefines[i].Lhs.Equals(lhs))
+            {
+                _otherDefines[i] = (lhs, rhs);
+                return;
+            }
+        _otherDefines.Add((lhs, rhs));
+    }
+
+    /// <summary>Applies every active define to <paramref name="clause"/>'s
+    /// term, the head included. Semantic choices, Arity's:
     /// <list type="bullet">
-    /// <item>Single pass: every subterm is checked once, top-down,
-    /// against all active defines together. A substituted result is not
-    /// re-scanned — <c>define(a = f(a))</c> cannot loop, and with both
-    /// <c>define(a = b)</c> and <c>define(b = c)</c> active, <c>a</c>
-    /// rewrites to <c>b</c>, not <c>c</c> (no re-expansion).</item>
-    /// <item>A matched subterm's interior is not walked — the RHS is
-    /// inserted verbatim (and the immutable RHS node is shared by every
-    /// substitution site).</item>
-    /// <item>Functor names are not renamed: <c>define(f = g)</c>
-    /// rewrites the atom <c>f</c> wherever it occurs as a (sub)term, but
-    /// <c>f(1)</c> keeps its functor — a compound's name is not a
-    /// subterm position.</item>
+    /// <item>A macro matches by unification: <c>define(k(X, X) = same(X))</c>
+    /// rewrites <c>k(A, B)</c> to <c>same(A)</c> and makes A and B one
+    /// variable in the whole clause.</item>
+    /// <item>What a macro gave is looked at again, so with
+    /// <c>define(a = b)</c> and <c>define(b = c)</c> active <c>a</c> is
+    /// <c>c</c>, and a macro that gives itself back is an error.</item>
+    /// <item>Functor names are not renamed: <c>define(f = g)</c> rewrites the
+    /// atom <c>f</c>, and <c>f(1)</c> keeps its functor.</item>
     /// <item>Defines do not apply inside another define directive's own
     /// arguments (callers consume defines before calling this).</item>
     /// </list></summary>
@@ -228,8 +286,13 @@ public sealed class ClauseReader
             }) { Position = directive.Position };
             clause = Clause.From(term);
         }
-        if (_atomDefines is null && _otherDefines is null) return clause;
-        Term substituted = SubstituteDefines(clause.Term);
+        if (_atomDefines is null && _macroDefines is null && _otherDefines is null) return clause;
+        _defineBindings?.Clear();
+        _defineTrail?.Clear();
+        _defineRewrites = 0;
+        _definePosition = clause.Position;
+        Term substituted = ExpandDefines(clause.Term);
+        if (_defineBindings is { Count: > 0 }) substituted = WithDefineBindings(substituted);
         // Re-classify: substitution at the clause's top level could in
         // principle change its shape (e.g. an atom clause rewritten to a
         // :-/2 term).
@@ -244,9 +307,12 @@ public sealed class ClauseReader
         if (t is not CompoundTerm c) return t;
         if (c is { Functor: "defined", Args: [var name] })
         {
-            bool defined = name is AtomTerm a
-                ? _atomDefines?.ContainsKey(a.Name) == true
-                : _otherDefines?.Exists(d => d.Lhs.Equals(name)) == true;
+            bool defined = name switch
+            {
+                AtomTerm a => _atomDefines?.ContainsKey(a.Name) == true,
+                CompoundTerm macro => _macroDefines?.ContainsKey((macro.Functor, macro.Args.Length)) == true,
+                _ => _otherDefines?.Exists(d => d.Lhs.Equals(name)) == true,
+            };
             return new AtomTerm(defined ? "true" : "fail") { Position = c.Position };
         }
         if (c.Functor is not ("," or ";" or "\\+" or "not")) return t;
@@ -260,37 +326,278 @@ public sealed class ClauseReader
         return args is null ? t : new CompoundTerm(c.Functor, args) { Position = c.Position };
     }
 
-    private Term SubstituteDefines(Term t)
+    // What the macros of one clause bound, by variable name, and the names in
+    // the order bound, to undo a unification that fails.
+    private Dictionary<string, Term>? _defineBindings;
+    private List<string>? _defineTrail;
+    private int _defineRewrites, _defineFresh;
+    private SourcePosition _definePosition;
+
+    // A macro that gives itself back would be rewritten for ever.
+    private const int MostDefineRewrites = 100_000;
+
+    private Term DefineBound(Term t)
     {
-        // Whole-subterm match first (top-down). Atom subterms only ever
-        // match the name-keyed dictionary (an AtomTerm LHS always lands
-        // there); everything else probes the rare non-atom list.
-        if (t is AtomTerm a)
-        {
-            if (_atomDefines is not null
-                && _atomDefines.TryGetValue(a.Name, out Term? atomRhs))
-                return atomRhs;
-            return t;
-        }
-        if (_otherDefines is not null)
-        {
-            foreach (var (lhs, rhs) in _otherDefines)
-                if (lhs.Equals(t)) return rhs;
-        }
-        if (t is CompoundTerm c)
-        {
-            Term[]? newArgs = null;
-            for (int i = 0; i < c.Args.Length; i++)
-            {
-                Term s = SubstituteDefines(c.Args[i]);
-                if (newArgs is null && !ReferenceEquals(s, c.Args[i]))
-                    newArgs = (Term[])c.Args.Clone();
-                if (newArgs is not null) newArgs[i] = s;
-            }
-            if (newArgs is not null)
-                return new CompoundTerm(c.Functor, newArgs) { Position = c.Position };
-        }
+        while (t is VarTerm v && _defineBindings is not null
+               && _defineBindings.TryGetValue(v.Name, out Term? bound))
+            t = bound;
         return t;
+    }
+
+    // What stands at this node once the macros have been applied to it, as
+    // many times as one applies.
+    private Term RewriteByDefines(Term t)
+    {
+        while (true)
+        {
+            t = DefineBound(t);
+            Term? given = null;
+            if (t is AtomTerm a)
+            {
+                if (_atomDefines is not null && _atomDefines.TryGetValue(a.Name, out Define? atomDefine))
+                    given = GivenBy(atomDefine, null);
+            }
+            else if (t is CompoundTerm c)
+            {
+                if (_macroDefines is not null
+                    && _macroDefines.TryGetValue((c.Functor, c.Args.Length), out Define? macro))
+                    given = GivenBy(macro, c);
+            }
+            else if (_otherDefines is not null && t is not VarTerm)
+            {
+                foreach (var (lhs, rhs) in _otherDefines)
+                    if (lhs.Equals(t)) { given = rhs; break; }
+            }
+            if (given is null) return t;
+            if (++_defineRewrites > MostDefineRewrites)
+                throw new ParseException(
+                    "define: a macro used in this clause gives itself back, so its expansion has no end.",
+                    _definePosition);
+            t = given;
+        }
+    }
+
+    // The last argument is walked in a loop, so a long list costs no depth,
+    // and a node whose last argument is no compound allocates nothing.
+    private Term ExpandDefines(Term t)
+    {
+        Term current = RewriteByDefines(t);
+        if (current is not CompoundTerm { Args.Length: > 0 } node) return current;
+        List<(CompoundTerm Node, Term[]? Args)>? spine = null;
+        Term[]? args;
+        Term last;
+        while (true)
+        {
+            args = null;
+            for (int i = 0; i < node.Args.Length - 1; i++)
+            {
+                Term s = ExpandDefines(node.Args[i]);
+                if (args is null && !ReferenceEquals(s, node.Args[i])) args = (Term[])node.Args.Clone();
+                if (args is not null) args[i] = s;
+            }
+            last = RewriteByDefines(node.Args[^1]);
+            if (last is not CompoundTerm { Args.Length: > 0 } next) break;
+            (spine ??= new List<(CompoundTerm, Term[]?)>()).Add((node, args));
+            node = next;
+        }
+        Term result = WithLastArgument(node, args, last);
+        if (spine is not null)
+            for (int k = spine.Count - 1; k >= 0; k--)
+                result = WithLastArgument(spine[k].Node, spine[k].Args, result);
+        return result;
+    }
+
+    private static Term WithLastArgument(CompoundTerm node, Term[]? args, Term last)
+    {
+        if (!ReferenceEquals(last, node.Args[^1]))
+        {
+            args ??= (Term[])node.Args.Clone();
+            args[^1] = last;
+        }
+        return args is null ? node : new CompoundTerm(node.Functor, args) { Position = node.Position };
+    }
+
+    // The right side of a macro for this use of it, or null when its left
+    // side does not unify with the term.
+    private Term? GivenBy(Define define, CompoundTerm? used)
+    {
+        Term lhs = define.Lhs, rhs = define.Rhs;
+        if (define.HasVariables)
+        {
+            var names = new Dictionary<string, VarTerm>(StringComparer.Ordinal);
+            int use = ++_defineFresh;
+            lhs = WithFreshVariables(lhs, names, use);
+            rhs = WithFreshVariables(rhs, names, use);
+        }
+        if (used is not null)
+        {
+            int mark = _defineTrail?.Count ?? 0;
+            if (!UnifyForDefine(lhs, used))
+            {
+                for (int i = (_defineTrail?.Count ?? 0) - 1; i >= mark; i--)
+                {
+                    _defineBindings!.Remove(_defineTrail![i]);
+                    _defineTrail.RemoveAt(i);
+                }
+                return null;
+            }
+        }
+        if (!define.Computed) return rhs;
+        // Arity answers err for what it cannot evaluate, here as at run time.
+        return TryEvaluateDefine(ExpandDefines(WithDefineBindings(rhs)), out Term? value)
+            ? value : new AtomTerm("err");
+    }
+
+    private static Term WithFreshVariables(Term t, Dictionary<string, VarTerm> names, int use)
+    {
+        switch (t)
+        {
+            case VarTerm { Name: "_" }: return t;
+            case VarTerm v:
+                if (!names.TryGetValue(v.Name, out VarTerm? fresh))
+                    names[v.Name] = fresh = new VarTerm("_Define" + use + "_" + v.Name);
+                return fresh;
+            case CompoundTerm c:
+            {
+                var args = new Term[c.Args.Length];
+                for (int i = 0; i < args.Length; i++) args[i] = WithFreshVariables(c.Args[i], names, use);
+                return new CompoundTerm(c.Functor, args) { Position = c.Position };
+            }
+            default: return t;
+        }
+    }
+
+    private bool UnifyForDefine(Term pattern, Term term)
+    {
+        var pending = new Stack<(Term, Term)>();
+        pending.Push((pattern, term));
+        while (pending.Count > 0)
+        {
+            var (x, y) = pending.Pop();
+            x = DefineBound(x);
+            y = DefineBound(y);
+            if (ReferenceEquals(x, y)) continue;
+            if (x is VarTerm vx)
+            {
+                if (vx.Name == "_" || (y is VarTerm same && same.Name == vx.Name)) continue;
+                if (!BindForDefine(vx.Name, y)) return false;
+                continue;
+            }
+            if (y is VarTerm vy)
+            {
+                if (vy.Name != "_" && !BindForDefine(vy.Name, x)) return false;
+                continue;
+            }
+            if (x is CompoundTerm cx)
+            {
+                if (y is not CompoundTerm cy || cx.Functor != cy.Functor || cx.Args.Length != cy.Args.Length)
+                    return false;
+                for (int i = 0; i < cx.Args.Length; i++) pending.Push((cx.Args[i], cy.Args[i]));
+                continue;
+            }
+            if (!x.Equals(y)) return false;
+        }
+        return true;
+    }
+
+    // No variable is bound to a term that holds it: the clause stays a tree.
+    private bool BindForDefine(string name, Term value)
+    {
+        var pending = new Stack<Term>();
+        pending.Push(value);
+        while (pending.Count > 0)
+        {
+            Term t = DefineBound(pending.Pop());
+            if (t is VarTerm v && v.Name == name) return false;
+            if (t is CompoundTerm c)
+                foreach (Term arg in c.Args) pending.Push(arg);
+        }
+        (_defineBindings ??= new Dictionary<string, Term>(StringComparer.Ordinal))[name] = value;
+        (_defineTrail ??= new List<string>()).Add(name);
+        return true;
+    }
+
+    // The term with each bound variable replaced by what it is bound to.
+    private Term WithDefineBindings(Term t)
+    {
+        if (_defineBindings is not { Count: > 0 }) return t;
+        List<(CompoundTerm Node, Term[]? Args)>? spine = null;
+        Term current;
+        while (true)
+        {
+            current = DefineBound(t);
+            if (current is not CompoundTerm c || c.Args.Length == 0) break;
+            Term[]? args = null;
+            for (int i = 0; i < c.Args.Length - 1; i++)
+            {
+                Term s = WithDefineBindings(c.Args[i]);
+                if (args is null && !ReferenceEquals(s, c.Args[i])) args = (Term[])c.Args.Clone();
+                if (args is not null) args[i] = s;
+            }
+            (spine ??= new List<(CompoundTerm, Term[]?)>()).Add((c, args));
+            t = c.Args[^1];
+        }
+        if (spine is null) return current;
+        for (int k = spine.Count - 1; k >= 0; k--)
+        {
+            var (node, args) = spine[k];
+            if (!ReferenceEquals(current, node.Args[^1]))
+            {
+                args ??= (Term[])node.Args.Clone();
+                args[^1] = current;
+            }
+            current = args is null ? node : new CompoundTerm(node.Functor, args) { Position = node.Position };
+        }
+        return current;
+    }
+
+    // An expression of numbers, evaluated as the program's arithmetic is.
+    private bool TryEvaluateDefine(Term expression, out Term? value)
+    {
+        value = null;
+        bool arity = _flags.ArityCompat;
+        if (!TryEvaluate(expression, arity, out Shumway.Builtins.Number n)) return false;
+        if (arity) n = Shumway.Builtins.ArithmeticEvaluator.WholeAsInteger(n);
+        if (n.IsRat) return false;
+        value = n.IsFloat ? new FloatTerm(n.FloatValue)
+            : n.IsBig ? new BigIntTerm(n.BigValue)
+            : new IntTerm(n.IntValue);
+        return true;
+    }
+
+    private static bool TryEvaluate(Term expression, bool arity, out Shumway.Builtins.Number result)
+    {
+        result = default;
+        switch (expression)
+        {
+            case IntTerm i: result = new Shumway.Builtins.Number(i.Value); return true;
+            case BigIntTerm b: result = new Shumway.Builtins.Number(b.Value); return true;
+            case FloatTerm f: result = new Shumway.Builtins.Number(f.Value); return true;
+            case CompoundTerm c when c.Args.Length == 2
+                    && Shumway.Builtins.ArithmeticEvaluator.TryBinOp(c.Functor, arity, out var binary):
+                if (!TryEvaluate(c.Args[0], arity, out var left) || !TryEvaluate(c.Args[1], arity, out var right))
+                    return false;
+                try
+                {
+                    // The dialect's `/` of two integers is the quotient, a
+                    // fraction when there is one.
+                    if (arity && binary == Shumway.Builtins.ArithmeticEvaluator.BinOp.Div
+                        && !left.IsFloat && !right.IsFloat)
+                    {
+                        if (right.AsDouble() == 0) return false;
+                        result = new Shumway.Builtins.Number(left.AsDouble() / right.AsDouble());
+                    }
+                    else result = Shumway.Builtins.ArithmeticEvaluator.ApplyBin(binary, left, right);
+                    return true;
+                }
+                catch (Exception) { return false; }
+            case CompoundTerm c when c.Args.Length == 1
+                    && Shumway.Builtins.ArithmeticEvaluator.TryUnOp(c.Functor, arity, out var unary):
+                if (!TryEvaluate(c.Args[0], arity, out var operand)) return false;
+                try { result = Shumway.Builtins.ArithmeticEvaluator.ApplyUn(unary, operand); return true; }
+                catch (Exception) { return false; }
+            default: return false;
+        }
     }
 
     public OperatorTable Operators => _operators;
@@ -344,6 +651,11 @@ public sealed class ClauseReader
     /// Prolog mode is a silent no-op. Returns true when the directive
     /// was consumed here (the caller drops it — it never reaches the
     /// compile/consult directive pass).</summary>
+    /// <summary>What a tool says of a <c>:- c.</c> section with no end.</summary>
+    public const string UnclosedNativeSection =
+        "the C section opened by ':- c.' has no end: the rest of the file is read as C. "
+        + "End it with ':- prolog.' or with a line '#prolog'.";
+
     private bool TryHandleAritySectionDirective(Clause clause, out Clause? replacement)
     {
         replacement = null;
@@ -356,7 +668,7 @@ public sealed class ClauseReader
             // The lexer takes over the raw character stream; a stale
             // peeked token would replay ahead of the resumed input.
             _parser.DiscardLookahead();
-            string declsText = _parser.CurrentLexer.SkipNativeCodeSection();
+            string declsText = _parser.CurrentLexer.SkipNativeCodeSection(out bool closed);
             // ADR-022 — capture the raw `:- c` declaration
             // text in a synthetic `:- '$native_decls'(RawText)` directive (raw
             // text as a non-interned StringTerm) so a later stage can hand it to
@@ -366,8 +678,15 @@ public sealed class ClauseReader
             replacement = Clause.From(new CompoundTerm(":-",
                 new Term[]
                 {
-                    new CompoundTerm("$native_decls",
-                        new Term[] { new StringTerm(declsText, Shumway.Core.TextKind.Codes) { Position = clause.Position } })
+                    // A second argument when the section ran to the end of
+                    // the source: who takes the directive says so.
+                    new CompoundTerm("$native_decls", closed
+                        ? new Term[] { new StringTerm(declsText, Shumway.Core.TextKind.Codes) { Position = clause.Position } }
+                        : new Term[]
+                        {
+                            new StringTerm(declsText, Shumway.Core.TextKind.Codes) { Position = clause.Position },
+                            new AtomTerm("unclosed"),
+                        })
                         { Position = clause.Position },
                 })
                 { Position = clause.Position });

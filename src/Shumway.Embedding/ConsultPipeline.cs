@@ -2715,6 +2715,10 @@ internal sealed class ConsultPipeline
                     if (!RefusesDeclaration(fid, n, a, null)) target.Add(fid);
                 }
             }
+            else if (ShmoCompiler.IsVisibleOfAll(body))
+            {
+                // Nothing to declare: call/1 reaches every predicate here.
+            }
             else if (TryReadDynamicDirective(body, out _))
             {
                 // The store is engine-wide; a module that owns its dynamics
@@ -2878,11 +2882,13 @@ internal sealed class ConsultPipeline
                                 pendingMultifileKeys[i] = (pendingMultifileKeys[i].Owner, keptKey);
                 }
             }
-            else if (body is CompoundTerm { Functor: "$native_decls", Args: [StringTerm cText] })
+            else if (body is CompoundTerm { Functor: "$native_decls", Args: [StringTerm cText, ..] } unclosed)
             {
                 // ADR-022 — a captured `:- c` region. Accumulate its raw C text
                 // (in source order) for the symbol table the block transform uses.
                 (nativeDecls ??= new System.Text.StringBuilder()).Append(cText.Content).Append('\n');
+                if (unclosed.Args.Length == 2)
+                    E.Warn("warning: " + Shumway.Compiler.Parsing.ClauseReader.UnclosedNativeSection);
             }
             else if (body is CompoundTerm { Functor: "initialization", Args.Length: 1 } initDir)
             {
@@ -2975,7 +2981,13 @@ internal sealed class ConsultPipeline
                     || ShmoCompiler.RecognizedDirectives.Contains(dirName)
                     || ShmoCompiler.SilentlyIgnoredDirectives.Contains(dirName);
 
-                if (E._flags.ArityCompat)
+                if (ShmoCompiler.RefusedArithmeticOption(body) is { } refused)
+                    E.Warn("error: " + refused);
+                // What consult/1 and reconsult/1 load as the program runs is
+                // read as Arity's interpreter reads it: a goal runs where it
+                // stands (ADR-040). The program's own text is the compiler's,
+                // which takes no goal.
+                else if (E._flags.ArityCompat && !intoDatabase)
                 {
                     // Arity sources carry directives (extrn, ...) with no
                     // Shumway meaning; warn + skip rather than run them as
@@ -5055,7 +5067,6 @@ internal sealed class ConsultPipeline
                 && c.Functor != "thread_local")
             || c.Args.Length != 1)
             return false;
-
         Term arg = c.Args[0];
         // SWI decoration over the whole group: `:- dynamic (a/1, b/2) as
         // volatile.` — strip it here; per-indicator `as` strips in

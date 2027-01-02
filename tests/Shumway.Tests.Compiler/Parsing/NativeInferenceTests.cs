@@ -107,13 +107,12 @@ public sealed class NativeInferenceTests
     }
 
     [Fact]
-    public void Uninferrable_Variable_IsADiagnostic()
+    public void AVariableWithNoType_IsALong()
     {
         // A is passed to a non-intrinsic function with no guard / decl / prototype:
-        // its type cannot be inferred — a diagnostic, not a binding.
+        // nothing says its type, and Arity's rule makes it a signed long.
         var i = Infer("f(A) :- { ret = foo(A) }.\n");
-        Assert.NotEmpty(i.Diagnostics);
-        Assert.Contains(i.Diagnostics, d => d.Contains("'A'"));
-        Assert.DoesNotContain(i.PrologVars, v => v.Name == "A");
+        Assert.DoesNotContain(i.Diagnostics, d => d.Contains("'A'"));
+        Assert.Contains(i.PrologVars, v => v.Name == "A" && v.Kind == NativeKind.Long);
     }
 }

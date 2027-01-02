@@ -236,11 +236,8 @@ public static class NativeInference
             // that comes from another predicate is typed so.
             if (kind is null && paramHint.TryGetValue(name, out var ph)) kind = ph;
 
-            if (kind is null)
-                diags.Add($"cannot infer the type of native variable '{name}' "
-                    + "(add a type guard such as integer/1, atom/1 or float/1)");
-            else
-                vars.Add(new NativeVar(name, kind.Value, mode));
+            // Arity's rule: a variable with no type anywhere is a signed long.
+            vars.Add(new NativeVar(name, kind ?? NativeKind.Long, mode));
         }
 
         // Undeclared scalar globals: a lowercase identifier used in the block that

@@ -881,7 +881,7 @@ internal static class CompileCli
             + "                       arity_compat flag): $...$ quoted atoms, C\n"
             + "                       preprocessor #line markers (positions honoured),\n"
             + "                       annotated directives (foo/8:far), :- c. native-\n"
-            + "                       code sections (skipped until :- prolog. or EOF),\n"
+            + "                       code sections (skipped until :- prolog., #prolog or EOF),\n"
             + "                       and unknown directives reported as warnings\n"
             + "                       instead of failing the compile. The flag can\n"
             + "                       also be set per file with\n"
