@@ -86,6 +86,16 @@ public interface IQuotedAtomHost
     bool ArityQuotes { get; }
 }
 
+/// <summary>Whether an engine writes its text as Arity does.</summary>
+public static class ArityText
+{
+    public static bool On(Activation engine) => engine.Host is IQuotedAtomHost { ArityQuotes: true };
+
+    /// <summary>A float as the predicates of the engine turn it into text.</summary>
+    public static string OfFloat(Activation engine, double value)
+        => On(engine) ? Number.FormatArityFloat(value) : Number.FormatPrologFloat(value);
+}
+
 /// <summary>Host-side interface exposing the per-engine random source to Builtins
 /// (the arithmetic <c>random/1</c> / <c>random_float/0</c> evaluables). Implemented
 /// by <c>PrologEngine</c>; seedable via <c>randomize/1</c>.</summary>

@@ -300,7 +300,7 @@ public static class AtomCharBuiltins
         string text = numCell.Tag switch
         {
             Tag.Int => numCell.AsInt.ToString(CultureInfo.InvariantCulture),
-            Tag.Float => Number.FormatPrologFloat(
+            Tag.Float => ArityText.OfFloat(engine,
                 Cell.DecodeFloat(numCell, engine.GetHeap(numCell.FloatPairedIndex))),
             // The text a rational is written as (ADR-039). It does not read
             // back through the number parser, which knows no rational syntax:
@@ -812,7 +812,7 @@ public static class AtomCharBuiltins
         if (numCell.Tag == Tag.Float)
         {
             double v = Cell.DecodeFloat(numCell, engine.GetHeap(numCell.FloatPairedIndex));
-            return Number.FormatPrologFloat(v);
+            return ArityText.OfFloat(engine, v);
         }
         return null;
     }

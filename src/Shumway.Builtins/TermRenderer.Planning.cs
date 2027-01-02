@@ -69,7 +69,10 @@ public static partial class TermRenderer
             }
         }
 
-        WriteAtomName(name, output, options);
+        if (options.ArityLayout && arity > 0)
+            output.Write(ArityFunctorName(name, options.Quoted));
+        else
+            WriteAtomName(name, output, options);
         if (arity == 0) return;
         output.Write('(');
         Push(stack, new RenderJob
@@ -115,12 +118,12 @@ public static partial class TermRenderer
         // there (quoting `,` / `|` would be wrong); a name that is not (the
         // empty atom `''` as an operator, or one with layout in it) must be
         // quoted or the output is unreadable.
-        string itext = (name == "," || name == "|" || NeedsNoQuoting(name, options.ArityQuotes))
-            ? name : QuotedAtomName(name, options.ArityQuotes);
+        string itext = options.ArityLayout && !options.Quoted
+            ? name : OperatorName(name, options.ArityQuotes);
         Cell leftCell = engine.GetHeap(functorIdx + 1);
         Cell rightCell = engine.GetHeap(functorIdx + 2);
 
-        if (options.TightSymbolicOperators)
+        if (options.TightSymbolicOperators && !options.ArityLayout)
         {
             // Fuse-aware spacing for every infix operator: adjacent tokens of
             // the same character class fuse on re-read (`1=\\` lexes `=\\` as
@@ -151,7 +154,8 @@ public static partial class TermRenderer
         }
 
         if (needsParens) PushText(stack, output, ")");
-        PushOperand(stack, rightCell, output, rightMax);
+        if (options.ArityLayout) PushNode(stack, rightCell, output, rightMax);
+        else PushOperand(stack, rightCell, output, rightMax);
         PushText(stack, output, " " + itext + " ");
         if (leftOpenParens)
         {
@@ -169,6 +173,18 @@ public static partial class TermRenderer
     {
         Cell argCell = engine.GetHeap(functorIdx + 1);
         bool needsParens = prefixPrec > maxPriority;
+        if (options.ArityLayout)
+        {
+            if (needsParens)
+            {
+                output.Write('(');
+                PushText(stack, output, ")");
+            }
+            output.Write(options.Quoted ? OperatorName(name, options.ArityQuotes) : name);
+            output.Write(' ');
+            PushNode(stack, argCell, output, prefixShape == OperatorShape.Fy ? prefixPrec : prefixPrec - 1);
+            return;
+        }
         // ISO writeq: prefix `-` applied to a term whose leftmost token is a
         // non-negative number must parenthesise the operand -- `- 1` reads
         // back as the negative-number literal -1, not the compound -(1).
@@ -215,7 +231,7 @@ public static partial class TermRenderer
         string postText = (!options.Quoted || NeedsNoQuoting(name, options.ArityQuotes))
             ? name : QuotedAtomName(name, options.ArityQuotes);
 
-        if (options.TightSymbolicOperators)
+        if (options.TightSymbolicOperators && !options.ArityLayout)
         {
             // Fuse-aware spacing, as for infix: `1 yf` needs the space,
             // `(fy 1)yf` / `-1'$VAR'` do not (Neumerkel #149/#150/#355).
@@ -291,7 +307,7 @@ public static partial class TermRenderer
             }
         }
 
-        output.Write('[');
+        output.Write(options.ArityLayout && options.Quoted ? "[ " : "[");
         // The spine cells this list joins to the cycle path, dropped together
         // when it is done -- what the recursive form's RemoveSpine did.
         List<int>? spine = options.MaxDepth == 0 ? new List<int>() : null;
@@ -313,6 +329,7 @@ public static partial class TermRenderer
     {
         Cell cursor = job.Cell;
         TextWriter output = job.Out;
+        string close = options.ArityLayout && options.Quoted ? " ]" : "]";
         Resolve(engine, ref cursor);
 
         // Spine back-edge (a cyclic cons chain): the entry cons was gated by
@@ -324,7 +341,7 @@ public static partial class TermRenderer
             var spinePath = options.OnPath ??= new HashSet<int>();
             if (!spinePath.Add(cursor.AsHeapIndex))
             {
-                output.Write("|...]");
+                output.Write("|..." + close);
                 return;
             }
             job.Spine!.Add(cursor.AsHeapIndex);
@@ -335,7 +352,7 @@ public static partial class TermRenderer
             // The tail is whatever it dereffed to.
             if (cursor.Tag == Tag.Atom && cursor.AsAtomId == AtomTable.EmptyListId)
             {
-                output.Write(']');                 // proper list -- clean close
+                output.Write(close);               // proper list -- clean close
                 return;
             }
             output.Write('|');                     // ISO: compact improper tail
@@ -344,10 +361,10 @@ public static partial class TermRenderer
             if (options.MaxDepth == 0 && IsOnPath(options, cursor))
             {
                 output.Write("...");
-                output.Write(']');
+                output.Write(close);
                 return;
             }
-            PushText(stack, output, "]");
+            PushText(stack, output, close);
             PushNode(stack, cursor, output, 999);
             return;
         }
@@ -358,7 +375,7 @@ public static partial class TermRenderer
             consDepth++;
             if (options.MaxDepth > 0 && consDepth > options.MaxDepth)
             {
-                output.Write("|...]");
+                output.Write("|..." + close);
                 return;
             }
             output.Write(',');                     // ISO: no layout between elements

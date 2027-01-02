@@ -70,22 +70,48 @@ public static class IOBuiltins
         return true;
     }
 
-    private static TermRenderOptions QuotedOptions(Activation engine) =>
-        new TermRenderOptions
-        {
-            Operators = engine.Operators,
-            Quoted = true,
-            Numbervars = true,
-        };
+    private static TermRenderOptions QuotedOptions(Activation engine)
+    {
+        var options = WriteOptions(engine);
+        options.Quoted = true;
+        return options;
+    }
+
+    /// <summary><c>display(X)</c>: operators as any other functor, unquoted;
+    /// quoted under arity_compat (ADR-040).</summary>
+    public static bool Display1(Activation engine)
+    {
+        TermRenderer.Render(engine, engine.GetRegister(0), CurrentWriter(engine), DisplayOptions(engine));
+        return true;
+    }
+
+    /// <summary><c>display(+Stream, X)</c>.</summary>
+    public static bool Display2(Activation engine)
+    {
+        var writer = StreamBuiltins.TextOutput(engine, streamReg: 0);
+        TermRenderer.Render(engine, engine.GetRegister(1), writer, DisplayOptions(engine));
+        return true;
+    }
+
+    private static TermRenderOptions DisplayOptions(Activation engine)
+    {
+        bool arity = ArityText.On(engine);
+        return new TermRenderOptions
+        { Operators = engine.Operators, IgnoreOps = true, Quoted = arity, ArityLayout = arity };
+    }
 
     private static TermRenderOptions DefaultOptions(Activation engine) =>
         new TermRenderOptions { Operators = engine.Operators };
 
     /// <summary>The options of <c>write/1,2</c> (ISO §8.14.2), which the
     /// writeln and print families share: <c>'$VAR'(N)</c> prints as a
-    /// variable name.</summary>
-    internal static TermRenderOptions WriteOptions(Activation engine) =>
-        new TermRenderOptions { Operators = engine.Operators, Numbervars = true };
+    /// variable name. Under arity_compat the term is laid out as Arity's
+    /// writers do, which give that term no meaning (ADR-040).</summary>
+    internal static TermRenderOptions WriteOptions(Activation engine)
+    {
+        bool arity = ArityText.On(engine);
+        return new TermRenderOptions { Operators = engine.Operators, Numbervars = !arity, ArityLayout = arity };
+    }
 
     /// <summary><c>write_term(Term, Options)</c> — writes <c>Term</c>
     /// to the engine's output sink, honouring the boolean options
@@ -500,9 +526,7 @@ public static class IOBuiltins
                     // ~w is write/1, which honours numbervars: a term run
                     // through numbervars/3 prints A, B, … not '$VAR'(0).
                     Cell arg = ConsumeArg(args, ref argIdx, name);
-                    TermRenderer.Render(engine, arg, output,
-                        new TermRenderOptions
-                        { Operators = engine.Operators, Numbervars = true });
+                    TermRenderer.Render(engine, arg, output, WriteOptions(engine));
                     break;
                 }
                 case 'a':
@@ -524,13 +548,7 @@ public static class IOBuiltins
                     // ~q — writeq: the term quoted where a re-read would
                     // need it (operator form, quoting, numbervars).
                     Cell arg = ConsumeArg(args, ref argIdx, name);
-                    TermRenderer.Render(engine, arg, output,
-                        new TermRenderOptions
-                        {
-                            Operators = engine.Operators,
-                            Quoted = true,
-                            Numbervars = true,
-                        });
+                    TermRenderer.Render(engine, arg, output, QuotedOptions(engine));
                     break;
                 }
                 case 'p':
@@ -541,13 +559,9 @@ public static class IOBuiltins
                     engine.HoldCells(rest, rest.Length);
                     try
                     {
-                        TermRenderer.Render(engine, arg, output,
-                            new TermRenderOptions
-                            {
-                                Operators = engine.Operators,
-                                Numbervars = true,
-                                Portray = engine.PortrayHook,
-                            });
+                        var portrayed = WriteOptions(engine);
+                        portrayed.Portray = engine.PortrayHook;
+                        TermRenderer.Render(engine, arg, output, portrayed);
                     }
                     finally { engine.ReleaseCells(); }
                     for (int r = argIdx; r < rest.Length; r++) args[r] = rest[r];

@@ -102,7 +102,7 @@ public sealed class ArityWholeNumbersTests
     [Theory]
     [InlineData("sort([3.5, 2, 10, 0.5], L)", "[0.5,2,3.5,10]", "[0.5,3.5,2,10]")]
     [InlineData("msort([3.5, 2, 10, 0.5], L)", "[0.5,2,3.5,10]", "[0.5,3.5,2,10]")]
-    [InlineData("keysort([3.5-a, 2-b, 10-c], L)", "[2-b,3.5-a,10-c]", "[3.5-a,2-b,10-c]")]
+    [InlineData("keysort([3.5-a, 2-b, 10-c], L)", "[2 - b,3.5 - a,10 - c]", "[3.5-a,2-b,10-c]")]
     [InlineData("setof(X, member(X, [3.5, 2, 10, 0.5]), L)", "[0.5,2,3.5,10]", "[0.5,3.5,2,10]")]
     [InlineData("( 2 @< 3.5 -> L = less ; L = not_less )", "less", "not_less")]
     [InlineData("compare(L, 2, 1.5)", ">", ">")]

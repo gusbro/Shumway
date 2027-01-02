@@ -320,6 +320,57 @@ public readonly struct Number : IEquatable<Number>
         return mant + "e" + exp;
     }
 
+    /// <summary>A float as Arity writes it: 11 significant digits, a half to
+    /// the even one, with no zeros at the end; plain from 1.0e-12 up to
+    /// 1.0e12 and with an exponent outside (<c>1.5E-17</c>).</summary>
+    public static string FormatArityFloat(double v)
+    {
+        if (double.IsNaN(v) || double.IsInfinity(v)) return FormatPrologFloat(v);
+        if (v == 0) return "0.0";
+        string digits = ShortestDigits(Math.Abs(v), out int power);
+        if (digits.Length > ArityDigits)
+        {
+            // From the value itself: a text already rounded once may sit on a
+            // half that the value does not.
+            digits = FloatDecimals.Scaled(Math.Abs(v), ArityDigits - 1 - power)
+                .ToString(CultureInfo.InvariantCulture);
+            if (digits.Length > ArityDigits) power++;
+            digits = digits.TrimEnd('0');
+        }
+
+        string text;
+        if (power is < -12 or > 11)
+            text = digits.Substring(0, 1) + "." + (digits.Length > 1 ? digits.Substring(1) : "0")
+                + "E" + power.ToString(CultureInfo.InvariantCulture);
+        else if (power < 0)
+            text = "0." + new string('0', -power - 1) + digits;
+        else if (digits.Length <= power + 1)
+            text = digits.PadRight(power + 1, '0') + ".0";
+        else
+            text = digits.Substring(0, power + 1) + "." + digits.Substring(power + 1);
+        return v < 0 ? "-" + text : text;
+    }
+
+    private const int ArityDigits = 11;
+
+    /// <summary>The digits of the shortest text that reads back as
+    /// <paramref name="v"/>, from the first that is no zero to the last, and
+    /// the power of ten of the first.</summary>
+    public static string ShortestDigits(double v, out int power)
+    {
+        string s = v.ToString("R", CultureInfo.InvariantCulture);
+        int e = s.IndexOfAny(ExpChars);
+        string mantissa = e < 0 ? s : s.Substring(0, e);
+        int exponent = e < 0 ? 0
+            : int.Parse(s.Substring(e + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+        int point = mantissa.IndexOf('.');
+        string all = point < 0 ? mantissa : mantissa.Remove(point, 1);
+        int first = 0;
+        while (all[first] == '0') first++;
+        power = (point < 0 ? mantissa.Length : point) - 1 - first + exponent;
+        return all.Substring(first).TrimEnd('0');
+    }
+
     public static int Compare(Number a, Number b)
     {
         if (a.IsFloat || b.IsFloat)

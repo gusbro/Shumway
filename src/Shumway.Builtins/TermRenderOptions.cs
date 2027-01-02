@@ -28,6 +28,14 @@ public sealed class TermRenderOptions
     /// quotes doubled, a backslash or a control character as it is. Set by
     /// the renderer from the engine (<see cref="IQuotedAtomHost"/>).</summary>
     public bool ArityQuotes { get; set; }
+
+    /// <summary>The term is laid out as Arity's writers do (ADR-040): a space
+    /// on each side of an infix operator and after a prefix one, no
+    /// parentheses the priorities do not ask for, a space inside the brackets
+    /// of a quoted list, a float in 11 digits. What <c>write/1</c> and its
+    /// family set under <c>arity_compat</c>; <c>write_term/2</c> and
+    /// <c>write_canonical/1</c> do not.</summary>
+    public bool ArityLayout { get; set; }
     public bool IgnoreOps { get; set; } = false;
     public bool Numbervars { get; set; } = false;
 

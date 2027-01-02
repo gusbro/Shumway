@@ -32,7 +32,7 @@ public sealed class ArityReaderTextTests
     [InlineData(@"p($it's$).", @"p('it''s')")]
     [InlineData(@"p($a. b$).", @"p('a. b')")]
     [InlineData(@"p($cost $$5$, `', 1).", @"p('cost $5',39,1)")]
-    [InlineData("p(\"C:\\dir\\\").", @"p([67,58,92,100,105,114,92])")]
+    [InlineData("p(\"C:\\dir\\\").", @"p([ 67,58,92,100,105,114,92 ])")]
     public void ReadTakesTheTermAndTheOneAfterIt(string first, string written)
     {
         string answer = InAFile(first + "\nq(2).\n", path =>

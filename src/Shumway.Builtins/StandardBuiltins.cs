@@ -171,6 +171,8 @@ public static class StandardBuiltins
             Io, "write_canonical(+Stream, +Term)", "Writes a term in canonical form to a stream.", kind: PredicateKind.Iso);
         BuiltinsRegistry.Register("write_term",      3, IOBuiltins.WriteTerm3,
             Io, "write_term(+Stream, +Term, +Options)", "Writes a term to a stream honouring options.", kind: PredicateKind.Iso);
+        BuiltinsRegistry.Register("$display", 1, IOBuiltins.Display1);
+        BuiltinsRegistry.Register("$display", 2, IOBuiltins.Display2);
         BuiltinsRegistry.Register("writeq",          1, IOBuiltins.Writeq1,
             Io, "writeq(+Term)", "Writes a term in quoted (parseable) form.", kind: PredicateKind.Iso);
         BuiltinsRegistry.Register("writeq",          2, IOBuiltins.Writeq2,

@@ -286,7 +286,7 @@ public static partial class TermRenderer
             case Tag.Float:
             {
                 double v = Cell.DecodeFloat(cell, engine.GetHeap(cell.FloatPairedIndex));
-                output.Write(Number.FormatPrologFloat(v));
+                output.Write(options.ArityLayout ? Number.FormatArityFloat(v) : Number.FormatPrologFloat(v));
                 return;
             }
             case Tag.Str:
@@ -374,7 +374,8 @@ public static partial class TermRenderer
             job.Out.Write("...");
             return;
         }
-        if (IsBareOperatorAtomCell(engine, job.Cell, options))
+        if (options.ArityLayout ? IsPrefixOperatorAtomCell(engine, job.Cell, options)
+            : IsBareOperatorAtomCell(engine, job.Cell, options))
         {
             job.Out.Write('(');
             PushText(stack, job.Out, ")");

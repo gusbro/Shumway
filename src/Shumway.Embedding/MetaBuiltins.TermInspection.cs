@@ -1534,7 +1534,9 @@ public static partial class MetaBuiltins
         {
             host.InstallPendingClauses(engine, fid);
             bool ofModule = module is null || host.IsOfModule(fid, module);
-            if (host.IsDynamic(fid) && ofModule)
+            // Arity's listing writes the clauses alone, and its reader has no
+            // such directive.
+            if (host.IsDynamic(fid) && ofModule && !ArityQuotes(engine))
                 output.Write(":- dynamic " + displayName + "/" + arity + ".\n");
             if (keptFids.Count > 0 && ofModule)
                 output.Write(":- table " + displayName + "/" + arity + ".\n");

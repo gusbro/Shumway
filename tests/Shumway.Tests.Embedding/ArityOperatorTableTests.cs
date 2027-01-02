@@ -95,14 +95,24 @@ public sealed class ArityOperatorTableTests
     [InlineData("p = (q = r)")]
     [InlineData("(p = q) = r")]
     [InlineData("m:(p:-q)")]
-    [InlineData("- (-(1))")]
-    [InlineData("f(- 1, -(1), 1 - 1, a- -1)")]
+    [InlineData("f(- 1, 1 - 1, a- -1, - (- a))")]
     [InlineData("[p -> q, (r, s) | t]")]
     public void WhatIsWritten_ReadsBackAsItWas(string text)
     {
         var e = Engine(arity: true);
         Assert.True(e.Query(
             $"X = ({text}), with_output_to(atom(A), writeq(X)), term_to_atom(Y, A), X == Y.").Success, text);
+    }
+
+    // The dialect writes a minus sign applied to a number as `- 1`, and reads
+    // that text as the number: the one term that does not read back.
+    [Fact]
+    public void AMinusSignAppliedToANumber_IsWrittenAsTheDialectWritesIt()
+    {
+        var e = Engine(arity: true);
+        Assert.True(e.Query(
+            "X = -(1), compound(X), with_output_to(atom(A), writeq(X)), A == '- 1', "
+            + "term_to_atom(Y, A), Y == -1.").Success);
     }
 
     [Fact]

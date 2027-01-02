@@ -2187,9 +2187,9 @@ internal static class Prelude
         '$lazy_kind'([O|T], K, [O|Rest]) :- '$lazy_kind'(T, K, Rest).
 
         %! display(+Term) | Input / output | Edinburgh display/1: writes Term to current output ignoring operator definitions, unquoted.
-        display(X) :- write_term(X, [ignore_ops(true)]).
+        display(X) :- '$display'(X).
         %! display(+Stream, +Term) | Input / output | Edinburgh display/2: writes Term to Stream ignoring operator definitions, unquoted.
-        display(S, X) :- write_term(S, X, [ignore_ops(true)]).
+        display(S, X) :- '$display'(S, X).
 
         %! recorda(+Key, +Term) | Database | 2-arg form of recorda/3 (reference discarded).
         recorda(K, V) :- recorda(K, V, _).
@@ -2266,7 +2266,8 @@ internal static class Prelude
                       N = Name,
                       ( var(Arity) -> true ; A = Arity ) ),
                     PIs),
-            (   PIs == [] ->
+            (   PIs == [], '$listing_says_nothing' -> true
+            ;   PIs == [] ->
                 write('% nothing to list for '), write(M), write(':'),
                 write(Name),
                 ( integer(Arity) -> write('/'), write(Arity) ; true ), nl
@@ -2284,6 +2285,7 @@ internal static class Prelude
             '$listable_predicates'(All),
             ( memberchk(pi(Name, Arity), All) ->
                 '$listing_pred'(Name, Arity, [])
+            ; '$listing_says_nothing' -> true
             ;
                 write('% '), write(Name), write('/'), write(Arity),
                 write(' not defined'), nl
@@ -2293,9 +2295,14 @@ internal static class Prelude
             '$listable_predicates'(All),
             '$listing_named'(All, Name, false, Found),
             ( Found == true -> true
+            ; '$listing_says_nothing' -> true
             ;
                 write('% no predicate matches '), write(Name), nl
             ).
+
+        % Arity's listing of a predicate that is not there writes nothing,
+        % and what it writes may be going to a file.
+        '$listing_says_nothing' :- current_prolog_flag(arity_compat, true).
 
         % The two spellings of a qualified listing spec: (M:Name)/Arity — the
         % operator parse of M:Name/Arity — and M:Name / M:(Name/Arity).
@@ -2344,7 +2351,7 @@ internal static class Prelude
         % name, [] for the one a goal of user calls.
         '$listing_pred'(Name, Arity, In) :-
             '$listing_pred_source'(In, Name, Arity),
-            nl.
+            ( '$listing_says_nothing' -> true ; nl ).
 
         %! format(+Format) | Input / output | Like format/2 with no arguments.
         format(Format) :- format(Format, []).

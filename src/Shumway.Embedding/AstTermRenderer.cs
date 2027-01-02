@@ -25,6 +25,14 @@ namespace Shumway.Embedding;
 public static class AstTermRenderer
 {
     private static readonly OperatorTable DefaultOps = OperatorTable.Default();
+    private static readonly OperatorTable ArityOps = ArityOperators();
+
+    private static OperatorTable ArityOperators()
+    {
+        var table = OperatorTable.Default();
+        table.UseArityOperators(true);
+        return table;
+    }
 
     /// <summary>Renders <paramref name="term"/> using the default
     /// operator table (the one the parser uses), at the maximum
@@ -45,7 +53,7 @@ public static class AstTermRenderer
     /// table — what <c>listing</c>/<c>portray_clause</c> emit, where an atom
     /// that would not re-read as itself must be quoted.</summary>
     public static string RenderQuoted(Term term, int maxPrec = 1200, bool arityQuotes = false)
-        => Render(term, maxPrec, DefaultOps, quoted: true, portrayText: false, arityQuotes);
+        => Render(term, maxPrec, arityQuotes ? ArityOps : DefaultOps, quoted: true, portrayText: false, arityQuotes);
 
     /// <summary>Operator-aware overload using a caller-supplied table —
     /// pass <see cref="PrologEngine.Operators"/> to render terms that
@@ -86,8 +94,10 @@ public static class AstTermRenderer
         Term term, int maxPrec, OperatorTable ops, bool quoted, bool portrayText)
         => Render(term, maxPrec, ops, quoted, portrayText, arityQuotes: false);
 
-    /// <summary>As the overload above; with <paramref name="arityQuotes"/> a
-    /// quoted atom is written as Arity's reader takes it (ADR-040).</summary>
+    /// <summary>As the overload above; with <paramref name="arityQuotes"/> the
+    /// term is written as Arity writes it and its reader takes it (ADR-040):
+    /// its quoting, a space on each side of an infix operator, a space inside
+    /// the brackets of a list, none after a comma, a float in 11 digits.</summary>
     public static string Render(
         Term term, int maxPrec, OperatorTable ops, bool quoted, bool portrayText, bool arityQuotes)
     {
@@ -133,8 +143,10 @@ public static class AstTermRenderer
         // parenthesised — `(is)/2`, never `is/2`. Argument and list positions
         // keep the bare atom, which is exactly where ISO admits it. Decided
         // from the term, so it is settled here rather than after rendering.
+        // Arity writes only a prefix operator so, and only on the left.
         if (step.AsOperand && term is AtomTerm operandAtom
-            && IsOperatorAtom(operandAtom.Name, ops))
+            && (arityQuotes ? ops.TryGetPrefix(operandAtom.Name, out _, out _)
+                : IsOperatorAtom(operandAtom.Name, ops)))
         {
             done.Push("(" + AtomText(operandAtom.Name, quoted, arityQuotes) + ")");
             return;
@@ -145,8 +157,12 @@ public static class AstTermRenderer
             case VarTerm v: done.Push(v.Name); return;
             case IntTerm n: done.Push(n.Value.ToString(CultureInfo.InvariantCulture)); return;
             case FloatTerm f:
-                done.Push(Shumway.Builtins.Number.FormatPrologFloat(f.Value)); return;
-            case StringTerm s: done.Push(RenderDoubleQuoted(s.Content)); return;
+                done.Push(arityQuotes ? Shumway.Builtins.Number.FormatArityFloat(f.Value)
+                    : Shumway.Builtins.Number.FormatPrologFloat(f.Value));
+                return;
+            case StringTerm s:
+                done.Push(arityQuotes ? ArityTextList(s, quoted) : RenderDoubleQuoted(s.Content));
+                return;
             case BigIntTerm b:
                 done.Push(b.Value.ToString(CultureInfo.InvariantCulture)); return;
 
@@ -189,7 +205,7 @@ public static class AstTermRenderer
                     && ops.TryGetInfix(c.Functor, out int iPrec, out var iType):
                 work.Push(Step.Assembling(Shape.Infix, c, step.MaxPrec, 2));
                 work.Push(Step.Descend(c.Args[1],
-                    iType == OperatorType.Xfy ? iPrec : iPrec - 1, asOperand: true));
+                    iType == OperatorType.Xfy ? iPrec : iPrec - 1, asOperand: !arityQuotes));
                 work.Push(Step.Descend(c.Args[0],
                     iType == OperatorType.Yfx ? iPrec : iPrec - 1, asOperand: true));
                 return;
@@ -198,7 +214,7 @@ public static class AstTermRenderer
                     && ops.TryGetPrefix(c.Functor, out int pPrec, out var pType):
                 work.Push(Step.Assembling(Shape.Prefix, c, step.MaxPrec, 1));
                 work.Push(Step.Descend(c.Args[0],
-                    pType == OperatorType.Fy ? pPrec : pPrec - 1, asOperand: true));
+                    pType == OperatorType.Fy ? pPrec : pPrec - 1, asOperand: !arityQuotes));
                 return;
 
             case CompoundTerm c when c.Args.Length == 1
@@ -233,6 +249,14 @@ public static class AstTermRenderer
             case Shape.OpenText:
                 return step.Text + "||" + parts[0];
 
+            case Shape.List when arityQuotes:
+            {
+                string open = quoted ? "[ " : "[", close = quoted ? " ]" : "]";
+                return step.Text == "]"
+                    ? open + string.Join(",", parts) + close
+                    : open + string.Join(",", parts, 0, parts.Length - 1) + "|" + parts[^1] + close;
+            }
+
             case Shape.List:
                 return step.Text == "]"
                     ? "[" + string.Join(", ", parts) + "]"
@@ -245,6 +269,11 @@ public static class AstTermRenderer
             case Shape.Infix:
             {
                 ops.TryGetInfix(c.Functor, out int iPrec, out _);
+                if (arityQuotes)
+                {
+                    string spaced = parts[0] + " " + c.Functor + " " + parts[1];
+                    return iPrec > step.MaxPrec ? "(" + spaced + ")" : spaced;
+                }
                 // comma and semicolon (sequence / disjunction operators)
                 // render with no leading space: `a, b` and `a ; b`. Symbolic
                 // operators (`+`, `/`, `=`) stay tight. Alphabetic operators
@@ -294,11 +323,13 @@ public static class AstTermRenderer
             {
                 // Canonical form. Arguments sit at priority 999 (below the
                 // argument-comma's 1000) so a comma-term arg gets parenthesised.
-                var sb = new StringBuilder(AtomText(c.Functor, quoted, arityQuotes));
+                var sb = new StringBuilder(arityQuotes
+                    ? Shumway.Builtins.TermRenderer.ArityFunctorName(c.Functor, quoted)
+                    : AtomText(c.Functor, quoted, arityQuotes));
                 sb.Append('(');
                 for (int i = 0; i < parts.Length; i++)
                 {
-                    if (i > 0) sb.Append(", ");
+                    if (i > 0) sb.Append(arityQuotes ? "," : ", ");
                     sb.Append(parts[i]);
                 }
                 return sb.Append(')').ToString();
@@ -308,6 +339,27 @@ public static class AstTermRenderer
 
     private static string AtomText(string name, bool quoted, bool arityQuotes)
         => quoted ? Shumway.Builtins.TermRenderer.QuotedAtomName(name, arityQuotes) : name;
+
+    // Arity has no text of its own: a literal is the list of its codes, or of
+    // its characters.
+    private static string ArityTextList(StringTerm text, bool quoted)
+    {
+        if (text.Content.Length == 0) return "[]";
+        var sb = new StringBuilder(quoted ? "[ " : "[");
+        bool first = true;
+        for (int i = 0; i < text.Content.Length; i++)
+        {
+            int code = char.ConvertToUtf32(text.Content, i);
+            if (char.IsHighSurrogate(text.Content[i])) i++;
+            if (!first) sb.Append(',');
+            first = false;
+            if (text.Kind == Shumway.Core.TextKind.Codes)
+                sb.Append(code.ToString(CultureInfo.InvariantCulture));
+            else
+                sb.Append(AtomText(char.ConvertFromUtf32(code), quoted, arityQuotes: true));
+        }
+        return sb.Append(quoted ? " ]" : "]").ToString();
+    }
 
     private static bool IsOperatorAtom(string name, OperatorTable ops)
         => ops.TryGetInfix(name, out _, out _)

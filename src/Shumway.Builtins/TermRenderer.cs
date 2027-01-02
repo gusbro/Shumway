@@ -230,9 +230,25 @@ public static partial class TermRenderer
     }
 
     // Arity's reader opens a string at a dollar sign: an atom with one is
-    // not read back bare.
+    // not read back bare. It writes `{}` and `;` quoted too, and a tilde,
+    // which is no symbol character of its.
     private static bool NeedsNoQuoting(string name, bool arityQuotes)
-        => NeedsNoQuoting(name) && !(arityQuotes && name.IndexOf('$') >= 0);
+        => NeedsNoQuoting(name)
+            && !(arityQuotes && (name is "{}" or ";" || name.IndexOf('$') >= 0 || name.IndexOf('~') >= 0));
+
+    /// <summary>The name of a compound written as <c>name(arg, ...)</c>, as
+    /// Arity writes it: quoted where the atom alone is not, when it is made of
+    /// symbol characters.</summary>
+    public static string ArityFunctorName(string name, bool quoted)
+        => name == "[]" || (quoted && IsSymbolicName(name))
+            ? "'" + name + "'"
+            : quoted ? QuotedAtomName(name, arityQuotes: true) : name;
+
+    /// <summary>The name of an operator between or before its operands: bare
+    /// where the atom alone is quoted only for what it would mean there.</summary>
+    internal static string OperatorName(string name, bool arityQuotes)
+        => name is "," or "|" or ";" or "{}" || NeedsNoQuoting(name, arityQuotes)
+            ? name : QuotedAtomName(name, arityQuotes);
 
     /// <summary>A name needs no quoting if it's a non-empty sequence of
     /// alphanumeric / underscore characters starting with a lowercase
@@ -337,6 +353,18 @@ public static partial class TermRenderer
         return options.Operators.TryGetPrefix(name, out _, out _)
             || options.Operators.TryGetInfix(name, out _, out _)
             || options.Operators.TryGetPostfix(name, out _, out _);
+    }
+
+    /// <summary>True when <paramref name="cell"/> is an atom that is a prefix
+    /// operator: the only atom Arity writes in parentheses, and only on the
+    /// left of an infix operator.</summary>
+    private static bool IsPrefixOperatorAtomCell(
+        Activation engine, Cell cell, TermRenderOptions options)
+    {
+        if (options.IgnoreOps || options.Operators is null) return false;
+        Resolve(engine, ref cell);
+        return cell.Tag == Tag.Atom
+            && options.Operators.TryGetPrefix(NameOfAtom(cell.AsAtomId), out _, out _);
     }
 
     /// <summary>True when <paramref name="cell"/> renders with a leading
