@@ -377,8 +377,10 @@ Under the flag:
 - A file is one byte a character: until the `encoding` flag is set, the
   default of a source and of a stream the program opens is ISO-8859-1
   (`PrologFlags.DefaultTextEncoding`, `StreamRegistry.DefaultEncodingName`),
-  and UTF-8 again with the mode off. A BOM, `:- encoding/1`,
-  `shumway-compile --encoding` and the flag come first.
+  and UTF-8 again with the mode off. For a source a BOM, `:- encoding/1`,
+  `shumway-compile --encoding` and the flag come first. A file the program
+  opens with `see/1` or with Arity's `open/3` is read as its bytes: a byte
+  order mark at its start is part of what it holds.
 - `open/3` also takes Arity's order, `open(-Handle, +File, +Access)` with
   the access `r`, `w`, `a`, `rw` or `ra`. The file must exist. `w` writes
   over it from its start, `a` at its end, and `rw` and `ra` read and write
@@ -434,6 +436,16 @@ Under the flag:
   the last, the formats `general`, `fixed(N)` and `scientific(N)` for the
   second, a text that is given read and compared by value, and failure for
   anything else.
+- The library defines the dialect's predicates on terms (`arg0/3`,
+  `argrep/4`, `term_concat/3`, `eq/2`, `compare/4`, `varnames/1`), on the
+  bits of a 32-bit integer, on the recorded database by position and by
+  reference, on hash tables (`defineh/2`, `removeh/3`), on files by position
+  and by bytes (`seek/4`, the `read_` and `write_` family, `read_string/2,3`,
+  `stdin/2`, `stdout/2`, `stdinout/3`, `see_h/1`, `tell_h/1`, `p_open/3`)
+  and on the system (`date_day/2`, `pfname/5`, `getEnvVar/2`,
+  `command_string/1`, `disk/1`, `reset_op/0`, `system/1`), in Prolog over a
+  few builtins (`ArityMoreBuiltins`, `StreamBuiltins.AritySeek`). The ones
+  for windows, dialogs, the keyboard, B-trees and DLLs stay undefined.
 - A goal directive of a file that `consult/1` or `reconsult/1` loads as the
   program runs is run where it stands, as the dialect's interpreter does;
   the program's own text is its compiler's, which takes none, and keeps the
@@ -575,4 +587,4 @@ Tests: `ArityLibraryTests`, `ArityLibraryPredicatesTests`,
 `ArityOwnMeaningsTests`, `ArityCutReachTests`, `ArityCutReachWasmTests`,
 `ArityArithmeticFunctionsTests`, `ArityArithmeticFunctionsWasmTests`,
 `ArityWriterLayoutTests`, `ArityNumberTextTests`, `ArityReadAndFilesTests`,
-`ArityDefineTests`, `ArityCompilerFormsTests`.
+`ArityDefineTests`, `ArityCompilerFormsTests`, `ArityMorePredicatesTests`.

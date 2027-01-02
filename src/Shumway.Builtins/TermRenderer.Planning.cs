@@ -32,6 +32,18 @@ public static partial class TermRenderer
             }
         }
 
+        // A variable that Arity's varnames/1 named.
+        if (options.ArityLayout && arity == 1 && name == "$arity_var")
+        {
+            Cell number = engine.GetHeap(functorIdx + 1);
+            Resolve(engine, ref number);
+            if (number.Tag == Tag.Int && number.AsInt >= 0)
+            {
+                output.Write(NumbervarsName(number.AsInt));
+                return;
+            }
+        }
+
         // Curly-brace notation: '{}'(Body) is {Body}. Unlike list notation it
         // does not survive ignore_ops(true) -- write_canonical prints the
         // functional {}(Body). The braces bracket the body, so it renders at

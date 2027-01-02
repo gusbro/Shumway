@@ -330,6 +330,38 @@ These forms of Arity's compiler are taken too:
   them `/` of two integers gives an integer in Arity, and the program would
   compute other numbers here.
 
+The library of the mode also defines these predicates of Arity
+([predicates.md](predicates.md) has each one):
+
+- Terms: `arg0/3`, `argrep/4`, `term_concat/3`, `eq/2`, `compare/4`,
+  `varnames/1`.
+- Bits of a 32-bit integer: `bit_count/2`, `bit_lit/2`, `bit_unlit/2`,
+  `get_bit/3`, `set_bit/5`, `set_bits/4`.
+- The recorded database by position and by reference: `recorded/4`,
+  `nth_ref/3`, `mth_ref/3`, `recorded_nth/4`, `recorded_ref/4`,
+  `recorded_terms/3`, `sortkey/1`. Hash tables: `defineh/2`, `removeh/3`.
+- Files: `seek/4`, `see_h/1`, `tell_h/1`, `stdin/2`, `stdout/2`,
+  `stdinout/3`, `p_open/3`, `read_string/2,3`, and the predicates that read
+  and write bytes, words, doubles and text fields (`read_int8/2`,
+  `write_int16/2`, `read_float/2`, `write_ascib/2`, `read_asciz_field/3` and
+  the rest of that family).
+- The system: `date_day/2`, `pfname/5`, `getEnvVar/2`, `command_string/1`,
+  `disk/1`, `reset_op/0`, `system/1`.
+
+Three of them differ from Arity on purpose. `pfname/5` takes `/` as a
+separator too. `write_float/2` writes an integer as a double, where Arity
+fails. `recorded/4` and `recorded_ref/4` go backwards when their direction is
+0, as Arity's help says; Arity itself stops with an error there.
+
+A file the program opens with `see/1` or with `open(Handle, File, Access)` is
+read as its bytes: a byte order mark at its start is data.
+
+These are not defined, and a call to one fails: the predicates for windows,
+dialogs, the keyboard and the mouse, B-trees and DLLs, and `key/2`,
+`data_world/2`, `system/3`, `sysflag/3`, `searchPath/4`, `p_open/4`,
+`shell/0` and `flush/0`. In a compiled program `shumway-link` stops at a
+call to one of them.
+
 ## Introspection after a redefinition
 
 | query | result |

@@ -740,6 +740,14 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     /// <summary>Arity has no exceptions: its programs read past the end of a
     /// file and expect end_of_file again, so a stream opened under the mode
     /// defaults to eof_action(eof_code).</summary>
+    /// <summary>The operators a program starts with: the standard's, and the
+    /// dialect's over them under arity_compat.</summary>
+    internal void ResetOperators()
+    {
+        _operators.Reset();
+        if (_flags.ArityCompat) _operators.UseArityOperators(true);
+    }
+
     internal void UseArityStreamDefaults(bool on)
     {
         Streams.DefaultEofAction = on ? "eof_code" : "error";

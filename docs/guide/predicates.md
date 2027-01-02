@@ -612,11 +612,18 @@ Load with `:- use_module(library(arity_compat)).`
 | Predicate | Kind | Description |
 | --- | --- | --- |
 | `abort(+Code)` | library | Ends the program with the exit code Code, as halt/1 does. Fails when Code is not an integer. abort/0 is another predicate: it stops the running query and the program goes on. |
+| `arg0(+N, +Term, ?Value)` | library | Value is argument number N of Term, counted from 0. Fails when Term has no such argument. |
+| `argrep(+Term, +N, +Arg, ?NewTerm)` | library | NewTerm is Term with its argument number N, counted from 1, replaced by Arg. Fails when Term has no such argument. |
 | `assert(+Clause, +Position)` | library | Adds Clause, a fact or a rule, to its dynamic predicate as clause number Position, counted from 1. A Position of 1 or less puts it first; one past the last clause or more puts it last. A goal already running the predicate does not see it. |
 | `atom_string(?Atom, ?String)` | library | Relates an atom to the string of its characters. Under arity_compat a `$text$` is read as an atom, so the two are the same atom; fails when neither is one. |
+| `bit_count(+Integer, ?Count)` | library | Count is how many of the 32 bits of Integer are 1. |
+| `bit_lit(+Bit, +Integer)` | library | True when bit number Bit of Integer, from 0 to 31, is 1. |
+| `bit_unlit(+Bit, +Integer)` | library | True when bit number Bit of Integer, from 0 to 31, is 0. |
 | `case(+Cases)` | library | Cases is a list of Condition -> Action, with an optional default goal after a bar. Runs the Action of the first Condition that holds, committed to that Condition; with none, the default, or succeeds when there is none. Fails when an element is not of that form. |
 | `chmod(+Path, ?Attributes)` | library | With Attributes unbound, gives the attributes of the file or directory Path as the sum directory/6 gives: 1 read-only, 2 hidden, 4 system, 16 directory, 32 archive. With an integer, sets the read-only, hidden, system and archive attributes to it. Fails when Path names nothing. |
 | `code_world(?Old, +New)` | library | Old is the current code world, main at the start, and New the one to make current. The dynamic predicates of the program then have the clauses they had when New was last left, or none in a world just created; those of the world left are kept for it. |
+| `command_string(-Text)` | library | Text is the command line the process was started with. |
+| `compare(?Order, +Term1, +Term2, +Case)` | library | As compare/3 when Case is 0. When Case is 1 the letters A to Z of the atoms compare as their lower case. |
 | `concat(+Parts, ?Text)` | library | Text is the atom made of the parts in the list Parts, in order: an atom stands for its characters, an integer from 1 to 255 for the character with that code, and 0 for nothing. |
 | `concat(+Text1, +Text2, ?Text)` | library | As concat([Text1, Text2], Text). |
 | `create(-Stream, +File)` | library | Creates File, or empties it, and opens it for writing as Stream. |
@@ -626,37 +633,83 @@ Load with `:- use_module(library(arity_compat)).`
 | `ctr_is(+Counter, ?Value)` | library | Unifies Value with the counter's value. |
 | `ctr_set(+Counter, +Value)` | library | Sets the counter numbered Counter to the integer Value. Counters are numbered from 0, belong to the engine, and keep a change on backtracking. |
 | `date(?Date)` | library | Date is date(Year, Month, Day), today's local date. |
+| `date_day(+Date, ?WeekDay)` | library | WeekDay is the day of the week of Date, a term date(Year, Month, Day): 0 for a Sunday to 6 for a Saturday. |
 | `dec(+Number, ?Previous)` | library | Previous is Number minus 1. |
+| `defineh(+Table, +Buckets)` | library | Declares the hash table Table. Buckets is accepted and not used. Fails when the table exists. |
 | `delete_world(+World)` | library | Deletes the code world World and the clauses kept for it. The current world cannot be deleted. |
+| `disk(?Disk)` | library | Disk is the letter of the drive of the working directory. Given a letter, makes that drive the current one; fails when there is no such drive. |
+| `eq(?X, ?Y)` | library | True when X and Y are the same object: one atom, one integer, one variable, or one term. Two terms built apart are not, whatever they hold. |
 | `errcode(?Old, +New)` | library | Old is the code of the most recent file or syntax error, and New, an integer, the code to leave; 0 says there is no error. The codes are Arity's: 1 a syntax error, 1001 file not found, 1002 path not found, 1004 access denied. 0 until an error happens. |
 | `expunge` | library | Succeeds: the engine reclaims the space of erased clauses by itself. |
 | `fileerrors(?Old, +New)` | library | Turns file input/output error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a file or directory that open/3, open/4, see/1, tell/1, delete/1, rename/2, mkdir/1 or rmdir/1 cannot find, open, create or change is reported on user_error and the call fails, and consult/1 or reconsult/1 of a file that is not there fails without a word. Off: each of them fails without a word. Either way errcode/2 gives the reason. Without the arity_compat flag, a call under on raises its error. `fileerrors(X, X)` checks the setting. |
 | `float_text(?Number, ?Text, +Format)` | library | Relates a number to its text. From a number, Format says how it is written: `general` for its usual form, `fixed(Decimals)` for that many decimals, `scientific(Digits)` for that many digits and a power of ten; fails for any other Format. From an atom, the number it reads as, whatever Format is. |
 | `gc` | library | Succeeds: the engine collects its memory by itself. |
+| `getEnvVar(+Variable, ?Value)` | library | Value is the value of the environment variable Variable, as an atom. Fails when it is not set. |
+| `get_bit(+Bit, +Integer, ?Value)` | library | Value is bit number Bit of Integer, from 0 to 31: 0 or 1. |
 | `hard_erase(+Ref)` | library | As erase/1: removes the recorded term or the clause Ref names. |
 | `inc(+Number, ?Next)` | library | Next is Number plus 1. |
 | `int_text(?Number, ?Text)` | library | Relates an integer to its text. From an integer, its decimal form. From an atom, the integer it reads as, with layout allowed around it; fails for any other text. With both given, true when the text reads as that integer. |
 | `list_text(?Codes, ?Text)` | library | Relates a list of character codes to the atom of those characters. |
+| `mth_ref(+Ref, +Steps, -NewRef)` | library | NewRef is the reference Steps terms after Ref in its chain, or before it with a negative Steps. Fails past either end. |
 | `nth_char(+N, +Text, ?Code)` | library | Code is the code of the character at position N of Text, counted from 0. |
+| `nth_ref(+Key, +N, -Ref)` | library | Ref is the reference of term number N recorded under Key: from the first with a positive N, from the last with a negative one. |
 | `open(-Stream, +File, +Access)` | library | Opens File, which must exist. Access is r, w, a, rw or ra: w writes over the file from its start, rw and ra read and write it through one pointer, and a and ra write at its end. |
+| `p_open(-Handle, +File, +Access)` | library | As open/3 with the access `r`, `w`, `a`, `rw` or `ra`, for a File looked for in the working directory and then in the directories of the PATH environment variable. Fails when it is in none. |
+| `pfname(+FileName, ?Prefix, ?Name, ?Extension, ?HasExt)` | library | Splits FileName into the Prefix up to its last `\`, `/` or `:`, the Name, and the Extension after the last dot. HasExt is the code of `y` when FileName has a dot after the prefix and of `n` when it has none. |
+| `read_ascib(+Handle, ?Text)` | library | Text is the atom of the characters that follow a byte with their count in the file Handle. |
+| `read_asciw(+Handle, ?Text)` | library | Text is the atom of the characters that follow two bytes with their count, the low one first, in the file Handle. |
+| `read_asciz(+Handle, ?Text)` | library | Text is the atom of the characters of the file Handle up to the next zero byte, which is read too. |
+| `read_asciz_field(+Handle, +Width, ?Text)` | library | Reads Width bytes of the file Handle. Text is the atom of those before the first zero byte. |
+| `read_float(+Handle, ?Float)` | library | Float is the next eight bytes of the file Handle read as a double, the low byte first. Fails at the end of the file. |
+| `read_int16(+Handle, ?Integer)` | library | Integer is the next two bytes of the file Handle, the low one first, from 0 to 65535. Fails at the end of the file. |
+| `read_int32(+Handle, ?Integer)` | library | Integer is the next four bytes of the file Handle, the low one first, as a signed integer. Fails at the end of the file. |
+| `read_int8(+Handle, ?Integer)` | library | Integer is the next byte of the file Handle, from 0 to 255. Fails at the end of the file. |
 | `read_line(+Stream, -Line)` | library | Reads the text up to the next line end of the input stream Stream and unifies Line with it as an atom, without the line end. An empty line gives ''. Fails at the end of the stream. A Stream of 0 is the current input. |
+| `read_string(+MaxLength, -Text)` | library | As read_string/3 from the current input. |
+| `read_string(+Handle, +MaxLength, -Text)` | library | Text is the atom of the next MaxLength characters of the file Handle, line ends included, or of those that are left. At the end of the file it is ''. |
 | `recorded(+Key, ?Term, -Ref)` | library | Enumerates on backtracking the terms recorded under the name and arity of Key, with their references, then the clauses of the dynamic predicate with Key's name and arity: a fact as itself, a rule as Head :- Body. A clause's reference goes to replace/2 and erase/1. The clauses are those of the predicate when the call began. |
+| `recorded(+Key, +Direction, ?Term, -Ref)` | library | As recorded/3 of the recorded terms when Direction is 1. When it is 0, the terms from the last recorded to the first. |
+| `recorded_nth(+Key, +N, ?Term, -Ref)` | library | Term is term number N recorded under Key, counted from 1, and Ref its reference. |
+| `recorded_ref(+Ref, +Direction, ?Term, -NewRef)` | library | Enumerates on backtracking the terms recorded after Ref in its chain when Direction is 1, and those before it, the nearest first, when it is 0. |
+| `recorded_terms(+Key, ?Match, -Terms)` | library | Terms is the list of the terms recorded under Key that unify with Match, in the order they were recorded. Match is left as it is. Fails when nothing is recorded under Key. |
 | `recorded_tro(+Key, ?Term, -Ref)` | library | As recorded/3. |
 | `recordh(+Table, +Key, +Term)` | library | Records Term in the hash table Table under Key, after the terms recorded there before. |
 | `removeallh(+Table)` | library | Removes every term of the hash table Table. |
+| `removeh(+Table, ?Key, ?Term)` | library | Removes from the hash table Table the first term under Key that unifies with Term; on backtracking, the next one. |
 | `replaceh(+Table, +Key, ?Old, +New)` | library | Replaces the first term of the hash table Table under Key that unifies with Old by New, where it stands. Fails when there is none. |
+| `reset_op` | library | Puts back the operators the program started with. |
 | `retrieveh(+Table, ?Key, ?Term)` | library | Enumerates on backtracking the terms of the hash table Table with their keys, in the order they were recorded. |
+| `see_h(+Handle)` | library | Makes the open file Handle the current input. |
+| `seek(+Handle, +Offset, +Method, -NewLocation)` | library | Moves the pointer of the file Handle to Offset bytes from its start when Method is `bof`, from its end when it is `eof`, and from where it stands when it is `current`. NewLocation is the new position, counted from 0. |
+| `set_bit(+Bit, +NewValue, +OldInteger, ?NewInteger, ?OldValue)` | library | NewInteger is OldInteger with bit number Bit, from 0 to 31, set to 0 when NewValue is 0 and to 1 otherwise. OldValue is the bit as it was. |
+| `set_bits(+OldInteger, +Mask, +Data, ?NewInteger)` | library | NewInteger is OldInteger with the bits that are 1 in Mask taken from Data. |
 | `shell(+Command)` | library | Runs Command in the platform shell and succeeds whatever its exit code. |
+| `sortkey(+Key)` | library | Sorts the terms recorded under Key in the standard order. The terms get new references. |
 | `statistics(?Key, ?Value)` | library | Takes Arity's keys too, with sizes in bytes: stacks, local, global, trail, garbage, version, atoms, database, edb and cache. |
+| `stdin(+File, :Goal)` | library | Runs Goal once with File as the current input, then puts the input back. Succeeds whatever Goal does, and keeps none of its bindings. |
+| `stdinout(+InFile, +OutFile, :Goal)` | library | Runs Goal once with InFile as the current input and OutFile as the current output, then puts both back. Succeeds whatever Goal does, and keeps none of its bindings. |
+| `stdout(+File, :Goal)` | library | Runs Goal once with File as the current output, then puts the output back. Succeeds whatever Goal does, and keeps none of its bindings. |
 | `string(@Term)` | library | True if Term is a string of the program. Under arity_compat a `$text$` is read as an atom, so it is true of an atom and of nothing else: a list of characters or codes is not one. |
 | `string_length(+Text, ?Length)` | library | Length is the number of characters of Text. The empty list `[]` is an atom like any other, so its length is 2. |
 | `string_lower(+Text, ?Lower)` | library | Lower is Text with its letters in lower case. |
 | `string_upper(+Text, ?Upper)` | library | Upper is Text with its letters in upper case. |
 | `substring(+Text, +From, +Length, ?Sub)` | library | Sub is the Length characters of Text from position From, counted from 0. Fails when they are not all there. |
 | `syntaxerrors(?Old, +New)` | library | Turns syntax error messages on or off, or checks their setting: Old is the setting, on or off, and New the one to leave. On by default: a consult reports a clause that does not parse and goes on with the next one, and read/1, read/2, read_term/2 and read_term/3 raise syntax_error. Off: the consult goes on without reporting it, the read fails, and errcode/2 gives the reason. `syntaxerrors(X, X)` checks the setting. |
+| `system(?Indicator)` | library | True when Indicator, Name/Arity, names a builtin predicate or one of this library. |
+| `tell_h(+Handle)` | library | Makes the open file Handle the current output. |
+| `term_concat(+Functor, +Args, ?Term)` | library | Term has the name of Functor, an atom or a term, and the arguments Args gives: the elements of a list, the arguments of a term that is no list, or an atomic value as the one argument. |
 | `time(?Time)` | library | Time is time(Hour, Minute, Second, Hundredth), the local time now. Does not set the clock. |
 | `time_goal(:Goal)` | library | Replaces the engine's time/1: calls Goal and prints the resources each answer used. |
+| `varnames(?Term)` | library | Gives each variable of Term a name that write/1 and writeq/1 print: A, B and so on, in the order the variables stand in Term. |
 | `what_worlds(?World)` | library | Enumerates the code worlds on backtracking, main first and then the others in the order they were created. |
+| `write_ascib(+Handle, +Text)` | library | Writes to the file Handle a byte with the length of the atom Text, up to 255, and then its characters. |
+| `write_asciw(+Handle, +Text)` | library | Writes to the file Handle two bytes with the length of the atom Text, the low one first, and then its characters. |
+| `write_asciz(+Handle, +Text)` | library | Writes the characters of the atom Text to the file Handle. No zero byte is written after them. |
+| `write_asciz_field(+Handle, +Width, +Text)` | library | Writes Width bytes to the file Handle: the characters of the atom Text, cut at Width, and zero bytes after them. |
+| `write_float(+Handle, +Number)` | library | Writes Number to the file Handle as the eight bytes of a double, the low one first. |
+| `write_int16(+Handle, +Integer)` | library | Writes the two low bytes of Integer to the file Handle, the low one first. |
+| `write_int32(+Handle, +Integer)` | library | Writes the four low bytes of Integer to the file Handle, the low one first. |
+| `write_int8(+Handle, +Integer)` | library | Writes Integer, from 0 to 255, to the file Handle as one byte. Any other integer is written as the two low bytes of it, the high one first. |
 
 ## CLP(FD): domains
 

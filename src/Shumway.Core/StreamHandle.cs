@@ -323,6 +323,36 @@ public sealed class PositionTrackingReader : TextReader
         _buffered2 = Empty;
     }
 
+    /// <summary>Moves the file's pointer, for Arity's seek/4, and gives the
+    /// new position in bytes; -1 for a stream that is no file, or for a place
+    /// before the start of it. What was read ahead is dropped.
+    /// <paramref name="encoding"/> says how many bytes a character held
+    /// ahead took.</summary>
+    public long SeekFile(long offset, SeekOrigin origin, System.Text.Encoding encoding)
+    {
+        if (Inner is not StrictTextReader strict || !strict.BaseStream.CanSeek) return -1;
+        long here = strict.BytePosition;
+        if (_buffered != Empty)
+        {
+            if (SharesPointer) here = _aheadFrom;
+            else
+            {
+                string ahead = ((char)_buffered).ToString() + (_buffered2 != Empty ? ((char)_buffered2).ToString() : "");
+                here -= encoding.GetByteCount(ahead);
+            }
+        }
+        long target = origin switch
+        {
+            SeekOrigin.Begin => offset,
+            SeekOrigin.Current => here + offset,
+            _ => strict.BaseStream.Length + offset,
+        };
+        if (target < 0) return -1;
+        strict.SeekTo(target);
+        MoveTo(target, 1);
+        return target;
+    }
+
     /// <summary>Takes the characters a peek decoded ahead of their read: one past the BMP,
     /// or a line end already translated.</summary>
     internal string TakeDecodedAhead()

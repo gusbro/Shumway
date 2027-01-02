@@ -34,6 +34,7 @@ public static partial class MetaBuiltins
         // recorded/3 does not hide.
         BuiltinsRegistry.Register("$arity_recorded", 3, ArityRecorded);
         RegisterArityText();
+        RegisterArityMore();
     }
 
     /// <summary><c>'$assert_at'(+Clause, +Position)</c>: adds Clause to its

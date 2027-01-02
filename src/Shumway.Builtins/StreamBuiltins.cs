@@ -463,8 +463,9 @@ public static class StreamBuiltins
         {
             string osPath = engine.OsPath(path, access is "w" or "a" ? FileUse.Write : FileUse.Read);
             if (access is "rw" or "ra") engine.OsPath(path, FileUse.Write);
+            // Arity reads a file as its bytes: a byte order mark is no mark.
             if (access == "r")
-                return OpenTextReader(id, path, alias: null, encodingName: null, bomOpt: null,
+                return OpenTextReader(id, path, alias: null, encodingName: null, bomOpt: false,
                     encoding, osPath);
             if (access is "w" or "a")
             {
@@ -1663,6 +1664,60 @@ public static class StreamBuiltins
         if (!readAny) return false;
         return engine.UnifyRegisterWithCell(
             1, Cell.Atom(AtomTable.Intern(line.ToString(), permanent: false).Id));
+    }
+
+    /// <summary><c>'$arity_seek'(+Handle, +Offset, +Method, -NewLoc)</c>, for
+    /// library(arity_compat)'s seek/4: moves the pointer of a file to Offset
+    /// bytes from its start (<c>bof</c>), its end (<c>eof</c>) or where it
+    /// stands (<c>current</c>), and gives the new position. Fails for a
+    /// stream that is no file and for a place before the start.</summary>
+    public static bool AritySeek(Activation engine)
+    {
+        StreamHandle h;
+        try { h = ResolveStream(engine, engine.GetRegister(0)); }
+        catch (PrologRuntimeException) { return false; }
+        Cell offsetCell = Resolve(engine, engine.GetRegister(1));
+        long offset;
+        if (offsetCell.Tag == Tag.Int) offset = offsetCell.AsInt;
+        else if (offsetCell.Tag == Tag.Float
+                 && Cell.DecodeFloat(offsetCell, engine.GetHeap(offsetCell.FloatPairedIndex)) is var d
+                 && d == Math.Truncate(d) && Math.Abs(d) < 1e15)
+            offset = (long)d;
+        else return false;
+        Cell method = Resolve(engine, engine.GetRegister(2));
+        if (method.Tag != Tag.Atom) return false;
+        SeekOrigin origin;
+        switch (AtomTable.GetById(method.AsAtomId)?.Name)
+        {
+            case "bof": origin = SeekOrigin.Begin; break;
+            case "eof": origin = SeekOrigin.End; break;
+            case "current": origin = SeekOrigin.Current; break;
+            default: return false;
+        }
+        long at = -1;
+        try
+        {
+            if (h.Reader is { } reader)
+            {
+                h.Writer?.Flush();
+                at = reader.SeekFile(offset, origin,
+                    TextEncodings.ByName(h.EncodingName ?? "utf8") ?? System.Text.Encoding.UTF8);
+                if (at >= 0) h.PastEof = false;
+            }
+            else if (h.Writer is StreamWriter { BaseStream: { CanSeek: true } file } writer)
+            {
+                writer.Flush();
+                long target = origin switch
+                {
+                    SeekOrigin.Begin => offset,
+                    SeekOrigin.Current => file.Position + offset,
+                    _ => file.Length + offset,
+                };
+                if (target >= 0) file.Position = at = target;
+            }
+        }
+        catch (Exception e) when (e is IOException or NotSupportedException or ObjectDisposedException) { return false; }
+        return at >= 0 && engine.UnifyRegisterWithCell(3, Cell.Int(at));
     }
 
     // ---------- at_end_of_stream ----------

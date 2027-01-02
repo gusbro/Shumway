@@ -43,8 +43,10 @@ public static partial class MetaBuiltins
         StreamHandle h;
         try
         {
+            // Under arity_compat a file is read as its bytes, a byte order mark too.
             h = Shumway.Builtins.StreamBuiltins.OpenTextReader(streams.NextId(), path, alias: null,
-                encodingName: null, bomOpt: null, streams.DefaultEncodingName, engine.OsPath(path, FileUse.Read));
+                encodingName: null, bomOpt: streams.ArityCompat?.Invoke() == true ? false : null,
+                streams.DefaultEncodingName, engine.OsPath(path, FileUse.Read));
         }
         catch (FileNotFoundException)
         {
