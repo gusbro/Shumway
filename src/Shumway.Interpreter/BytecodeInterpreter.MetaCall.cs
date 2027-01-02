@@ -588,6 +588,8 @@ public sealed partial class BytecodeInterpreter
             bool wrapped = false;
             goal = Shumway.Core.MetaBodyConvert.WrapVariableSubgoals(
                 _engine, goal, ref wrapped);
+            if (_engine.ArityArithmetic)
+                goal = Shumway.Core.MetaBodyConvert.CutsToTheCall(_engine, goal, barrier);
         }
 
         // Save call/N's extra arguments before the registers are reloaded.
@@ -665,6 +667,9 @@ public sealed partial class BytecodeInterpreter
         if (convertBody && controlConstruct)
             Shumway.Core.MetaBodyConvert.CheckControlGoalFromRegisters(
                 _engine, atomId);
+        if (convertBody && extraCount > 0 && _engine.ArityArithmetic)
+            Shumway.Core.MetaBodyConvert.CutsToTheCallFromRegisters(
+                _engine, atomId, totalArity, barrier);
         // A construct's two goals take the module each (call(;, P, Q) in m
         // runs m's P and Q), as the compound form's do in PrepareMqualGoal;
         // a predicate's meta-arguments take it by its declaration.
@@ -712,7 +717,11 @@ public sealed partial class BytecodeInterpreter
                     return DispatchCall(code,
                         Shumway.Builtins.BuiltinsRegistry.GetById(route.Arg).Arity,
                         _engine.B);
+                // '$call'(Goal, Barrier) reached as a goal: its Goal runs
+                // with that barrier, as where a clause calls it.
                 case Shumway.Core.MetaRouteKind.DollarCall:
+                    return DispatchCall(code, 1, (int)DerefCell(_engine.GetRegister(1)).AsInt,
+                        convertBody: false);
                 case Shumway.Core.MetaRouteKind.Builtin:
                     return InvokeBuiltinGoal(route.Arg);
                 case Shumway.Core.MetaRouteKind.BarrierHelperJump:
@@ -872,18 +881,26 @@ public sealed partial class BytecodeInterpreter
                         Shumway.Core.MetaRouteKind.CallRecurse, builtinId);
                 return DispatchCall(code, builtin.Arity, _engine.B);
             }
+            if (builtin.IsDollarCall)
+            {
+                if (builtin.CarriesWhole)
+                {
+                    Shumway.Core.MetaBodyConvert.PrepareCallIn(_engine, builtin.Arity);
+                    return DispatchCall(code, 1, _engine.B);
+                }
+                if (routeCacheable)
+                    cache[routeKey] = new Shumway.Core.MetaRoute(
+                        Shumway.Core.MetaRouteKind.DollarCall, builtinId);
+                return DispatchCall(code, 1, (int)DerefCell(_engine.GetRegister(1)).AsInt,
+                    convertBody: false);
+            }
             if (routeCacheable)
                 cache[routeKey] = new Shumway.Core.MetaRoute(
-                    builtin.IsDollarCall
-                        ? Shumway.Core.MetaRouteKind.DollarCall
-                        : Shumway.Core.MetaRouteKind.Builtin,
-                    builtinId);
-            // A direct builtin is one a compiled module can request itself;
-            // the $call helpers need this dispatcher, so they stay its.
-            if (!builtin.IsDollarCall)
-                _engine.PublishMetaResolution(
-                    addresses, resolutionModule, observedGoalKey, extraCount,
-                    functorId, observedAtomGoal, builtinId);
+                    Shumway.Core.MetaRouteKind.Builtin, builtinId);
+            // A direct builtin is one a compiled module can request itself.
+            _engine.PublishMetaResolution(
+                addresses, resolutionModule, observedGoalKey, extraCount,
+                functorId, observedAtomGoal, builtinId);
             return InvokeBuiltinGoal(builtinId);
         }
 
@@ -907,8 +924,10 @@ public sealed partial class BytecodeInterpreter
             // wrong register layout, and $call_conj re-dispatches the
             // conjunction forever. That hang is how this was found.
             // Only with a module to tell: naming the definition costs lookups.
+            // Nor a construct whose goals may hold a cut this dispatcher sets.
             if (resolutionModule >= 0 && userKind == Shumway.Core.MetaRouteKind.Jump
                 && _engine.MetaResolutionObserver is not null
+                && !(_engine.ArityArithmetic && Shumway.Core.MetaBodyConvert.HoldsGoalsWithCuts(functorId))
                 && DefinedFunctor(addresses, functorId, address) is >= 0 and int defined)
                 _engine.PublishMetaResolution(
                     addresses, resolutionModule, observedGoalKey, extraCount,

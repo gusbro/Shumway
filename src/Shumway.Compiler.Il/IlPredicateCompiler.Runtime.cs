@@ -185,6 +185,8 @@ public sealed partial class IlPredicateCompiler
             {
                 bool wrapped = false;
                 goal = MetaBodyConvert.WrapVariableSubgoals(engine, goal, ref wrapped);
+                if (engine.ArityArithmetic)
+                    goal = MetaBodyConvert.CutsToTheCall(engine, goal, cutBarrier);
             }
 
             // Save call/N's extra args before SetRegister reshuffles them.
@@ -252,6 +254,8 @@ public sealed partial class IlPredicateCompiler
                     is "," or ";" or "->" or "*->";
             if (convertBody && controlConstruct)
                 MetaBodyConvert.CheckControlGoalFromRegisters(engine, atomId);
+            if (convertBody && extraCount > 0 && engine.ArityArithmetic)
+                MetaBodyConvert.CutsToTheCallFromRegisters(engine, atomId, totalArity, cutBarrier);
             // A construct's two goals take the module each, as the bytecode
             // twin does; a predicate's meta-arguments by its declaration.
             if (resolutionModule >= 0 && controlConstruct)

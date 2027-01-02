@@ -1805,7 +1805,9 @@ public sealed partial class PrologEngine
         List<Clause> queryTransformedKept;
         {
             var prevPrefix = Shumway.Compiler.Parsing.MetaTransform.HelperPrefix;
+            bool prevCuts = Shumway.Compiler.Parsing.MetaTransform.CutsReachTheClause;
             Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = GeneratedNames.QueryPrefix;
+            Shumway.Compiler.Parsing.MetaTransform.CutsReachTheClause = _flags.ArityCompat;
             List<Clause> queryTransformed;
             try
             {
@@ -1816,6 +1818,7 @@ public sealed partial class PrologEngine
             finally
             {
                 Shumway.Compiler.Parsing.MetaTransform.HelperPrefix = prevPrefix;
+                Shumway.Compiler.Parsing.MetaTransform.CutsReachTheClause = prevCuts;
             }
             queryTransformedKept = queryTransformed;
             // ADR-038 — resolve the query goal through the user module's import

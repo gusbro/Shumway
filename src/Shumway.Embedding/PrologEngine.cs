@@ -838,10 +838,15 @@ public sealed partial class PrologEngine : Shumway.Builtins.IGlobalVarHost, Shum
     internal bool ArityArithmeticOf(int functorId)
     {
         if (!_flags.ArityCompat || _preludeFunctors.Contains(functorId)) return false;
-        return !TryDemangleModule(functorId, out string module, out _)
-            || (module != Prelude.ModuleName
-                && !(_modules.TryGetValue(module, out var manifest) && manifest.IsExportQualified));
+        return !TryDemangleModule(functorId, out string module, out _) || ArityRulesOf(module);
     }
+
+    /// <summary>Whether the clauses of the module are compiled as arity_compat
+    /// reads them: the program's under the mode, not the prelude's nor those of
+    /// a module with module/2.</summary>
+    internal bool ArityRulesOf(string module)
+        => _flags.ArityCompat && module != Prelude.ModuleName
+            && !(_modules.TryGetValue(module, out var manifest) && manifest.IsExportQualified);
 
     /// <summary>ADR-059 — library predicates a file in the global module
     /// redefined. Their clauses are the program's, so the introspection

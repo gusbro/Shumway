@@ -35,25 +35,36 @@ public static class ClausePipeline
     /// <param name="dcgFailFast">Enables the DCG leading-terminal hoist. Debug
     /// codegen passes false — the hoist erases the first terminal's body goal
     /// and with it that line's debug stop site (ADR-035 position coverage).</param>
+    /// <param name="cutsReachTheClause">See <see cref="MetaTransform.CutsReachTheClause"/>.</param>
+    // A clause the reader did not read, an asserted one, has its case/1
+    // written as the chain here (ADR-040): the reader's clauses have none left.
+    private static IEnumerable<Clause> WithCasesLowered(IEnumerable<Clause> clauses)
+    {
+        foreach (Clause clause in clauses) yield return ArityCase.Lower(clause);
+    }
+
     public static List<Clause> Apply(IEnumerable<Clause> clauses, ModeTable modes,
         bool inlineIte = false, Func<int>? helperIdProvider = null, string? helperPrefix = null,
-        bool dcgFailFast = true)
+        bool dcgFailFast = true, bool cutsReachTheClause = false)
     {
         ArgumentNullException.ThrowIfNull(clauses);
         ArgumentNullException.ThrowIfNull(modes);
         bool prevInline = MetaTransform.InlineIteEnabled;
         var prevProvider = MetaTransform.HelperIdProvider;
         var prevPrefix = MetaTransform.HelperPrefix;
+        bool prevCuts = MetaTransform.CutsReachTheClause;
         MetaTransform.InlineIteEnabled = inlineIte;
         MetaTransform.HelperIdProvider = helperIdProvider;
         MetaTransform.HelperPrefix = helperPrefix;
+        MetaTransform.CutsReachTheClause = cutsReachTheClause;
         try
         {
             return ModeSpecializationTransform.Apply(
                 PhraseTransform.Apply(
                     MetaTransform.Apply(
                         DcgTransform.Apply(
-                            SsuTransform.Apply(clauses), dcgFailFast))),
+                            SsuTransform.Apply(cutsReachTheClause ? WithCasesLowered(clauses) : clauses),
+                            dcgFailFast))),
                 modes);
         }
         finally
@@ -61,6 +72,7 @@ public static class ClausePipeline
             MetaTransform.InlineIteEnabled = prevInline;
             MetaTransform.HelperIdProvider = prevProvider;
             MetaTransform.HelperPrefix = prevPrefix;
+            MetaTransform.CutsReachTheClause = prevCuts;
         }
     }
 

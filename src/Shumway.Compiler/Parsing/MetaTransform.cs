@@ -98,11 +98,13 @@ public static class MetaTransform
                 // the neck barrier) and thread it into the helpers, where the
                 // branch `!` becomes '$call'(!, K) — the barrier cut.
                 Term newBody;
-                if (HasTransparentBranchCut(body))
+                bool throughOpaque = CutsReachTheClause && HasCutInOpaqueGoal(body);
+                if (throughOpaque || HasTransparentBranchCut(body))
                 {
                     DiagCutfix(head, ruleTerm);
                     counter++;
                     string cutK = $"$CutB_{counter}";
+                    if (throughOpaque) body = ReplaceCutsInOpaqueGoals(body, cutK);
                     Term transformed = TransformGoal(body, ref counter, helpers, cutK);
                     newBody = new CompoundTerm(",", new[]
                     {
@@ -386,7 +388,7 @@ public static class MetaTransform
             && fa.Args.Length == 3
             && InlinableGoal(fa.Args[1]))
         {
-            Term spliced = GoalHasLocalCut(fa.Args[1])
+            Term spliced = NeedsOwnBarrier(fa.Args[1])
                 ? SynthesizeCutBarrierHelper(fa.Args[1], ref counter, helpers)
                 : fa.Args[1];
             Term collectLoop = new CompoundTerm(",", new[]
@@ -510,7 +512,7 @@ public static class MetaTransform
                     ? (Term)a0
                     : new CompoundTerm(a0.Name, ct2.Args.AsSpan(1).ToArray())
                         { Position = goal.Position };
-                if (!NeedsRuntimeBodyConversion(direct, ct2))
+                if (!NeedsRuntimeBodyConversion(direct, ct2) && !CutsToItsCall(direct))
                     return TransformGoal(direct, ref counter, helpers);
             }
             else if (first is CompoundTerm c0)
@@ -522,7 +524,7 @@ public static class MetaTransform
                 Term direct = extra == 0
                     ? (Term)c0
                     : new CompoundTerm(c0.Functor, combined) { Position = goal.Position };
-                if (!NeedsRuntimeBodyConversion(direct, ct2))
+                if (!NeedsRuntimeBodyConversion(direct, ct2) && !CutsToItsCall(direct))
                     return TransformGoal(direct, ref counter, helpers);
             }
         }
@@ -652,6 +654,93 @@ public static class MetaTransform
     {
         get => _inlineIteEnabled;
         set => _inlineIteEnabled = value;
+    }
+
+    /// <summary>Under arity_compat a <c>!</c> in a snip (<c>once/1</c>), in the
+    /// condition of an if-then-else and in <c>not/1</c> or <c>\+</c> cuts the
+    /// clause it is written in, and a goal that fails after it fails the clause.
+    /// It stays local only to <c>call/N</c> and to the goal of an all-solutions
+    /// predicate. Set (and restored) by <see cref="ClausePipeline.Apply"/>;
+    /// [ThreadStatic] as <see cref="InlineIteEnabled"/> is.</summary>
+    [ThreadStatic] private static bool _cutsReachTheClause;
+    public static bool CutsReachTheClause
+    {
+        get => _cutsReachTheClause;
+        set => _cutsReachTheClause = value;
+    }
+
+    // Whether a `!` stands in a snip, a condition or a negation of the body,
+    // through any nesting of them and of the other control constructs.
+    private static bool HasCutInOpaqueGoal(Term body)
+    {
+        var work = new List<(Term Goal, bool Inside)>(32) { (body, false) };
+        while (work.Count > 0)
+        {
+            var (goal, inside) = work[^1];
+            work.RemoveAt(work.Count - 1);
+            switch (goal)
+            {
+                case AtomTerm { Name: "!" } when inside:
+                    return true;
+                case CompoundTerm { Functor: "," or ";", Args.Length: 2 } c:
+                    work.Add((c.Args[1], inside));
+                    work.Add((c.Args[0], inside));
+                    break;
+                case CompoundTerm { Functor: "->" or "*->", Args.Length: 2 } c:
+                    work.Add((c.Args[1], inside));
+                    work.Add((c.Args[0], true));
+                    break;
+                case CompoundTerm { Functor: "once" or "\\+" or "not", Args.Length: 1 } c:
+                    work.Add((c.Args[0], true));
+                    break;
+            }
+        }
+        return false;
+    }
+
+    // Every `!` inside a snip, a condition or a negation becomes
+    // '$call'(!, K), the cut to the clause's barrier. One outside them is left
+    // to what follows, which treats it as it treats any other.
+    private static Term ReplaceCutsInOpaqueGoals(Term body, string cutK, bool inside = false)
+    {
+        Shumway.Core.RecursionGuard.EnsureRoom();
+        switch (body)
+        {
+            case AtomTerm { Name: "!" } when inside:
+                return new CompoundTerm("$call", new Term[] { new AtomTerm("!"), new VarTerm(cutK) })
+                    { Position = body.Position };
+            case CompoundTerm { Functor: ",", Args.Length: 2 }:
+            {
+                // Along the right spine with no recursion: a body is as long
+                // as the program wrote it.
+                var nodes = new List<CompoundTerm>();
+                Term cur = body;
+                while (cur is CompoundTerm { Functor: ",", Args.Length: 2 } spine)
+                {
+                    nodes.Add(spine);
+                    cur = spine.Args[1];
+                }
+                Term acc = ReplaceCutsInOpaqueGoals(cur, cutK, inside);
+                for (int i = nodes.Count - 1; i >= 0; i--)
+                    acc = Rebuild2(nodes[i], ",",
+                        ReplaceCutsInOpaqueGoals(nodes[i].Args[0], cutK, inside), acc);
+                return acc;
+            }
+            case CompoundTerm { Functor: ";", Args.Length: 2 } c:
+                return Rebuild2(c, ";", ReplaceCutsInOpaqueGoals(c.Args[0], cutK, inside),
+                    ReplaceCutsInOpaqueGoals(c.Args[1], cutK, inside));
+            case CompoundTerm { Functor: "->" or "*->", Args.Length: 2 } c:
+                return Rebuild2(c, c.Functor, ReplaceCutsInOpaqueGoals(c.Args[0], cutK, inside: true),
+                    ReplaceCutsInOpaqueGoals(c.Args[1], cutK, inside));
+            case CompoundTerm { Functor: "once" or "\\+" or "not", Args.Length: 1 } c:
+            {
+                Term goal = ReplaceCutsInOpaqueGoals(c.Args[0], cutK, inside: true);
+                return ReferenceEquals(goal, c.Args[0]) ? c
+                    : new CompoundTerm(c.Functor, new[] { goal }) { Position = c.Position };
+            }
+            default:
+                return body;
+        }
     }
 
     /// <summary>Does <paramref name="body"/> contain a <c>!</c> in a
@@ -825,6 +914,16 @@ public static class MetaTransform
             => GoalHasLocalCut(c.Args[1]),
         _ => false,
     };
+
+    // Under arity_compat a `!` in a construct that call/N puts together cuts
+    // to that call: written in the clause it would cut the clause, so the
+    // call stays one, for the dispatcher to set its barrier.
+    private static bool CutsToItsCall(Term built) => CutsReachTheClause && HasCutInOpaqueGoal(built);
+
+    // Under arity_compat a `!` in a snip, a condition or a negation of the goal
+    // reaches as far as one written in the goal itself.
+    private static bool NeedsOwnBarrier(Term goal)
+        => GoalHasLocalCut(goal) || (CutsReachTheClause && HasCutInOpaqueGoal(goal));
 
     private static bool InlinableGoal(Term t) =>
         (t is AtomTerm || t is CompoundTerm) && !IsMqualGoal(t);
@@ -1248,7 +1347,7 @@ public static class MetaTransform
 
         // ignore/1's second clause must outlive a cut in G, which a cut in
         // the first clause's body would take with it.
-        if (ignoreMode && GoalHasLocalCut(innerGoal))
+        if (ignoreMode && NeedsOwnBarrier(innerGoal))
             innerGoal = SynthesizeCutBarrierHelper(innerGoal, ref counter, helpers);
 
         // Clause 1: '$shum_once_N'(V1..) :- G, !.
@@ -1275,10 +1374,12 @@ public static class MetaTransform
         Func<Term, Term>? around = null)
     {
         around ??= g => g;
-        if (!HasTransparentBranchCut(goal))
+        bool throughOpaque = CutsReachTheClause && HasCutInOpaqueGoal(goal);
+        if (!throughOpaque && !HasTransparentBranchCut(goal))
             return around(TransformGoal(goal, ref counter, helpers));
         counter++;
         string cutK = $"$CutB_{counter}";
+        if (throughOpaque) goal = ReplaceCutsInOpaqueGoals(goal, cutK);
         Term transformed = around(TransformGoal(goal, ref counter, helpers, cutK));
         return new CompoundTerm(",", new[]
         {
@@ -1318,7 +1419,7 @@ public static class MetaTransform
     // clause it would take the second, the else branch, with it.
     private static Term TransformCondition(Term condition, ref int counter, List<Clause> helpers)
         => TransformGoal(
-            GoalHasLocalCut(condition)
+            NeedsOwnBarrier(condition)
                 ? SynthesizeCutBarrierHelper(condition, ref counter, helpers) : condition,
             ref counter, helpers, cutK: null);
 
@@ -1335,7 +1436,7 @@ public static class MetaTransform
         // local to it. Spliced bare into the helper's first clause it would
         // cut the helper itself and take the second clause — the one that
         // makes the negation succeed — with it, so `\+ ((!, fail))` failed.
-        if (GoalHasLocalCut(innerGoal))
+        if (NeedsOwnBarrier(innerGoal))
             innerGoal = SynthesizeCutBarrierHelper(innerGoal, ref counter, helpers);
 
         // Recurse into innerGoal too — a nested \+ inside the negated goal
@@ -1447,7 +1548,7 @@ public static class MetaTransform
         string kind = functor;   // '$bagof_next'(setof|bagof, Witness-Bag)
 
         // '$findall_push', Goal', '$bagof_record'(Wt-T), fail
-        Term splicedGoal = GoalHasLocalCut(goal)
+        Term splicedGoal = NeedsOwnBarrier(goal)
             ? SynthesizeCutBarrierHelper(goal, ref counter, helpers)
             : goal;
         Term collectLoop = new CompoundTerm(",", new[]

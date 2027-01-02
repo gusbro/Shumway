@@ -8272,6 +8272,7 @@ public static class WasmPredicateCompiler
                     Op(new LocalGet(LC0));
                     Op(new Int32WrapInt64());
                     Op(new LocalSet(LT2));                  // the GOAL's index
+                    EmitArityCuts();
                     EmitConstructCall(tagged: true);
                     CellLoadDyn(LHeapB, LT2);
                     Op(new Int64Constant(Cell.PayloadMask));
@@ -8492,6 +8493,7 @@ public static class WasmPredicateCompiler
             }
             OpenElse();
             {
+                EmitArityCuts();
                 EmitConstructCall(tagged: false);
                 // ifthen/2 and ifthenelse/3 are control constructs: the host
                 // runs them with the barrier, as it does ;/2. The prelude's
@@ -8814,6 +8816,37 @@ public static class WasmPredicateCompiler
                     // A cut succeeds and execution carries on at the next
                     // instruction, exactly as the host's does.
                     GoTo(pc + 9);
+                }
+                CloseNested();
+            }
+
+            // Under arity_compat a `!` in a condition or a negation of the goal
+            // cuts to the call, and the host is the one that finds it
+            // (MetaBodyConvert.CutsToTheCall). The goal is the Str at LT2; LC1
+            // is left with its functor cell.
+            void EmitArityCuts()
+            {
+                if (barrierFromX1) return;
+                LoadSlot32(WasmAbi.WholeFloats);
+                OpenIf();
+                CellLoadDyn(LHeapB, LT2);
+                Op(new LocalSet(LC1));
+                bool first = true;
+                foreach (var (name, arity) in new[]
+                    { (",", 2), (";", 2), ("->", 2), ("*->", 2), ("\\+", 1), ("not", 1), ("once", 1),
+                      ("ifthen", 2), ("ifthenelse", 3) })
+                {
+                    if (arity <= appended) continue;
+                    Op(new LocalGet(LC1));
+                    Op(new Int64Constant(_env.FunctorCell(Fid(name, arity - appended))));
+                    Op(new Int64Equal());
+                    if (!first) Op(new Int32Or());
+                    first = false;
+                }
+                if (!first)
+                {
+                    MetaGuard(53);
+                    Op(new BranchIf((uint)(_extraDepth - slowDepth)));
                 }
                 CloseNested();
             }
@@ -14085,6 +14118,7 @@ public static class WasmPredicateCompiler
                 CloseNested();
             }
 
+            op = (int)Shumway.Builtins.ArithmeticEvaluator.OnIntegers((Shumway.Builtins.ArithmeticEvaluator.BinOp)op);
             switch (op)
             {
                 case 0:     // Add

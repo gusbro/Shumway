@@ -110,6 +110,149 @@ public static class MetaBodyConvert
         engine.SetRegister(0, whole);
     }
 
+    private static readonly int DollarCallFid =
+        FunctorTable.Intern(AtomTable.Intern("$call", permanent: true).Id, 2);
+
+    // The constructs a `!` is looked for in under arity_compat, and the
+    // arguments each runs as goals. Opaque: those where a cut is local to the
+    // goal everywhere but under the mode.
+    private static readonly (int Fid, int Goals, int Opaque)[] CutWalk =
+    {
+        (ConjFid, 2, 0), (DisjFid, 2, 0), (ArrowFid, 2, 1), (SoftArrowFid, 2, 1),
+        (Functor("\\+", 1), 1, 1), (Functor("not", 1), 1, 1), (Functor("once", 1), 1, 1),
+        (Functor("ifthen", 2), 2, 1), (Functor("ifthenelse", 3), 3, 1),
+    };
+
+    private static int Functor(string name, int arity)
+        => FunctorTable.Intern(AtomTable.Intern(name, permanent: true).Id, arity);
+
+    // One bit for each functor of the table, and for each of their names, by
+    // the low bits of the id: a goal that is none of them, which is nearly
+    // every goal called, costs one test.
+    private static readonly ulong CutWalkFunctors = BitsOf(static row => row.Fid);
+    private static readonly ulong CutWalkNames = BitsOf(static row => FunctorTable.Lookup(row.Fid).AtomId);
+
+    private static ulong BitsOf(Func<(int Fid, int Goals, int Opaque), int> id)
+    {
+        ulong bits = 0;
+        foreach (var row in CutWalk) bits |= 1UL << (id(row) & 63);
+        return bits;
+    }
+
+    private static int CutWalkRow(int fid)
+    {
+        if ((CutWalkFunctors & (1UL << (fid & 63))) == 0) return -1;
+        for (int i = 0; i < CutWalk.Length; i++)
+            if (CutWalk[i].Fid == fid) return i;
+        return -1;
+    }
+
+    /// <summary>Whether <see cref="CutsToTheCall"/> looks into the goals of a
+    /// construct of this functor.</summary>
+    public static bool HoldsGoalsWithCuts(int functorId) => CutWalkRow(functorId) >= 0;
+
+    /// <summary>Under arity_compat a <c>!</c> in a snip, in a condition or in a
+    /// negation of a called goal cuts to the call, as one in the goal itself
+    /// does: each becomes <c>'$call'(!, Barrier)</c>. The goal comes back as it
+    /// was when it has none.</summary>
+    public static Cell CutsToTheCall(Activation engine, Cell goal, int barrier)
+        => HasCutInOpaqueGoal(engine, goal, inside: false)
+            ? WithCutsTo(engine, goal, barrier, inside: false) : goal;
+
+    /// <summary><see cref="CutsToTheCall"/> for a construct that <c>call/N</c>
+    /// put together: its goals are in the registers.</summary>
+    public static void CutsToTheCallFromRegisters(Activation engine, int atomId, int arity, int barrier)
+    {
+        if ((CutWalkNames & (1UL << (atomId & 63))) == 0) return;
+        int row = CutWalkRow(FunctorTable.Intern(atomId, arity));
+        if (row < 0) return;
+        for (int i = 0; i < arity; i++)
+        {
+            bool inside = i < CutWalk[row].Opaque;
+            Cell goal = engine.GetRegister(i);
+            if (HasCutInOpaqueGoal(engine, goal, inside))
+                engine.SetRegister(i, WithCutsTo(engine, goal, barrier, inside));
+        }
+    }
+
+    // Reads only. The last goal of each construct is followed in the loop, the
+    // others wait on a stack: a goal is as deep as the program built it.
+    private static bool HasCutInOpaqueGoal(Activation engine, Cell goal, bool inside)
+    {
+        Stack<(Cell Goal, bool Inside)>? pending = null;
+        while (true)
+        {
+            Cell d = Deref(engine, goal);
+            if (d.Tag == Tag.Atom && inside && d.AsAtomId == CutAtom) return true;
+            if (d.Tag == Tag.Str)
+            {
+                int at = d.AsHeapIndex, fid = engine.GetHeap(at).AsFunctorId;
+                if (fid == MqualFid || fid == ColonFid)
+                {
+                    goal = engine.GetHeap(at + 2);
+                    continue;
+                }
+                int row = CutWalkRow(fid);
+                if (row >= 0)
+                {
+                    var (_, goals, opaque) = CutWalk[row];
+                    for (int i = 0; i < goals - 1; i++)
+                        (pending ??= new()).Push((engine.GetHeap(at + 1 + i), inside || i < opaque));
+                    goal = engine.GetHeap(at + goals);
+                    inside |= goals - 1 < opaque;
+                    continue;
+                }
+            }
+            if (pending is not { Count: > 0 }) return false;
+            (goal, inside) = pending.Pop();
+        }
+    }
+
+    // Copies down the last goal of each construct without recursion, by filling
+    // the slot its copy left open.
+    private static Cell WithCutsTo(Activation engine, Cell goal, int barrier, bool inside)
+    {
+        RecursionGuard.EnsureRoom();
+        Cell result = default;
+        int open = -1;
+        while (true)
+        {
+            Cell d = Deref(engine, goal), copy = goal;
+            int next = -1;
+            if (d.Tag == Tag.Atom && inside && d.AsAtomId == CutAtom)
+                copy = Rebuild(engine, DollarCallFid, 2, d, Cell.Int(barrier));
+            else if (d.Tag == Tag.Str)
+            {
+                int at = d.AsHeapIndex, fid = engine.GetHeap(at).AsFunctorId;
+                int goals, opaque = 0, first = 1;
+                int row = CutWalkRow(fid);
+                if (fid == MqualFid || fid == ColonFid) { goals = 2; first = 2; }
+                else if (row >= 0) (_, goals, opaque) = CutWalk[row];
+                else goals = 0;
+                if (goals > 0)
+                {
+                    int to = engine.AllocateHeap(goals + 1);
+                    engine.SetHeap(to, Cell.Functor(fid));
+                    for (int i = 1; i < goals; i++)
+                    {
+                        Cell part = engine.GetHeap(at + i);
+                        engine.SetHeap(to + i, i < first ? part
+                            : WithCutsTo(engine, part, barrier, inside || i <= opaque));
+                    }
+                    engine.SetHeap(to + goals, Cell.Atom(CutAtom));
+                    copy = Cell.Str(to);
+                    next = to + goals;
+                    inside |= goals <= opaque;
+                    goal = engine.GetHeap(at + goals);
+                }
+            }
+            if (open < 0) result = copy;
+            else engine.SetHeap(open, copy);
+            if (next < 0) return result;
+            open = next;
+        }
+    }
+
     private static Cell StripQual(Activation engine, Cell c)
     {
         while (true)

@@ -3182,7 +3182,7 @@ public sealed partial class PrologEngine
     /// (<see cref="TransformClauses"/>), for a rule the transform gave helpers.
     /// Bounded by the distinct rules the engine transformed, as the helper
     /// registry is.</summary>
-    private readonly Dictionary<string, (List<Clause> Transformed, int ModesVersion, bool InlineIte)>
+    private readonly Dictionary<string, (List<Clause> Transformed, int ModesVersion, bool InlineIte, bool Cuts)>
         _ruleTransforms = new();
 
     /// <summary>The clause pipeline over clauses of one module, the transform
@@ -3201,9 +3201,11 @@ public sealed partial class PrologEngine
     internal List<Clause> TransformClauses(IReadOnlyList<Clause> clauses, string moduleName, bool inlineIte,
         HashSet<string>? used = null)
     {
+        bool cuts = ArityRulesOf(moduleName);
         if (_flags.DebugCodegen || _flags.EmitDebugInfo || HasSsuRule(clauses))
             return ClausePipeline.Apply(clauses, Modes, inlineIte: inlineIte,
-                helperIdProvider: NextMetaHelperId, dcgFailFast: !_flags.DebugCodegen);
+                helperIdProvider: NextMetaHelperId, dcgFailFast: !_flags.DebugCodegen,
+                cutsReachTheClause: cuts);
         var result = new List<Clause>(clauses.Count);
         List<Clause>? helpers = null;
         List<Clause>? plain = null;   // a run of clauses with no key: facts
@@ -3221,28 +3223,28 @@ public sealed partial class PrologEngine
             if (plain is { Count: > 0 })
             {
                 SplitTransformed(ClausePipeline.Apply(plain, Modes, inlineIte: inlineIte,
-                    helperIdProvider: NextMetaHelperId), plain.Count, result, ref helpers);
+                    helperIdProvider: NextMetaHelperId, cutsReachTheClause: cuts), plain.Count, result, ref helpers);
                 plain.Clear();
             }
             key = moduleName + "\0" + key;
             if (!_ruleTransforms.TryGetValue(key, out var memo)
-                || memo.ModesVersion != modesVersion || memo.InlineIte != inlineIte)
+                || memo.ModesVersion != modesVersion || memo.InlineIte != inlineIte || memo.Cuts != cuts)
             {
                 var transformed = ClausePipeline.Apply(new[] { clause }, Modes, inlineIte: inlineIte,
-                    helperIdProvider: NextMetaHelperId);
+                    helperIdProvider: NextMetaHelperId, cutsReachTheClause: cuts);
                 if (transformed.Count <= 1)
                 {
                     SplitTransformed(transformed, 1, result, ref helpers);
                     continue;
                 }
-                _ruleTransforms[key] = memo = (transformed, modesVersion, inlineIte);
+                _ruleTransforms[key] = memo = (transformed, modesVersion, inlineIte, cuts);
             }
             used?.Add(key);
             SplitTransformed(memo.Transformed, 1, result, ref helpers);
         }
         if (plain is { Count: > 0 })
             SplitTransformed(ClausePipeline.Apply(plain, Modes, inlineIte: inlineIte,
-                helperIdProvider: NextMetaHelperId), plain.Count, result, ref helpers);
+                helperIdProvider: NextMetaHelperId, cutsReachTheClause: cuts), plain.Count, result, ref helpers);
         if (helpers is not null) result.AddRange(helpers);
         return result;
     }
@@ -3266,6 +3268,7 @@ public sealed partial class PrologEngine
             hash.Add(key.Substring(0, module));
             hash.Add(ClausePipeline.PortableKey(key.Substring(module)));
             hash.Add(memo.InlineIte ? "\0i" : "\0");
+            if (memo.Cuts) hash.Add("c");
             string digest = hash.ToString();
             digests[digest] = digests.TryGetValue(digest, out int seen) ? seen + 1 : 1;
             rules.Add((digest, memo.Transformed));

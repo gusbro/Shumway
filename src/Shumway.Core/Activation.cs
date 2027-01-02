@@ -79,9 +79,10 @@ public sealed partial class Activation
     /// Read only once an evaluation has raised.</summary>
     public bool ArithmeticAnswersErr { get; set; }
 
-    /// <summary>The names of arithmetic read as under arity_compat in an
-    /// expression evaluated as a term: <c>mod</c>, <c>log</c>, <c>ln</c>. Code
-    /// compiled under the mode has them in its instructions already.</summary>
+    /// <summary>Whether the query runs under arity_compat: an expression
+    /// evaluated as a term reads <c>mod</c>, <c>log</c>, <c>ln</c> as the mode
+    /// does, and a <c>!</c> in a condition of a called goal cuts to the call.
+    /// Code compiled under the mode has both in its instructions already.</summary>
     public bool ArityArithmetic { get; set; }
 
     // ----- Attributed-variable storage -----
