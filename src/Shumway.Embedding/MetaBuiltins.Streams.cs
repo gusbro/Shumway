@@ -518,11 +518,16 @@ public static partial class MetaBuiltins
     {
         CheckPastEofByReader(engine, reader);
         Term? parsed;
-        try { parsed = ParseOneTerm(engine, reader); }
-        catch (Shumway.Core.PrologRuntimeException ex) when (ex.Kind == "syntax_error")
+        while (true)
         {
-            if (engine.Streams?.SyntaxErrorFails() == true) return false;
-            throw;
+            try { parsed = ParseOneTerm(engine, reader); break; }
+            catch (Shumway.Core.PrologRuntimeException ex) when (ex.Kind == "syntax_error")
+            {
+                // Each turn takes a sentence off the input, so this ends.
+                if (engine.Streams?.SyntaxErrorReadsOn(ex.Detail) == true) continue;
+                if (engine.Streams?.SyntaxErrorFails() == true) return false;
+                throw;
+            }
         }
         if (parsed is null)
         {
@@ -657,12 +662,16 @@ public static partial class MetaBuiltins
         CheckPastEofByReader(engine, reader);
         Term? parsed;
         long beginLine, endLine;
-        try { parsed = ParseOneTerm(engine, reader, wantsLines, out beginLine, out endLine); }
-        catch (Shumway.Core.PrologRuntimeException ex) when (ex.Kind == "syntax_error")
+        while (true)
         {
-            // Arity's syntaxerrors off: the read fails, its code kept.
-            if (engine.Streams?.SyntaxErrorFails() == true) return false;
-            throw;
+            try { parsed = ParseOneTerm(engine, reader, wantsLines, out beginLine, out endLine); break; }
+            catch (Shumway.Core.PrologRuntimeException ex) when (ex.Kind == "syntax_error")
+            {
+                if (engine.Streams?.SyntaxErrorReadsOn(ex.Detail) == true) continue;
+                // Arity's syntaxerrors off: the read fails, its code kept.
+                if (engine.Streams?.SyntaxErrorFails() == true) return false;
+                throw;
+            }
         }
         if (parsed is null)
         {

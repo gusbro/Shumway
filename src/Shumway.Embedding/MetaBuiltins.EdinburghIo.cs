@@ -199,10 +199,11 @@ public static partial class MetaBuiltins
     private static bool ReadPrintableCodeImpl(Activation engine, bool useStreamReg)
     {
         var reader = Shumway.Builtins.StreamBuiltins.TextInput(engine, useStreamReg ? 0 : -1);
-        // Skip codes < 32 (ASCII control / whitespace).
+        // The next printing character: a space, a control character and a
+        // delete are passed over.
         int code;
         do { code = reader.ReadCodePoint(); }
-        while (code >= 0 && code < 32);
+        while (code >= 0 && (code <= 32 || code == 127));
         if (code < 0 && FailsAtEnd(engine)) return false;
         int regOut = useStreamReg ? 1 : 0;
         return engine.UnifyRegisterWithCell(regOut, Cell.Int(code));
@@ -287,6 +288,10 @@ public static partial class MetaBuiltins
             // clause-terminating dot; append one if the user didn't, after a
             // space, so a text ending in a symbol atom does not take it in.
             string text = AtomTable.GetById(atomCell.AsAtomId)?.Name ?? "";
+            // Arity reads a text with no term in it as the end of a file.
+            if (LiveFlags(engine).ArityCompat && HasNoToken(text))
+                return engine.UnifyRegisterWithCell(
+                    1, Cell.Atom(AtomTable.Intern("end_of_file", permanent: true).Id));
             string source = text.TrimEnd().EndsWith(".", StringComparison.Ordinal)
                 ? text : text + " .";
             // Read as read/1 reads: the live operators and flags (under
@@ -299,7 +304,7 @@ public static partial class MetaBuiltins
             }
             catch (Shumway.Core.PrologRuntimeException ex) when (ex.Kind == "syntax_error")
             {
-                if (engine.Streams?.SyntaxErrorFails() == true) return false;
+                if (engine.Streams?.SyntaxErrorInTextFails() == true) return false;
                 throw;
             }
             Cell newCell = Materializer.MaterializeAsCell(engine, parsed);
@@ -314,10 +319,18 @@ public static partial class MetaBuiltins
             {
                 Operators = engine.Operators,
                 Quoted = quoted,
+                ArityLayout = Shumway.Builtins.ArityText.On(engine),
             });
         string rendered = sw.ToString();
         int newAtomId = AtomTable.Intern(rendered, permanent: false).Id;
         return engine.UnifyRegisterWithCell(0, Cell.Atom(newAtomId));
+    }
+
+    private static bool HasNoToken(string text)
+    {
+        foreach (char c in text)
+            if (c > ' ') return false;
+        return true;
     }
 
     public static bool StringSearch3(Activation engine)

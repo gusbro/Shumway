@@ -186,6 +186,6 @@ public sealed class ArityNeverRaisesTests
         e.Error = new StringWriter();
         Assert.True(e.Query(@"\+ catch(open('/no/such/folder/file.txt', read, _), _, true).").Success);
         Assert.True(e.Query(@"fileerrors(_, off), \+ open('/no/such/folder/file.txt', read, _), fileerrors(_, on).").Success);
-        Assert.True(e.Query("catch((string_term('f(', _), fail), error(syntax_error(_), _), true).").Success);
+        Assert.True(e.Query(@"\+ string_term('f(', _).").Success);
     }
 }

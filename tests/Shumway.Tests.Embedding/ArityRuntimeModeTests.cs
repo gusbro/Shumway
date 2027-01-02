@@ -219,10 +219,10 @@ public sealed class ArityRuntimeModeTests : IDisposable
     [Theory]
     [InlineData("string_term")]
     [InlineData("string_termq")]
-    public void StringTerm_TakesASyntaxErrorAsSyntaxerrorsSays(string predicate)
+    public void StringTerm_FailsForATextThatIsNoTerm_UnderEitherSetting(string predicate)
     {
         var engine = Engine(arity: true);
-        Holds(engine, $"catch(({predicate}('f(', _), fail), error(syntax_error(_), _), true), errcode(E, 0), E == 1.");
+        Holds(engine, $@"\+ {predicate}('f(', _), errcode(E, 0), E == 1.");
         Holds(engine, $@"syntaxerrors(_, off), \+ {predicate}('f(', _), errcode(E, 0), E == 1.");
     }
 }

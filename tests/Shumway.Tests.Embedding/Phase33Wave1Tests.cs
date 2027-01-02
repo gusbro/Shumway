@@ -132,18 +132,21 @@ public class Phase33Wave1Tests
     }
 
     // ---- E8: malformed text in string_term/2 is a catchable Prolog syntax error,
-    //      not an escaping .NET ParseException. ----
+    //      not an escaping .NET ParseException; under arity_compat it fails, as
+    //      in Arity. ----
 
     [Fact]
     public void E8_StringTerm_MalformedText_IsCatchableSyntaxError()
     {
+        var standard = new Shumway.Embedding.PrologEngine();
+        Assert.True(standard.Query(
+            "catch(string_term('foo(', _), error(syntax_error(_), _), R = caught), R == caught.").Success);
         var e = new Shumway.Embedding.PrologEngine();
         e.ConsultString("""
             :- set_prolog_flag(arity_compat, true).
             p.
             """);
-        Assert.True(e.Query(
-            "catch(string_term('foo(', _), error(syntax_error(_), _), R = caught), R == caught.").Success);
+        Assert.True(e.Query(@"catch(\+ string_term('foo(', _), _, fail).").Success);
     }
 
     // ---- E7: a recorded-DB key with an inner unbound variable used to store under

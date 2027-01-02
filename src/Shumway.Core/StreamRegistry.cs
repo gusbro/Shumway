@@ -36,8 +36,14 @@ public sealed class StreamRegistry
 
     /// <summary>Default encoding (engine name) for text streams opened with
     /// no encoding option and no BOM — the `encoding` Prolog flag's
-    /// stream-side mirror.</summary>
-    public string DefaultEncodingName { get; set; } = "utf8";
+    /// stream-side mirror. Until it is set, UTF-8; under the arity_compat
+    /// flag one byte a character (ADR-040).</summary>
+    public string DefaultEncodingName
+    {
+        get => _defaultEncodingName ?? (ArityCompat?.Invoke() == true ? "iso_latin_1" : "utf8");
+        set => _defaultEncodingName = value;
+    }
+    private string? _defaultEncodingName;
 
     /// <summary>Default <c>eof_action</c> for streams opened without the
     /// option: <c>error</c>, so a read on a stream already past
@@ -111,6 +117,31 @@ public sealed class StreamRegistry
     {
         ErrorCode = SyntaxErrorCode;
         return SyntaxErrorsOff;
+    }
+
+    /// <summary>Under the arity_compat flag with syntaxerrors on, a read says
+    /// on user_error which term it could not read and reads the next one:
+    /// true then, with the report written.</summary>
+    public bool SyntaxErrorReadsOn(string detail)
+    {
+        if (SyntaxErrorsOff || ArityCompat?.Invoke() != true) return false;
+        ErrorCode = SyntaxErrorCode;
+        try
+        {
+            UserError.Writer!.WriteLine("syntax error: " + detail);
+            UserError.Writer.Flush();
+        }
+        catch (System.Exception) { /* a sink that is gone must not stop the read */ }
+        return true;
+    }
+
+    /// <summary>As <see cref="SyntaxErrorFails"/>, for a term read from a
+    /// text: under the arity_compat flag it fails whatever the setting, and
+    /// says nothing.</summary>
+    public bool SyntaxErrorInTextFails()
+    {
+        ErrorCode = SyntaxErrorCode;
+        return SyntaxErrorsOff || ArityCompat?.Invoke() == true;
     }
 
     /// <summary>The code for a file that is not there: path not found when

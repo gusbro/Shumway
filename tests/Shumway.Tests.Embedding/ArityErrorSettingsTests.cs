@@ -4,8 +4,8 @@ using Xunit;
 namespace Shumway.Tests.Embedding;
 
 /// <summary>library(arity_compat)'s fileerrors/2, syntaxerrors/2 and
-/// errcode/2. On, a file or syntax error is raised or reported as always;
-/// off, the call fails or the consult goes on in silence. Either way the error
+/// errcode/2. On, a file or syntax error is reported, and a read goes on to the
+/// next term; off, the call fails or the consult goes on in silence. Either way the error
 /// leaves its Arity code for errcode/2.</summary>
 public sealed class ArityErrorSettingsTests : IDisposable
 {
@@ -172,14 +172,16 @@ public sealed class ArityErrorSettingsTests : IDisposable
     [Theory]
     [InlineData("read(S, T)")]
     [InlineData("read_term(S, T, [])")]
-    public void ASyntaxError_RaisesUnderOn_AndFailsTheReadUnderOff(string read)
+    public void ASyntaxError_IsReportedAndPassedOverUnderOn_AndFailsTheReadUnderOff(string read)
     {
         string path = Terms();
-        var engine = Engine();
+        var said = new StringWriter();
+        var engine = Engine(said);
         string first = read.Replace("T", "A"), bad = read.Replace("T", "_"), last = read.Replace("T", "Z");
+        // On: the read says which term it could not read and gives the next.
         Holds(engine, $@"open('{path}', read, S), {first}, A == a(1),
-                         catch({bad}, error(syntax_error(_), _), true), errcode(E, 0), E == 1,
-                         {last}, Z == c(3), close(S).");
+                         {last}, Z == c(3), errcode(E, 0), E == 1, close(S).");
+        Assert.Contains("syntax error:", said.ToString());
         Holds(engine, $@"syntaxerrors(_, off), open('{path}', read, S), {first}, A == a(1),
                          \+ {bad}, errcode(E, 0), E == 1,
                          {last}, Z == c(3), close(S).");
