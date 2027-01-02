@@ -121,8 +121,8 @@ public sealed partial class PrologEngine
             foreach (var (name, m) in e._modules)
                 if (name != Prelude.ModuleName)
                     Modules[name] = (new HashSet<int>(e.CurrentLocalsOf(name)), new Dictionary<int, string>(m.Imports));
-            foreach (var (fid, clauses) in e._dynStore.Slots)
-                if (IsUserDynamicFid(fid) && clauses.Exists(c => c.Kind != ClauseKind.Fact)) DynamicRules = true;
+            foreach (var (fid, _) in e._dynStore.Slots)
+                if (IsUserDynamicFid(fid) && !e._dynStore.HoldsOnlyFacts(fid)) DynamicRules = true;
         }
     }
 
@@ -300,14 +300,14 @@ public sealed partial class PrologEngine
             EnsureDynamic(fid);
             // As the sources gave it: the compiled code it came with stays.
             if (now is not null && SameClauses(now, clauses)) continue;
-            _dynStore[fid] = clauses;
+            _dynStore[fid] = new ClauseList(clauses);
             InvalidateDynamicCache(fid);
         }
         foreach (int fid in new List<int>(_dynStore.Functors))
             if (!saved.Contains(fid) && !_dynStore.IsImplicitOnly(fid)) AbolishDynamic(fid);
     }
 
-    private static bool SameClauses(List<Clause> a, List<Clause> b)
+    private static bool SameClauses(ClauseList a, List<Clause> b)
     {
         if (a.Count != b.Count) return false;
         for (int i = 0; i < a.Count; i++)

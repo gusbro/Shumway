@@ -806,7 +806,7 @@ public sealed partial class PrologEngine
     /// predicate, cached per functor (<see cref="_dynamicRewriteCache"/>).
     /// Head fids include any MetaTransform helper clauses' heads.</summary>
     private (List<Clause> Clauses, List<int> HeadFids, object LocalsRef, int ModesVersion)
-        RewriteDynamicPredicate(int fid, List<Clause> clauses, ModuleRewrite.Context fidCtx,
+        RewriteDynamicPredicate(int fid, ClauseList clauses, ModuleRewrite.Context fidCtx,
             Shumway.Compiler.Modes.ModeTable modeTable)
     {
         var transformed = TransformClauses(clauses, fidCtx.ModuleName, EnableInlineIte);

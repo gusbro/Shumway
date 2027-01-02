@@ -1573,7 +1573,7 @@ public static partial class MetaBuiltins
             // The clause goes after the goals its match wakes, and before the
             // code that follows: the retry has the control for that.
             var waking = new RetractCursor(host, patternFid,
-                (List<Clause>)candidates, matchIndex, candidates.Count, returnPc);
+                (ClauseList)candidates, matchIndex, candidates.Count, returnPc);
             engine.PushBuiltinChoicePoint(waking.Resume, arity: 1, waking.OnPrune);
             return false;
         }
@@ -1608,7 +1608,7 @@ public static partial class MetaBuiltins
             // Array.Empty is the only other shape DynamicClausesFor returns
             // and it cannot reach here (a match was found in it).
             var cursor = new RetractCursor(host, patternFid,
-                (List<Clause>)candidates, matchIndex + 1, candidates.Count,
+                (ClauseList)candidates, matchIndex + 1, candidates.Count,
                 returnPc);
             RetractTrace.PrePush(engine);
             engine.PushBuiltinChoicePoint(cursor.Resume, arity: 1, cursor.OnPrune);
@@ -1778,7 +1778,7 @@ public static partial class MetaBuiltins
         private readonly int _returnPc;
 
         // Window mode (_snap is null): [_start, _end) of _live.
-        private readonly List<Clause> _live;
+        private readonly ClauseList _live;
         private int _start;
         private int _end;
         private bool _windowOpen;
@@ -1799,7 +1799,7 @@ public static partial class MetaBuiltins
         public readonly Action OnPrune;
 
         public RetractCursor(PrologEngine host, int patternFid,
-            List<Clause> live, int start, int end, int returnPc)
+            ClauseList live, int start, int end, int returnPc)
         {
             _host = host;
             _patternFid = patternFid;
@@ -1840,6 +1840,14 @@ public static partial class MetaBuiltins
             if (_snap is not null) return;
             _end -= store.TombstonesBefore(fid, _end);
             _start -= store.TombstonesBefore(fid, _start);
+        }
+
+        public void BeforeDropEnds(int first, int last, int end)
+        {
+            // Only tombstones go, and the window holds none it owes.
+            if (_snap is not null) return;
+            _start = Math.Min(Math.Max(_start - first, 0), end);
+            _end = Math.Min(Math.Max(_end - first, 0), end);
         }
 
         public void Materialize()

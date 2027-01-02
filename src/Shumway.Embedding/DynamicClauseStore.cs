@@ -22,7 +22,7 @@ namespace Shumway.Embedding;
 /// </summary>
 internal sealed class DynamicClauseStore
 {
-    private readonly Dictionary<int, List<Clause>> _clauses = new();
+    private readonly Dictionary<int, ClauseList> _clauses = new();
     private readonly HashSet<int> _functors = new();
 
     // ----- tombstones -----
@@ -41,6 +41,11 @@ internal sealed class DynamicClauseStore
     // makes that sound: between reads only retract runs, and at every read
     // the state collapses to exactly what eager removal produced.
     //
+    // A slot emptied at either end goes at once (ClauseList.DropEnds): a stack
+    // kept with asserta and a queue drained from its head leave none, and a
+    // retract with no key does not walk the ones before it. That moves every
+    // position, which the open windows are told.
+    //
     // Compaction is proportional, not periodic: compacting every K retracts
     // is n/K passes of O(n), still quadratic. Compacting when tombstones
     // reach half the slot makes each pass pay for the retracts that caused
@@ -51,58 +56,19 @@ internal sealed class DynamicClauseStore
     internal static readonly Clause Tombstone =
         Clause.From(new AtomTerm("$$retracted_clause"));
 
-    private readonly Dictionary<int, int> _tombstones = new();
-
-    // Fenwick tree over tombstone positions, one per tombstoned slot. The
-    // chain's entries stay dense (a retracted entry leaves it), so handing
-    // the chain a physical position as a hint needs the translation
-    // dense = physical - tombstonesBefore(physical), and computing that by
-    // scanning would put the walk right back. O(log n) per tombstone and per
-    // query; gone when the slot compacts. asserta compacts first, because a
-    // front insertion would shift every rank and it already pays O(n) for
-    // the list insertion itself.
-    private readonly Dictionary<int, int[]> _tombRank = new();
-
-    private void RankAdd(int fid, int index, int physicalCount)
-    {
-        if (!_tombRank.TryGetValue(fid, out var t) || t.Length < physicalCount + 1)
-        {
-            var grown = new int[System.Math.Max(physicalCount + 1, 16)];
-            if (t is not null) RebuildRankInto(grown, t);
-            _tombRank[fid] = t = grown;
-        }
-        for (int i = index + 1; i < t.Length; i += i & -i) t[i]++;
-    }
-
-    private static void RebuildRankInto(int[] grown, int[] old)
-    {
-        // Recover each position's count from the old tree, replay into the
-        // new one. Runs only on growth, which appends amortise away.
-        for (int i = 1; i < old.Length; i++)
-        {
-            int count = old[i];
-            for (int j = i - 1; j > i - (i & -i); j -= j & -j) count -= old[j];
-            if (count == 0) continue;
-            for (int k = i; k < grown.Length; k += k & -k) grown[k] += count;
-        }
-    }
+    // The predicates that have a tombstone.
+    private readonly HashSet<int> _tombstoned = new();
 
     /// <summary>Tombstoned slots at positions strictly below
     /// <paramref name="index"/> — the correction that turns a physical slot
     /// position into the dense one every structure outside this class uses.</summary>
     public int TombstonesBefore(int fid, int index)
-    {
-        if (!_tombRank.TryGetValue(fid, out var t)) return 0;
-        int sum = 0;
-        for (int i = System.Math.Min(index, t.Length - 1); i > 0; i -= i & -i)
-            sum += t[i];
-        return sum;
-    }
+        => _clauses.TryGetValue(fid, out var list) ? list.TombstonesBefore(index) : 0;
 
     private const int CompactWhenOneIn = 2;
 
     public int TombstoneCount(int fid)
-        => _tombstones.TryGetValue(fid, out int n) ? n : 0;
+        => _clauses.TryGetValue(fid, out var list) ? list.Tombstones : 0;
 
     /// <summary>Slot compactions performed — the shifts the tombstones defer.</summary>
     public long Compactions;
@@ -110,30 +76,19 @@ internal sealed class DynamicClauseStore
     /// <summary>The list as stored, tombstones included. Retract only: it is
     /// the one caller that must not pay a compaction per call, and the one
     /// that knows to skip a tombstone.</summary>
-    public List<Clause> PhysicalClauses(int fid) => _clauses[fid];
+    public ClauseList PhysicalClauses(int fid) => _clauses[fid];
 
     /// <summary>Closes up every tombstone in the slot, in place — the held
     /// list reference stays the live list. Positions move here and only here,
     /// so any open retract window copies itself out first.</summary>
     public void CompactSlot(int fid)
     {
-        if (TombstoneCount(fid) == 0) return;
-        if (!_clauses.TryGetValue(fid, out var list)) return;
+        if (!_clauses.TryGetValue(fid, out var list) || list.Tombstones == 0) return;
         NotifyCompacting(fid);
-        int w = 0;
-        for (int r = 0; r < list.Count; r++)
-            if (!ReferenceEquals(list[r], Tombstone)) list[w++] = list[r];
-        list.RemoveRange(w, list.Count - w);
-        _tombstones.Remove(fid);
-        _tombRank.Remove(fid);
+        list.Compact();
+        _tombstoned.Remove(fid);
         Compactions++;
         if (_indexes.TryGetValue(fid, out var ix)) ix.Rebuild(list);
-    }
-
-    public void CompactAllSlots()
-    {
-        if (_tombstones.Count == 0) return;
-        foreach (int fid in new List<int>(_tombstones.Keys)) CompactSlot(fid);
     }
 
     /// <summary>Closes up the slots whose tombstones are one in
@@ -143,18 +98,18 @@ internal sealed class DynamicClauseStore
     /// a large predicate for each clause retracted from it.</summary>
     public void CompactSlotsPast(int oneIn)
     {
-        if (_tombstones.Count == 0) return;
+        if (_tombstoned.Count == 0) return;
         List<int>? due = null;
-        foreach (var (fid, tombs) in _tombstones)
-            if (_clauses.TryGetValue(fid, out var list) && (long)tombs * oneIn >= list.Count)
+        foreach (int fid in _tombstoned)
+            if (_clauses.TryGetValue(fid, out var list) && (long)list.Tombstones * oneIn >= list.Count)
                 (due ??= new List<int>()).Add(fid);
         if (due is null) return;
         foreach (int fid in due) CompactSlot(fid);
     }
 
-    private List<Clause> Dense(int fid, List<Clause> list)
+    private ClauseList Dense(int fid, ClauseList list)
     {
-        if (TombstoneCount(fid) != 0) CompactSlot(fid);
+        if (list.Tombstones != 0) CompactSlot(fid);
         return list;
     }
 
@@ -204,7 +159,7 @@ internal sealed class DynamicClauseStore
 
     /// <summary>The predicate's clauses, dense: a slot with tombstones is
     /// compacted before it is handed out, so no reader can meet one.</summary>
-    public bool TryGetClauses(int fid, out List<Clause> clauses)
+    public bool TryGetClauses(int fid, out ClauseList clauses)
     {
         if (!_clauses.TryGetValue(fid, out clauses!)) return false;
         clauses = Dense(fid, clauses);
@@ -214,7 +169,7 @@ internal sealed class DynamicClauseStore
     /// <summary>The live clause list for <paramref name="fid"/> (get), or
     /// replaces the slot outright (set). Get throws when absent — use
     /// <see cref="Slot"/> for get-or-create.</summary>
-    public List<Clause> this[int fid]
+    public ClauseList this[int fid]
     {
         get => Dense(fid, _clauses[fid]);
         set
@@ -223,8 +178,7 @@ internal sealed class DynamicClauseStore
             Changed(fid);
             if (_clauses.TryGetValue(fid, out var old)) ReleaseAll(fid, old);
             _indexes.Remove(fid);
-            _tombstones.Remove(fid);
-            _tombRank.Remove(fid);
+            _tombstoned.Remove(fid);
             _clauses[fid] = value;
             foreach (var c in value) Claim(fid, c);
         }
@@ -233,15 +187,15 @@ internal sealed class DynamicClauseStore
     /// <summary>Get-or-create: the live clause list for
     /// <paramref name="fid"/>, creating an empty slot (and the dynamic mark)
     /// on first use.</summary>
-    public List<Clause> Slot(int fid) => Dense(fid, PhysicalSlot(fid));
+    public ClauseList Slot(int fid) => Dense(fid, PhysicalSlot(fid));
 
     /// <summary><see cref="Slot"/> without the compaction: for a mutator that
     /// moves no position, which a tombstone does not disturb.</summary>
-    private List<Clause> PhysicalSlot(int fid)
+    private ClauseList PhysicalSlot(int fid)
     {
         if (!_clauses.TryGetValue(fid, out var list))
         {
-            list = new List<Clause>();
+            list = new ClauseList();
             _clauses[fid] = list;
             _functors.Add(fid);
         }
@@ -254,8 +208,7 @@ internal sealed class DynamicClauseStore
         Changed(fid);
         if (_clauses.TryGetValue(fid, out var old)) ReleaseAll(fid, old);
         _indexes.Remove(fid);
-        _tombstones.Remove(fid);
-        _tombRank.Remove(fid);
+        _tombstoned.Remove(fid);
         return _clauses.Remove(fid);
     }
 
@@ -267,8 +220,7 @@ internal sealed class DynamicClauseStore
         _clauses.Clear();
         _notFacts.Clear();
         _indexes.Clear();
-        _tombstones.Clear();
-        _tombRank.Clear();
+        _tombstoned.Clear();
     }
     /// <summary>No clause and no dynamic predicate, as when new.</summary>
     public void Reset()
@@ -280,12 +232,12 @@ internal sealed class DynamicClauseStore
     }
     public IEnumerable<int> ClauseFunctors => _clauses.Keys;
     public int ClauseFunctorCount => _clauses.Count;
-    public IEnumerable<KeyValuePair<int, List<Clause>>> Slots
+    public IEnumerable<KeyValuePair<int, ClauseList>> Slots
     {
         get
         {
             foreach (var (fid, list) in _clauses)
-                yield return new KeyValuePair<int, List<Clause>>(
+                yield return new KeyValuePair<int, ClauseList>(
                     fid, Dense(fid, list));
         }
     }
@@ -325,7 +277,7 @@ internal sealed class DynamicClauseStore
         }
     }
 
-    private void ReleaseAll(int fid, List<Clause> list)
+    private void ReleaseAll(int fid, ClauseList list)
     {
         for (int i = 0; i < list.Count; i++) Release(fid, list[i]);
     }
@@ -368,6 +320,12 @@ internal sealed class DynamicClauseStore
         /// pre-compaction when this runs, so the ranks are still there to
         /// ask.</summary>
         void BeforeCompact(DynamicClauseStore store, int fid);
+
+        /// <summary>The first <paramref name="first"/> slots and the last
+        /// <paramref name="last"/> are about to go, all of them tombstones:
+        /// the positions fall by <paramref name="first"/>, and the list ends
+        /// at <paramref name="end"/> then.</summary>
+        void BeforeDropEnds(int first, int last, int end);
 
         /// <summary>The list is about to change in a way the window cannot
         /// track (cleared, replaced, bulk-loaded): copy the window out.</summary>
@@ -425,6 +383,12 @@ internal sealed class DynamicClauseStore
             if (i >= ws.Count) continue;
             ws[i].BeforeCompact(this, fid);
         }
+    }
+
+    private void NotifyDropEnds(int fid, int first, int last, int end)
+    {
+        if (_windows.Count == 0 || !_windows.TryGetValue(fid, out var ws)) return;
+        for (int i = ws.Count - 1; i >= 0; i--) ws[i].BeforeDropEnds(first, last, end);
     }
 
     private void NotifyReplaced(int fid)
@@ -488,13 +452,11 @@ internal sealed class DynamicClauseStore
 
     public void PrependClause(int fid, Clause c)
     {
-        // Dense first: a front insertion shifts every position, which the
-        // rank tree cannot follow — and Slot() compacts on read anyway. The
-        // list insertion below is O(n) itself, so this costs nothing extra.
-        var slot = Slot(fid);
+        // Physical, as an append: no clause moves, and the tombstones wait.
+        var slot = PhysicalSlot(fid);
         NotifyInsertAt(fid, 0);
         Changed(fid, c, added: true);
-        slot.Insert(0, c);
+        slot.AddFirst(c);
         Claim(fid, c);
         if (_indexes.TryGetValue(fid, out var ix)) ix.Prepend(c);
     }
@@ -513,36 +475,71 @@ internal sealed class DynamicClauseStore
         _indexes.Remove(fid);
     }
     /// <summary>Retires the clause at <paramref name="index"/> (a physical
-    /// position). The slot becomes a tombstone, so no position moves: a
-    /// window is told first only when the slot is inside it, because its view
-    /// must keep the clause and the copy has to happen while the clause is
-    /// still there. Half the slot tombstoned triggers the compaction.</summary>
+    /// position). Between other clauses the slot becomes a tombstone, and no
+    /// position moves; at either end it goes, with the tombstones next to it.
+    /// A window is told first that the clause goes only when the slot is
+    /// inside it, because its view must keep the clause and the copy has to
+    /// happen while the clause is still there. Half the slot tombstoned
+    /// triggers the compaction.</summary>
     public void RemoveClauseAt(int fid, int index)
     {
-        RetireClauseAt(fid, index);
+        var list = _clauses[fid];
+        if (index != 0 && index != list.Count - 1)
+        {
+            RetireClauseAt(fid, index);
+            CompactIfDue(fid);
+            return;
+        }
+        Clause c = Retiring(fid, list, index);
+        var (first, last) = list.EmptyEnds(index);
+        DropEnds(fid, list, first, last);
+        Release(fid, c);
+    }
+
+    /// <summary>Retires the clause and leaves a tombstone wherever it was, for
+    /// a caller that holds more positions; it asks for the rest after the last
+    /// (<see cref="Settle"/>).</summary>
+    public void RetireClauseAt(int fid, int index)
+    {
+        var list = _clauses[fid];
+        Clause c = Retiring(fid, list, index);
+        list.Bury(index);
+        _tombstoned.Add(fid);
+        Release(fid, c);
+    }
+
+    private Clause Retiring(int fid, ClauseList list, int index)
+    {
+        NotifyRemoveAt(fid, index);
+        Clause c = list[index];
+        Changed(fid, c, added: false);
+        if (_indexes.TryGetValue(fid, out var ix)) ix.MarkDead(index, c);
+        return c;
+    }
+
+    private void DropEnds(int fid, ClauseList list, int first, int last)
+    {
+        if (first == 0 && last == 0) return;
+        NotifyDropEnds(fid, first, last, list.Count - first - last);
+        list.DropEnds(first, last);
+        if (_indexes.TryGetValue(fid, out var ix)) ix.DropEnds(first, last);
+        if (list.Tombstones == 0) _tombstoned.Remove(fid);
+    }
+
+    /// <summary>What <see cref="RemoveClauseAt"/> does after each clause, once
+    /// for several retired.</summary>
+    public void Settle(int fid)
+    {
+        var list = _clauses[fid];
+        var (first, last) = list.EmptyEnds();
+        DropEnds(fid, list, first, last);
         CompactIfDue(fid);
     }
 
-    /// <summary><see cref="RemoveClauseAt"/> without its compaction, for a
-    /// caller that holds more positions; it asks for it after the last
-    /// (<see cref="CompactIfDue"/>).</summary>
-    public void RetireClauseAt(int fid, int index)
+    private void CompactIfDue(int fid)
     {
-        NotifyRemoveAt(fid, index);
         var list = _clauses[fid];
-        Clause c = list[index];
-        Changed(fid, c, added: false);
-        list[index] = Tombstone;
-        Release(fid, c);
-        int tombs = TombstoneCount(fid) + 1;
-        _tombstones[fid] = tombs;
-        RankAdd(fid, index, list.Count);
-        if (_indexes.TryGetValue(fid, out var ix)) ix.MarkDead(index, c);
-    }
-
-    public void CompactIfDue(int fid)
-    {
-        if (TombstoneCount(fid) * CompactWhenOneIn >= _clauses[fid].Count) CompactSlot(fid);
+        if (list.Tombstones != 0 && list.Tombstones * CompactWhenOneIn >= list.Count) CompactSlot(fid);
     }
 
     public void ClearClauses(int fid)
@@ -553,8 +550,7 @@ internal sealed class DynamicClauseStore
         ReleaseAll(fid, list);
         list.Clear();
         _indexes.Remove(fid);
-        _tombstones.Remove(fid);
-        _tombRank.Remove(fid);
+        _tombstoned.Remove(fid);
     }
 
     /// <summary>Replaces the clause at <paramref name="index"/> (consult-time
@@ -600,7 +596,7 @@ internal sealed class DynamicClauseStore
     /// without going through this class, which is a bug — but a stale index
     /// would silently drop solutions, and rebuilding costs one pass, so the
     /// index heals rather than lies.</para></summary>
-    public DynamicClauseIndex IndexFor(int fid, List<Clause> clauses)
+    public DynamicClauseIndex IndexFor(int fid, ClauseList clauses)
     {
         if (!_indexes.TryGetValue(fid, out var ix))
         {

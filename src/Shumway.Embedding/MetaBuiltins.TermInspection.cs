@@ -1036,7 +1036,7 @@ public static partial class MetaBuiltins
         // The index says only what cannot match, the prefilter and the
         // unification decide; a tombstone is a slot a retract emptied.
         host.InstallPendingClauses(engine, fid);
-        List<Clause> physical = host.PhysicalClausesFor(fid);
+        ClauseList physical = host.PhysicalClausesFor(fid);
         if (physical.Count > 0)
         {
             DynamicClauseIndex? index = null;
