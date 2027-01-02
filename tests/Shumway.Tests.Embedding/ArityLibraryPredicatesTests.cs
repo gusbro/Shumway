@@ -123,10 +123,10 @@ public sealed class ArityLibraryPredicatesTests
     [InlineData("concat(ab, cd, T), T == abcd.")]
     [InlineData(@"\+ concat([ab, 300], _), \+ concat([ab, f(x)], _).")]
     [InlineData("int_text(42, T), T == '42', int_text(N, '17'), N == 17, int_text(-3, M), M == '-3'.")]
-    [InlineData("int_text(2.0, T), T == '2', int_text(2.5, U), U == '2.5'.")]
+    [InlineData(@"int_text(2.0, T), T == '2', \+ int_text(2.5, _).")]
     [InlineData(@"\+ int_text(_, abc), \+ int_text(_, '0x1F').")]
     [InlineData("float_text(3.14159, T, fixed(2)), T == '3.14', float_text(2.6, U, fixed(0)), U == '3'.")]
-    [InlineData("float_text(7, T, general), T == '7', float_text(N, '1.5', general), N =:= 1.5.")]
+    [InlineData("float_text(7, T, general), T == '7.0', float_text(N, '1.5', general), N =:= 1.5.")]
     [InlineData("list_text([0'a, 0'b], T), T == ab, list_text(L, cd), L == [0'c, 0'd].")]
     // A text argument that is not an atom, a number included, fails.
     [InlineData(@"\+ int_text(0, 1), \+ int_text(1, 1), \+ int_text(0, f(x)), \+ int_text(1.5, 2), int_text(0, '0').")]

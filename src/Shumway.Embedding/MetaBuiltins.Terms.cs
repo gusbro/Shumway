@@ -1628,6 +1628,7 @@ public static partial class MetaBuiltins
     /// parse-failure interns as an atom.</summary>
     public static bool NameBuiltin(Activation engine)
     {
+        if (LiveFlags(engine).ArityCompat) return ArityName(engine);
         Cell firstCell = ResolveLocal(engine, engine.GetRegister(0));
         if (firstCell.Tag == Tag.Atom)
         {
@@ -1642,7 +1643,7 @@ public static partial class MetaBuiltins
         if (firstCell.Tag == Tag.Float)
         {
             double v = Cell.DecodeFloat(firstCell, engine.GetHeap(firstCell.FloatPairedIndex));
-            string s = Shumway.Builtins.Number.FormatPrologFloat(v);
+            string s = Shumway.Builtins.ArityText.OfFloat(engine, v);
             return UnifyCodesList(engine, regOut: 1, s);
         }
         if (firstCell.Tag is Tag.Ref or Tag.AttVar)

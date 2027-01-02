@@ -50,8 +50,7 @@ ctr_is(Counter, Value) :- '$arity_ctr'(Counter, 0, Value).
 %! chmod(+Path, ?Attributes) | Arity compatibility | With Attributes unbound, gives the attributes of the file or directory Path as the sum directory/6 gives: 1 read-only, 2 hidden, 4 system, 16 directory, 32 archive. With an integer, sets the read-only, hidden, system and archive attributes to it. Fails when Path names nothing.
 chmod(Path, Attributes) :- '$arity_chmod'(Path, Attributes).
 
-%! read_line(+Stream, -Line) | Arity compatibility | Reads the text up to the next line end of the input stream Stream and unifies Line with it as an atom, without the line end. An empty line gives ''. Fails at the end of the stream. A Stream of 0 is the standard input.
-read_line(Stream, Line) :- Stream == 0, !, '$arity_read_line'(user_input, Line).
+%! read_line(+Stream, -Line) | Arity compatibility | Reads the text up to the next line end of the input stream Stream and unifies Line with it as an atom, without the line end. An empty line gives ''. Fails at the end of the stream. A Stream of 0 is the current input.
 read_line(Stream, Line) :- '$arity_read_line'(Stream, Line).
 
 % The database. In Arity/Prolog32 the clauses of a predicate are a chain of
@@ -152,34 +151,11 @@ arity_concat_codes([Part|Parts], Codes, Tail) :-
     ),
     arity_concat_codes(Parts, Rest, Tail).
 
-%! int_text(?Number, ?Text) | Arity compatibility | Relates a number to its text. From a number, its decimal form, without the `.0` of a float with no fraction. From an atom, the number it reads as; fails for one that does not read as a number, and for a hexadecimal one (`0x...`).
-int_text(Number, Text) :-
-    number(Number), !,
-    (   var(Text) -> true ; atom(Text) ),
-    number_codes(Number, Codes),
-    (   append(Whole, [0'., 0'0], Codes) -> atom_codes(Text, Whole)
-    ;   atom_codes(Text, Codes)
-    ).
-int_text(Number, Text) :-
-    atom(Text),
-    atom_codes(Text, Codes),
-    Codes \= [_, 0'x|_],
-    catch(number_codes(Number, Codes), _, fail).
+%! int_text(?Number, ?Text) | Arity compatibility | Relates an integer to its text. From an integer, its decimal form. From an atom, the integer it reads as, with layout allowed around it; fails for any other text. With both given, true when the text reads as that integer.
+int_text(Number, Text) :- '$arity_int_text'(Number, Text).
 
-%! float_text(?Number, ?Text, +Format) | Arity compatibility | Relates a number to its text. From a number: with Format fixed(Decimals), a float written with that many decimals (none rounds it to an integer); otherwise its usual form. From an atom, the number it reads as.
-float_text(Number, Text, Format) :-
-    number(Number), !,
-    (   float(Number), nonvar(Format), Format = fixed(0)
-    ->  Rounded is round(Number), int_text(Rounded, Text)
-    ;   float(Number), nonvar(Format), Format = fixed(Decimals), integer(Decimals), Decimals > 0
-    ->  atomic_list_concat(['~', Decimals, 'f'], Control),
-        with_output_to(atom(Text), format(Control, [Number]))
-    ;   with_output_to(atom(Text), write(Number))
-    ).
-float_text(Number, Text, _) :-
-    atom(Text),
-    atom_codes(Text, Codes),
-    catch(number_codes(Number, Codes), _, fail).
+%! float_text(?Number, ?Text, +Format) | Arity compatibility | Relates a number to its text. From a number, Format says how it is written: `general` for its usual form, `fixed(Decimals)` for that many decimals, `scientific(Digits)` for that many digits and a power of ten; fails for any other Format. From an atom, the number it reads as, whatever Format is.
+float_text(Number, Text, Format) :- '$arity_float_text'(Number, Text, Format).
 
 %! list_text(?Codes, ?Text) | Arity compatibility | Relates a list of character codes to the atom of those characters.
 list_text(Codes, Text) :- catch(atom_codes(Text, Codes), error(_, _), fail).
