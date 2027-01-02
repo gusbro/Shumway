@@ -1050,7 +1050,7 @@ internal sealed class ConsultPipeline
         if (E.HasPredicate(fid)) return;
         E._dynStore.MarkDynamic(fid);
         if (!E._dynStore.HasClauses(fid))
-            E._dynStore[fid] = new List<Clause>();
+            E._dynStore[fid] = new ClauseList();
     }
 
     /// <summary>Early-activation clause surgery: a <c>term_expansion/2</c>
@@ -2624,7 +2624,7 @@ internal sealed class ConsultPipeline
                     // Reserve an entry so retract on a never-asserted dynamic
                     // predicate fails cleanly instead of throwing.
                     if (!E._dynStore.HasClauses(key))
-                        E._dynStore[key] = new List<Clause>();
+                        E._dynStore[key] = new ClauseList();
                 }
             }
             else if (TryReadFunctorIndicatorDirective(body, "native", out var nativeSpecs))
@@ -2684,7 +2684,7 @@ internal sealed class ConsultPipeline
                         : ownsDynamics ? PrologEngine.MangleFunctor(moduleName, fid) : fid;
                     if (E._dynStore.MarkDynamic(key)) (_declaredUncommitted ??= new()).Add(key);
                     if (!E._dynStore.HasClauses(key))
-                        E._dynStore[key] = new List<Clause>();
+                        E._dynStore[key] = new ClauseList();
                     // What the declaration names, for the owner's manifest: the
                     // module's own predicate in the modern world, so the bare
                     // name stays undefined in the global module.

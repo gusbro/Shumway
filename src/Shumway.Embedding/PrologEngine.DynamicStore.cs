@@ -392,12 +392,12 @@ public sealed partial class PrologEngine
     /// path only. Everything else reads through the dense accessors, which
     /// compact first, so a tombstone cannot reach anything that shows a
     /// clause to a program.</summary>
-    internal List<Clause> PhysicalClausesFor(int fid)
+    internal ClauseList PhysicalClausesFor(int fid)
     {
         InstallPendingClauses(null, fid);
         return _dynStore.HasClauses(fid)
             ? _dynStore.PhysicalClauses(fid)
-            : new List<Clause>();
+            : new ClauseList();
     }
 
     /// <summary>Compacts every slot holding tombstones — called at the
@@ -574,7 +574,7 @@ public sealed partial class PrologEngine
                     && (unseen is null || !unseen.Contains(other)))
                     (unseen ??= new List<Activation>()).Add(other);
         }
-        _dynStore.CompactIfDue(functorId);
+        _dynStore.Settle(functorId);
         TryReclaimDeadDynamicChain(engine, functorId);
         // No chain record: the view is rebuilt from the store.
         if (unseen is not null)
@@ -998,7 +998,7 @@ public sealed partial class PrologEngine
         path = _directory.Resolve(path);
         using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
         using var w = new BinaryWriter(fs, System.Text.Encoding.UTF8);
-        var preds = new List<(int Fid, List<Clause> Clauses)>();
+        var preds = new List<(int Fid, ClauseList Clauses)>();
         foreach (var (fid, list) in _dynStore.Slots)
             if (list.Count > 0 && IsUserDynamicFid(fid))
                 preds.Add((fid, list));
@@ -1758,8 +1758,6 @@ public sealed partial class PrologEngine
         public static readonly int NonTerminal = AtomTable.Intern("non_terminal", permanent: true).Id;
     }
 
-    private List<Clause> GetOrCreateDynamicSlot(int fid) => _dynStore.Slot(fid);
-
     /// <summary>retractall/1 modifiability check: returns <c>true</c> when the
     /// predicate is dynamic, <c>false</c> when it is undefined (retractall is then a
     /// silent no-op — the predicate is left undefined, no dispatch trampoline is
@@ -1843,7 +1841,7 @@ public sealed partial class PrologEngine
         {
             _dynStore.MarkDynamic(fid);
             if (!_dynStore.HasClauses(fid))
-                _dynStore[fid] = new List<Clause>();
+                _dynStore[fid] = new ClauseList();
             // No derivation bump. Auto-promotion cannot change any static
             // rewrite: the promoted functor has no static clauses, so it was
             // never module-local, and MangleIfLocal leaves its callers bare
@@ -2925,7 +2923,7 @@ public sealed partial class PrologEngine
             // `unknown` flag (§8.8.2.1; GNU, SWI and Scryer all agree).
             _dynStore.ImplicitOnly.Add(fid);
             if (!_dynStore.HasClauses(fid))
-                _dynStore[fid] = new List<Clause>();
+                _dynStore[fid] = new ClauseList();
         }
     }
 
